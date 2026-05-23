@@ -16,6 +16,8 @@ export default function ProductCard({ product }: { product: any }) {
 
   const currentVariant = product.variants?.[activeVariant];
   const displayImage = currentVariant?.imageUrls?.[0] || product.imageUrl;
+  // Deteksi gambar kedua buat di-hover (kalau nggak ada, pakai gambar pertama aja)
+  const hoverImage = currentVariant?.imageUrls?.[1] || product.images?.[1] || displayImage;
   
   const isPreorder = product.status === 'preorder';
   const buttonText = isPreorder ? 'PREORDER' : 'ADD TO CART';
@@ -33,13 +35,13 @@ export default function ProductCard({ product }: { product: any }) {
 
   return (
     <div 
-      // PERBAIKAN: Tinggi diset persis h-[594px] sesuai ukuran di bose.com
-      className="group bg-[#f8f8f8] p-6 flex flex-col relative transition-all duration-300 h-[594px] w-full"
+      // PERBAIKAN: Background transparan biar leluasa (seamless), padding disesuaikan
+      className="group flex flex-col relative transition-all duration-300 h-[594px] w-full px-2"
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
     >
       {/* Tombol Heart (Wishlist) */}
-      <button 
+      <button
         onClick={(e) => {
           e.preventDefault(); 
           if(toggleWishlist) {
@@ -61,10 +63,25 @@ export default function ProductCard({ product }: { product: any }) {
         />
       </button>
 
-      {/* Area Gambar */}
-      <Link href={`/product/${product.slug || '#'}`} className="w-full h-64 flex items-center justify-center mb-6 overflow-hidden mt-4">
+{/* Area Gambar (Seamless & Mentok: Hapus rounded dan hapus p-4 biar lapang) */}
+      <Link href={`/product/${product.slug || '#'}`} className={`w-full h-72 flex items-center justify-center mb-6 overflow-hidden relative transition-colors duration-500 ${isHovered ? 'bg-gray-100/50' : 'bg-gray-50/50'}`}>
         {displayImage ? (
-          <img src={displayImage} alt={product.name} className="max-h-full max-w-full object-contain mix-blend-multiply" />
+          <>
+            {/* Gambar Pertama (Seamless: Hapus p-4) */}
+            <img 
+              src={displayImage} 
+              alt={product.name} 
+              // FIX VISUAL: p-4 dihapus agar mentok ke ujung sejajar teks
+              className={`absolute inset-0 w-full h-full object-contain mix-blend-multiply transition-all duration-700 ease-in-out transform scale-100 ${isHovered ? 'opacity-0' : 'opacity-100'}`} 
+            />
+            {/* Gambar Kedua (Seamless & Zoom: Hapus p-4) */}
+            <img 
+              src={hoverImage} 
+              alt={`${product.name} hover`} 
+              // FIX VISUAL: p-4 dihapus agar mentok ke ujung sejajar teks
+              className={`absolute inset-0 w-full h-full object-contain mix-blend-multiply transition-all duration-700 ease-in-out transform ${isHovered ? 'opacity-100 scale-110' : 'opacity-0 scale-100'}`} 
+            />
+          </>
         ) : (
           <div className="text-gray-400 text-sm">No Image</div>
         )}
@@ -133,7 +150,17 @@ export default function ProductCard({ product }: { product: any }) {
              <button 
                 onClick={(e) => {
                   e.preventDefault();
-                  addToCart({ id: product._id, name: product.name, price: product.price, image: displayImage, quantity: 1 });
+                  // TAMBAHAN: Sertakan warna saat menyimpan ke Cart
+                  const colorName = currentVariant?.colorName || 'Standard';
+                  // Ubah id dengan kombinasi _id + colorName biar kalau beda warna gak ketiban
+                  addToCart({ 
+                    id: `${product._id}-${colorName}`, 
+                    name: product.name, 
+                    price: product.price, 
+                    image: displayImage, 
+                    quantity: 1,
+                    color: colorName
+                  });
                 }}
                 className="w-max px-6 py-2.5 border border-black bg-transparent text-black font-bold text-[11px] tracking-widest uppercase hover:bg-black hover:text-white transition-colors"
              >

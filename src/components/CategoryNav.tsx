@@ -13,20 +13,23 @@ export default function CategoryNav({ categories = [] }: CategoryNavProps) {
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
 
-  // Daftar menu Bapak Kategori (Default sesuai CMS kita)
+  // Dummy Default Categories berwujud Object beserta Fallback Image
+  const dummyImage = "https://images.unsplash.com/photo-1546435770-a3e426bf472b?auto=format&fit=crop&q=80&w=200&h=200";
   const defaultCategories = [
-    'New & Exclusive', 
-    'Headphones', 
-    'Earbuds', 
-    'Speakers', 
-    'Home Theater', 
-    'Portable PA', 
-    'Aviation Headsets'
+    { title: 'New & Exclusive', image: dummyImage },
+    { title: 'Headphones', image: dummyImage },
+    { title: 'Earbuds', image: dummyImage },
+    { title: 'Speakers', image: dummyImage },
+    { title: 'Home Theater', image: dummyImage },
+    { title: 'Portable PA', image: dummyImage }
   ];
 
-  // Gunakan data CMS jika dikirim, jika tidak pakai default di atas
+  // Gunakan data CMS jika dikirim, pastikan ngambil imageUrl-nya juga
   const displayCategories = categories.length > 0 
-    ? categories.map((cat: any) => cat.title)
+    ? categories.map((cat: any) => ({
+        title: cat.title,
+        image: cat.imageUrl || dummyImage // <-- Fallback kalo CMS belum ada gambar
+      }))
     : defaultCategories;
 
   // Fungsi helper untuk bikin URL Slug persis seperti di Header!
@@ -63,11 +66,11 @@ export default function CategoryNav({ categories = [] }: CategoryNavProps) {
   }, []);
 
   return (
-    <nav className="w-full border-b border-gray-200 bg-[#f8f8f8] relative z-30" aria-label="Secondary navigation">
-      <div className="w-full max-w-[1440px] mx-auto relative group">
+    <nav className="w-full bg-white relative z-30" aria-label="Secondary navigation">
+      <div className="w-full max-w-[1440px] mx-auto relative">
         
-        {/* --- TOMBOL PANAH KIRI --- */}
-        <div className={`absolute left-0 top-0 bottom-0 w-16 bg-gradient-to-r from-[#f8f8f8] to-transparent z-10 flex items-center pl-4 transition-opacity duration-300 ${canScrollLeft ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
+        {/* --- TOMBOL PANAH KIRI (Menggunakan gradasi putih bose) --- */}
+        <div className={`absolute left-0 top-0 bottom-0 w-16 bg-gradient-to-r from-white to-transparent z-10 flex items-center pl-4 transition-opacity duration-300 ${canScrollLeft ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
           <button 
             onClick={() => scroll('left')} 
             className="bg-white border border-gray-300 w-10 h-10 rounded-full flex items-center justify-center shadow-lg hover:bg-gray-100 active:scale-95 transition-all"
@@ -80,25 +83,33 @@ export default function CategoryNav({ categories = [] }: CategoryNavProps) {
         <ul 
           ref={scrollRef}
           onScroll={handleScroll} 
-          className="flex overflow-x-auto whitespace-nowrap hide-scrollbar items-center py-6 scroll-smooth md:justify-center"
+          className="flex overflow-x-auto hide-scrollbar items-start py-8 scroll-smooth md:justify-center gap-6 px-4 md:px-0"
         >
-          {displayCategories.map((cat) => (
+          {displayCategories.map((cat, index) => (
             <li 
-              key={cat} 
-              className="flex-shrink-0 w-1/2 sm:w-1/3 md:w-1/4 lg:w-1/5 flex justify-center px-2"
+              key={`${cat.title}-${index}`} 
+              className="flex-shrink-0 flex flex-col items-center justify-start w-24 md:w-32 group/nav cursor-pointer"
             >
-              <Link 
-                href={makeUrl(cat)} 
-                className="text-[14px] md:text-[15px] font-bold text-[#131317] hover:text-gray-600 transition-all uppercase tracking-tighter"
-              >
-                {cat}
+              <Link href={makeUrl(cat.title)} className="flex flex-col items-center w-full">
+                {/* Circle Image Premium dengan Named Group/Nav */}
+                <div className="w-16 h-16 md:w-20 md:h-20 rounded-full overflow-hidden bg-gray-100 shadow-[0_4px_15px_rgba(0,0,0,0.08)] mb-4 border border-transparent group-hover/nav:border-black transition-all duration-300">
+                  <img 
+                    src={cat.image} 
+                    alt={cat.title} 
+                    className="w-full h-full object-cover transform group-hover/nav:scale-110 transition-transform duration-500"
+                  />
+                </div>
+                {/* Text di Bawah Gambar */}
+                <span className="text-[12px] md:text-[13px] font-bold text-[#131317] group-hover/nav:text-gray-600 transition-colors uppercase tracking-tight text-center leading-tight">
+                  {cat.title}
+                </span>
               </Link>
             </li>
           ))}
         </ul>
 
         {/* --- TOMBOL PANAH KANAN --- */}
-        <div className={`absolute right-0 top-0 bottom-0 w-16 bg-gradient-to-l from-[#f8f8f8] to-transparent z-10 flex items-center justify-end pr-4 transition-opacity duration-300 ${canScrollRight ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
+        <div className={`absolute right-0 top-0 bottom-0 w-16 bg-gradient-to-l from-white to-transparent z-10 flex items-center justify-end pr-4 transition-opacity duration-300 ${canScrollRight ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
           <button 
             onClick={() => scroll('right')} 
             className="bg-white border border-gray-300 w-10 h-10 rounded-full flex items-center justify-center shadow-lg hover:bg-gray-100 active:scale-95 transition-all"

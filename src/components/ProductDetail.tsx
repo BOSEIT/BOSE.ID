@@ -264,7 +264,17 @@ export default function ProductDetail({ product }: { product: any }) {
             {/* PERBAIKAN: Tombol Add To Cart bersebelahan dengan tombol Wishlist (Love) */}
             <div className="flex items-center gap-4 mb-4">
               <button 
-                onClick={() => addToCart({ id: product._id, name: product.name, price: product.price, image: currentImages[0], quantity: 1 })}
+                onClick={() => {
+                  const colorName = currentVariant?.colorName || 'Standard';
+                  addToCart({ 
+                    id: `${product._id}-${colorName}`, 
+                    name: product.name, 
+                    price: product.price, 
+                    image: currentImages[0], 
+                    quantity: 1,
+                    color: colorName
+                  });
+                }}
                 className="flex-1 bg-black text-white py-4 font-bold tracking-widest uppercase hover:bg-gray-800 transition-colors shadow-lg rounded"
               >
                 {buttonText}
@@ -453,7 +463,17 @@ export default function ProductDetail({ product }: { product: any }) {
           <div className="flex items-center gap-6">
             <div className="text-lg md:text-xl font-bold">Rp {product.price?.toLocaleString('id-ID')}</div>
             <button 
-              onClick={() => addToCart({ id: product._id, name: product.name, price: product.price, image: currentImages[0], quantity: 1 })}
+              onClick={() => {
+                const colorName = currentVariant?.colorName || 'Standard';
+                addToCart({ 
+                  id: `${product._id}-${colorName}`, 
+                  name: product.name, 
+                  price: product.price, 
+                  image: currentImages[0], 
+                  quantity: 1,
+                  color: colorName
+                });
+              }}
               className="bg-black text-white px-6 md:px-10 py-3 font-bold text-xs md:text-sm tracking-widest uppercase hover:bg-gray-800 transition-colors shadow-md rounded"
             >
               {buttonText}

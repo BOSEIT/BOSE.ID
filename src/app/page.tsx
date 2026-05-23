@@ -48,6 +48,7 @@ export default async function Home() {
       heroTitle,
       heroSubtitle,
       "heroImageUrl": heroImage.asset->url,
+      "heroImages": heroImages[].asset->url, // <-- TAMBAHAN: Tarik semua gambar slider
       heroButtonText,
       heroButtonLink,
       
@@ -176,15 +177,22 @@ export default async function Home() {
         </div>
       </div>
 
-      {/* --- PERBAIKAN: WHY BUY FROM PAI --- */}
+{/* --- PERBAIKAN: WHY BUY FROM PAI --- */}
       {/* Background diganti jadi bg-white, layout lebih clean */}
       {homepageData?.whyBuyFeatures && homepageData.whyBuyFeatures.length > 0 && (
         <div className="bg-white py-24 border-t border-gray-100 mt-10">
           <div className="max-w-[1440px] mx-auto px-4 md:px-8 lg:px-10 text-center">
-            <h2 className="text-3xl md:text-5xl font-black tracking-tighter mb-16 uppercase text-[#131317]">
-              Why buy from PAI
+            {/* Update: Mengganti teks PAI dengan logo gambar agar konsisten dan super premium */}
+            <h2 className="text-3xl md:text-[56px] font-black tracking-tighter mb-16 uppercase text-[#131317] flex items-center justify-center gap-3 md:gap-4 flex-wrap">
+              <span>Why buy from</span>
+              <img 
+                src="/pai.png" 
+                alt="PAI Logo" 
+                // Tinggi gambar otomatis nge-pas secara proporsional sesuai ukuran teks di mobile & desktop
+                className="h-[32px] sm:h-[45px] md:h-[56px] w-auto object-contain inline-block transform -translate-y-0.5" 
+              />
             </h2>
-            
+
             <div className="flex overflow-x-auto snap-x snap-mandatory hide-scrollbar md:grid md:grid-cols-2 lg:grid-cols-4 gap-12 md:gap-10 pb-8">
               {homepageData.whyBuyFeatures.map((feature: any, idx: number) => (
                 <div key={idx} className="min-w-[280px] md:min-w-0 snap-center flex flex-col items-center text-center px-4">

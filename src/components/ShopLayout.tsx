@@ -16,8 +16,19 @@ interface ShopLayoutProps {
 
 export default function ShopLayout({ products, categoryTitle, categorySlug, parentCategory, subLinks, promoAd }: ShopLayoutProps) {
   const [isFilterOpen, setIsFilterOpen] = useState(false);
-  const [openFilterGroups, setOpenFilterGroups] = useState<string[]>(['features', 'activity', 'new']);
+  // Tambahkan 'category' agar accordion default terbuka
+  const [openFilterGroups, setOpenFilterGroups] = useState<string[]>(['category', 'features', 'activity', 'new']);
   
+  // Daftar Kategori Utama (Bisa disesuaikan dengan CMS)
+  const mainCategories = [
+    'New & Exclusive',
+    'Headphones',
+    'Earbuds',
+    'Speakers',
+    'Home Theater',
+    'Portable PA'
+  ];
+
   // State untuk Filter Nyata
   const [selectedFeatures, setSelectedFeatures] = useState<string[]>([]);
   const [selectedActivities, setSelectedActivities] = useState<string[]>([]);
@@ -87,6 +98,37 @@ export default function ShopLayout({ products, categoryTitle, categorySlug, pare
         </div>
 
         <div className="p-8">
+          {/* FILTER KATEGORI (OTOMATIS MENGARAH KE "ALL" SUB-CATEGORY) */}
+          <div className="border-b border-gray-200 py-6">
+            <button onClick={() => toggleGroup('category')} className="w-full flex justify-between items-center text-[12px] font-bold tracking-widest uppercase">
+              CATEGORY {openFilterGroups.includes('category') ? <ChevronUp className="w-4 h-4 text-gray-500" /> : <ChevronDown className="w-4 h-4 text-gray-500" />}
+            </button>
+            <div className={`overflow-hidden transition-all duration-300 ${openFilterGroups.includes('category') ? 'mt-6 max-h-[500px] opacity-100' : 'max-h-0 opacity-0'}`}>
+               {mainCategories.map(cat => {
+                 // Format nama kategori jadi URL Slug (misal: "Home Theater" -> "home-theater")
+                 const catSlug = cat.toLowerCase().replace(/\s+/g, '-').replace(/[^\w\-]+/g, '').replace(/\-\-+/g, '-').replace(/^-+/, '').replace(/-+$/, '');
+                 
+                 // Cek apakah kategori ini sedang aktif (baik sebagai Bapak maupun posisi saat ini)
+                 const isActive = categorySlug === catSlug || parentCategory?.slug === catSlug;
+                 
+                 return (
+                   <Link 
+                     key={cat} 
+                     href={`/shop?category=${catSlug}`} 
+                     onClick={() => setIsFilterOpen(false)} // Otomatis tutup sidebar saat pindah kategori
+                     className={`flex items-center gap-3 text-[14px] mb-4 cursor-pointer hover:text-black group transition-all ${isActive ? 'text-black font-bold' : 'text-gray-600'}`}
+                   >
+                     {/* UI Bulatan Radio Button biar dapet feel "Filter" */}
+                     <div className={`w-4 h-4 rounded-full border flex items-center justify-center transition-all ${isActive ? 'border-black' : 'border-gray-300 group-hover:border-black'}`}>
+                        {isActive && <div className="w-2 h-2 bg-black rounded-full" />}
+                     </div>
+                     <span className="group-hover:font-medium transition-all">{cat}</span>
+                   </Link>
+                 );
+               })}
+            </div>
+          </div>
+
           {/* DINAMIS: FEATURES */}
           {dynamicFeatures.length > 0 && (
              <div className="border-b border-gray-200 py-6">

@@ -3,22 +3,26 @@
 import { useCartStore, CartItem } from '../store/cart';
 import { useRouter } from 'next/navigation';
 
-export default function AddToCartButton({ product }: { product: any }) {
-  const addToCart = useCartStore((state) => state.addToCart);
-  const router = useRouter();
+// TAMBAHAN: Terima props selectedColor dan selectedImage
+export default function AddToCartButton({ product, selectedColor, selectedImage }: { product: any, selectedColor?: string, selectedImage?: string }) {
+  const { addToCart, toggleCart, isOpen } = useCartStore(); 
 
   const handleAdd = () => {
     const item: CartItem = {
-      id: product._id,
+      // Ubah ID agar produk yang sama tapi beda warna tidak saling menimpa jumlahnya
+      id: selectedColor ? `${product._id}-${selectedColor}` : product._id,
       name: product.name,
       price: product.price,
-      image: product.imageUrl,
+      image: selectedImage || product.imageUrl, // Gunakan gambar varian jika ada
       quantity: 1,
+      color: selectedColor || 'Standard', // Simpan warnanya!
     };
+    
     addToCart(item);
     
-    // Langsung arahkan (redirect) ke halaman Cart persis seperti Bose
-    router.push('/cart');
+    if (!isOpen) {
+      toggleCart(); 
+    }
   };
 
   return (

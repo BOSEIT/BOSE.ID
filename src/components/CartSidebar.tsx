@@ -2,11 +2,15 @@
 
 import { useCartStore } from '../store/cart';
 import { X, Trash2, Plus, Minus, Lock, ShoppingBag } from 'lucide-react';
-import { useRouter } from 'next/navigation';
+import { useRouter, usePathname } from 'next/navigation';
 
 export default function CartSidebar() {
   const { cart, isOpen, toggleCart, removeFromCart, updateQuantity } = useCartStore();
   const router = useRouter();
+  const pathname = usePathname();
+
+  // Sembunyikan sidebar sepenuhnya jika sedang berada di halaman admin
+  if (pathname.startsWith('/admin')) return null;
 
   // Filter aman untuk mencegah error jika ada produk tidak valid
   const validCart = cart.filter(item => item && item.price !== undefined);
@@ -77,7 +81,11 @@ export default function CartSidebar() {
                     {/* Detail & Kontrol */}
                     <div className="flex-1 flex flex-col justify-center">
                       <div className="flex justify-between items-start gap-4 mb-2">
-                        <h3 className="text-[13px] font-bold text-[#131317] leading-snug line-clamp-2">{item.name}</h3>
+                        <div>
+                          <h3 className="text-[13px] font-bold text-[#131317] leading-snug line-clamp-2">{item.name}</h3>
+                          {/* TAMBAHAN: Tampilkan Warna */}
+                          <p className="text-[11px] text-gray-500 mt-1 uppercase tracking-widest font-medium">Color: {item.color}</p>
+                        </div>
                         <button 
                           onClick={() => removeFromCart(item.id)}
                           className="text-gray-300 hover:text-red-500 transition-colors bg-white hover:bg-red-50 rounded-full p-1.5 -mr-1.5 -mt-1.5"

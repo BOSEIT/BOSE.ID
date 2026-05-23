@@ -68,9 +68,23 @@ export async function POST(request: Request) {
       body: JSON.stringify({
         transaction_details: {
           order_id: orderId,
-          gross_amount: grossAmount // Midtrans bakal ngecek angka ini harus klop sama item_details
+          gross_amount: grossAmount 
         },
-        item_details: itemDetails
+        item_details: itemDetails,
+        // TAMBAHAN: Kirim data customer & alamat biar user nggak perlu ngetik ulang di popup Midtrans
+        customer_details: {
+          first_name: body.customerName,
+          email: body.customerEmail,
+          phone: body.customerPhone,
+          shipping_address: {
+            first_name: body.customerName,
+            phone: body.customerPhone,
+            address: body.address.street,
+            city: body.address.city,
+            postal_code: body.address.zip,
+            country_code: "IDN"
+          }
+        }
       })
     });
 

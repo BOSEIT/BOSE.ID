@@ -2,14 +2,15 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { Edit2, Plus, Trash2, X, Check, MapPin } from 'lucide-react';
+import { Edit2, Plus, Trash2, X, Check, MapPin, Package, ChevronRight } from 'lucide-react';
 import { auth, db } from '@/lib/firebase';
 import { onAuthStateChanged } from 'firebase/auth';
-import { doc, getDoc, setDoc, collection, addDoc, getDocs, updateDoc, deleteDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc, collection, addDoc, getDocs, updateDoc, deleteDoc, query, where } from 'firebase/firestore';
 import { useWishlistStore } from '../../store/wishlist';
 import { useCartStore } from '../../store/cart';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
+import Link from 'next/link';
 
 const TOP_TABS = ['MY ACCOUNT', 'MY ORDERS', 'MY PRODUCTS', 'MY SERVICE REQUESTS', 'MY WISH LIST'];
 const SIDE_TABS = ['Personal Details', 'Addresses', 'Payment methods', 'Marketing communications'];
@@ -24,11 +25,12 @@ export default function AccountPage() {
   const [activeTopTab, setActiveTopTab] = useState('MY ACCOUNT');
   const [activeSideTab, setActiveSideTab] = useState('Personal Details');
   
-  // Data Profil
-  const [extendedData, setExtendedData] = useState({ mobile: '', birthday: '', firstName: '', lastName: '' });
+  // Data Profil & Order
+  const [extendedData, setExtendedData] = useState({ mobile: '', birthday: '', firstName: '', lastName: '', email: '' });
   const [isEditingProfile, setIsEditingProfile] = useState(false);
+  const [myOrders, setMyOrders] = useState<any[]>([]); // TAMBAHAN: State untuk simpan riwayat order
   
-  // --- STATE ADDRESSES & CITIES ---
+  // State Addresses & Cities
   const [addresses, setAddresses] = useState<any[]>([]);
   const [cities, setCities] = useState<any[]>([]);
   const [showAddressForm, setShowAddressForm] = useState(false);
@@ -38,34 +40,43 @@ export default function AccountPage() {
   });
 
   const fallbackNavData = { shopCategories: [], exploreCol1: [], exploreCol2: [], supportLinks: [], mothersDayLinks: [], shopPromo: null, explorePromo: null, supportPromo: null, mothersDayPromo: null };
-
   const validWishlistItems = wishlistItems.filter(item => item && typeof item === 'object' && item.price !== undefined);
 
   useEffect(() => {
-    // 1. Load Daftar Kota RajaOngkir
     fetch('/api/cities')
       .then(res => res.json())
       .then(data => { if (Array.isArray(data)) setCities(data); })
       .catch(err => console.error("Gagal load kota", err));
 
-    // 2. Load User Data
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       if (currentUser) {
         setUser(currentUser);
         const docRef = doc(db, "users", currentUser.uid);
         const docSnap = await getDoc(docRef);
+        
+        let userEmail = currentUser.email || '';
+
         if (docSnap.exists()) {
-          setExtendedData(docSnap.data() as any);
+          const data = docSnap.data() as any;
+          if (!data.email && currentUser.email) {
+            data.email = currentUser.email;
+            await updateDoc(docRef, { email: currentUser.email });
+          }
+          userEmail = data.email;
+          setExtendedData(data);
         } else {
-          const initial = { 
-            firstName: currentUser.displayName?.split(' ')[0] || '', 
+          const initial = {
+            firstName: currentUser.displayName?.split(' ')[0] || '',
             lastName: currentUser.displayName?.split(' ').slice(1).join(' ') || '',
-            mobile: '', birthday: '' 
+            email: currentUser.email || '', 
+            mobile: '', birthday: ''
           };
           setExtendedData(initial);
           await setDoc(docRef, initial);
         }
+        
         fetchAddresses(currentUser.uid);
+        if (userEmail) fetchMyOrders(userEmail); // TAMBAHAN: Tarik data order kalau email sudah ada
       } else {
         router.push('/login');
       }
@@ -73,6 +84,20 @@ export default function AccountPage() {
     });
     return () => unsubscribe();
   }, []);
+
+  // TAMBAHAN: Fungsi untuk tarik pesanan dari Firebase
+  const fetchMyOrders = async (email: string) => {
+    try {
+      const q = query(collection(db, "orders"), where("customerEmail", "==", email));
+      const snapshot = await getDocs(q);
+      const fetchedOrders = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      // Sortir pesanan terbaru di atas (menggunakan JS sort)
+      fetchedOrders.sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      setMyOrders(fetchedOrders);
+    } catch (error) {
+      console.error("Gagal menarik riwayat pesanan", error);
+    }
+  };
 
   const fetchAddresses = async (uid: string) => {
     const querySnapshot = await getDocs(collection(db, "users", uid, "addresses"));
@@ -88,7 +113,6 @@ export default function AccountPage() {
   const handleOpenAddressForm = (existingAddress: any = null) => {
     if (existingAddress) {
       setEditingAddressId(existingAddress.id);
-      // Fallback jika alamat lama belum punya cityId
       setAddressForm({ cityId: '', ...existingAddress });
     } else {
       setEditingAddressId(null);
@@ -106,7 +130,6 @@ export default function AccountPage() {
       alert("Tolong pilih kota dari menu dropdown terlebih dahulu."); 
       return; 
     }
-
     const addrCol = collection(db, "users", user.uid, "addresses");
     if (editingAddressId) {
       await updateDoc(doc(db, "users", user.uid, "addresses", editingAddressId), addressForm);
@@ -149,7 +172,8 @@ export default function AccountPage() {
         </div>
 
         <div className="max-w-[1440px] mx-auto px-4 md:px-8 lg:px-12 w-full flex flex-col md:flex-row gap-16 lg:gap-32">
-          {/* SIDEBAR */}
+          
+          {/* SIDEBAR (KHUSUS TAB MY ACCOUNT) */}
           {activeTopTab === 'MY ACCOUNT' && (
             <div className="w-full md:w-[220px] flex-shrink-0 flex flex-col gap-6">
               {SIDE_TABS.map((tab) => (
@@ -159,6 +183,7 @@ export default function AccountPage() {
           )}
 
           <div className="flex-1 w-full max-w-[900px]">
+            
             {/* VIEW: PERSONAL DETAILS */}
             {activeTopTab === 'MY ACCOUNT' && activeSideTab === 'Personal Details' && (
               <div className="flex flex-col animate-in fade-in duration-500">
@@ -169,7 +194,6 @@ export default function AccountPage() {
                   <span className="text-[14px] font-medium text-gray-700">{memberSince}</span>
                 </div>
 
-                {/* Sign In Info */}
                 <div className="border-t border-gray-200 pt-8 mb-10">
                   <h3 className="text-[15px] font-bold mb-8 uppercase tracking-widest">My Sign In</h3>
                   <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] gap-y-6 text-[14px]">
@@ -180,7 +204,6 @@ export default function AccountPage() {
                   </div>
                 </div>
 
-                {/* Contact Info */}
                 <div className="border-t border-gray-200 pt-8 mb-16">
                   <div className="flex justify-between items-center mb-8">
                     <h3 className="text-[15px] font-bold uppercase tracking-widest">My Contact Information</h3>
@@ -236,25 +259,13 @@ export default function AccountPage() {
                         <label className="text-[11px] font-bold text-gray-400 uppercase">Phone Number</label>
                         <input value={addressForm.phone} className="bg-transparent border-b border-gray-300 py-2 outline-none focus:border-black text-sm" onChange={e => setAddressForm({...addressForm, phone: e.target.value})} />
                       </div>
-
-                      {/* DROPDOWN KOTA RAJAONGKIR */}
                       <div className="flex flex-col gap-2">
                         <label className="text-[11px] font-bold text-gray-400 uppercase">City / Regency</label>
-                        <select 
-                          value={addressForm.cityId}
-                          onChange={(e) => {
-                            const selectedCity = cities.find(c => c.city_id === e.target.value);
-                            setAddressForm({...addressForm, cityId: e.target.value, city: selectedCity ? `${selectedCity.type} ${selectedCity.city_name}` : ''});
-                          }}
-                          className="bg-transparent border-b border-gray-300 py-2 outline-none focus:border-black text-sm cursor-pointer"
-                        >
+                        <select value={addressForm.cityId} onChange={(e) => { const selectedCity = cities.find(c => c.city_id === e.target.value); setAddressForm({...addressForm, cityId: e.target.value, city: selectedCity ? `${selectedCity.type} ${selectedCity.city_name}` : ''}); }} className="bg-transparent border-b border-gray-300 py-2 outline-none focus:border-black text-sm cursor-pointer">
                           <option value="">Select your city...</option>
-                          {cities.map((city: any) => (
-                            <option key={city.city_id} value={city.city_id}>{city.type} {city.city_name}</option>
-                          ))}
+                          {cities.map((city: any) => (<option key={city.city_id} value={city.city_id}>{city.type} {city.city_name}</option>))}
                         </select>
                       </div>
-
                       <div className="md:col-span-2 flex flex-col gap-2">
                         <label className="text-[11px] font-bold text-gray-400 uppercase">Street Address</label>
                         <input value={addressForm.street} className="bg-transparent border-b border-gray-300 py-2 outline-none focus:border-black text-sm" onChange={e => setAddressForm({...addressForm, street: e.target.value})} />
@@ -299,22 +310,15 @@ export default function AccountPage() {
             {activeTopTab === 'MY ACCOUNT' && activeSideTab === 'Payment methods' && (
               <div className="animate-in fade-in duration-500">
                 <h2 className="text-3xl md:text-[40px] font-black tracking-tighter uppercase mb-12">Payment Methods</h2>
-                
                 <div className="bg-[#f8f8f8] p-8 md:p-16 border border-gray-200 flex flex-col items-center text-center">
                   <div className="flex gap-6 mb-8">
                     <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/0/04/Visa.svg/1200px-Visa.svg.png" className="h-6 md:h-8 object-contain grayscale opacity-80" alt="Visa" />
                     <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/2/2a/Mastercard-logo.svg/1200px-Mastercard-logo.svg.png" className="h-6 md:h-8 object-contain grayscale opacity-80" alt="Mastercard" />
                   </div>
                   <h3 className="text-[17px] font-black uppercase tracking-widest mb-4">No Saved Cards Yet</h3>
-                  <p className="text-[14px] text-gray-600 font-medium leading-relaxed max-w-md mb-10">
-                    Faster checkout is just a click away. Pay securely with Midtrans and save your credit or debit card for future purchases.
-                  </p>
-                  <button className="border-2 border-dashed border-gray-300 bg-white px-10 py-5 text-[12px] font-bold uppercase tracking-widest text-gray-500 hover:text-black hover:border-black transition-colors flex items-center gap-3 group shadow-sm">
-                    <Plus className="w-5 h-5 group-hover:scale-110 transition-transform" /> Add a Card securely
-                  </button>
-                  <div className="mt-8 flex items-center justify-center gap-2 text-[10px] text-gray-400 font-bold uppercase tracking-[0.2em]">
-                    <Check className="w-3 h-3" /> Powered by Midtrans Tokenization
-                  </div>
+                  <p className="text-[14px] text-gray-600 font-medium leading-relaxed max-w-md mb-10">Faster checkout is just a click away. Pay securely with Midtrans and save your credit or debit card for future purchases.</p>
+                  <button className="border-2 border-dashed border-gray-300 bg-white px-10 py-5 text-[12px] font-bold uppercase tracking-widest text-gray-500 hover:text-black hover:border-black transition-colors flex items-center gap-3 group shadow-sm"><Plus className="w-5 h-5 group-hover:scale-110 transition-transform" /> Add a Card securely</button>
+                  <div className="mt-8 flex items-center justify-center gap-2 text-[10px] text-gray-400 font-bold uppercase tracking-[0.2em]"><Check className="w-3 h-3" /> Powered by Midtrans Tokenization</div>
                 </div>
               </div>
             )}
@@ -337,6 +341,71 @@ export default function AccountPage() {
                         <div className="flex gap-4">
                           <button onClick={() => removeFromWishlist(item.id)} className="text-gray-400 hover:text-red-500"><Trash2 size={18} /></button>
                           <button onClick={() => addToCart({ ...item, quantity: 1 })} className="bg-black text-white px-6 py-2 text-[11px] font-bold uppercase tracking-widest">Add To Cart</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* VIEW: MY ORDERS (RIWAYAT TRANSAKSI) */}
+            {activeTopTab === 'MY ORDERS' && (
+              <div className="animate-in fade-in duration-500">
+                <h2 className="text-3xl md:text-[40px] font-black tracking-tighter uppercase mb-12">Order History</h2>
+                
+                {myOrders.length === 0 ? (
+                  <div className="bg-[#f8f8f8] p-12 text-center border border-gray-200">
+                    <Package className="w-12 h-12 text-gray-300 mx-auto mb-4" />
+                    <h3 className="text-[17px] font-black uppercase tracking-widest mb-2">No Orders Yet</h3>
+                    <p className="text-[14px] text-gray-500">You haven't placed any orders. Start exploring our premium audio collection.</p>
+                    <Link href="/shop" className="inline-block mt-8 bg-black text-white px-8 py-3 text-[11px] font-bold uppercase tracking-widest hover:bg-gray-800 transition">Start Shopping</Link>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-6">
+                    {myOrders.map((o: any) => (
+                      <div key={o.id} className="border border-gray-200 bg-white p-6 md:p-8 flex flex-col md:flex-row justify-between gap-6 hover:shadow-md transition-shadow relative">
+                        <div className="flex-1">
+                          <div className="flex items-center gap-3 mb-2">
+                            <h3 className="font-black text-lg">{o.orderId}</h3>
+                            <span className={`px-2 py-1 text-[10px] font-bold uppercase tracking-widest rounded ${
+                              o.status === 'SHIPPED' ? 'bg-indigo-100 text-indigo-700' :
+                              o.status === 'COMPLETED' ? 'bg-green-100 text-green-700' :
+                              o.status === 'PAID' ? 'bg-blue-100 text-blue-700' :
+                              o.status === 'CANCELLED' ? 'bg-red-100 text-red-700' : 'bg-yellow-100 text-yellow-700'
+                            }`}>
+                              {o.status}
+                            </span>
+                          </div>
+                          <p className="text-xs text-gray-500 uppercase tracking-widest font-medium mb-6">
+                            {new Date(o.createdAt).toLocaleDateString('en-US', { day: 'numeric', month: 'long', year: 'numeric' })}
+                          </p>
+                          
+                          <div className="flex flex-col gap-2">
+                            {o.items?.map((item: any, i: number) => (
+                              <div key={i} className="flex items-center gap-3 text-sm font-medium">
+                                <div className="w-10 h-10 bg-gray-50 rounded p-1 border border-gray-100"><img src={item.image} className="w-full h-full object-contain mix-blend-multiply" /></div>
+                                <span className="font-bold">{item.quantity}x</span> 
+                                <span className="text-gray-700">{item.name}</span>
+                                <span className="text-gray-400 text-xs">({item.color || 'Standard'})</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col justify-between items-start md:items-end border-t md:border-t-0 md:border-l border-gray-100 pt-6 md:pt-0 md:pl-6 min-w-[200px]">
+                          <div className="text-left md:text-right w-full mb-6">
+                            <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1">Total Amount</p>
+                            <p className="text-xl font-black">Rp {o.totalAmount?.toLocaleString('id-ID')}</p>
+                          </div>
+                          
+                          {/* TOMBOL TRACK ORDER */}
+                          <Link 
+                            href={`/track?id=${o.orderId}`} 
+                            className="w-full text-center bg-black text-white px-6 py-3 text-[11px] font-bold uppercase tracking-widest hover:bg-gray-800 transition shadow flex justify-center items-center gap-2 group"
+                          >
+                            Track Order <ChevronRight size={14} className="group-hover:translate-x-1 transition-transform" />
+                          </Link>
                         </div>
                       </div>
                     ))}

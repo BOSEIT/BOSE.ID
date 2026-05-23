@@ -5,7 +5,7 @@ import { CheckCircle } from 'lucide-react';
 export default function SuccessPage() {
   return (
     <main className="min-h-screen bg-white text-[#191919] font-sans flex flex-col">
-      <Header />
+      <Header navData={null} />
       
       <div className="flex-1 flex flex-col items-center justify-center px-4 pt-[120px] pb-20">
         <CheckCircle size={80} className="text-green-600 mb-8" />

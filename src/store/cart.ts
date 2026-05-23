@@ -7,6 +7,7 @@ export interface CartItem {
   price: number;
   image: string;
   quantity: number;
+  color?: string; // TAMBAHAN: Properti untuk menyimpan warna
 }
 
 interface CartState {

@@ -160,7 +160,7 @@ export default function CheckoutPage() {
     setSelectedShippingCost(0);
 
     try {
-      const totalWeight = cart.reduce((sum, item) => sum + (1000 * item.quantity), 0);
+      const totalWeight = Math.max(1000, cart.reduce((sum, item) => sum + (1000 * item.quantity), 0));
       const destId = addr.cityId; 
 
       if (!destId) {
@@ -228,27 +228,43 @@ export default function CheckoutPage() {
     setPromoError('');
   };
 
+
   const handlePay = async () => {
     if (!selectedAddress) {
       alert("Please select or enter a shipping address first.");
       return;
     }
+    if (selectedShippingCost === 0) {
+      alert("Please select a shipping method.");
+      return;
+    }
+    
     setLoading(true);
     try {
+      const customerEmail = user ? user.email : guestForm.email;
+      const customerName = user ? `${addressForm.firstName} ${addressForm.lastName}`.trim() : `${guestForm.firstName} ${guestForm.lastName}`.trim();
+      const customerPhone = user ? addressForm.phone : guestForm.phone;
+
       const response = await fetch('/api/checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cart, shippingCost: selectedShippingCost, discount: discountAmount }) 
+        body: JSON.stringify({ 
+          cart, 
+          shippingCost: selectedShippingCost, 
+          discount: discountAmount,
+          customerName, 
+          customerEmail,
+          customerPhone,
+          address: selectedAddress 
+        }) 
       });
       const data = await response.json();
 
-      if (data.token && data.orderId) {
-        // --- 1. SIMPAN KE FIREBASE SEBAGAI 'PENDING' SEBELUM POPUP MUNCUL ---
+      // Cek apakah ada token Snap dari Midtrans
+      if (response.ok && data.token) {
+        
+        // 1. Simpan order ke Firebase
         try {
-          // Cari tau ini user login atau guest
-          const customerEmail = user ? user.email : guestForm.email;
-          const customerName = user ? addressForm.firstName : guestForm.firstName;
-          
           await addDoc(collection(db, "orders"), {
             orderId: data.orderId,
             customerEmail: customerEmail,
@@ -265,18 +281,31 @@ export default function CheckoutPage() {
           console.error("Gagal simpan order ke Firebase:", fbError);
         }
 
-        // --- 2. TAMPILKAN POPUP MIDTRANS ---
+        // 2. Panggil Popup Snap Midtrans bawaan
+// 2. Panggil Popup Snap Midtrans bawaan
         (window as any).snap.pay(data.token, {
-          onSuccess: function() { clearCart(); router.push('/my-order'); }, // Otomatis lempar ke halaman My Order kalau sukses!
-          onPending: function() { alert("Waiting for payment..."); },
-          onError: function() { alert("Payment Failed!"); },
-          onClose: function() { alert("You closed the popup without finishing the payment"); }
+          onSuccess: function() { 
+            clearCart(); 
+            router.push('/success'); // <-- Arahkan ke halaman success page.tsx kamu
+          },
+          onPending: function() { 
+            alert("Waiting for payment..."); 
+            clearCart(); 
+            router.push('/success'); 
+          },
+          onError: function() { 
+            alert("Payment Failed!"); 
+          },
+          onClose: function() { 
+            alert("Kamu menutup popup sebelum menyelesaikan pembayaran."); 
+          }
         });
+        
       } else {
-        alert(`Gagal memanggil Midtrans!\n\nAlasan: ${data.error || 'Token tidak ditemukan.'}`);
+        alert(`Gagal memproses pembayaran!\n\nAlasan: ${data.detail || data.error || 'Terjadi kesalahan internal.'}`);
       }
     } catch (error) {
-      alert("Terjadi kesalahan sistem saat menghubungi backend. Cek Console.");
+      alert("Terjadi kesalahan sistem saat menghubungi backend.");
       console.error("Checkout error:", error);
     } finally {
       setLoading(false);

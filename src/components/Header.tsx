@@ -91,9 +91,13 @@ export default function Header({ navData }: { navData: any }) {
     // Pengecualian khusus untuk link halaman statis biar gak lari ke /shop
     if (slug === 'contact-us') return '/contact-us';
     if (slug === 'why-buy-direct' || slug === 'why-buy-from-pai') return '/why-buy';
+    
+    // TAMBAHAN: Arahkan Order Tracking ke halaman pelacakan resi
+    if (slug === 'order-tracking' || slug === 'track-order') return '/track';
 
     // TAMBAHAN: Deteksi kalau diklik dari menu EXPLORE
     const exploreItems = ['home', 'work', 'on-the-go', 'fitness', 'tv-movies'];
+
     if (exploreItems.includes(slug)) {
       return `/explore/${slug}`;
     }
@@ -143,9 +147,14 @@ export default function Header({ navData }: { navData: any }) {
           <div className="flex items-center gap-4 lg:gap-8 h-full flex-1">
             <button className="md:hidden p-2 -ml-2"><Menu className="w-6 h-6" /></button>
             
-            {/* BOSE Pindah Ke Kiri Mentok */}
+            {/* BOSE Pindah Ke Kiri Mentok - Menggunakan Logo Gambar */}
             <Link href="/" onMouseEnter={() => setActiveMenu(null)} className="flex-shrink-0">
-              <h1 className="text-2xl md:text-[32px] font-black italic tracking-tighter">BOSE</h1>
+              {/* PASTIKAN nama src di bawah sesuai dengan nama file di folder public kamu */}
+              <img 
+                src="/bose-logo.png" 
+                alt="Bose Logo" 
+                className="w-[290px] h-[210px] object-contain"
+              />
             </Link>
 
             <div className="hidden md:flex gap-6 lg:gap-8 text-[13px] lg:text-[14px] font-bold text-[#131317] tracking-wider uppercase h-full items-center ml-2 lg:ml-4">
@@ -194,9 +203,16 @@ export default function Header({ navData }: { navData: any }) {
               )}
             </button>
 
-            {/* PAI Sisip Di Pojok Kanan Mentok */}
+{           /* PAI Sisip Di Pojok Kanan Mentok */}
             <div className="flex items-center pl-3 md:pl-5 border-l-2 border-gray-200 h-8">
-              <h1 className="text-xl md:text-[28px] font-black italic tracking-tighter text-[#131317]">PAI</h1>
+              <Link href="/shop?category=portable-pa">
+                {/* Sesuaikan "portable-pa.png" dengan nama file gambar kamu di folder public */}
+                <img 
+                  src="/pai.png" 
+                  alt="PAI Logo" 
+                  className="h-6 md:h-8 w-auto object-contain hover:opacity-70 transition-opacity" 
+                />
+              </Link>
             </div>
           </div>
         </nav>
