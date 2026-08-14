@@ -1,0 +1,214 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ========================================================
+    // 1. FUNGSI PENJAGA (HELPER FUNCTIONS)
+    // ========================================================
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isSuperAdmin() {
+      return isAuthenticated() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'SUPERADMIN';
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['ADMIN', 'SUPERADMIN']
+      );
+    }
+
+    function isStaff() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        'role' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in
+          ['ADMIN', 'SUPERADMIN', 'AFTER_SALES', 'TECH', 'SALES'];
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // ========================================================
+    // 2. ATURAN PER KOLEKSI (DATABASE RULES)
+    // ========================================================
+
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isStaff();
+      allow write: if isOwner(userId) || isSuperAdmin();
+      match /addresses/{addressId} {
+        allow read, write: if isOwner(userId) || isStaff();
+      }
+    }
+
+    match /customer_units/{unitId} {
+      allow read: if isStaff() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      // FIX: dulu cuma ngizinin userId == request.auth.uid — bikin staf gagal
+      // daftarin unit customer pas bikin tiket Walk-In (permission-denied),
+      // soalnya UID yang nulis (staf) selalu beda dari userId customer/guest.
+      allow create: if isStaff() || (isAuthenticated() && request.resource.data.userId == request.auth.uid);
+      allow update, delete: if isStaff() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+    }
+
+    match /user_data/{userId} {
+      allow read, write: if isOwner(userId);
+    }
+
+    // FIX: dulu if true — semua kode promo bisa dibaca publik tanpa login
+    match /promos/{promoId} {
+      allow read: if isAuthenticated();
+      allow write: if isSuperAdmin();
+    }
+
+    match /reviews/{reviewId} {
+      allow read: if true;
+      allow create: if isAuthenticated() && request.auth.uid == request.resource.data.userId;
+      allow update, delete: if isStaff() || isOwner(resource.data.userId);
+    }
+
+    match /products/{productId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /stores/{storeId} {
+      allow read: if true;
+      allow write: if isSuperAdmin();
+    }
+
+    // FIX: dulu create: if true dan update boleh jika status PENDING
+    match /orders/{orderId} {
+      allow get: if true;
+      allow list: if isStaff()
+        || (isAuthenticated() && resource.data.userId == request.auth.uid)
+        || (isAuthenticated() && resource.data.customerEmail == request.auth.token.email);
+      allow create: if isAuthenticated();
+      allow update: if isStaff()
+        || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow delete: if isSuperAdmin();
+    }
+
+    // FIX: dulu isAdmin() saja — SALES/AFTER_SALES/TECH juga nulis dari orders page
+    match /stock_mutations/{mutationId} {
+      allow read, create: if isStaff();
+      allow update, delete: if isSuperAdmin();
+    }
+
+    match /pos_shifts/{shiftId} {
+      allow read, write: if isStaff();
+    }
+
+    match /internal_po/{poId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /push_subscriptions/{uid} {
+      allow read, write: if isStaff() && request.auth.uid == uid;
+    }
+
+    match /sparepart_po/{poId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /settings/{docId} {
+      allow read: if true;
+      allow write: if isSuperAdmin();
+    }
+
+    match /spareparts/{partId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    match /chart_of_accounts/{coaId} {
+      allow read: if isStaff();
+      allow write: if isAdmin();
+    }
+
+    match /sparepart_usage_log/{logId} {
+      allow read, write: if isStaff();
+    }
+
+    match /quick_commands/{cmdId} {
+      allow read: if isAuthenticated();
+      allow write: if isStaff();
+    }
+
+    match /brands/{brandId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /service_products/{prodId} {
+      allow read: if true;
+      allow write: if isStaff() || isAdmin();
+    }
+
+    match /warranty_registrations/{docId} {
+      allow create: if true;
+      allow read, update: if isAuthenticated() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in
+          ['SUPERADMIN', 'ADMIN', 'AFTER_SALES'];
+      allow delete: if isSuperAdmin();
+    }
+
+    // TAMBAHAN: tidak ada di rules lama — inventory RMA tidak bisa jalan tanpa ini
+    match /rma_requests/{docId} {
+      allow read, write: if isStaff();
+    }
+
+    // ========================================================
+    // TIKET SERVICE & SUB-KOLEKSI
+    // ========================================================
+    match /tickets/{ticketId} {
+      allow get: if true;
+      allow list: if isStaff()
+        || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow create: if true;
+      allow update: if isStaff() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow delete: if isSuperAdmin();
+
+      match /messages/{messageId} {
+        allow read, create: if isAuthenticated();
+        allow update, delete: if isStaff();
+      }
+
+      match /internalMessages/{msgId} {
+        allow read, write: if isStaff();
+      }
+
+      match /logs/{logId} {
+        allow read, create: if true;
+        allow update, delete: if isStaff();
+      }
+    }
+
+    // ========================================================
+    // STOCK ALERTS (Notify Me When Back In Stock)
+    // ========================================================
+    match /stock_alerts/{alertId} {
+      allow create: if true;
+      allow read, update, delete: if isStaff();
+    }
+
+    match /chat_sessions/{sessionId} {
+      allow create: if isAuthenticated();
+      allow read, update: if isStaff() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow delete: if isStaff();
+
+      match /messages/{messageId} {
+        allow read, create: if isAuthenticated();
+        allow update, delete: if isStaff();
+      }
+    }
+
+    match /newsletter_subscribers/{docId} {
+      allow create: if true;
+      allow read, delete: if isAdmin();
+    }
+
+  }
+}

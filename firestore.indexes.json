@@ -1,0 +1,21 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "internal_po",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "requestingStore", "order": "ASCENDING" },
+        { "fieldPath": "timestamp", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "sparepart_po",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "storeId", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}
