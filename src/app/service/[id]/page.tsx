@@ -275,7 +275,7 @@ export default function ServiceTrackingRoom() {
   
   let currentMappedStatus = ticket.status;
   if (ticket.status === 'Waiting Approval' || ticket.status === 'Waiting Cancel') currentMappedStatus = 'On Check';
-  else if (ticket.status === 'Ready to Pickup' || ticket.status === 'Cancelled - Pending Payment') currentMappedStatus = 'Completed';
+  else if (['Ready to Pickup', 'Cancelled - Pending Payment', 'Ready to Ship', 'Shipped to Store'].includes(ticket.status)) currentMappedStatus = 'Completed';
   else if (ticket.status === 'In Transit to Center') currentMappedStatus = 'Awaiting Device';
   
   const currentStepIndex = steps.indexOf(currentMappedStatus);

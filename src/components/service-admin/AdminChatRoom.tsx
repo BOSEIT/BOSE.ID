@@ -145,7 +145,7 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
   const [costModal, setCostModal] = useState({ isOpen: false, items: [{ name: '', price: '', isApproved: false, productId: '', coaId: '', coaQuery: '' }], notes: '' });
   const [coaList, setCoaList] = useState<any[]>([]);
   const [rejectWarrantyModal, setRejectWarrantyModal] = useState({ isOpen: false, notes: '' });
-  const [confirmModal, setConfirmModal] = useState({ isOpen: false, action: '', title: '', message: '', autoMessage: '' });
+  const [confirmModal, setConfirmModal] = useState<{ isOpen: boolean; action: string; title: string; message: string; autoMessage: string; silent?: boolean }>({ isOpen: false, action: '', title: '', message: '', autoMessage: '' });
   const [reportModal, setReportModal] = useState({ isOpen: false, techNotes: '' });
   
   // [+] STATE BARU: PENGIRIMAN & TOKO
@@ -505,15 +505,16 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
   };
 
   const executeQuickAction = async () => {
-    const { action, autoMessage } = confirmModal;
+    const { action, autoMessage, silent } = confirmModal;
     const toastId = toast.loading("Memproses aksi...");
 
     try {
-      const updateData: any = { updatedAt: serverTimestamp(), unreadCustomer: true };
+      const updateData: any = { updatedAt: serverTimestamp() };
+      if (!silent) updateData.unreadCustomer = true;
 
       if (action) updateData.status = action;
       if (autoMessage) updateData.lastMessage = autoMessage;
-      else if (action === 'Cancelled') updateData.lastMessage = "Tiket Dibatalkan";
+      else if (action === 'Cancelled' && !silent) updateData.lastMessage = "Tiket Dibatalkan";
 
       // Belum ada field yang nyatet staff CS mana yang menutup tiket (cuma
       // teknisi yang assigned yang tercatat) — dipakai buat dashboard performa After Sales.
@@ -546,7 +547,7 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
       // buat semua jalur completion, bukan auto pas status jadi 'Completed'.
 
       // [+] POIN 14: TEMBAK API EMAIL DARI RUANG OBROLAN ADMIN
-      if (action) {
+      if (action && !silent) {
          try {
             if (selectedTicket.userEmail) {
                await fetch('/api/send-service-email', {
@@ -991,7 +992,9 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
                 )
               )}
 
-              {t.status === 'In Repair' && <button onClick={() => setConfirmModal({isOpen: true, action: 'Completed', title: 'Selesai & Lulus QC', message: 'Tandai perbaikan selesai?', autoMessage: '✨ Perbaikan telah selesai! Perangkat Anda siap untuk dikembalikan.'})} className={`bg-green-600 text-white hover:bg-green-700 ${btnClass}`}><CheckCircle2 size={14}/> Selesai & Lulus QC</button>}
+              {/* Silent: pelanggan belum dikabari di sini — notif "siap diambil" baru dikirim */}
+              {/* saat Front Desk beneran set Ready Pickup, biar nggak dobel/nge-gantung janji. */}
+              {t.status === 'In Repair' && <button onClick={() => setConfirmModal({isOpen: true, action: 'Completed', title: 'Selesai & Lulus QC', message: 'Tandai perbaikan selesai? (Pelanggan belum akan dikabari — Front Desk yang akan set Ready Pickup)', autoMessage: '', silent: true})} className={`bg-green-600 text-white hover:bg-green-700 ${btnClass}`}><CheckCircle2 size={14}/> Selesai & Lulus QC</button>}
 
               {t.status !== 'Completed' && <button onClick={transferTicket} className={`bg-white text-gray-500 border border-gray-200 hover:bg-gray-50 hover:text-black ${btnClass}`}><SendToBack size={14}/> Lepas Tiket</button>}
             </>
@@ -1058,9 +1061,20 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
             <button onClick={() => setConfirmModal({isOpen: true, action: 'In Queue', title: 'Terima di Service Center', message: 'Konfirmasi unit sudah diterima di Service Center Pusat dan masuk ke antrean teknisi?', autoMessage: '✅ Perangkat Anda telah diterima di Service Center Pusat dan masuk ke antrean teknisi.'})} className={`bg-indigo-600 text-white hover:bg-indigo-700 ${btnClass}`}><Package size={14}/> Terima di Service Center</button>
           )}
 
-          {t.status === 'Completed' && (
-            <button onClick={() => setConfirmModal({isOpen: true, action: 'Ready to Pickup', title: 'Set Ready Pickup', message: 'Tandai barang siap diambil?', autoMessage: '🎉 Perangkat Anda sudah siap untuk diambil.'})} className={`bg-emerald-500 text-white hover:bg-emerald-600 ${btnClass}`}><CheckCircle2 size={14}/> Set Ready Pickup</button>
-          )}
+          {t.status === 'Completed' && (() => {
+            const isShip = t.pickupMethod === 'SHIP_TO_STORE';
+            const action = isShip ? 'Ready to Ship' : 'Ready to Pickup';
+            const autoMessage = t.voidCheck
+              ? (isShip
+                  ? '✅ Unit sudah diperiksa — tidak ditemukan kerusakan yang perlu diperbaiki. Sedang dikemas untuk dikirim ke toko asal Anda.'
+                  : '✅ Unit sudah diperiksa — tidak ditemukan kerusakan yang perlu diperbaiki. Siap diambil di service center.')
+              : (isShip
+                  ? '✨ Perbaikan selesai! Perangkat Anda sedang dikemas dan akan dikirimkan ke toko asal Anda.'
+                  : '🎉 Perangkat Anda sudah siap untuk diambil.');
+            return (
+              <button onClick={() => setConfirmModal({isOpen: true, action, title: isShip ? 'Set Ready Ship' : 'Set Ready Pickup', message: isShip ? 'Tandai barang siap dikirim ke toko asal?' : 'Tandai barang siap diambil?', autoMessage})} className={`bg-emerald-500 text-white hover:bg-emerald-600 ${btnClass}`}><CheckCircle2 size={14}/> {isShip ? 'Set Ready Ship' : 'Set Ready Pickup'}</button>
+            );
+          })()}
 
           {t.status === 'Ready to Pickup' && (
             <>

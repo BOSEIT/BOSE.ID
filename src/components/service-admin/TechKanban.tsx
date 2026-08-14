@@ -24,7 +24,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 15; 
 
-  const [confirmModal, setConfirmModal] = useState({ isOpen: false, ticketId: '', action: '', message: '', autoMessage: '' });
+  const [confirmModal, setConfirmModal] = useState<{ isOpen: boolean; ticketId: string; action: string; message: string; autoMessage: string; silent?: boolean }>({ isOpen: false, ticketId: '', action: '', message: '', autoMessage: '' });
   // isEditMode: revisi catatan yang udah pernah dikirim — submit-nya cuma update
   // teksnya doang, nggak ikut mindahin status/costStatus kayak submit pertama kali.
   const [reportModal, setReportModal] = useState({ isOpen: false, ticketId: '', techNotes: '', isEditMode: false });
@@ -181,8 +181,8 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
 
   const executeStatusUpdate = async () => {
     if(!confirmModal.ticketId || !confirmModal.action) return;
-    const { ticketId, action, autoMessage } = confirmModal;
-    
+    const { ticketId, action, autoMessage, silent } = confirmModal;
+
     const toastId = toast.loading("Memperbarui status...");
     try {
       // "Langsung Perbaiki" keluar dari On Check tanpa lewat Lapor Diagnosa —
@@ -193,56 +193,61 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
       await updateDoc(doc(db, "tickets", ticketId), {
         status: action,
         updatedAt: serverTimestamp(),
-        unreadCustomer: true,
-        lastMessage: autoMessage,
+        ...(silent ? {} : { unreadCustomer: true, lastMessage: autoMessage }),
         ...(leavingOnCheck ? { checkPhaseEndedAt: serverTimestamp() } : {})
       });
 
-      await addDoc(collection(db, `tickets/${ticketId}/messages`), {
-        text: autoMessage, senderId: 'system', senderName: 'System', isSystem: true, createdAt: serverTimestamp()
-      });
+      // Silent (misal drag ke "Completed"): jangan kabari pelanggan dulu —
+      // notif "siap diambil" baru dikirim pas Front Desk beneran set Ready Pickup.
+      if (!silent) {
+        await addDoc(collection(db, `tickets/${ticketId}/messages`), {
+          text: autoMessage, senderId: 'system', senderName: 'System', isSystem: true, createdAt: serverTimestamp()
+        });
+      }
       await addDoc(collection(db, `tickets/${ticketId}/logs`), {
         text: `Teknisi mengubah status menjadi: ${action}`, createdAt: serverTimestamp()
       });
 
       // [+] POIN 14: TEMBAK API EMAIL NOTIFIKASI DARI KANBAN TEKNISI
-      try {
-         const tSnap = await getDoc(doc(db, "tickets", ticketId));
-         if (tSnap.exists() && tSnap.data().userEmail) {
-            const ticketData = tSnap.data();
-            await fetch('/api/send-service-email', {
-               method: 'POST',
-               headers: { 'Content-Type': 'application/json' },
-               body: JSON.stringify({
-                  email: ticketData.userEmail,
-                  ticketId: ticketId,
-                  status: action,
-                  customerName: ticketData.userName,
-                  productName: ticketData.productName,
-                  message: autoMessage || "Teknisi memperbarui status perangkat Anda."
-               })
-            });
-            // Review request saat teknisi mark sebagai Completed/Ready to Pickup
-            if (['Completed', 'Ready to Pickup', 'Ready to Ship'].includes(action) && !ticketData.reviewEmailSent) {
-               await fetch('/api/send-service-email', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                     email: ticketData.userEmail,
-                     ticketId: ticketId,
-                     action: 'REVIEW_REQUEST',
-                     customerName: ticketData.userName,
-                     productName: ticketData.productName,
-                  })
-               });
-               await updateDoc(doc(db, 'tickets', ticketId), { reviewEmailSent: true });
-            }
-         }
-      } catch (emailErr) {
-         console.warn("Gagal menembak API email notifikasi:", emailErr);
+      if (!silent) {
+        try {
+           const tSnap = await getDoc(doc(db, "tickets", ticketId));
+           if (tSnap.exists() && tSnap.data().userEmail) {
+              const ticketData = tSnap.data();
+              await fetch('/api/send-service-email', {
+                 method: 'POST',
+                 headers: { 'Content-Type': 'application/json' },
+                 body: JSON.stringify({
+                    email: ticketData.userEmail,
+                    ticketId: ticketId,
+                    status: action,
+                    customerName: ticketData.userName,
+                    productName: ticketData.productName,
+                    message: autoMessage || "Teknisi memperbarui status perangkat Anda."
+                 })
+              });
+              // Review request saat teknisi mark sebagai Completed/Ready to Pickup
+              if (['Completed', 'Ready to Pickup', 'Ready to Ship'].includes(action) && !ticketData.reviewEmailSent) {
+                 await fetch('/api/send-service-email', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                       email: ticketData.userEmail,
+                       ticketId: ticketId,
+                       action: 'REVIEW_REQUEST',
+                       customerName: ticketData.userName,
+                       productName: ticketData.productName,
+                    })
+                 });
+                 await updateDoc(doc(db, 'tickets', ticketId), { reviewEmailSent: true });
+              }
+           }
+        } catch (emailErr) {
+           console.warn("Gagal menembak API email notifikasi:", emailErr);
+        }
       }
 
-      toast.success("Status diperbarui. Pelanggan ternotifikasi!", { id: toastId });
+      toast.success(silent ? "Status diperbarui." : "Status diperbarui. Pelanggan ternotifikasi!", { id: toastId });
     } catch (error) {
       toast.error("Gagal memperbarui status", { id: toastId });
     } finally {
@@ -316,36 +321,25 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
     if (!difficulty) return toast.error('Pilih kategori kesulitan dulu!');
     const toastId = toast.loading('Memperbarui status...');
     try {
-      const newStatus = method === 'PICKUP_HERE' ? 'Ready to Pickup' : 'Ready to Ship';
-      const autoMsg = isVoid
-        ? (method === 'PICKUP_HERE'
-          ? '✅ Unit sudah diperiksa — tidak ditemukan kerusakan yang perlu diperbaiki. Siap diambil di service center.'
-          : '✅ Unit sudah diperiksa — tidak ditemukan kerusakan yang perlu diperbaiki. Sedang dikemas untuk dikirim ke toko asal Anda.')
-        : (method === 'PICKUP_HERE'
-          ? '✨ Perbaikan selesai! Perangkat Anda sudah siap diambil di service center.'
-          : '✨ Perbaikan selesai! Perangkat Anda sedang dikemas dan akan dikirimkan ke toko asal Anda.');
-
+      // Berhenti di "Completed" — belum langsung Ready to Pickup/Ship. Pelanggan
+      // belum dikabari di sini; Front Desk yang akan set Ready Pickup/Ship setelah
+      // unit dicek/dikemas ulang, biar notifikasi cuma sekali dan nggak mendahului.
       await updateDoc(doc(db, 'tickets', ticketId), {
-        status: newStatus,
+        status: 'Completed',
         pickupMethod: method,
         difficulty,
         completedAt: serverTimestamp(),
         checkPhaseEndedAt: serverTimestamp(),
         ...(isVoid ? { voidCheck: true } : {}),
         updatedAt: serverTimestamp(),
-        unreadCustomer: true,
-        lastMessage: autoMsg
-      });
-      await addDoc(collection(db, `tickets/${ticketId}/messages`), {
-        text: autoMsg, senderId: 'system', senderName: 'System', isSystem: true, createdAt: serverTimestamp()
       });
       await addDoc(collection(db, `tickets/${ticketId}/logs`), {
         text: isVoid
-          ? `Tiket di-Void — unit sudah dicek, tidak ada kerusakan yang perlu diperbaiki. Metode pengambilan: ${method === 'PICKUP_HERE' ? 'Ambil di Service Center' : 'Kirim ke Toko Asal'}.`
-          : `Repair selesai (kategori: ${DIFFICULTY_OPTIONS.find(d => d.value === difficulty)?.label}). Metode pengambilan: ${method === 'PICKUP_HERE' ? 'Ambil di Service Center' : 'Kirim ke Toko Asal'}.`,
+          ? `Tiket di-Void — unit sudah dicek, tidak ada kerusakan yang perlu diperbaiki. Metode pengambilan: ${method === 'PICKUP_HERE' ? 'Ambil di Service Center' : 'Kirim ke Toko Asal'}. Menunggu Front Desk set Ready.`
+          : `Repair selesai (kategori: ${DIFFICULTY_OPTIONS.find(d => d.value === difficulty)?.label}). Metode pengambilan: ${method === 'PICKUP_HERE' ? 'Ambil di Service Center' : 'Kirim ke Toko Asal'}. Menunggu Front Desk set Ready.`,
         createdAt: serverTimestamp()
       });
-      toast.success('Status diperbarui!', { id: toastId });
+      toast.success('Status diperbarui! Menunggu Front Desk set Ready.', { id: toastId });
 
       // Invoice sekarang dikirim manual (tombol "Kirim Invoice" di panel Info & Aksi),
       // bukan auto pas repair kelar — soalnya "Completed" belum tentu berarti tiketnya
@@ -462,6 +456,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
 
     let message = `Pindahkan tiket ke kolom ${targetStatus}?`;
     let autoMessage = `Update: Status tiket Anda dipindahkan ke ${targetStatus}.`;
+    let silent = false;
 
     if (targetStatus === 'On Check') {
       message = 'Mulai proses pengecekan?';
@@ -470,8 +465,11 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
       message = 'Langsung mulai perbaikan?';
       autoMessage = '🔧 Perangkat Anda sedang dalam proses perbaikan oleh teknisi.';
     } else if (targetStatus === 'Completed') {
-      message = 'Tandai perbaikan selesai dan telah lolos QC?';
-      autoMessage = '✨ Perbaikan telah selesai! Perangkat Anda sudah melewati tahap Quality Control dan siap diambil.';
+      // Silent — pelanggan belum dikabari di sini, notif "siap diambil" baru
+      // dikirim pas Front Desk beneran set Ready Pickup, biar nggak dobel.
+      message = 'Tandai perbaikan selesai dan telah lolos QC? (Pelanggan belum akan dikabari — Front Desk yang akan set Ready Pickup)';
+      autoMessage = '';
+      silent = true;
     } else if (targetStatus === 'Waiting Sparepart') {
       message = 'Ubah ke status Menunggu Sparepart / ACC?';
       autoMessage = '⏳ Tiket sedang dalam status menunggu persetujuan harga atau ketersediaan sparepart.';
@@ -480,7 +478,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
       autoMessage = 'Tiket dikembalikan ke antrean pengecekan.';
     }
 
-    setConfirmModal({ isOpen: true, ticketId, action: targetStatus, message, autoMessage });
+    setConfirmModal({ isOpen: true, ticketId, action: targetStatus, message, autoMessage, silent });
   };
 
   const getPreviousStatus = (status: string) => {
@@ -998,7 +996,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                 className="w-full py-4 bg-black text-white font-black text-sm uppercase tracking-widest rounded-2xl hover:bg-gray-800 transition disabled:opacity-50 flex items-center justify-center gap-2"
               >
                 🏪 Ambil Langsung di Sini
-                <span className="text-[10px] font-bold normal-case tracking-normal text-gray-400">→ Ready to Pickup</span>
+                <span className="text-[10px] font-bold normal-case tracking-normal text-gray-400">→ Menunggu Front Desk</span>
               </button>
               <button
                 onClick={() => handlePickupChoice('SHIP_TO_STORE')}
@@ -1006,9 +1004,10 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                 className="w-full py-4 bg-blue-50 border-2 border-blue-200 text-blue-700 font-black text-sm uppercase tracking-widest rounded-2xl hover:bg-blue-100 hover:border-blue-400 transition disabled:opacity-50 flex items-center justify-center gap-2"
               >
                 🚚 Kirim ke Toko Asal
-                <span className="text-[10px] font-bold normal-case tracking-normal text-blue-400">→ Ready to Ship</span>
+                <span className="text-[10px] font-bold normal-case tracking-normal text-blue-400">→ Menunggu Front Desk</span>
               </button>
             </div>
+            <p className="text-[9px] text-gray-400 text-center mt-3">Pelanggan belum dikabari — Front Desk yang akan konfirmasi &amp; set Ready setelah unit dicek ulang.</p>
             <button onClick={() => { setPickupModal({ isOpen: false, ticketId: '', isVoid: false }); setSelectedDifficulty(null); }} className="w-full py-3 bg-gray-100 text-gray-600 text-[10px] font-bold uppercase tracking-widest rounded-xl hover:bg-gray-200 transition mt-4">Batal</button>
           </div>
         </div>

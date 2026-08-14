@@ -1506,12 +1506,25 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
                               </button>
                             )}
 
-                            {/* Completed (Set Ready Pickup) */}
-                            {!readOnly && ticket.status === 'Completed' && !ticket.isExchange && (
-                              <button onClick={() => setConfirmModal({isOpen: true, ticketId: ticket.id, action: 'Ready to Pickup', message: 'Tandai barang siap diambil?', autoMessage: '🎉 Perangkat Anda sudah siap untuk diambil.'})} className="flex-1 bg-emerald-500 text-white hover:bg-emerald-600 py-1.5 rounded-xl text-[9px] font-bold uppercase tracking-widest flex items-center justify-center gap-1 transition">
-                                <CheckCircle2 size={10}/> Set Ready
-                              </button>
-                            )}
+                            {/* Completed (Set Ready Pickup/Ship) — teknisi cuma nyampe "Completed",
+                                di sini Front Desk yang beneran ngirim notif "siap" ke pelanggan,
+                                metode (ambil/kirim) ngikutin pilihan teknisi di ticket.pickupMethod */}
+                            {!readOnly && ticket.status === 'Completed' && !ticket.isExchange && (() => {
+                              const isShip = ticket.pickupMethod === 'SHIP_TO_STORE';
+                              const action = isShip ? 'Ready to Ship' : 'Ready to Pickup';
+                              const autoMessage = ticket.voidCheck
+                                ? (isShip
+                                    ? '✅ Unit sudah diperiksa — tidak ditemukan kerusakan yang perlu diperbaiki. Sedang dikemas untuk dikirim ke toko asal Anda.'
+                                    : '✅ Unit sudah diperiksa — tidak ditemukan kerusakan yang perlu diperbaiki. Siap diambil di service center.')
+                                : (isShip
+                                    ? '✨ Perbaikan selesai! Perangkat Anda sedang dikemas dan akan dikirimkan ke toko asal Anda.'
+                                    : '🎉 Perangkat Anda sudah siap untuk diambil.');
+                              return (
+                                <button onClick={() => setConfirmModal({isOpen: true, ticketId: ticket.id, action, message: isShip ? 'Tandai barang siap dikirim ke toko asal?' : 'Tandai barang siap diambil?', autoMessage})} className="flex-1 bg-emerald-500 text-white hover:bg-emerald-600 py-1.5 rounded-xl text-[9px] font-bold uppercase tracking-widest flex items-center justify-center gap-1 transition">
+                                  <CheckCircle2 size={10}/> Set Ready
+                                </button>
+                              );
+                            })()}
 
                             {/* Tukar Baru / Arsip (Gabung deret jika ada "Set Ready" juga) */}
                             {!readOnly && ['Completed', 'Ready to Pickup', 'Ready to Ship'].includes(ticket.status) && (
