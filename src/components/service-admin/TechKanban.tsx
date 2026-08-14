@@ -30,9 +30,10 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
   const [reportModal, setReportModal] = useState({ isOpen: false, ticketId: '', techNotes: '', isEditMode: false });
   const [verdictModal, setVerdictModal] = useState<{ isOpen: boolean; ticket: any | null }>({ isOpen: false, ticket: null });
   const [submittingVerdict, setSubmittingVerdict] = useState(false);
-  // isVoid: tiket "dicek, ternyata nggak perlu diperbaiki" — tetap lewat serah terima
-  // normal tapi kategori kesulitan otomatis 1 (Gampang), nggak lewat picker.
-  const [pickupModal, setPickupModal] = useState<{ isOpen: boolean; ticketId: string; isVoid: boolean }>({ isOpen: false, ticketId: '', isVoid: false });
+  // outcome VOID: tiket "dicek, ternyata nggak perlu diperbaiki". outcome PART_DISCONTINUED:
+  // butuh sparepart yang udah nggak diproduksi/nggak tersedia jadi nggak bisa diperbaiki.
+  // Keduanya tetap lewat serah terima normal tapi kategori kesulitan otomatis 1 (Gampang).
+  const [pickupModal, setPickupModal] = useState<{ isOpen: boolean; ticketId: string; outcome: 'REPAIR' | 'VOID' | 'PART_DISCONTINUED'; partNote: string }>({ isOpen: false, ticketId: '', outcome: 'REPAIR', partNote: '' });
   // Urutan kolom "Antrean Masuk" — true = terlama dulu (default, FIFO), false = terbaru dulu.
   const [queueSortAsc, setQueueSortAsc] = useState(true);
 
@@ -314,10 +315,10 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
   };
 
   const handlePickupChoice = async (method: 'PICKUP_HERE' | 'SHIP_TO_STORE') => {
-    const { ticketId, isVoid } = pickupModal;
+    const { ticketId, outcome, partNote } = pickupModal;
     if (!ticketId) return;
-    // Void otomatis kategori 1 (Gampang) — picker disembunyikan di mode ini.
-    const difficulty = isVoid ? 1 : selectedDifficulty;
+    // Void/Part Discontinued otomatis kategori 1 (Gampang) — picker disembunyikan di mode ini.
+    const difficulty = outcome !== 'REPAIR' ? 1 : selectedDifficulty;
     if (!difficulty) return toast.error('Pilih kategori kesulitan dulu!');
     const toastId = toast.loading('Memperbarui status...');
     try {
@@ -330,13 +331,17 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
         difficulty,
         completedAt: serverTimestamp(),
         checkPhaseEndedAt: serverTimestamp(),
-        ...(isVoid ? { voidCheck: true } : {}),
+        ...(outcome === 'VOID' ? { voidCheck: true } : {}),
+        ...(outcome === 'PART_DISCONTINUED' ? { partDiscontinued: true, partDiscontinuedNote: partNote.trim() || '' } : {}),
         updatedAt: serverTimestamp(),
       });
+      const outcomeLog = outcome === 'VOID'
+        ? 'Tiket di-Void — unit sudah dicek, tidak ada kerusakan yang perlu diperbaiki.'
+        : outcome === 'PART_DISCONTINUED'
+        ? `Tiket ditandai Part Discontinued — sparepart yang dibutuhkan sudah tidak diproduksi/tidak tersedia.${partNote.trim() ? ` Part: ${partNote.trim()}.` : ''}`
+        : `Repair selesai (kategori: ${DIFFICULTY_OPTIONS.find(d => d.value === difficulty)?.label}).`;
       await addDoc(collection(db, `tickets/${ticketId}/logs`), {
-        text: isVoid
-          ? `Tiket di-Void — unit sudah dicek, tidak ada kerusakan yang perlu diperbaiki. Metode pengambilan: ${method === 'PICKUP_HERE' ? 'Ambil di Service Center' : 'Kirim ke Toko Asal'}. Menunggu Front Desk set Ready.`
-          : `Repair selesai (kategori: ${DIFFICULTY_OPTIONS.find(d => d.value === difficulty)?.label}). Metode pengambilan: ${method === 'PICKUP_HERE' ? 'Ambil di Service Center' : 'Kirim ke Toko Asal'}. Menunggu Front Desk set Ready.`,
+        text: `${outcomeLog} Metode pengambilan: ${method === 'PICKUP_HERE' ? 'Ambil di Service Center' : 'Kirim ke Toko Asal'}. Menunggu Front Desk set Ready.`,
         createdAt: serverTimestamp()
       });
       toast.success('Status diperbarui! Menunggu Front Desk set Ready.', { id: toastId });
@@ -347,7 +352,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
     } catch {
       toast.error('Gagal memperbarui status.', { id: toastId });
     } finally {
-      setPickupModal({ isOpen: false, ticketId: '', isVoid: false });
+      setPickupModal({ isOpen: false, ticketId: '', outcome: 'REPAIR', partNote: '' });
       setSelectedDifficulty(null);
     }
   };
@@ -706,11 +711,18 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                   Langsung Perbaiki
                 </button>
                 <button
-                  onClick={() => { setPickupModal({ isOpen: true, ticketId: ticket.id, isVoid: true }); setSelectedDifficulty(1); }}
+                  onClick={() => { setPickupModal({ isOpen: true, ticketId: ticket.id, outcome: 'VOID', partNote: '' }); setSelectedDifficulty(1); }}
                   title="Unit sudah dicek, ternyata tidak ada kerusakan yang perlu diperbaiki"
                   className={`bg-white border border-gray-300 text-gray-500 hover:bg-gray-50 hover:text-black font-bold uppercase tracking-widest transition flex items-center justify-center gap-1 ${isCompact ? 'w-auto '+btnClass : 'flex-1 '+btnClass}`}
                 >
                   <Ban size={btnIconSize}/> Void
+                </button>
+                <button
+                  onClick={() => { setPickupModal({ isOpen: true, ticketId: ticket.id, outcome: 'PART_DISCONTINUED', partNote: '' }); setSelectedDifficulty(1); }}
+                  title="Butuh sparepart yang sudah tidak diproduksi/tidak tersedia — perbaikan tidak bisa dilakukan"
+                  className={`bg-white border border-orange-300 text-orange-500 hover:bg-orange-50 hover:text-orange-700 font-bold uppercase tracking-widest transition flex items-center justify-center gap-1 ${isCompact ? 'w-auto '+btnClass : 'flex-1 '+btnClass}`}
+                >
+                  <ShieldAlert size={btnIconSize}/> Part Discontinued
                 </button>
               </div>
             )}
@@ -741,7 +753,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                   Selesai & Tandai Hasil
                 </button>
               ) : (
-                <button onClick={() => { setPickupModal({ isOpen: true, ticketId: ticket.id, isVoid: false }); setSelectedDifficulty(null); }} className={`bg-green-600 text-white font-bold uppercase tracking-widest hover:bg-green-700 transition ${isCompact ? 'w-auto '+btnClass : 'w-full '+btnClass}`}>
+                <button onClick={() => { setPickupModal({ isOpen: true, ticketId: ticket.id, outcome: 'REPAIR', partNote: '' }); setSelectedDifficulty(null); }} className={`bg-green-600 text-white font-bold uppercase tracking-widest hover:bg-green-700 transition ${isCompact ? 'w-auto '+btnClass : 'w-full '+btnClass}`}>
                   Selesai & Lulus QC
                 </button>
               )
@@ -952,18 +964,25 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
       )}
 
       {/* MODAL PILIHAN METODE PENGAMBILAN */}
-      {pickupModal.isOpen && (
+      {pickupModal.isOpen && (() => {
+        const isNoRepair = pickupModal.outcome !== 'REPAIR';
+        const closeModal = () => { setPickupModal({ isOpen: false, ticketId: '', outcome: 'REPAIR', partNote: '' }); setSelectedDifficulty(null); };
+        return (
         <div className="fixed inset-0 z-[200] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white p-8 rounded-3xl max-w-sm w-full shadow-2xl relative">
-            <button onClick={() => { setPickupModal({ isOpen: false, ticketId: '', isVoid: false }); setSelectedDifficulty(null); }} className="absolute top-5 right-5 text-gray-400 hover:text-black"><X size={20} /></button>
-            <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 ${pickupModal.isVoid ? 'bg-gray-100 text-gray-500' : 'bg-green-50 text-green-600'}`}>
-              {pickupModal.isVoid ? <Ban size={32}/> : <CheckCircle2 size={32}/>}
+            <button onClick={closeModal} className="absolute top-5 right-5 text-gray-400 hover:text-black"><X size={20} /></button>
+            <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 ${pickupModal.outcome === 'VOID' ? 'bg-gray-100 text-gray-500' : pickupModal.outcome === 'PART_DISCONTINUED' ? 'bg-orange-50 text-orange-500' : 'bg-green-50 text-green-600'}`}>
+              {pickupModal.outcome === 'VOID' ? <Ban size={32}/> : pickupModal.outcome === 'PART_DISCONTINUED' ? <ShieldAlert size={32}/> : <CheckCircle2 size={32}/>}
             </div>
-            <h3 className="text-xl font-extrabold mb-1 uppercase tracking-widest text-center text-black">{pickupModal.isVoid ? 'Tandai Void' : 'Repair Selesai!'}</h3>
+            <h3 className="text-xl font-extrabold mb-1 uppercase tracking-widest text-center text-black">{pickupModal.outcome === 'VOID' ? 'Tandai Void' : pickupModal.outcome === 'PART_DISCONTINUED' ? 'Part Discontinued' : 'Repair Selesai!'}</h3>
             <p className="text-gray-500 mb-2 text-sm text-center">Bagaimana pelanggan mengambil unitnya?</p>
-            {pickupModal.isVoid ? (
-              <p className="text-[10px] font-bold text-gray-600 text-center mb-6 bg-gray-100 border border-gray-200 rounded-xl px-3 py-2">
+            {pickupModal.outcome === 'VOID' ? (
+              <p className="text-[10px] font-bold text-gray-600 text-center mb-4 bg-gray-100 border border-gray-200 rounded-xl px-3 py-2">
                 Unit sudah dicek — tidak ada kerusakan yang perlu diperbaiki. Kategori otomatis <b>1 · Gampang</b>.
+              </p>
+            ) : pickupModal.outcome === 'PART_DISCONTINUED' ? (
+              <p className="text-[10px] font-bold text-orange-700 text-center mb-4 bg-orange-50 border border-orange-200 rounded-xl px-3 py-2">
+                Sparepart yang dibutuhkan sudah tidak diproduksi/tidak tersedia — perbaikan tidak bisa dilakukan. Kategori otomatis <b>1 · Gampang</b>.
               </p>
             ) : (
               <p className="text-[10px] font-bold text-blue-600 text-center mb-6 bg-blue-50 border border-blue-100 rounded-xl px-3 py-2">
@@ -971,7 +990,20 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
               </p>
             )}
 
-            {!pickupModal.isVoid && (
+            {pickupModal.outcome === 'PART_DISCONTINUED' && (
+              <div className="mb-4">
+                <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 mb-1.5 block">Nama Part (Opsional)</label>
+                <input
+                  type="text"
+                  value={pickupModal.partNote}
+                  onChange={e => setPickupModal(prev => ({ ...prev, partNote: e.target.value }))}
+                  placeholder="Cth: Driver Unit Kiri"
+                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-xs font-bold outline-none focus:border-orange-400"
+                />
+              </div>
+            )}
+
+            {!isNoRepair && (
               <div className="mb-6">
                 <span className="text-[10px] font-black uppercase tracking-widest text-gray-500 mb-2 block">Kategori Kesulitan</span>
                 <div className="grid grid-cols-3 gap-2">
@@ -992,7 +1024,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
             <div className="space-y-3">
               <button
                 onClick={() => handlePickupChoice('PICKUP_HERE')}
-                disabled={!pickupModal.isVoid && !selectedDifficulty}
+                disabled={!isNoRepair && !selectedDifficulty}
                 className="w-full py-4 bg-black text-white font-black text-sm uppercase tracking-widest rounded-2xl hover:bg-gray-800 transition disabled:opacity-50 flex items-center justify-center gap-2"
               >
                 🏪 Ambil Langsung di Sini
@@ -1000,7 +1032,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
               </button>
               <button
                 onClick={() => handlePickupChoice('SHIP_TO_STORE')}
-                disabled={!pickupModal.isVoid && !selectedDifficulty}
+                disabled={!isNoRepair && !selectedDifficulty}
                 className="w-full py-4 bg-blue-50 border-2 border-blue-200 text-blue-700 font-black text-sm uppercase tracking-widest rounded-2xl hover:bg-blue-100 hover:border-blue-400 transition disabled:opacity-50 flex items-center justify-center gap-2"
               >
                 🚚 Kirim ke Toko Asal
@@ -1008,10 +1040,11 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
               </button>
             </div>
             <p className="text-[9px] text-gray-400 text-center mt-3">Pelanggan belum dikabari — Front Desk yang akan konfirmasi &amp; set Ready setelah unit dicek ulang.</p>
-            <button onClick={() => { setPickupModal({ isOpen: false, ticketId: '', isVoid: false }); setSelectedDifficulty(null); }} className="w-full py-3 bg-gray-100 text-gray-600 text-[10px] font-bold uppercase tracking-widest rounded-xl hover:bg-gray-200 transition mt-4">Batal</button>
+            <button onClick={closeModal} className="w-full py-3 bg-gray-100 text-gray-600 text-[10px] font-bold uppercase tracking-widest rounded-xl hover:bg-gray-200 transition mt-4">Batal</button>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       <header className="mb-8 flex flex-col md:flex-row md:items-end justify-between gap-6 shrink-0">
         <div className="flex items-center gap-4">

@@ -2,11 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import { db, auth } from '@/lib/firebase';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, getDoc, collection, getDocs } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
 import { useParams, useSearchParams } from 'next/navigation';
 import Image from 'next/image';
-import { Printer, ShieldCheck, X } from 'lucide-react';
+import { Printer, ShieldCheck, X, Ban, ShieldAlert } from 'lucide-react';
 
 const STAFF_ROLES = ['SUPERADMIN', 'ADMIN', 'AFTER_SALES', 'TECH'];
 
@@ -14,6 +14,7 @@ export default function ServiceInvoicePage() {
   const params = useParams();
   const searchParams = useSearchParams();
   const [ticket, setTicket] = useState<any>(null);
+  const [storeName, setStoreName] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [authorized, setAuthorized] = useState(false);
 
@@ -44,6 +45,16 @@ export default function ServiceInvoicePage() {
         if (ok) {
           setTicket(data);
           setAuthorized(true);
+
+          if (data.location) {
+            try {
+              const storesSnap = await getDocs(collection(db, 'stores'));
+              const store = storesSnap.docs.map(d => ({ id: d.id, ...d.data() as any })).find(s => s.id === data.location);
+              setStoreName(store?.name || data.location);
+            } catch {
+              setStoreName(data.location);
+            }
+          }
         }
       } catch (error) {
         console.error("Gagal memuat invoice:", error);
@@ -73,48 +84,64 @@ export default function ServiceInvoicePage() {
   const cancelFee = Number(ticket.cancelFee || 0);
   const isCancelInvoice = isCancelled && cancelFee > 0;
   const isVoidInvoice = !!ticket.voidCheck && !hasCost && !isCancelInvoice;
+  const isPartDiscontinuedInvoice = !!ticket.partDiscontinued && !hasCost && !isCancelInvoice;
   const invoiceTitle = isCancelInvoice ? 'Invoice Pembatalan' : 'Invoice Perbaikan';
 
+  // Harga di sistem ini tax-inclusive (belum ada pemisahan pajak per item) — tampilkan
+  // rincian PPN 11% dari total secara informatif, senada dengan invoice pembelian produk.
+  const billedAmount = isCancelInvoice ? cancelFee : total;
+  const ppnAmount = Math.round(billedAmount - (billedAmount / 1.11));
+  const subtotalExclPpn = billedAmount - ppnAmount;
+
+  const referenceLine = `${ticket.productName || ''}${(ticket.serialNumber || ticket.snReference?.sn) && ticket.serialNumber !== '-' ? ` — S/N ${ticket.serialNumber || ticket.snReference?.sn}` : ''}`;
+
   return (
-    <div className="min-h-screen bg-[#111115] p-4 sm:p-8 flex justify-center print:p-0 print:bg-white font-sans text-black">
+    <div className="min-h-screen bg-[#e8e8ea] p-4 sm:p-8 flex justify-center print:p-0 print:bg-white font-sans text-black">
 
       <div className="fixed top-4 right-4 sm:top-6 sm:right-6 flex items-center gap-2 sm:gap-3 print:hidden z-10">
-        <button onClick={() => window.print()} className="bg-white text-black border border-white hover:bg-black hover:text-white px-4 sm:px-6 py-2.5 sm:py-3 rounded-none font-black text-[10px] sm:text-xs uppercase tracking-widest shadow-[0_10px_30px_rgba(0,0,0,0.5)] transition-all duration-300 flex items-center gap-2">
+        <button onClick={() => window.print()} className="bg-black text-white border border-black hover:bg-white hover:text-black px-4 sm:px-6 py-2.5 sm:py-3 rounded-none font-black text-[10px] sm:text-xs uppercase tracking-widest shadow-[0_10px_30px_rgba(0,0,0,0.3)] transition-all duration-300 flex items-center gap-2">
           <Printer size={14} /> <span className="hidden sm:inline">Print Invoice</span>
         </button>
-        <button onClick={() => window.close()} className="bg-white/10 text-white border border-white/20 hover:bg-white/20 w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center shadow-[0_10px_30px_rgba(0,0,0,0.5)] transition-all duration-300 shrink-0">
+        <button onClick={() => window.close()} className="bg-black/10 text-black border border-black/20 hover:bg-black/20 w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center shadow-[0_10px_30px_rgba(0,0,0,0.2)] transition-all duration-300 shrink-0">
           <X size={16} />
         </button>
       </div>
 
-      <div className="bg-white w-full max-w-[210mm] print:min-h-[297mm] p-6 sm:p-10 md:p-16 mt-16 sm:mt-0 shadow-[0_20px_50px_rgba(0,0,0,0.3)] print:shadow-none print:w-full print:max-w-full print:p-0 flex flex-col justify-between">
+      <div className="bg-white w-full max-w-[210mm] print:min-h-[297mm] shadow-[0_20px_50px_rgba(0,0,0,0.2)] print:shadow-none print:w-full print:max-w-full flex flex-col text-[13px]">
 
-        <div>
-          <div className="bg-[#131317] text-white p-5 sm:p-8 mb-8 sm:mb-12 flex flex-col sm:flex-row gap-4 sm:gap-0 justify-between sm:items-center rounded-sm">
-            <div className="min-w-0">
-              <h1 className="text-[10px] font-black tracking-[0.4em] text-gray-400 uppercase">{invoiceTitle}</h1>
-              <p className="text-xl sm:text-3xl font-black tracking-tighter mt-1 break-all">{ticket.id}</p>
+        <div className="p-6 sm:p-10 md:p-14 flex-1">
+
+          {/* LETTERHEAD */}
+          <div className="flex flex-col sm:flex-row justify-between items-start gap-6 pb-6 border-b-2 border-black">
+            <div className="flex items-start gap-4">
+              <Image src="/bose-logo.png" alt="Bose" width={64} height={64} className="object-contain shrink-0" />
+              <div>
+                <p className="text-lg font-black tracking-tight text-[#131317] uppercase leading-tight">PT Prima Audio Indonesia</p>
+                <p className="text-[11px] text-gray-500 mt-1 leading-relaxed font-medium max-w-[260px]">
+                  Ruko Golf Island, Jl. Pantai Indah Kapuk No.179<br/>
+                  Jakarta Utara 14460, Indonesia
+                </p>
+                <p className="text-[11px] text-gray-500 mt-1 font-bold">support@bettersound.id</p>
+              </div>
             </div>
-            <Image src="/bose-logo.png" alt="Bose" width={110} height={28} className="object-contain brightness-0 invert shrink-0" />
+
+            <div className="text-left sm:text-right">
+              <h1 className="text-3xl font-black tracking-tighter text-[#131317] uppercase">Invoice</h1>
+              <p className="text-[10px] font-black text-gray-400 uppercase tracking-[0.3em] mt-0.5">{invoiceTitle}</p>
+              <div className="mt-3 text-[11px] space-y-1">
+                <p className="text-gray-500">Tanggal: <span className="font-black text-[#131317]">{finishedDate ? finishedDate.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }) : '-'}</span></p>
+                <p className="text-gray-500">No. Invoice: <span className="font-black text-[#131317]">{ticket.id}</span></p>
+                {referenceLine && <p className="text-gray-500">Referensi: <span className="font-black text-[#131317]">{referenceLine}</span></p>}
+              </div>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 sm:gap-8 mb-8 sm:mb-12 text-sm border-b border-gray-100 pb-8">
+          {/* CUSTOMER / TOKO / INFO */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 sm:gap-8 my-8 text-sm">
             <div>
-              <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-3">Diterbitkan Oleh</h3>
-              <p className="font-black text-[#131317]">Bose Service Center</p>
-              <p className="text-xs text-gray-500 mt-1.5 leading-relaxed font-medium">
-                Authorized Bose Service Center<br/>
-                Jakarta, Indonesia<br/>
-                <span className="text-[#131317] font-bold">support@bettersound.id</span>
-              </p>
-            </div>
-
-            <div>
-              <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-3">Pelanggan</h3>
+              <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2">Pelanggan</h3>
               <p className="font-black text-[#131317] uppercase">{ticket.userName || ticket.guestName || 'Pelanggan'}</p>
               <p className="text-xs text-gray-500 mt-1.5 leading-relaxed font-medium">
-                {ticket.productName}<br/>
-                {(ticket.serialNumber || ticket.snReference?.sn) && <>S/N: {ticket.serialNumber || ticket.snReference?.sn}<br/></>}
                 {ticket.userEmail && <>{ticket.userEmail}<br/></>}
                 {ticket.phone && <span className="text-[#131317] font-bold">{ticket.phone}</span>}
               </p>
@@ -123,68 +150,103 @@ export default function ServiceInvoicePage() {
               )}
             </div>
 
-            <div className="text-right">
-              <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-3">Info Servis</h3>
-              <p className="text-xs font-bold text-gray-500">Selesai: <span className="text-[#131317] font-black">{finishedDate ? finishedDate.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }) : '-'}</span></p>
-              <p className="text-xs font-bold text-gray-500 mt-1">Status: <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-widest ml-1 ${isCancelled ? 'bg-red-100 text-red-800' : ['Completed', 'Closed', 'Ready to Pickup'].includes(ticket.status) ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800'}`}>{ticket.status}</span></p>
-              {ticket.voidCheck && <p className="text-xs font-bold text-gray-500 mt-1">Hasil: <span className="text-[#131317] font-black uppercase">Dicek, Tidak Ada Kerusakan</span></p>}
-              {isCancelInvoice && <p className="text-xs font-bold text-gray-500 mt-1">Pembayaran: <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-widest ml-1 ${ticket.cancelFeePaid ? 'bg-green-100 text-green-800' : 'bg-orange-100 text-orange-800'}`}>{ticket.cancelFeePaid ? 'Lunas' : 'Menunggu Pembayaran'}</span></p>}
+            <div>
+              <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2">Toko / Cabang</h3>
+              <p className="font-black text-[#131317]">{storeName || 'Service Center Pusat'}</p>
+              <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 mt-4">Brand</h3>
+              <p className="font-black text-[#131317]">{ticket.brand || '-'}</p>
+            </div>
+
+            <div className="sm:text-right">
+              {isCancelInvoice && (
+                <>
+                  <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2">Pembayaran</h3>
+                  <span className={`inline-flex px-2.5 py-1 rounded text-[10px] font-black uppercase tracking-widest ${ticket.cancelFeePaid ? 'bg-green-100 text-green-800' : 'bg-orange-100 text-orange-800'}`}>{ticket.cancelFeePaid ? 'Lunas' : 'Menunggu Pembayaran'}</span>
+                </>
+              )}
             </div>
           </div>
 
+          {/* HASIL ANALISA TEKNISI */}
+          {ticket.techNotes && (
+            <div className="mb-6 bg-gray-50 border border-gray-100 rounded p-4">
+              <h3 className="text-[10px] font-black text-gray-500 uppercase tracking-widest mb-1.5">Hasil Analisa Teknisi</h3>
+              <p className="text-xs text-gray-700 leading-relaxed whitespace-pre-line">{ticket.techNotes}</p>
+            </div>
+          )}
+
+          {/* VOID / PART DISCONTINUED CALLOUT */}
+          {ticket.voidCheck && (
+            <div className="mb-6 flex items-start gap-3 bg-gray-50 border border-gray-200 rounded p-4">
+              <Ban size={18} className="text-gray-500 mt-0.5 shrink-0" />
+              <div>
+                <p className="text-xs font-black text-[#131317] uppercase tracking-widest">Hasil Pemeriksaan: Tidak Ada Kerusakan</p>
+                <p className="text-[11px] text-gray-500 mt-0.5">Unit telah diperiksa oleh teknisi dan tidak ditemukan kerusakan yang perlu diperbaiki.</p>
+              </div>
+            </div>
+          )}
+          {ticket.partDiscontinued && (
+            <div className="mb-6 flex items-start gap-3 bg-orange-50 border border-orange-200 rounded p-4">
+              <ShieldAlert size={18} className="text-orange-600 mt-0.5 shrink-0" />
+              <div>
+                <p className="text-xs font-black text-orange-800 uppercase tracking-widest">Sparepart Discontinued</p>
+                <p className="text-[11px] text-orange-700 mt-0.5">
+                  Sparepart yang dibutuhkan untuk perbaikan unit ini sudah tidak diproduksi/tidak tersedia sehingga perbaikan tidak dapat dilakukan.
+                  {ticket.partDiscontinuedNote && <> Part: <b>{ticket.partDiscontinuedNote}</b>.</>}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* ITEMIZED TABLE */}
           {isCancelInvoice ? (
             <>
-              <div className="overflow-x-auto mb-12">
+              <div className="overflow-x-auto mb-2">
                 <table className="w-full text-left border-collapse min-w-[420px]">
                   <thead>
-                    <tr className="border-b border-black text-[10px] uppercase tracking-[0.2em] text-gray-400">
-                      <th className="py-3 font-black text-black">Deskripsi</th>
-                      <th className="py-3 font-black text-right text-black w-40">Biaya</th>
+                    <tr className="border-b-2 border-black text-[10px] uppercase tracking-[0.15em] text-gray-500">
+                      <th className="py-2.5 font-black text-black">Deskripsi</th>
+                      <th className="py-2.5 font-black text-black w-16 text-center">Qty</th>
+                      <th className="py-2.5 font-black text-right text-black w-40">Jumlah</th>
                     </tr>
                   </thead>
                   <tbody className="text-sm">
                     <tr className="border-b border-gray-100">
-                      <td className="py-5 font-black text-[#131317] text-[15px]">Biaya Pembatalan / Pengecekan Unit</td>
-                      <td className="py-5 text-right font-black text-[#131317] text-[15px]">Rp {cancelFee.toLocaleString('id-ID')}</td>
+                      <td className="py-4 font-bold text-[#131317]">Biaya Pembatalan / Pengecekan Unit</td>
+                      <td className="py-4 text-center text-gray-500">1</td>
+                      <td className="py-4 text-right font-bold text-[#131317]">Rp {cancelFee.toLocaleString('id-ID')}</td>
                     </tr>
                   </tbody>
                 </table>
               </div>
-
-              <div className="flex justify-end">
-                <div className="w-full sm:w-5/12 space-y-3 text-sm font-medium">
-                  <div className="flex justify-between py-3 pt-4 text-black border-t-2 border-black">
-                    <span className="text-xs font-black uppercase tracking-[0.2em]">Total Tagihan</span>
-                    <span className="text-xl font-black tracking-tight text-[#131317]">Rp {cancelFee.toLocaleString('id-ID')}</span>
-                  </div>
-                </div>
-              </div>
+              <TotalsBlock subtotal={subtotalExclPpn} ppn={ppnAmount} total={cancelFee} label="Total Tagihan" />
             </>
           ) : hasCost ? (
             <>
-              <div className="overflow-x-auto mb-12">
-                <table className="w-full text-left border-collapse min-w-[420px]">
+              <div className="overflow-x-auto mb-2">
+                <table className="w-full text-left border-collapse min-w-[480px]">
                   <thead>
-                    <tr className="border-b border-black text-[10px] uppercase tracking-[0.2em] text-gray-400">
-                      <th className="py-3 font-black text-black">Deskripsi</th>
-                      <th className="py-3 font-black text-black w-32">Product ID</th>
-                      <th className="py-3 font-black text-black w-40">COA</th>
-                      <th className="py-3 font-black text-right text-black w-40">Biaya</th>
+                    <tr className="border-b-2 border-black text-[10px] uppercase tracking-[0.15em] text-gray-500">
+                      <th className="py-2.5 font-black text-black">Deskripsi</th>
+                      <th className="py-2.5 font-black text-black w-16 text-center">Qty</th>
+                      <th className="py-2.5 font-black text-black w-36">COA</th>
+                      <th className="py-2.5 font-black text-right text-black w-40">Jumlah</th>
                     </tr>
                   </thead>
                   <tbody className="text-sm">
                     {items.map((item, i) => (
-                      <tr key={i} className="border-b border-gray-100 hover:bg-gray-50/50">
-                        <td className="py-5 font-black text-[#131317] text-[15px]">{item.name}</td>
-                        <td className="py-5 text-xs font-bold text-gray-500">{item.productId || '—'}</td>
-                        <td className="py-5 text-xs font-bold text-gray-500">{item.coaCode ? `${item.coaCode} — ${item.coaName || ''}` : '—'}</td>
-                        <td className="py-5 text-right font-black text-[#131317] text-[15px]">Rp {Number(item.price).toLocaleString('id-ID')}</td>
+                      <tr key={i} className="border-b border-gray-100">
+                        <td className="py-4 font-bold text-[#131317]">{item.name}</td>
+                        <td className="py-4 text-center text-gray-500">1</td>
+                        <td className="py-4 text-xs font-bold text-gray-500">{item.coaCode ? `${item.coaCode} — ${item.coaName || ''}` : '—'}</td>
+                        <td className="py-4 text-right font-bold text-[#131317]">Rp {Number(item.price).toLocaleString('id-ID')}</td>
                       </tr>
                     ))}
                     {items.length === 0 && (
                       <tr className="border-b border-gray-100">
-                        <td className="py-5 font-black text-[#131317] text-[15px]" colSpan={3}>Biaya Perbaikan</td>
-                        <td className="py-5 text-right font-black text-[#131317] text-[15px]">Rp {total.toLocaleString('id-ID')}</td>
+                        <td className="py-4 font-bold text-[#131317]" colSpan={2}>Biaya Perbaikan</td>
+                        <td className="py-4 text-xs font-bold text-gray-500">—</td>
+                        <td className="py-4 text-right font-bold text-[#131317]">Rp {total.toLocaleString('id-ID')}</td>
                       </tr>
                     )}
                   </tbody>
@@ -192,32 +254,70 @@ export default function ServiceInvoicePage() {
               </div>
 
               {ticket.costNotes && (
-                <p className="text-xs text-gray-500 mb-8 -mt-8 leading-relaxed"><span className="font-black text-gray-700 uppercase tracking-widest text-[10px] block mb-1">Catatan</span>{ticket.costNotes}</p>
+                <p className="text-xs text-gray-500 mb-4 leading-relaxed"><span className="font-black text-gray-700 uppercase tracking-widest text-[10px] block mb-1">Catatan</span>{ticket.costNotes}</p>
               )}
 
-              <div className="flex justify-end">
-                <div className="w-full sm:w-5/12 space-y-3 text-sm font-medium">
-                  <div className="flex justify-between py-3 pt-4 text-black border-t-2 border-black">
-                    <span className="text-xs font-black uppercase tracking-[0.2em]">Total Biaya</span>
-                    <span className="text-xl font-black tracking-tight text-[#131317]">Rp {total.toLocaleString('id-ID')}</span>
-                  </div>
-                </div>
-              </div>
+              <TotalsBlock subtotal={subtotalExclPpn} ppn={ppnAmount} total={total} label="Total Biaya" />
             </>
           ) : (
-            <div className="bg-[#fcfcfc] border border-gray-100 rounded p-8 text-center mb-12">
+            <div className="bg-[#fcfcfc] border border-gray-100 rounded p-8 text-center mb-8">
               <ShieldCheck size={32} className="text-green-600 mx-auto mb-3" strokeWidth={1.5}/>
               <p className="font-black text-[#131317] uppercase tracking-widest text-sm">Tidak Ada Biaya</p>
-              <p className="text-xs text-gray-500 mt-1.5">{isVoidInvoice ? 'Unit sudah dicek — tidak ditemukan kerusakan. Servis gratis.' : 'Servis gratis / ditanggung garansi.'}</p>
+              <p className="text-xs text-gray-500 mt-1.5">
+                {isPartDiscontinuedInvoice ? 'Sparepart tidak tersedia — servis tidak dapat dilakukan, tidak ada biaya.' : isVoidInvoice ? 'Unit sudah dicek — tidak ditemukan kerusakan. Servis gratis.' : 'Servis gratis / ditanggung garansi.'}
+              </p>
             </div>
           )}
+
+          {/* TERMS & CONDITIONS */}
+          <div className="mt-10 pt-6 border-t border-gray-100">
+            <h3 className="text-[10px] font-black text-gray-500 uppercase tracking-widest mb-3">Syarat &amp; Ketentuan</h3>
+            <ol className="text-[10px] text-gray-500 leading-relaxed space-y-1.5 list-decimal list-inside">
+              <li>Garansi perbaikan berlaku untuk kerusakan yang sama dengan yang diperbaiki, sesuai kebijakan Service Center yang diinformasikan saat serah terima unit. Garansi tidak berlaku untuk kerusakan akibat pemakaian tidak wajar, benturan, cairan, atau modifikasi/pembongkaran tidak resmi.</li>
+              <li>Unit yang telah selesai diproses namun tidak diambil dalam jangka waktu tertentu sejak konfirmasi Ready to Pickup dapat dikenakan biaya penitipan sesuai kebijakan Service Center.</li>
+              <li>Pembayaran dilakukan secara tunai atau non-tunai di Service Center pada saat pengambilan unit, kecuali disepakati lain.</li>
+              <li>Invoice ini sah sebagai bukti transaksi perbaikan/pemeriksaan unit di Bose Service Center.</li>
+            </ol>
+          </div>
+
+          {/* SIGNATURE */}
+          <div className="mt-10 flex justify-between items-end gap-8">
+            <div>
+              <div className="w-48 border-b border-gray-300 h-14"></div>
+              <p className="text-[10px] font-bold text-gray-500 mt-1 uppercase tracking-widest">Tanda Tangan &amp; Tanggal</p>
+            </div>
+            <div className="text-right">
+              <p className="text-[10px] font-bold text-gray-500 uppercase tracking-widest">PT Prima Audio Indonesia</p>
+            </div>
+          </div>
         </div>
 
-        <div className="mt-16 border-t border-gray-100 pt-8 flex justify-between items-center text-[10px] font-bold text-gray-400 uppercase tracking-widest">
-          <span>BOSE SERVICE CENTER © {new Date().getFullYear()}</span>
-          <span className="tracking-[0.3em] font-black text-black">SOUND IS POWER</span>
+        <div className="border-t border-gray-100 px-6 sm:px-10 md:px-14 py-6 flex justify-between items-center text-[9px] font-bold text-gray-400 uppercase tracking-widest">
+          <span>Ruko Golf Island, Jl. Pantai Indah Kapuk No.179, Jakarta Utara 14460 — support@bettersound.id</span>
+          <span className="tracking-[0.3em] font-black text-black shrink-0 ml-4">SOUND IS POWER</span>
         </div>
 
+      </div>
+    </div>
+  );
+}
+
+function TotalsBlock({ subtotal, ppn, total, label }: { subtotal: number; ppn: number; total: number; label: string }) {
+  return (
+    <div className="flex justify-end mb-8">
+      <div className="w-full sm:w-5/12 space-y-2 text-sm">
+        <div className="flex justify-between text-xs text-gray-500 font-medium">
+          <span>Subtotal (sebelum PPN)</span>
+          <span>Rp {subtotal.toLocaleString('id-ID')}</span>
+        </div>
+        <div className="flex justify-between text-xs text-gray-500 font-medium">
+          <span>Termasuk PPN 11%</span>
+          <span>Rp {ppn.toLocaleString('id-ID')}</span>
+        </div>
+        <div className="flex justify-between py-3 pt-3 text-black border-t-2 border-black">
+          <span className="text-xs font-black uppercase tracking-[0.2em] self-center">{label}</span>
+          <span className="text-xl font-black tracking-tight text-[#131317]">Rp {total.toLocaleString('id-ID')}</span>
+        </div>
       </div>
     </div>
   );

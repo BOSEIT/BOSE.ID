@@ -1064,7 +1064,11 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
           {t.status === 'Completed' && (() => {
             const isShip = t.pickupMethod === 'SHIP_TO_STORE';
             const action = isShip ? 'Ready to Ship' : 'Ready to Pickup';
-            const autoMessage = t.voidCheck
+            const autoMessage = t.partDiscontinued
+              ? (isShip
+                  ? '⚠️ Sparepart yang dibutuhkan untuk perbaikan unit ini sudah tidak diproduksi/tidak tersedia. Unit sedang dikemas untuk dikirim ke toko asal Anda.'
+                  : '⚠️ Sparepart yang dibutuhkan untuk perbaikan unit ini sudah tidak diproduksi/tidak tersedia. Unit siap diambil di service center.')
+              : t.voidCheck
               ? (isShip
                   ? '✅ Unit sudah diperiksa — tidak ditemukan kerusakan yang perlu diperbaiki. Sedang dikemas untuk dikirim ke toko asal Anda.'
                   : '✅ Unit sudah diperiksa — tidak ditemukan kerusakan yang perlu diperbaiki. Siap diambil di service center.')

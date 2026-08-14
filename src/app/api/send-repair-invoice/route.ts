@@ -35,6 +35,7 @@ export async function POST(request: Request) {
     const cancelFee = Number(ticket.cancelFee || 0);
     const isCancelInvoice = isCancelled && cancelFee > 0;
     const isVoidInvoice = !!ticket.voidCheck && !hasCost && !isCancelInvoice;
+    const isPartDiscontinuedInvoice = !!ticket.partDiscontinued && !hasCost && !isCancelInvoice;
     const invoiceTitle = isCancelInvoice ? 'Invoice Pembatalan' : 'Invoice Perbaikan';
 
     let emailSent = false;
@@ -110,7 +111,7 @@ export async function POST(request: Request) {
               </table>
               <p style="text-align:right;font-size:16px;border-top:1px dashed #ccc;padding-top:15px;">Total: <strong style="color:#131317;">Rp ${total.toLocaleString('id-ID')}</strong></p>
               ` : `
-              <p style="font-size:14px;color:#16a34a;font-weight:bold;background:#f0fdf4;padding:16px;border-radius:8px;">✅ ${isVoidInvoice ? 'Unit sudah dicek, tidak ditemukan kerusakan — servis gratis.' : 'Tidak ada biaya — servis gratis / ditanggung garansi.'}</p>
+              <p style="font-size:14px;color:${isPartDiscontinuedInvoice ? '#c2410c' : '#16a34a'};font-weight:bold;background:${isPartDiscontinuedInvoice ? '#fff7ed' : '#f0fdf4'};padding:16px;border-radius:8px;">${isPartDiscontinuedInvoice ? `⚠️ Sparepart yang dibutuhkan sudah tidak diproduksi/tidak tersedia — perbaikan tidak dapat dilakukan, tidak ada biaya.${ticket.partDiscontinuedNote ? ` (Part: ${ticket.partDiscontinuedNote})` : ''}` : isVoidInvoice ? '✅ Unit sudah dicek, tidak ditemukan kerusakan — servis gratis.' : '✅ Tidak ada biaya — servis gratis / ditanggung garansi.'}</p>
               `}
 
               <div style="margin-top:32px;text-align:center;">

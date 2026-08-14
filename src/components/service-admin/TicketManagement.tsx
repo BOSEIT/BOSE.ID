@@ -1512,7 +1512,11 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
                             {!readOnly && ticket.status === 'Completed' && !ticket.isExchange && (() => {
                               const isShip = ticket.pickupMethod === 'SHIP_TO_STORE';
                               const action = isShip ? 'Ready to Ship' : 'Ready to Pickup';
-                              const autoMessage = ticket.voidCheck
+                              const autoMessage = ticket.partDiscontinued
+                                ? (isShip
+                                    ? '⚠️ Sparepart yang dibutuhkan untuk perbaikan unit ini sudah tidak diproduksi/tidak tersedia. Unit sedang dikemas untuk dikirim ke toko asal Anda.'
+                                    : '⚠️ Sparepart yang dibutuhkan untuk perbaikan unit ini sudah tidak diproduksi/tidak tersedia. Unit siap diambil di service center.')
+                                : ticket.voidCheck
                                 ? (isShip
                                     ? '✅ Unit sudah diperiksa — tidak ditemukan kerusakan yang perlu diperbaiki. Sedang dikemas untuk dikirim ke toko asal Anda.'
                                     : '✅ Unit sudah diperiksa — tidak ditemukan kerusakan yang perlu diperbaiki. Siap diambil di service center.')
