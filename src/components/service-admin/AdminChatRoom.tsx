@@ -130,6 +130,13 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
   const userDiv = (agent?.role || '').toLowerCase();
   const isTechnician = userDiv.includes('tech') || agent?.email?.startsWith('tech');
 
+  // Teknisi nggak boleh chat langsung ke pelanggan (itu jalur CS/Frontdesk) — tab
+  // Pelanggan disembunyiin buat mereka. Jaga-jaga kalau chatTab kadung 'customer'
+  // (misal dari state lama), paksa balik ke 'internal'.
+  useEffect(() => {
+    if (isTechnician && chatTab === 'customer') setChatTab('internal');
+  }, [isTechnician, chatTab]);
+
   const [cancelModal, setCancelModal] = useState({ isOpen: false, fee: '150000' });
   const [editingIssue, setEditingIssue] = useState(false);
   const [issueDraft, setIssueDraft] = useState('');
@@ -1428,7 +1435,9 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
             <div className="flex-1 flex overflow-hidden">
                <div className="flex-1 flex flex-col overflow-hidden">
                   <div className="bg-white/60 backdrop-blur-md border-b border-gray-100 p-2 flex justify-center gap-2 shrink-0">
-                    <button onClick={() => setChatTab('customer')} className={`px-6 py-2.5 rounded-full text-[10px] font-extrabold uppercase tracking-widest transition flex items-center gap-2 ${chatTab === 'customer' ? 'bg-black text-white ' : 'text-gray-500 hover:bg-gray-100'}`}><Headphones size={14}/> Pelanggan</button>
+                    {!isTechnician && (
+                      <button onClick={() => setChatTab('customer')} className={`px-6 py-2.5 rounded-full text-[10px] font-extrabold uppercase tracking-widest transition flex items-center gap-2 ${chatTab === 'customer' ? 'bg-black text-white ' : 'text-gray-500 hover:bg-gray-100'}`}><Headphones size={14}/> Pelanggan</button>
+                    )}
                     <button onClick={() => setChatTab('internal')} className={`px-6 py-2.5 rounded-full text-[10px] font-extrabold uppercase tracking-widest transition flex items-center gap-2 ${chatTab === 'internal' ? 'bg-indigo-600 text-white ' : 'text-gray-500 hover:bg-gray-100'}`}><Wrench size={14}/> Catatan Teknisi</button>
                     <button onClick={() => setChatTab('logs')} className={`px-6 py-2.5 rounded-full text-[10px] font-extrabold uppercase tracking-widest transition flex items-center gap-2 ${chatTab === 'logs' ? 'bg-gray-200 text-black ' : 'text-gray-500 hover:bg-gray-100'}`}><Activity size={14}/> Logs Sistem</button>
                   </div>
