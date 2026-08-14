@@ -103,7 +103,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
   }>>([]);
 
   const [walkInForm, setWalkInForm] = useState({
-    name: '', email: '', phone: '', product: '', sn: '', issue: '', kelengkapan: ''
+    name: '', email: '', phone: '', product: '', sn: '', issue: '', kelengkapan: '', originStore: ''
   });
 
   const isFirstSnapshot = useRef(true);
@@ -365,7 +365,10 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
       // Toko yang jadi Service Center (misal Pantai Indah Kapuk) bengkel teknisinya
       // fisik ada di situ juga — walk-in di toko ini langsung masuk antrean teknisi,
       // skip alur "kirim ke pusat -> terima di pusat" yang cuma perlu buat cabang lain.
-      const originStore = stores.find(s => s.id === agent.storeId);
+      // Pakai toko asal yang dipilih staff (bisa beda dari toko login staff, misal
+      // staff pusat input-in unit yang fisiknya masih ketinggalan di cabang).
+      const selectedStoreId = walkInForm.originStore || agent.storeId;
+      const originStore = stores.find(s => s.id === selectedStoreId);
       const isAtServiceCenter = !!originStore?.isServiceCenter;
       const initialStatus = isAtServiceCenter ? 'In Queue' : 'Awaiting Device';
 
@@ -430,7 +433,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
           batchId,
           status: initialStatus,
           origin: 'walk_in',
-          location: agent.storeId || 'Pusat',
+          location: selectedStoreId || 'Pusat',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
           ...(initialStatus === 'In Queue' && { techQueuedAt: serverTimestamp() }),
@@ -473,7 +476,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
 
       setWalkInModal(false);
       setWalkInUnits([]);
-      setWalkInForm({ name: '', email: '', phone: '', product: '', sn: '', issue: '', kelengkapan: '' });
+      setWalkInForm({ name: '', email: '', phone: '', product: '', sn: '', issue: '', kelengkapan: '', originStore: agent.storeId || '' });
       setFoundUser(null);
       setFoundUnits([]);
       setUseManualProduct(false);
@@ -990,7 +993,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
                   <button type="button" onClick={() => { setWalkInBrand('Bose'); setWalkInForm(prev => ({ ...prev, product: '' })); }} className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-[9px] sm:text-[10px] font-bold uppercase tracking-widest transition-all ${walkInBrand === 'Bose' ? 'bg-black text-white shadow-sm' : 'text-gray-500 hover:text-black'}`}>Bose</button>
                   <button type="button" onClick={() => { setWalkInBrand('Breville'); setWalkInForm(prev => ({ ...prev, product: '' })); }} className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-[9px] sm:text-[10px] font-bold uppercase tracking-widest transition-all ${walkInBrand === 'Breville' ? 'bg-black text-white shadow-sm' : 'text-gray-500 hover:text-black'}`}>Breville</button>
                 </div>
-                <button onClick={() => { setWalkInModal(false); setWalkInUnits([]); setWalkInForm({ name: '', email: '', phone: '', product: '', sn: '', issue: '', kelengkapan: '' }); setFoundUser(null); setFoundUnits([]); setUseManualProduct(false); setWarrantyInfo(null); setWarrantySource('UNKNOWN'); setOrderIdInput(''); setPurchaseDate(''); setWarrantyProofUrl(''); }} className="text-gray-400 hover:text-black transition-colors shrink-0"><X size={18} /></button>
+                <button onClick={() => { setWalkInModal(false); setWalkInUnits([]); setWalkInForm({ name: '', email: '', phone: '', product: '', sn: '', issue: '', kelengkapan: '', originStore: agent.storeId || '' }); setFoundUser(null); setFoundUnits([]); setUseManualProduct(false); setWarrantyInfo(null); setWarrantySource('UNKNOWN'); setOrderIdInput(''); setPurchaseDate(''); setWarrantyProofUrl(''); }} className="text-gray-400 hover:text-black transition-colors shrink-0"><X size={18} /></button>
               </div>
             </div>
 
@@ -1087,8 +1090,23 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
                   </div>
                 </div>
 
-                {/* KOLOM KANAN: Verifikasi Garansi */}
-                <div className="bg-gray-50 rounded-xl border border-gray-100 p-3.5 space-y-2.5 self-start">
+                {/* KOLOM KANAN: Toko Asal + Verifikasi Garansi */}
+                <div className="space-y-4 self-start">
+                  <div className="bg-gray-50 p-3.5 rounded-xl border border-gray-100">
+                    <label className="text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-1 block">Toko Asal Barang</label>
+                    <select
+                      value={walkInForm.originStore}
+                      onChange={e => setWalkInForm({ ...walkInForm, originStore: e.target.value })}
+                      className="w-full border border-gray-200 rounded-lg p-2.5 text-sm font-bold outline-none focus:border-blue-500 bg-white"
+                    >
+                      {stores.map(store => (
+                        <option key={store.id} value={store.id}>{store.name}{store.isServiceCenter ? ' (Service Center)' : ''}</option>
+                      ))}
+                    </select>
+                    <p className="text-[9px] text-gray-400 mt-1">Pilih toko tempat barang secara fisik berada — kalau titip input-kan dari toko lain, pilih toko asalnya biar alur kirim ke Service Center tetap benar.</p>
+                  </div>
+
+                <div className="bg-gray-50 rounded-xl border border-gray-100 p-3.5 space-y-2.5">
                   <p className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Verifikasi Garansi</p>
 
                   {/* Option: Beli di website/kasir */}
@@ -1124,7 +1142,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
                     <input type="radio" name="warrantySource" value="EXTERNAL" checked={warrantySource === 'EXTERNAL'} onChange={() => { setWarrantySource('EXTERNAL'); setWarrantyInfo(null); }} className="mt-0.5 shrink-0" />
                     <div className="flex-1 min-w-0">
                       <p className="text-xs font-bold text-gray-800">Beli di tempat lain</p>
-                      <p className="text-[10px] text-gray-500 mt-0.5">Input tanggal beli dari struk fisik, garansi dihitung 1 tahun</p>
+                      <p className="text-[10px] text-gray-500 mt-0.5">Upload bukti pembelian (struk/invoice) — tanggal beli & masa garansi 1 tahun dihitung otomatis</p>
                       {warrantySource === 'EXTERNAL' && (
                         <div className="mt-2 space-y-2">
                           <div className="flex gap-2 items-center">
@@ -1141,7 +1159,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
                           <div>
                             <input type="file" ref={proofFileRef} accept="image/*,.pdf" className="hidden" onChange={e => { if (e.target.files?.[0]) handleProofUpload(e.target.files[0]); }} />
                             <button type="button" onClick={() => proofFileRef.current?.click()} disabled={isUploadingProof} className="flex items-center gap-1.5 text-[10px] font-bold text-amber-700 bg-amber-100 border border-amber-200 px-3 py-1.5 rounded-lg hover:bg-amber-200 transition disabled:opacity-50">
-                              <Upload size={12} /> {isUploadingProof ? 'Mengupload...' : warrantyProofUrl ? '✓ Struk Terupload' : 'Upload Foto Struk (Opsional)'}
+                              <Upload size={12} /> {isUploadingProof ? 'Mengupload...' : warrantyProofUrl ? '✓ Bukti Pembelian Terupload' : 'Upload Bukti Pembelian'}
                             </button>
                           </div>
                         </div>
@@ -1158,6 +1176,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
                     </div>
                   </label>
                 </div>
+                </div>
 
               </div>
 
@@ -1173,7 +1192,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
                 🖨️ Auto-print Label {autoPrintLabel ? '(Aktif)' : '(Nonaktif — belum ada printer? matiin dulu)'}
               </label>
               <div className="flex gap-3">
-                <button type="button" onClick={() => { setWalkInModal(false); setWalkInUnits([]); setWalkInForm({ name: '', email: '', phone: '', product: '', sn: '', issue: '', kelengkapan: '' }); setFoundUser(null); setFoundUnits([]); setUseManualProduct(false); setWarrantyInfo(null); setWarrantySource('UNKNOWN'); setOrderIdInput(''); setPurchaseDate(''); setWarrantyProofUrl(''); }} className="w-full py-3 sm:py-3.5 bg-gray-100 font-bold rounded-xl text-[11px] uppercase tracking-widest hover:bg-gray-200 transition text-gray-600">Batal</button>
+                <button type="button" onClick={() => { setWalkInModal(false); setWalkInUnits([]); setWalkInForm({ name: '', email: '', phone: '', product: '', sn: '', issue: '', kelengkapan: '', originStore: agent.storeId || '' }); setFoundUser(null); setFoundUnits([]); setUseManualProduct(false); setWarrantyInfo(null); setWarrantySource('UNKNOWN'); setOrderIdInput(''); setPurchaseDate(''); setWarrantyProofUrl(''); }} className="w-full py-3 sm:py-3.5 bg-gray-100 font-bold rounded-xl text-[11px] uppercase tracking-widest hover:bg-gray-200 transition text-gray-600">Batal</button>
                 <button type="button" onClick={() => handleWalkInSubmit({ preventDefault: () => {} } as React.FormEvent)} disabled={isSubmittingWalkIn} className="w-full py-3 sm:py-3.5 bg-blue-600 text-white font-bold rounded-xl text-[11px] uppercase tracking-widest hover:bg-blue-700 transition disabled:opacity-50 flex justify-center items-center gap-2 shadow-md">
                   {isSubmittingWalkIn ? 'Menyimpan...' : walkInUnits.length > 0 ? `Generate ${walkInUnits.length + 1} Ticket` : 'Generate Ticket'}
                 </button>

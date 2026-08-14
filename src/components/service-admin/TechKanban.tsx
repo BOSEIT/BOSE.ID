@@ -347,14 +347,9 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
       });
       toast.success('Status diperbarui!', { id: toastId });
 
-      // Void = nggak ada perbaikan/biaya beneran, nggak perlu invoice.
-      if (!isVoid) {
-        fetch('/api/send-repair-invoice', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ticketId })
-        }).catch((err) => console.warn('Gagal mengirim invoice perbaikan:', err));
-      }
+      // Invoice sekarang dikirim manual (tombol "Kirim Invoice" di panel Info & Aksi),
+      // bukan auto pas repair kelar — soalnya "Completed" belum tentu berarti tiketnya
+      // final, bisa aja masih ada koreksi/pembatalan sebelum unit bener-bener diambil.
     } catch {
       toast.error('Gagal memperbarui status.', { id: toastId });
     } finally {
@@ -759,7 +754,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                 <button onClick={() => setConfirmModal({isOpen: true, ticketId: ticket.id, action: prevStatus, message: `Kembalikan tiket ke tahap ${prevStatus}?`, autoMessage: `⏪ Teknisi mengembalikan status tiket ke ${prevStatus} untuk peninjauan ulang.`})} title="Mundur Status" className={`bg-white border border-gray-200 text-orange-600 hover:bg-orange-50 font-bold uppercase tracking-widest transition flex justify-center items-center gap-1 ${isCompact ? 'w-auto '+btnClass : 'flex-1 '+btnClass}`}>
                   <RotateCcw size={btnIconSize} /> Mundur
                 </button>
-              )}
+              )}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      
               {ticket.status !== 'Completed' && (
                 <button onClick={() => transferTicket(ticket.id)} title="Lepas ke antrean" className={`bg-white border border-gray-200 text-gray-500 hover:bg-gray-50 hover:text-black font-bold uppercase tracking-widest transition flex justify-center items-center gap-1 ${isCompact ? 'w-auto '+btnClass : 'flex-1 '+btnClass}`}>
                   <SendToBack size={btnIconSize} /> Lepas

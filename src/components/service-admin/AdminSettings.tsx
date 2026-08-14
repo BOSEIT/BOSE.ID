@@ -40,6 +40,10 @@ export default function AdminSettings({ canAccessSpareparts = true }: { canAcces
   const [poForm, setPOForm] = useState({ qty: '1', supplier: '' });
 
   const [autoReplyMsg, setAutoReplyMsg] = useState('');
+  // Sebelumnya field ini kesimpen di Firestore tapi nggak pernah beneran dibaca/dipicu
+  // di mana pun — jadi murni teks nganggur. Sekarang dikontrol lewat toggle manual ini
+  // (staff nyalain sendiri pas lagi libur/tutup), dibaca live di halaman chat customer.
+  const [autoReplyEnabled, setAutoReplyEnabled] = useState(false);
   const [isSavingSetting, setIsSavingSetting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const sparepartImportRef = useRef<HTMLInputElement>(null);
@@ -61,7 +65,10 @@ export default function AdminSettings({ canAccessSpareparts = true }: { canAcces
         );
         unsubCoa = onSnapshot(collection(db, 'chart_of_accounts'), snap => setCoaList(snap.docs.map(d => ({ id: d.id, ...d.data() }))));
         unsubSettings = onSnapshot(doc(db, 'settings', 'general'), snap => {
-          if (snap.exists()) setAutoReplyMsg(snap.data().holidayAutoReply || '');
+          if (snap.exists()) {
+            setAutoReplyMsg(snap.data().holidayAutoReply || '');
+            setAutoReplyEnabled(!!snap.data().autoReplyEnabled);
+          }
         });
       }
     });
@@ -82,7 +89,7 @@ export default function AdminSettings({ canAccessSpareparts = true }: { canAcces
     setIsSavingSetting(true);
     const toastId = toast.loading("Menyimpan pengaturan...");
     try {
-      await setDoc(doc(db, 'settings', 'general'), { holidayAutoReply: autoReplyMsg }, { merge: true });
+      await setDoc(doc(db, 'settings', 'general'), { holidayAutoReply: autoReplyMsg, autoReplyEnabled }, { merge: true });
       toast.success("Pengaturan berhasil disimpan!", { id: toastId });
     } catch (e) { toast.error("Gagal menyimpan pengaturan.", { id: toastId }); } finally { setIsSavingSetting(false); }
   };
@@ -359,8 +366,14 @@ export default function AdminSettings({ canAccessSpareparts = true }: { canAcces
             </h2>
             <div className="bg-blue-50 border border-blue-100 p-4 rounded-xl flex items-start gap-3 mb-6">
               <AlertCircle size={18} className="text-blue-600 mt-0.5 shrink-0" />
-              <p className="text-xs font-medium text-blue-800 leading-relaxed">Pesan ini akan dikirimkan otomatis jika pelanggan chat pada hari libur atau di luar jam operasional.</p>
+              <p className="text-xs font-medium text-blue-800 leading-relaxed">
+                Sistem nggak bisa nebak sendiri jam operasional/hari libur toko — jadi ini toggle manual. Nyalain pas toko lagi tutup/libur, dan pesan di bawah bakal otomatis kekirim ke tiap pelanggan yang chat baru selama toggle-nya aktif. Jangan lupa matiin lagi begitu buka.
+              </p>
             </div>
+            <label className="flex items-center gap-3 mb-6 p-4 bg-gray-50 border border-gray-200 rounded-2xl cursor-pointer select-none w-max">
+              <input type="checkbox" checked={autoReplyEnabled} onChange={(e) => setAutoReplyEnabled(e.target.checked)} className="w-5 h-5 accent-black" />
+              <span className="text-sm font-bold text-black">Auto-Reply {autoReplyEnabled ? <span className="text-green-600">Aktif</span> : <span className="text-gray-400">Nonaktif</span>}</span>
+            </label>
             <div className="mb-6">
               <textarea rows={4} placeholder="Contoh: Halo! Saat ini kami sedang tutup..." value={autoReplyMsg} onChange={(e) => setAutoReplyMsg(e.target.value)} className="w-full px-5 py-4 bg-gray-50 border border-gray-200 rounded-2xl text-sm font-medium focus:outline-none focus:border-black focus:bg-white resize-none transition" />
             </div>

@@ -67,6 +67,14 @@ export default function ServiceInvoicePage() {
   const hasCost = items.length > 0 || total > 0;
   const finishedDate = ticket.completedAt?.toDate ? ticket.completedAt.toDate() : (ticket.updatedAt?.toDate ? ticket.updatedAt.toDate() : null);
 
+  // Tiket batal (dengan Cancel Fee) sebelumnya nggak dibaca sama sekali di halaman ini —
+  // jatuh ke tampilan "Tidak Ada Biaya" yang salah, padahal ada tagihan cancel fee.
+  const isCancelled = ['Cancelled', 'Cancelled - Pending Payment'].includes(ticket.status);
+  const cancelFee = Number(ticket.cancelFee || 0);
+  const isCancelInvoice = isCancelled && cancelFee > 0;
+  const isVoidInvoice = !!ticket.voidCheck && !hasCost && !isCancelInvoice;
+  const invoiceTitle = isCancelInvoice ? 'Invoice Pembatalan' : 'Invoice Perbaikan';
+
   return (
     <div className="min-h-screen bg-[#111115] p-4 sm:p-8 flex justify-center print:p-0 print:bg-white font-sans text-black">
 
@@ -84,7 +92,7 @@ export default function ServiceInvoicePage() {
         <div>
           <div className="bg-[#131317] text-white p-5 sm:p-8 mb-8 sm:mb-12 flex flex-col sm:flex-row gap-4 sm:gap-0 justify-between sm:items-center rounded-sm">
             <div className="min-w-0">
-              <h1 className="text-[10px] font-black tracking-[0.4em] text-gray-400 uppercase">Invoice Perbaikan</h1>
+              <h1 className="text-[10px] font-black tracking-[0.4em] text-gray-400 uppercase">{invoiceTitle}</h1>
               <p className="text-xl sm:text-3xl font-black tracking-tighter mt-1 break-all">{ticket.id}</p>
             </div>
             <Image src="/bose-logo.png" alt="Bose" width={110} height={28} className="object-contain brightness-0 invert shrink-0" />
@@ -118,12 +126,41 @@ export default function ServiceInvoicePage() {
             <div className="text-right">
               <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-3">Info Servis</h3>
               <p className="text-xs font-bold text-gray-500">Selesai: <span className="text-[#131317] font-black">{finishedDate ? finishedDate.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }) : '-'}</span></p>
-              <p className="text-xs font-bold text-gray-500 mt-1">Status: <span className="bg-green-100 text-green-800 px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-widest ml-1">{ticket.status}</span></p>
+              <p className="text-xs font-bold text-gray-500 mt-1">Status: <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-widest ml-1 ${isCancelled ? 'bg-red-100 text-red-800' : ['Completed', 'Closed', 'Ready to Pickup'].includes(ticket.status) ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800'}`}>{ticket.status}</span></p>
               {ticket.voidCheck && <p className="text-xs font-bold text-gray-500 mt-1">Hasil: <span className="text-[#131317] font-black uppercase">Dicek, Tidak Ada Kerusakan</span></p>}
+              {isCancelInvoice && <p className="text-xs font-bold text-gray-500 mt-1">Pembayaran: <span className={`px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-widest ml-1 ${ticket.cancelFeePaid ? 'bg-green-100 text-green-800' : 'bg-orange-100 text-orange-800'}`}>{ticket.cancelFeePaid ? 'Lunas' : 'Menunggu Pembayaran'}</span></p>}
             </div>
           </div>
 
-          {hasCost ? (
+          {isCancelInvoice ? (
+            <>
+              <div className="overflow-x-auto mb-12">
+                <table className="w-full text-left border-collapse min-w-[420px]">
+                  <thead>
+                    <tr className="border-b border-black text-[10px] uppercase tracking-[0.2em] text-gray-400">
+                      <th className="py-3 font-black text-black">Deskripsi</th>
+                      <th className="py-3 font-black text-right text-black w-40">Biaya</th>
+                    </tr>
+                  </thead>
+                  <tbody className="text-sm">
+                    <tr className="border-b border-gray-100">
+                      <td className="py-5 font-black text-[#131317] text-[15px]">Biaya Pembatalan / Pengecekan Unit</td>
+                      <td className="py-5 text-right font-black text-[#131317] text-[15px]">Rp {cancelFee.toLocaleString('id-ID')}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex justify-end">
+                <div className="w-full sm:w-5/12 space-y-3 text-sm font-medium">
+                  <div className="flex justify-between py-3 pt-4 text-black border-t-2 border-black">
+                    <span className="text-xs font-black uppercase tracking-[0.2em]">Total Tagihan</span>
+                    <span className="text-xl font-black tracking-tight text-[#131317]">Rp {cancelFee.toLocaleString('id-ID')}</span>
+                  </div>
+                </div>
+              </div>
+            </>
+          ) : hasCost ? (
             <>
               <div className="overflow-x-auto mb-12">
                 <table className="w-full text-left border-collapse min-w-[420px]">
@@ -171,7 +208,7 @@ export default function ServiceInvoicePage() {
             <div className="bg-[#fcfcfc] border border-gray-100 rounded p-8 text-center mb-12">
               <ShieldCheck size={32} className="text-green-600 mx-auto mb-3" strokeWidth={1.5}/>
               <p className="font-black text-[#131317] uppercase tracking-widest text-sm">Tidak Ada Biaya</p>
-              <p className="text-xs text-gray-500 mt-1.5">Servis gratis / ditanggung garansi.</p>
+              <p className="text-xs text-gray-500 mt-1.5">{isVoidInvoice ? 'Unit sudah dicek — tidak ditemukan kerusakan. Servis gratis.' : 'Servis gratis / ditanggung garansi.'}</p>
             </div>
           )}
         </div>

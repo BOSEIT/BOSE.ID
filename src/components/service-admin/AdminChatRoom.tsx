@@ -258,11 +258,19 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
 
   const handleMessageChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     let val = e.target.value;
-    quickCommands.forEach(cmd => {
-      if (val.includes(cmd.shortcut + ' ')) {
-        val = val.replace(cmd.shortcut + ' ', cmd.text + ' ');
-      }
-    });
+    // Ganti begitu ketikan PAS SAMA PERSIS sama shortcut-nya (nggak perlu nunggu spasi
+    // nyusul dulu) — sebelumnya cuma trigger kalau udah ada spasi setelah shortcut,
+    // jadi kelihatan "nggak jalan" kalau langsung mau kirim abis ngetik shortcut-nya.
+    const exactMatch = quickCommands.find(cmd => val.trim() === cmd.shortcut);
+    if (exactMatch) {
+      val = exactMatch.text + ' ';
+    } else {
+      quickCommands.forEach(cmd => {
+        if (val.includes(cmd.shortcut + ' ')) {
+          val = val.replace(cmd.shortcut + ' ', cmd.text + ' ');
+        }
+      });
+    }
     setNewMessage(val);
   };
 
@@ -470,6 +478,32 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
     }
   };
 
+  // Invoice sekarang manual (bukan auto pas status berubah) — staff yang nentuin
+  // sendiri kapan pas ngirim/nampilinnya, kerja buat semua kasus (selesai, batal,
+  // void) karena /service-invoice/[id] & /api/send-repair-invoice udah baca ketiganya.
+  const handleDownloadInvoice = () => {
+    if (!selectedTicket) return;
+    window.open(`/service-invoice/${selectedTicket.id}`, '_blank');
+  };
+
+  const handleSendInvoiceEmail = async () => {
+    if (!selectedTicket) return;
+    if (!selectedTicket.userEmail) return toast.error("Tiket ini tidak punya email pelanggan.");
+    const toastId = toast.loading("Mengirim invoice...");
+    try {
+      const res = await fetch('/api/send-repair-invoice', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ticketId: selectedTicket.id })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Gagal mengirim invoice');
+      toast.success(data.emailSent ? "Invoice terkirim ke email pelanggan!" : "Invoice dibuat, tapi email gagal terkirim (cek konfigurasi SMTP).", { id: toastId });
+    } catch (e: any) {
+      toast.error(e.message || "Gagal mengirim invoice.", { id: toastId });
+    }
+  };
+
   const executeQuickAction = async () => {
     const { action, autoMessage } = confirmModal;
     const toastId = toast.loading("Memproses aksi...");
@@ -508,16 +542,8 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
       }
       await addDoc(collection(db, `tickets/${selectedTicket.id}/logs`), { text: `${isTechnician ? 'Teknisi' : 'Admin'} mengubah status/aksi: ${action || 'Update'}`, createdAt: serverTimestamp() });
 
-      // Jalur completion di Chat Room ini terpisah dari pickupModal-nya TechKanban
-      // (yang udah nge-trigger invoice) — tanpa ini, tiket yang diselesein dari sini
-      // nggak pernah dapet invoice sama sekali.
-      if (action === 'Completed') {
-        fetch('/api/send-repair-invoice', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ticketId: selectedTicket.id })
-        }).catch((err) => console.warn('Gagal mengirim invoice perbaikan:', err));
-      }
+      // Invoice sekarang dikirim manual (tombol "Kirim Invoice" di panel Info & Aksi)
+      // buat semua jalur completion, bukan auto pas status jadi 'Completed'.
 
       // [+] POIN 14: TEMBAK API EMAIL DARI RUANG OBROLAN ADMIN
       if (action) {
@@ -1621,6 +1647,16 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
                          <div className="mb-4 pb-4 border-b border-gray-200">
                             <p className="text-[9px] font-extrabold text-gray-400 uppercase tracking-widest mb-1">Serial Number (SN)</p>
                             <p className="text-xs font-black text-black tracking-widest font-mono">{selectedTicket.serialNumber}</p>
+                         </div>
+                       )}
+
+                       {!isTechnician && (
+                         <div className="mb-4 pb-4 border-b border-gray-200">
+                            <p className="text-[9px] font-extrabold text-gray-400 uppercase tracking-widest mb-2">Invoice</p>
+                            <div className="flex gap-2">
+                               <button onClick={handleDownloadInvoice} className="flex-1 bg-white border border-gray-200 text-gray-700 py-2.5 rounded-xl text-[9px] font-bold uppercase tracking-widest hover:border-black hover:text-black transition flex items-center justify-center gap-1.5"><FileText size={12}/> Download</button>
+                               <button onClick={handleSendInvoiceEmail} className="flex-1 bg-black text-white py-2.5 rounded-xl text-[9px] font-bold uppercase tracking-widest hover:bg-gray-800 transition flex items-center justify-center gap-1.5"><Send size={12}/> Kirim Invoice</button>
+                            </div>
                          </div>
                        )}
 

@@ -26,6 +26,9 @@ export default function ServiceTrackingRoom() {
   const [newMessage, setNewMessage] = useState('');
   const [isUploading, setIsUploading] = useState(false);
   const [user, setUser] = useState<any>(null);
+  // Toggle manual "toko lagi tutup" dari System Settings — dibaca live biar begitu admin
+  // nyalain/matiin nggak perlu nunggu reload halaman ini.
+  const [autoReplySettings, setAutoReplySettings] = useState<{ enabled: boolean; text: string }>({ enabled: false, text: '' });
 
   // Modals & UI States
   const [isMobileDetailsOpen, setIsMobileDetailsOpen] = useState(false);
@@ -83,10 +86,18 @@ export default function ServiceTrackingRoom() {
       setMessages(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
     }, noop);
 
+    const unsubSettings = onSnapshot(doc(db, "settings", "general"), (snap) => {
+      if (snap.exists()) {
+        const data = snap.data();
+        setAutoReplySettings({ enabled: !!data.autoReplyEnabled, text: data.holidayAutoReply || '' });
+      }
+    }, noop);
+
     return () => {
       unsubscribeAuth();
       unsubTicket();
       unsubMessages();
+      unsubSettings();
     };
   }, [id, router]);
 
@@ -124,6 +135,23 @@ export default function ServiceTrackingRoom() {
         lastMessage: imageUrl ? 'Mengirim Gambar' : finalMessage,
         updatedAt: serverTimestamp()
       });
+
+      // Auto-Reply toko lagi tutup — cuma sekali per "sesi nunggu", jangan spam tiap
+      // pesan pelanggan. Skip kalau pesan TERAKHIR di chat ini udah auto-reply yang sama.
+      if (autoReplySettings.enabled && autoReplySettings.text.trim()) {
+        const lastMsg = messages[messages.length - 1];
+        const alreadyReplied = lastMsg?.isSystem && lastMsg?.text === autoReplySettings.text;
+        if (!alreadyReplied) {
+          await addDoc(collection(db, `tickets/${id}/messages`), {
+            text: autoReplySettings.text,
+            senderId: 'system',
+            senderName: 'Auto-Reply',
+            createdAt: serverTimestamp(),
+            isAdmin: true,
+            isSystem: true,
+          });
+        }
+      }
     }
 
     if (!isSystemAuto) setNewMessage('');

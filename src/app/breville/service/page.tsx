@@ -47,6 +47,8 @@ function BrevilleServiceContent() {
   const [messages, setMessages] = useState<any[]>([]);
   const [newMessage, setNewMessage] = useState('');
   const [isUploading, setIsUploading] = useState(false);
+  // Toggle manual "toko lagi tutup" dari System Settings — dibaca live.
+  const [autoReplySettings, setAutoReplySettings] = useState<{ enabled: boolean; text: string }>({ enabled: false, text: '' });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -94,7 +96,14 @@ function BrevilleServiceContent() {
     };
     fetchBrevilleProducts();
 
-    return () => unsub();
+    const unsubSettings = onSnapshot(doc(db, "settings", "general"), (snap) => {
+      if (snap.exists()) {
+        const data = snap.data();
+        setAutoReplySettings({ enabled: !!data.autoReplyEnabled, text: data.holidayAutoReply || '' });
+      }
+    }, () => {});
+
+    return () => { unsub(); unsubSettings(); };
   }, []);
 
   useEffect(() => {
@@ -310,6 +319,22 @@ function BrevilleServiceContent() {
         createdAt: serverTimestamp()
       });
       setNewMessage('');
+
+      // Auto-Reply toko lagi tutup — cuma sekali per "sesi nunggu", jangan spam tiap
+      // pesan pelanggan. Skip kalau pesan TERAKHIR di chat ini udah auto-reply yang sama.
+      if (autoReplySettings.enabled && autoReplySettings.text.trim()) {
+        const lastMsg = messages[messages.length - 1];
+        const alreadyReplied = lastMsg?.isSystem && lastMsg?.text === autoReplySettings.text;
+        if (!alreadyReplied) {
+          await addDoc(collection(db, `tickets/${chatTicket.id}/messages`), {
+            text: autoReplySettings.text,
+            senderId: 'system',
+            senderName: 'Auto-Reply',
+            isSystem: true,
+            createdAt: serverTimestamp()
+          });
+        }
+      }
     } catch (error) {
       toast.error("Gagal mengirim pesan.");
     }

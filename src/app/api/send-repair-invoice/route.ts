@@ -29,6 +29,14 @@ export async function POST(request: Request) {
     const total = Number(ticket.totalCost || ticket.repairCost || 0);
     const hasCost = items.length > 0 || total > 0;
 
+    // Tiket batal (Cancel Fee) & void-check (dicek doang, gratis) sebelumnya nggak
+    // dibaca sama sekali di sini — dulu selalu jatuh ke pesan "servis gratis" generik.
+    const isCancelled = ['Cancelled', 'Cancelled - Pending Payment'].includes(ticket.status);
+    const cancelFee = Number(ticket.cancelFee || 0);
+    const isCancelInvoice = isCancelled && cancelFee > 0;
+    const isVoidInvoice = !!ticket.voidCheck && !hasCost && !isCancelInvoice;
+    const invoiceTitle = isCancelInvoice ? 'Invoice Pembatalan' : 'Invoice Perbaikan';
+
     let emailSent = false;
 
     if (process.env.SMTP_EMAIL && process.env.SMTP_PASSWORD && ticket.userEmail) {
@@ -55,28 +63,42 @@ export async function POST(request: Request) {
           }).join('')
         : `<tr><td style="padding: 12px 0; font-size: 14px; color: #131317;">Biaya Perbaikan</td><td style="padding: 12px 0; text-align: right; font-weight: bold; color: #131317;">Rp ${total.toLocaleString('id-ID')}</td></tr>`;
 
+      const cancelItemsHtml = `<tr style="border-bottom: 1px solid #eeeeee;"><td style="padding: 12px 0; font-size: 14px; color: #131317;">Biaya Pembatalan / Pengecekan Unit</td><td style="padding: 12px 0; text-align: right; font-weight: bold; color: #131317;">Rp ${cancelFee.toLocaleString('id-ID')}</td></tr>`;
+
       const mailOptions = {
         from: `"Bose Indonesia Service Center" <${process.env.SMTP_EMAIL}>`,
         to: ticket.userEmail,
-        subject: `Invoice Perbaikan — Tiket #${ticketId}`,
+        subject: `${invoiceTitle} — Tiket #${ticketId}`,
         html: `
           <div style="font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;max-width:600px;margin:0 auto;background:#ffffff;color:#131317;border:1px solid #eaeaea;">
             <div style="background:#131317;padding:36px 30px;text-align:center;">
               <div style="display:inline-block;background-color:#ffffff;padding:10px 24px;border-radius:4px;margin-bottom:14px;">
                 <img src="${logoSrc}" alt="BOSE" width="110" height="28" style="display:block;height:28px;width:auto;" />
               </div>
-              <p style="color:#888888;font-size:10px;text-transform:uppercase;letter-spacing:2px;margin:0;">Invoice Perbaikan</p>
+              <p style="color:#888888;font-size:10px;text-transform:uppercase;letter-spacing:2px;margin:0;">${invoiceTitle}</p>
             </div>
             <div style="padding:40px 30px;">
-              <h2 style="font-size:20px;margin-top:0;font-weight:900;text-transform:uppercase;letter-spacing:1px;">Perbaikan Selesai</h2>
-              <p style="font-size:14px;color:#555555;line-height:1.6;">Hi <strong>${ticket.userName || 'Pelanggan'}</strong>, perangkat <strong>${ticket.productName || ''}</strong> Anda sudah selesai diperiksa/diperbaiki. Berikut rincian invoice-nya.</p>
+              <h2 style="font-size:20px;margin-top:0;font-weight:900;text-transform:uppercase;letter-spacing:1px;">${isCancelInvoice ? 'Tiket Dibatalkan' : 'Perbaikan Selesai'}</h2>
+              <p style="font-size:14px;color:#555555;line-height:1.6;">Hi <strong>${ticket.userName || 'Pelanggan'}</strong>, ${isCancelInvoice ? `tiket perbaikan untuk perangkat <strong>${ticket.productName || ''}</strong> Anda telah dibatalkan. Berikut rincian tagihannya.` : `perangkat <strong>${ticket.productName || ''}</strong> Anda sudah selesai diperiksa/diperbaiki. Berikut rincian invoice-nya.`}</p>
 
               <div style="background-color:#f8f8f8;padding:20px;border-radius:8px;margin:30px 0;border-left:4px solid #131317;">
                 <p style="margin:0 0 10px;font-size:11px;color:#888;text-transform:uppercase;letter-spacing:1px;">Nomor Tiket</p>
                 <p style="margin:0;font-size:18px;font-weight:bold;letter-spacing:1px;color:#131317;">#${ticketId}</p>
               </div>
 
-              ${hasCost ? `
+              ${isCancelInvoice ? `
+              <table style="width:100%;border-collapse:collapse;margin-bottom:20px;">
+                <thead>
+                  <tr style="border-bottom:2px solid #131317;text-align:left;font-size:10px;text-transform:uppercase;color:#888;letter-spacing:1px;">
+                    <th style="padding-bottom:10px;">Deskripsi</th>
+                    <th style="padding-bottom:10px;text-align:right;">Biaya</th>
+                  </tr>
+                </thead>
+                <tbody>${cancelItemsHtml}</tbody>
+              </table>
+              <p style="text-align:right;font-size:16px;border-top:1px dashed #ccc;padding-top:15px;">Total: <strong style="color:#131317;">Rp ${cancelFee.toLocaleString('id-ID')}</strong></p>
+              <p style="font-size:12px;color:${ticket.cancelFeePaid ? '#16a34a' : '#d97706'};font-weight:bold;">${ticket.cancelFeePaid ? '✅ Sudah Lunas' : '⏳ Menunggu Pembayaran'}</p>
+              ` : hasCost ? `
               <table style="width:100%;border-collapse:collapse;margin-bottom:20px;">
                 <thead>
                   <tr style="border-bottom:2px solid #131317;text-align:left;font-size:10px;text-transform:uppercase;color:#888;letter-spacing:1px;">
@@ -88,7 +110,7 @@ export async function POST(request: Request) {
               </table>
               <p style="text-align:right;font-size:16px;border-top:1px dashed #ccc;padding-top:15px;">Total: <strong style="color:#131317;">Rp ${total.toLocaleString('id-ID')}</strong></p>
               ` : `
-              <p style="font-size:14px;color:#16a34a;font-weight:bold;background:#f0fdf4;padding:16px;border-radius:8px;">✅ Tidak ada biaya — servis gratis / ditanggung garansi.</p>
+              <p style="font-size:14px;color:#16a34a;font-weight:bold;background:#f0fdf4;padding:16px;border-radius:8px;">✅ ${isVoidInvoice ? 'Unit sudah dicek, tidak ditemukan kerusakan — servis gratis.' : 'Tidak ada biaya — servis gratis / ditanggung garansi.'}</p>
               `}
 
               <div style="margin-top:32px;text-align:center;">
