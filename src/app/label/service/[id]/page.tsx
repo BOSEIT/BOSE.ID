@@ -6,10 +6,11 @@ import { doc, getDoc } from 'firebase/firestore';
 import { useParams } from 'next/navigation';
 import { Printer } from 'lucide-react';
 
-// Label sticker buat ditempel ke unit servis — dibuka via window.open() abis Walk-In
-// Ticket dibuat, langsung trigger dialog print browser (nggak bisa full-silent, browser
-// tetap nampilin dialog Print, tapi udah otomatis kepencet begitu halaman ini kebuka).
-// Ukuran default 50mm x 30mm, ukuran label umum buat printer thermal sticker.
+// Label sticker buat ditempel ke unit servis (termasuk barang kecil kayak casing
+// earbuds) — dibuka via window.open() abis Walk-In Ticket dibuat, langsung trigger
+// dialog print browser (nggak bisa full-silent, browser tetap nampilin dialog Print,
+// tapi udah otomatis kepencet begitu halaman ini kebuka).
+// Ukuran default 30mm x 20mm — cukup kecil buat ditempel di barang mungil.
 export default function ServiceLabelPage() {
   const params = useParams();
   const [ticket, setTicket] = useState<any>(null);
@@ -52,8 +53,8 @@ export default function ServiceLabelPage() {
     <div className="min-h-screen bg-gray-100 flex flex-col items-center gap-4 py-8 print:py-0 print:bg-white font-mono text-black">
       <style>{`
         @media print {
-          @page { size: 50mm 30mm; margin: 0; }
-          html, body { width: 50mm; height: 30mm; }
+          @page { size: 30mm 20mm; margin: 0; }
+          html, body { width: 30mm; height: 20mm; }
         }
       `}</style>
 
@@ -61,18 +62,16 @@ export default function ServiceLabelPage() {
         <Printer size={14} /> Print Label
       </button>
 
-      {/* Kanvas Label 50mm x 30mm (~189px x 113px @ 96dpi) */}
-      <div className="bg-white border border-gray-300 shadow-xl print:shadow-none print:border-0 w-[189px] h-[113px] p-[3mm] flex flex-col justify-between overflow-hidden">
+      {/* Kanvas Label 30mm x 20mm (~113px x 76px @ 96dpi) — cukup kecil buat casing earbuds dkk */}
+      <div className="bg-white border border-gray-300 shadow-xl print:shadow-none print:border-0 w-[113px] h-[76px] p-[1.5mm] flex flex-col justify-between overflow-hidden">
         <div>
-          <p className="text-[7px] font-bold tracking-widest uppercase leading-none">{ticket.id}</p>
-          <p className="text-[8px] font-black uppercase leading-tight mt-1 line-clamp-1">{ticket.userName || ticket.guestName || 'Pelanggan'}</p>
+          <p className="text-[5px] font-bold tracking-widest uppercase leading-none">{ticket.id}</p>
+          <p className="text-[6.5px] font-black uppercase leading-tight mt-0.5 line-clamp-1">{ticket.userName || ticket.guestName || 'Pelanggan'}</p>
         </div>
-        <div className="text-[6.5px] leading-snug space-y-0.5">
-          <p className="line-clamp-2"><span className="font-bold">Keluhan:</span> {ticket.issueSummary || '-'}</p>
-        </div>
-        <div className="flex justify-between items-end text-[6.5px] font-bold uppercase border-t border-black pt-0.5">
-          <span>{storeName || ticket.location || '-'}</span>
-          <span>{tanggal}</span>
+        <p className="text-[5px] leading-snug line-clamp-1">{ticket.issueSummary || '-'}</p>
+        <div className="flex justify-between items-end text-[5px] font-bold uppercase border-t border-black pt-[0.5px] leading-none">
+          <span className="truncate max-w-[60%]">{storeName || ticket.location || '-'}</span>
+          <span className="shrink-0">{tanggal}</span>
         </div>
       </div>
     </div>
