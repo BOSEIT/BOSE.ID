@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { db, auth, storage } from '@/lib/firebase';
 import { collection, query, onSnapshot, doc, updateDoc, serverTimestamp, orderBy, addDoc, getDoc, where } from 'firebase/firestore';
 import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
@@ -33,22 +34,52 @@ function SearchPickerInput({
   maxResults?: number;
 }) {
   const [open, setOpen] = useState(false);
+  const [rect, setRect] = useState<{ top: number; left: number; width: number } | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // Dropdown-nya dirender lewat portal ke document.body (position: fixed, dihitung
+  // manual dari getBoundingClientRect) — bukan absolute di dalam form. Soalnya form-nya
+  // ada di dalam container `overflow-y-auto` (daftar item bisa di-scroll), dan dropdown
+  // absolute biasa bakal ketutup/kepotong sama container itu atau sama input di bawahnya.
+  const updatePosition = () => {
+    if (inputRef.current) {
+      const r = inputRef.current.getBoundingClientRect();
+      setRect({ top: r.bottom + 4, left: r.left, width: r.width });
+    }
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    updatePosition();
+    const handler = () => updatePosition();
+    window.addEventListener('scroll', handler, true);
+    window.addEventListener('resize', handler);
+    return () => {
+      window.removeEventListener('scroll', handler, true);
+      window.removeEventListener('resize', handler);
+    };
+  }, [open]);
+
   const q = value.trim().toLowerCase();
   const filtered = (q ? options.filter(o => getSearchText(o).toLowerCase().includes(q)) : options).slice(0, maxResults);
 
   return (
     <div className="relative w-full">
       <input
+        ref={inputRef}
         type="text"
         value={value}
         placeholder={placeholder}
-        onChange={(e) => { onTextChange(e.target.value); setOpen(true); }}
-        onFocus={() => setOpen(true)}
+        onChange={(e) => { onTextChange(e.target.value); updatePosition(); setOpen(true); }}
+        onFocus={() => { updatePosition(); setOpen(true); }}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         className="w-full px-4 py-2 bg-white border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-black"
       />
-      {open && filtered.length > 0 && (
-        <div className="absolute z-30 top-full left-0 right-0 mt-1 bg-white border border-gray-200 rounded-xl shadow-lg max-h-56 overflow-y-auto">
+      {open && filtered.length > 0 && rect && typeof document !== 'undefined' && createPortal(
+        <div
+          style={{ position: 'fixed', top: rect.top, left: rect.left, width: rect.width }}
+          className="z-[300] bg-white border border-gray-200 rounded-xl shadow-lg max-h-56 overflow-y-auto"
+        >
           {filtered.map((o, i) => (
             <button
               key={i}
@@ -60,7 +91,8 @@ function SearchPickerInput({
               {getSubLabel && <span className="text-[9px] text-gray-400 font-medium">{getSubLabel(o)}</span>}
             </button>
           ))}
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
@@ -103,7 +135,7 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
   const [issueDraft, setIssueDraft] = useState('');
   const [editingCustomerInfo, setEditingCustomerInfo] = useState(false);
   const [customerInfoDraft, setCustomerInfoDraft] = useState({ name: '', email: '', phone: '' });
-  const [costModal, setCostModal] = useState({ isOpen: false, items: [{ name: '', price: '', isApproved: false, productId: '', coaId: '' }], notes: '' });
+  const [costModal, setCostModal] = useState({ isOpen: false, items: [{ name: '', price: '', isApproved: false, productId: '', coaId: '', coaQuery: '' }], notes: '' });
   const [coaList, setCoaList] = useState<any[]>([]);
   const [rejectWarrantyModal, setRejectWarrantyModal] = useState({ isOpen: false, notes: '' });
   const [confirmModal, setConfirmModal] = useState({ isOpen: false, action: '', title: '', message: '', autoMessage: '' });
@@ -506,7 +538,7 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
   };
 
   const handleAddCostItem = () => {
-    setCostModal({ ...costModal, items: [...costModal.items, { name: '', price: '', isApproved: false, productId: '', coaId: '' }] });
+    setCostModal({ ...costModal, items: [...costModal.items, { name: '', price: '', isApproved: false, productId: '', coaId: '', coaQuery: '' }] });
   };
   const handleRemoveCostItem = (index: number) => {
     const newItems = costModal.items.filter((_, i) => i !== index);
@@ -566,7 +598,7 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
       }
 
       toast.success("Pengajuan harga terkirim ke pelanggan!", { id: toastId });
-      setCostModal({ isOpen: false, items: [{ name: '', price: '', isApproved: false, productId: '', coaId: '' }], notes: '' });
+      setCostModal({ isOpen: false, items: [{ name: '', price: '', isApproved: false, productId: '', coaId: '', coaQuery: '' }], notes: '' });
     } catch (e) { toast.error("Gagal mengajukan harga.", { id: toastId }); }
   };
 
@@ -1038,7 +1070,7 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
       {costModal.isOpen && (
         <div className="fixed inset-0 z-[200] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white p-8 rounded-3xl max-w-lg w-full shadow-2xl relative max-h-[90vh] flex flex-col">
-            <button onClick={() => setCostModal({isOpen: false, items: [{ name: '', price: '', isApproved: false, productId: '', coaId: '' }], notes: ''})} className="absolute top-5 right-5 text-gray-400 hover:text-black"><X size={20} /></button>
+            <button onClick={() => setCostModal({isOpen: false, items: [{ name: '', price: '', isApproved: false, productId: '', coaId: '', coaQuery: '' }], notes: ''})} className="absolute top-5 right-5 text-gray-400 hover:text-black"><X size={20} /></button>
             <div className="w-16 h-16 bg-green-50 text-green-600 rounded-full flex items-center justify-center mx-auto mb-4 shrink-0"><DollarSign size={32}/></div>
             <h3 className="text-xl font-extrabold mb-2 uppercase tracking-widest text-center text-black shrink-0">Pengajuan Harga</h3>
             
@@ -1158,7 +1190,7 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
                   </span>
                </div>
                <div className="flex gap-3">
-                  <button onClick={() => setCostModal({isOpen: false, items: [{ name: '', price: '', isApproved: false, productId: '', coaId: '' }], notes: ''})} className="flex-1 py-3.5 bg-gray-100 text-gray-600 text-[10px] font-bold uppercase tracking-widest rounded-xl hover:bg-gray-200 transition">Batal</button>
+                  <button onClick={() => setCostModal({isOpen: false, items: [{ name: '', price: '', isApproved: false, productId: '', coaId: '', coaQuery: '' }], notes: ''})} className="flex-1 py-3.5 bg-gray-100 text-gray-600 text-[10px] font-bold uppercase tracking-widest rounded-xl hover:bg-gray-200 transition">Batal</button>
                   <button onClick={submitCostProposal} className="flex-[2] py-3.5 bg-black text-white text-[10px] font-bold uppercase tracking-widest rounded-xl hover:bg-gray-800 transition flex items-center justify-center gap-2"><Send size={14}/> Ajukan ke Pelanggan</button>
                </div>
             </div>
