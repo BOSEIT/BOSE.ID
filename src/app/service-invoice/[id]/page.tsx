@@ -116,12 +116,13 @@ export default function ServiceInvoicePage() {
             <div className="flex items-start gap-4">
               <Image src="/bose-logo.png" alt="Bose" width={64} height={64} className="object-contain shrink-0" />
               <div>
-                <p className="text-lg font-black tracking-tight text-[#131317] uppercase leading-tight">PT Prima Audio Indonesia</p>
-                <p className="text-[11px] text-gray-500 mt-1 leading-relaxed font-medium max-w-[260px]">
-                  Ruko Golf Island, Jl. Pantai Indah Kapuk No.179<br/>
-                  Jakarta Utara 14460, Indonesia
+                <p className="text-lg font-black tracking-tight text-[#131317] uppercase leading-tight">PT Prima Prestasi Indonesia</p>
+                <p className="text-[11px] text-gray-500 mt-1 leading-relaxed font-medium max-w-[280px]">
+                  Jalan Pantai Indah Kapuk, Rukan Theme Park Blok E 181, Kamal Muara - Penjaringan<br/>
+                  Jakarta Utara, DKI Jakarta 14470, Indonesia
                 </p>
-                <p className="text-[11px] text-gray-500 mt-1 font-bold">support@bettersound.id</p>
+                <p className="text-[11px] text-gray-500 mt-1 font-bold">Telp. 021-6918384 &amp; 021-6918483 — support@bettersound.id</p>
+                <p className="text-[10px] text-gray-400 mt-1">NPWP: 86.264.523.1-044.000</p>
               </div>
             </div>
 
@@ -273,27 +274,28 @@ export default function ServiceInvoicePage() {
           <div className="mt-10 pt-6 border-t border-gray-100">
             <h3 className="text-[10px] font-black text-gray-500 uppercase tracking-widest mb-3">Syarat &amp; Ketentuan</h3>
             <ol className="text-[10px] text-gray-500 leading-relaxed space-y-1.5 list-decimal list-inside">
-              <li>Garansi perbaikan berlaku untuk kerusakan yang sama dengan yang diperbaiki, sesuai kebijakan Service Center yang diinformasikan saat serah terima unit. Garansi tidak berlaku untuk kerusakan akibat pemakaian tidak wajar, benturan, cairan, atau modifikasi/pembongkaran tidak resmi.</li>
-              <li>Unit yang telah selesai diproses namun tidak diambil dalam jangka waktu tertentu sejak konfirmasi Ready to Pickup dapat dikenakan biaya penitipan sesuai kebijakan Service Center.</li>
-              <li>Pembayaran dilakukan secara tunai atau non-tunai di Service Center pada saat pengambilan unit, kecuali disepakati lain.</li>
-              <li>Invoice ini sah sebagai bukti transaksi perbaikan/pemeriksaan unit di Bose Service Center.</li>
+              <li>Garansi terbatas kami mencakup seluruh komponen yang cacat material dan pengerjaan. Kerusakan akibat pemakaian yang tidak wajar/tidak semestinya, kecelakaan, kelembapan berlebih, serangga, pengemasan yang tidak tepat, petir, lonjakan listrik, atau modifikasi/pembongkaran tidak resmi tidak termasuk dalam cakupan garansi.</li>
+              <li>Garansi penuh berlaku selama 2 (dua) bulan (60 hari) untuk kerusakan yang sama, sesuai cakupan garansi produk &amp; servis kami pada poin 1 di atas.</li>
+              <li>Kami tidak bertanggung jawab atas barang yang dititipkan di service center kami dan tidak diambil dalam waktu 2 (dua) bulan, terhitung sejak kami memberikan konfirmasi bahwa barang telah selesai diperbaiki.</li>
+              <li>Pembayaran dapat dilakukan secara tunai atau melalui rekening Bank BCA 528-5979-797 a/n PT Prima Prestasi Indonesia.</li>
             </ol>
           </div>
 
           {/* SIGNATURE */}
           <div className="mt-10 flex justify-between items-end gap-8">
             <div>
+              <p className="text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-1">Diterima dalam kondisi baik &amp; sesuai oleh:</p>
               <div className="w-48 border-b border-gray-300 h-14"></div>
               <p className="text-[10px] font-bold text-gray-500 mt-1 uppercase tracking-widest">Tanda Tangan &amp; Tanggal</p>
             </div>
             <div className="text-right">
-              <p className="text-[10px] font-bold text-gray-500 uppercase tracking-widest">PT Prima Audio Indonesia</p>
+              <p className="text-[10px] font-bold text-gray-500 uppercase tracking-widest">PT Prima Prestasi Indonesia</p>
             </div>
           </div>
         </div>
 
         <div className="border-t border-gray-100 px-6 sm:px-10 md:px-14 py-6 flex justify-between items-center text-[9px] font-bold text-gray-400 uppercase tracking-widest">
-          <span>Ruko Golf Island, Jl. Pantai Indah Kapuk No.179, Jakarta Utara 14460 — support@bettersound.id</span>
+          <span>Jalan Pantai Indah Kapuk, Rukan Theme Park Blok E 181, Kamal Muara - Penjaringan, Jakarta Utara 14470</span>
           <span className="tracking-[0.3em] font-black text-black shrink-0 ml-4">SOUND IS POWER</span>
         </div>
 
