@@ -109,27 +109,24 @@ export default function ServiceInvoicePage() {
 
       <div className="bg-white w-full max-w-[210mm] print:min-h-[297mm] shadow-[0_20px_50px_rgba(0,0,0,0.2)] print:shadow-none print:w-full print:max-w-full flex flex-col text-[13px]">
 
-        <div className="p-6 sm:p-10 md:p-14 flex-1">
+        <div className="p-6 sm:p-8 md:p-10 flex-1">
 
           {/* LETTERHEAD */}
-          <div className="flex flex-col sm:flex-row justify-between items-start gap-6 pb-6 border-b-2 border-black">
-            <div className="flex items-start gap-4">
-              <Image src="/bose-logo.png" alt="Bose" width={64} height={64} className="object-contain shrink-0" />
-              <div>
-                <p className="text-lg font-black tracking-tight text-[#131317] uppercase leading-tight">PT Prima Prestasi Indonesia</p>
-                <p className="text-[11px] text-gray-500 mt-1 leading-relaxed font-medium max-w-[280px]">
-                  Jalan Pantai Indah Kapuk, Rukan Theme Park Blok E 181, Kamal Muara - Penjaringan<br/>
-                  Jakarta Utara, DKI Jakarta 14470, Indonesia
-                </p>
-                <p className="text-[11px] text-gray-500 mt-1 font-bold">Telp. 021-6918384 &amp; 021-6918483 — support@bettersound.id</p>
-                <p className="text-[10px] text-gray-400 mt-1">NPWP: 86.264.523.1-044.000</p>
-              </div>
+          <div className="flex flex-col sm:flex-row justify-between items-start gap-6 pb-4 border-b-2 border-black">
+            <div>
+              <Image src="/bose-logo.png" alt="Bose" width={133} height={16} className="object-contain object-left mb-2" />
+              <p className="text-[11px] text-gray-500 leading-relaxed font-medium max-w-[280px]">
+                Jalan Pantai Indah Kapuk, Rukan Theme Park Blok E 181, Kamal Muara - Penjaringan<br/>
+                Jakarta Utara, DKI Jakarta 14470, Indonesia
+              </p>
+              <p className="text-[11px] text-gray-500 mt-1 font-bold">Telp. 021-6918384 &amp; 021-6918483 — support@bettersound.id</p>
+              <p className="text-[10px] text-gray-400 mt-1">NPWP: 86.264.523.1-044.000</p>
             </div>
 
             <div className="text-left sm:text-right">
               <h1 className="text-3xl font-black tracking-tighter text-[#131317] uppercase">Invoice</h1>
               <p className="text-[10px] font-black text-gray-400 uppercase tracking-[0.3em] mt-0.5">{invoiceTitle}</p>
-              <div className="mt-3 text-[11px] space-y-1">
+              <div className="mt-2 text-[11px] space-y-1">
                 <p className="text-gray-500">Tanggal: <span className="font-black text-[#131317]">{finishedDate ? finishedDate.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }) : '-'}</span></p>
                 <p className="text-gray-500">No. Invoice: <span className="font-black text-[#131317]">{ticket.id}</span></p>
                 {referenceLine && <p className="text-gray-500">Referensi: <span className="font-black text-[#131317]">{referenceLine}</span></p>}
@@ -138,7 +135,7 @@ export default function ServiceInvoicePage() {
           </div>
 
           {/* CUSTOMER / TOKO / INFO */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 sm:gap-8 my-8 text-sm">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 sm:gap-8 my-5 text-sm">
             <div>
               <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2">Pelanggan</h3>
               <p className="font-black text-[#131317] uppercase">{ticket.userName || ticket.guestName || 'Pelanggan'}</p>
@@ -170,7 +167,7 @@ export default function ServiceInvoicePage() {
 
           {/* HASIL ANALISA TEKNISI */}
           {ticket.techNotes && (
-            <div className="mb-6 bg-gray-50 border border-gray-100 rounded p-4">
+            <div className="mb-4 bg-gray-50 border border-gray-100 rounded p-3.5">
               <h3 className="text-[10px] font-black text-gray-500 uppercase tracking-widest mb-1.5">Hasil Analisa Teknisi</h3>
               <p className="text-xs text-gray-700 leading-relaxed whitespace-pre-line">{ticket.techNotes}</p>
             </div>
@@ -178,7 +175,7 @@ export default function ServiceInvoicePage() {
 
           {/* VOID / PART DISCONTINUED CALLOUT */}
           {ticket.voidCheck && (
-            <div className="mb-6 flex items-start gap-3 bg-gray-50 border border-gray-200 rounded p-4">
+            <div className="mb-4 flex items-start gap-3 bg-gray-50 border border-gray-200 rounded p-3.5">
               <Ban size={18} className="text-gray-500 mt-0.5 shrink-0" />
               <div>
                 <p className="text-xs font-black text-[#131317] uppercase tracking-widest">Hasil Pemeriksaan: Tidak Ada Kerusakan</p>
@@ -187,7 +184,7 @@ export default function ServiceInvoicePage() {
             </div>
           )}
           {ticket.partDiscontinued && (
-            <div className="mb-6 flex items-start gap-3 bg-orange-50 border border-orange-200 rounded p-4">
+            <div className="mb-4 flex items-start gap-3 bg-orange-50 border border-orange-200 rounded p-3.5">
               <ShieldAlert size={18} className="text-orange-600 mt-0.5 shrink-0" />
               <div>
                 <p className="text-xs font-black text-orange-800 uppercase tracking-widest">Sparepart Discontinued</p>
@@ -213,9 +210,9 @@ export default function ServiceInvoicePage() {
                   </thead>
                   <tbody className="text-sm">
                     <tr className="border-b border-gray-100">
-                      <td className="py-4 font-bold text-[#131317]">Biaya Pembatalan / Pengecekan Unit</td>
-                      <td className="py-4 text-center text-gray-500">1</td>
-                      <td className="py-4 text-right font-bold text-[#131317]">Rp {cancelFee.toLocaleString('id-ID')}</td>
+                      <td className="py-3 font-bold text-[#131317]">Biaya Pembatalan / Pengecekan Unit</td>
+                      <td className="py-3 text-center text-gray-500">1</td>
+                      <td className="py-3 text-right font-bold text-[#131317]">Rp {cancelFee.toLocaleString('id-ID')}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -230,24 +227,24 @@ export default function ServiceInvoicePage() {
                     <tr className="border-b-2 border-black text-[10px] uppercase tracking-[0.15em] text-gray-500">
                       <th className="py-2.5 font-black text-black">Deskripsi</th>
                       <th className="py-2.5 font-black text-black w-16 text-center">Qty</th>
-                      <th className="py-2.5 font-black text-black w-36">COA</th>
+                      <th className="py-2.5 font-black text-black w-36">Product ID</th>
                       <th className="py-2.5 font-black text-right text-black w-40">Jumlah</th>
                     </tr>
                   </thead>
                   <tbody className="text-sm">
                     {items.map((item, i) => (
                       <tr key={i} className="border-b border-gray-100">
-                        <td className="py-4 font-bold text-[#131317]">{item.name}</td>
-                        <td className="py-4 text-center text-gray-500">1</td>
-                        <td className="py-4 text-xs font-bold text-gray-500">{item.coaCode ? `${item.coaCode} — ${item.coaName || ''}` : '—'}</td>
-                        <td className="py-4 text-right font-bold text-[#131317]">Rp {Number(item.price).toLocaleString('id-ID')}</td>
+                        <td className="py-3 font-bold text-[#131317]">{item.name}</td>
+                        <td className="py-3 text-center text-gray-500">1</td>
+                        <td className="py-3 text-xs font-bold text-gray-500">{item.productId || '—'}</td>
+                        <td className="py-3 text-right font-bold text-[#131317]">Rp {Number(item.price).toLocaleString('id-ID')}</td>
                       </tr>
                     ))}
                     {items.length === 0 && (
                       <tr className="border-b border-gray-100">
-                        <td className="py-4 font-bold text-[#131317]" colSpan={2}>Biaya Perbaikan</td>
-                        <td className="py-4 text-xs font-bold text-gray-500">—</td>
-                        <td className="py-4 text-right font-bold text-[#131317]">Rp {total.toLocaleString('id-ID')}</td>
+                        <td className="py-3 font-bold text-[#131317]" colSpan={2}>Biaya Perbaikan</td>
+                        <td className="py-3 text-xs font-bold text-gray-500">—</td>
+                        <td className="py-3 text-right font-bold text-[#131317]">Rp {total.toLocaleString('id-ID')}</td>
                       </tr>
                     )}
                   </tbody>
@@ -261,7 +258,7 @@ export default function ServiceInvoicePage() {
               <TotalsBlock subtotal={subtotalExclPpn} ppn={ppnAmount} total={total} label="Total Biaya" />
             </>
           ) : (
-            <div className="bg-[#fcfcfc] border border-gray-100 rounded p-8 text-center mb-8">
+            <div className="bg-[#fcfcfc] border border-gray-100 rounded p-6 text-center mb-5">
               <ShieldCheck size={32} className="text-green-600 mx-auto mb-3" strokeWidth={1.5}/>
               <p className="font-black text-[#131317] uppercase tracking-widest text-sm">Tidak Ada Biaya</p>
               <p className="text-xs text-gray-500 mt-1.5">
@@ -271,9 +268,9 @@ export default function ServiceInvoicePage() {
           )}
 
           {/* TERMS & CONDITIONS */}
-          <div className="mt-10 pt-6 border-t border-gray-100">
-            <h3 className="text-[10px] font-black text-gray-500 uppercase tracking-widest mb-3">Syarat &amp; Ketentuan</h3>
-            <ol className="text-[10px] text-gray-500 leading-relaxed space-y-1.5 list-decimal list-inside">
+          <div className="mt-6 pt-4 border-t border-gray-100">
+            <h3 className="text-[10px] font-black text-gray-500 uppercase tracking-widest mb-2">Syarat &amp; Ketentuan</h3>
+            <ol className="text-[9px] text-gray-500 leading-snug space-y-1 list-decimal list-inside">
               <li>Garansi terbatas kami mencakup seluruh komponen yang cacat material dan pengerjaan. Kerusakan akibat pemakaian yang tidak wajar/tidak semestinya, kecelakaan, kelembapan berlebih, serangga, pengemasan yang tidak tepat, petir, lonjakan listrik, atau modifikasi/pembongkaran tidak resmi tidak termasuk dalam cakupan garansi.</li>
               <li>Garansi penuh berlaku selama 2 (dua) bulan (60 hari) untuk kerusakan yang sama, sesuai cakupan garansi produk &amp; servis kami pada poin 1 di atas.</li>
               <li>Kami tidak bertanggung jawab atas barang yang dititipkan di service center kami dan tidak diambil dalam waktu 2 (dua) bulan, terhitung sejak kami memberikan konfirmasi bahwa barang telah selesai diperbaiki.</li>
@@ -282,19 +279,19 @@ export default function ServiceInvoicePage() {
           </div>
 
           {/* SIGNATURE */}
-          <div className="mt-10 flex justify-between items-end gap-8">
+          <div className="mt-6 flex justify-between items-end gap-8">
             <div>
               <p className="text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-1">Diterima dalam kondisi baik &amp; sesuai oleh:</p>
-              <div className="w-48 border-b border-gray-300 h-14"></div>
+              <div className="w-48 border-b border-gray-300 h-10"></div>
               <p className="text-[10px] font-bold text-gray-500 mt-1 uppercase tracking-widest">Tanda Tangan &amp; Tanggal</p>
             </div>
             <div className="text-right">
-              <p className="text-[10px] font-bold text-gray-500 uppercase tracking-widest">PT Prima Prestasi Indonesia</p>
+              <Image src="/bose-logo.png" alt="Bose" width={80} height={10} className="object-contain ml-auto" />
             </div>
           </div>
         </div>
 
-        <div className="border-t border-gray-100 px-6 sm:px-10 md:px-14 py-6 flex justify-between items-center text-[9px] font-bold text-gray-400 uppercase tracking-widest">
+        <div className="border-t border-gray-100 px-6 sm:px-8 md:px-10 py-4 flex justify-between items-center text-[9px] font-bold text-gray-400 uppercase tracking-widest">
           <span>Jalan Pantai Indah Kapuk, Rukan Theme Park Blok E 181, Kamal Muara - Penjaringan, Jakarta Utara 14470</span>
           <span className="tracking-[0.3em] font-black text-black shrink-0 ml-4">SOUND IS POWER</span>
         </div>
@@ -306,8 +303,8 @@ export default function ServiceInvoicePage() {
 
 function TotalsBlock({ subtotal, ppn, total, label }: { subtotal: number; ppn: number; total: number; label: string }) {
   return (
-    <div className="flex justify-end mb-8">
-      <div className="w-full sm:w-5/12 space-y-2 text-sm">
+    <div className="flex justify-end mb-5">
+      <div className="w-full sm:w-5/12 space-y-1.5 text-sm">
         <div className="flex justify-between text-xs text-gray-500 font-medium">
           <span>Subtotal (sebelum PPN)</span>
           <span>Rp {subtotal.toLocaleString('id-ID')}</span>
