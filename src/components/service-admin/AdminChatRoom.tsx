@@ -546,24 +546,20 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
       // Invoice sekarang dikirim manual (tombol "Kirim Invoice" di panel Info & Aksi)
       // buat semua jalur completion, bukan auto pas status jadi 'Completed'.
 
-      // [+] POIN 14: TEMBAK API EMAIL DARI RUANG OBROLAN ADMIN
-      if (action && !silent) {
-         try {
-            if (selectedTicket.userEmail) {
-               await fetch('/api/send-service-email', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                     email: selectedTicket.userEmail,
-                     ticketId: selectedTicket.id,
-                     status: action,
-                     message: autoMessage || "Status tiket perbaikan Anda diperbarui."
-                  })
-               });
-            }
-         } catch (emailErr) {
-            console.warn("Gagal menembak API email notifikasi:", emailErr);
-         }
+      // [+] POIN 14: TEMBAK API EMAIL DARI RUANG OBROLAN ADMIN — nggak di-await,
+      // SMTP bisa makan beberapa detik dan itu jangan sampai bikin staff nunggu
+      // cuma buat pindah status 1 tiket. Jalan di background.
+      if (action && !silent && selectedTicket.userEmail) {
+         fetch('/api/send-service-email', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+               email: selectedTicket.userEmail,
+               ticketId: selectedTicket.id,
+               status: action,
+               message: autoMessage || "Status tiket perbaikan Anda diperbarui."
+            })
+         }).catch(emailErr => console.warn("Gagal menembak API email notifikasi:", emailErr));
       }
 
       toast.success("Aksi berhasil dijalankan!", { id: toastId });

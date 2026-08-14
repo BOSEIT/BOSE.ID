@@ -542,42 +542,46 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
         createdAt: serverTimestamp()
       });
 
-      // [+] POIN 14: TEMBAK API EMAIL NOTIFIKASI OTOMATIS
-      try {
-         const tSnap = await getDoc(doc(db, "tickets", ticketId));
-         if (tSnap.exists() && tSnap.data().userEmail) {
-            const ticketData = tSnap.data();
-            await fetch('/api/send-service-email', {
-               method: 'POST',
-               headers: { 'Content-Type': 'application/json' },
-               body: JSON.stringify({
-                  email: ticketData.userEmail,
-                  ticketId: ticketId,
-                  status: action,
-                  customerName: ticketData.userName,
-                  productName: ticketData.productName,
-                  message: autoMessage || "Status perbaikan perangkat Anda telah diperbarui."
-               })
-            });
-            // Kirim review request saat tiket Selesai/Completed (sekali saja)
-            if (['Completed', 'Selesai', 'Ready to Pickup', 'Closed'].includes(action) && !ticketData.reviewEmailSent) {
-               await fetch('/api/send-service-email', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                     email: ticketData.userEmail,
-                     ticketId: ticketId,
-                     action: 'REVIEW_REQUEST',
-                     customerName: ticketData.userName,
-                     productName: ticketData.productName,
-                  })
-               });
-               await updateDoc(doc(db, 'tickets', ticketId), { reviewEmailSent: true });
-            }
-         }
-      } catch (emailErr) {
-         console.warn("Gagal menembak API email notifikasi:", emailErr);
-      }
+      // [+] POIN 14: TEMBAK API EMAIL NOTIFIKASI OTOMATIS — nggak di-await, SMTP bisa
+      // makan beberapa detik dan itu jangan sampai bikin staff nunggu cuma buat
+      // pindah status 1 tiket. Jalan di background.
+      (async () => {
+        try {
+           const tSnap = await getDoc(doc(db, "tickets", ticketId));
+           if (tSnap.exists() && tSnap.data().userEmail) {
+              const ticketData = tSnap.data();
+              await fetch('/api/send-service-email', {
+                 method: 'POST',
+                 headers: { 'Content-Type': 'application/json' },
+                 body: JSON.stringify({
+                    email: ticketData.userEmail,
+                    ticketId: ticketId,
+                    status: action,
+                    customerName: ticketData.userName,
+                    productName: ticketData.productName,
+                    message: autoMessage || "Status perbaikan perangkat Anda telah diperbarui."
+                 })
+              });
+              // Kirim review request saat tiket Selesai/Completed (sekali saja)
+              if (['Completed', 'Selesai', 'Ready to Pickup', 'Closed'].includes(action) && !ticketData.reviewEmailSent) {
+                 await fetch('/api/send-service-email', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                       email: ticketData.userEmail,
+                       ticketId: ticketId,
+                       action: 'REVIEW_REQUEST',
+                       customerName: ticketData.userName,
+                       productName: ticketData.productName,
+                    })
+                 });
+                 await updateDoc(doc(db, 'tickets', ticketId), { reviewEmailSent: true });
+              }
+           }
+        } catch (emailErr) {
+           console.warn("Gagal menembak API email notifikasi:", emailErr);
+        }
+      })();
 
       if (action === 'Closed') toast.success("Tiket masuk ke Arsip.", { id: toastId });
       else toast.success("Status diperbarui!", { id: toastId });
