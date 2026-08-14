@@ -297,6 +297,12 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
 
     setIsSubmittingWalkIn(true);
     const toastId = toast.loading("Membuat tiket Walk-In...");
+
+    // Buka window kosong DI SINI (bukan setelah await) — begitu ada async gap, browser
+    // udah nggak nganggep ini "user gesture" lagi dan window.open bakal ke-block popup.
+    // Diarahkan ke halaman label begitu ticket ID-nya udah ada.
+    const printWin = typeof window !== 'undefined' ? window.open('', '_blank', 'width=400,height=350') : null;
+
     // Nandain lagi nulis ke collection mana pas error, soalnya alur ini nulis
     // ke 4 tempat berbeda dan "permission-denied" doang nggak bilang yang mana.
     let step = 'inisialisasi';
@@ -395,6 +401,10 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
       });
 
       toast.success("Tiket berhasil dibuat!", { id: toastId });
+
+      if (printWin) printWin.location.href = `/label/service/${customId}`;
+      else toast('Popup diblokir browser — buka manual: ' + `/label/service/${customId}`, { icon: '🖨️', duration: 6000 });
+
       setWalkInModal(false);
       setWalkInForm({ name: '', email: '', phone: '', product: '', sn: '', issue: '', kelengkapan: '' });
       setFoundUser(null);
@@ -418,6 +428,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
       console.error(`Walk-In Ticket Error (step: ${step}):`, error);
       const detail = error?.code || error?.message || 'Unknown error';
       toast.error(`Gagal di tahap "${step}": ${detail}`, { id: toastId, duration: 8000 });
+      printWin?.close(); // Tiket gagal dibuat — tutup window kosong yang kadung kebuka
     } finally {
       setIsSubmittingWalkIn(false);
     }
