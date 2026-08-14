@@ -77,6 +77,15 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
   const [isUploadingProof, setIsUploadingProof] = useState(false);
   const proofFileRef = useRef<HTMLInputElement>(null);
 
+  // Unit yang udah "di-antre" lewat "+ Tambah Unit Lain" — walkInForm.product/sn/issue/
+  // kelengkapan + state garansi di atas selalu representasiin unit yang LAGI diisi
+  // sekarang (belum masuk antrean). Data customer (name/email/phone/foundUser) dipakai
+  // bareng buat semua unit dalam satu pengajuan.
+  const [walkInUnits, setWalkInUnits] = useState<Array<{
+    productName: string; sn: string; issue: string; kelengkapan: string;
+    warrantySource: WarrantySource; warrantyInfo: WarrantyInfo | null; purchaseDate: string; warrantyProofUrl: string;
+  }>>([]);
+
   const [walkInForm, setWalkInForm] = useState({
     name: '', email: '', phone: '', product: '', sn: '', issue: '', kelengkapan: ''
   });
@@ -286,7 +295,31 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
     const dateString = `${String(today.getDate()).padStart(2, '0')}${String(today.getMonth() + 1).padStart(2, '0')}${today.getFullYear()}`;
     const suffix = String(Math.floor(1000 + Math.random() * 9000));
     const prefix = brand === 'Breville' ? 'BREVILLE' : 'BOSE';
-    return { customId: `${prefix}${dateString}-${suffix}`, pin: Math.floor(100000 + Math.random() * 900000).toString() };
+    return `${prefix}${dateString}-${suffix}`;
+  };
+
+  // Satu PIN dipakai bareng buat SEMUA unit dalam satu pengajuan Walk-In (batch).
+  const generatePin = () => Math.floor(100000 + Math.random() * 900000).toString();
+
+  const handleAddAnotherWalkInUnit = () => {
+    if (!walkInForm.product) return toast.error("Pilih produk dulu!");
+    if (!walkInForm.issue) return toast.error("Isi kendala dulu!");
+    setWalkInUnits(prev => [...prev, {
+      productName: walkInForm.product, sn: walkInForm.sn, issue: walkInForm.issue, kelengkapan: walkInForm.kelengkapan,
+      warrantySource, warrantyInfo, purchaseDate, warrantyProofUrl,
+    }]);
+    setWalkInForm(prev => ({ ...prev, product: '', sn: '', issue: '', kelengkapan: '' }));
+    setUseManualProduct(false);
+    setWarrantyInfo(null);
+    setWarrantySource('UNKNOWN');
+    setOrderIdInput('');
+    setPurchaseDate('');
+    setWarrantyProofUrl('');
+    toast.success("Unit ditambahkan ke antrean.");
+  };
+
+  const handleRemoveQueuedWalkInUnit = (index: number) => {
+    setWalkInUnits(prev => prev.filter((_, i) => i !== index));
   };
 
   const handleWalkInSubmit = async (e: React.FormEvent) => {
@@ -308,43 +341,8 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
     let step = 'inisialisasi';
 
     try {
-      const { customId, pin } = generateTicketId(walkInBrand);
       const finalUserId = foundUser ? foundUser.id : `GUEST-${Date.now()}`;
       const conciergeName = walkInBrand === 'Breville' ? 'Breville Care' : 'Bose Concierge';
-
-      // Daftarkan unit ke customer_units jika belum ada
-      const isExistingUnit = foundUnits.some(u => u.productName === walkInForm.product);
-      if (!isExistingUnit) {
-        step = 'customer_units';
-        await addDoc(collection(db, "customer_units"), {
-          userId: finalUserId,
-          pin: pin,
-          productName: walkInForm.product,
-          sn: walkInForm.sn.trim() || '',
-          createdAt: serverTimestamp()
-        });
-      }
-
-      // Hitung status warranty berdasarkan sumber
-      let finalWarrantyStatus = 'PENDING_VERIFICATION';
-      let finalWarrantyExpiry: string | null = null;
-      let finalLinkedOrderId: string | null = null;
-      let finalWarrantySource = warrantySource;
-
-      if (warrantySource === 'OUR_ORDER' && warrantyInfo?.found) {
-        finalWarrantyStatus = warrantyInfo.inWarranty
-          ? 'IN_WARRANTY'
-          : warrantyInfo.expiryDate
-          ? 'OUT_OF_WARRANTY'
-          : 'PENDING_ACTIVATION'; // Order ditemukan tapi belum COMPLETED
-        finalWarrantyExpiry = warrantyInfo.expiryDate;
-        finalLinkedOrderId = warrantyInfo.orderId;
-      } else if (warrantySource === 'EXTERNAL' && purchaseDate) {
-        const expiry = new Date(purchaseDate);
-        expiry.setFullYear(expiry.getFullYear() + 1);
-        finalWarrantyExpiry = expiry.toISOString();
-        finalWarrantyStatus = expiry > new Date() ? 'IN_WARRANTY' : 'OUT_OF_WARRANTY';
-      }
 
       // Toko yang jadi Service Center (misal Pantai Indah Kapuk) bengkel teknisinya
       // fisik ada di situ juga — walk-in di toko ini langsung masuk antrean teknisi,
@@ -353,59 +351,110 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
       const isAtServiceCenter = !!originStore?.isServiceCenter;
       const initialStatus = isAtServiceCenter ? 'In Queue' : 'Awaiting Device';
 
-      step = 'tickets (buat tiket utama)';
-      await setDoc(doc(db, "tickets", customId), {
-        userId: finalUserId,
-        userName: walkInForm.name,
-        userEmail: walkInForm.email.toLowerCase() || 'walkin@store.local',
-        phone: walkInForm.phone,
-        productName: walkInForm.product,
-        serialNumber: walkInForm.sn.trim() || '-',
-        issueSummary: walkInForm.issue,
-        kelengkapan: walkInForm.kelengkapan,
-        brand: walkInBrand,
-        trackingPin: pin,
-        status: initialStatus,
-        origin: 'walk_in',
-        location: agent.storeId || 'Pusat',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-        ...(initialStatus === 'In Queue' && { techQueuedAt: serverTimestamp() }),
-        totalCost: 0,
-        unreadAdmin: false,
-        unreadCustomer: true,
-        lastMessage: "Perangkat diterima di Front Desk.",
-        warrantySource: finalWarrantySource,
-        warrantyStatus: finalWarrantyStatus,
-        warrantyExpiry: finalWarrantyExpiry,
-        linkedOrderId: finalLinkedOrderId,
-        ...(warrantyProofUrl && { warrantyProofUrl }),
-        ...(purchaseDate && { warrantyPurchaseDate: purchaseDate }),
-      });
+      // Semua unit yang di-antre + unit yang lagi diisi sekarang — jadi tiket TERPISAH
+      // per unit, tapi berbagi 1 PIN & batchId biar cukup lacak/print sekali buat semuanya.
+      const allUnits = [...walkInUnits, {
+        productName: walkInForm.product, sn: walkInForm.sn, issue: walkInForm.issue, kelengkapan: walkInForm.kelengkapan,
+        warrantySource, warrantyInfo, purchaseDate, warrantyProofUrl,
+      }];
+      const pin = generatePin();
+      const batchId = `BATCH-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      const createdTickets: { id: string; productName: string }[] = [];
 
-      step = 'tickets/messages (pesan pembuka)';
-      await addDoc(collection(db, `tickets/${customId}/messages`), {
-        text: isAtServiceCenter
-          ? `📦 Halo ${walkInForm.name}! Perangkat ${walkInForm.product} Anda telah kami terima di Service Center dan langsung masuk ke antrean teknisi kami.`
-          : `📦 Halo ${walkInForm.name}! Perangkat ${walkInForm.product} Anda telah kami terima di Front Desk. Saat ini sedang menunggu proses pengiriman internal menuju Service Center Pusat kami.`,
-        senderId: 'system',
-        senderName: conciergeName,
-        isSystem: true,
-        createdAt: serverTimestamp()
-      });
+      for (const unit of allUnits) {
+        const customId = generateTicketId(walkInBrand);
 
-      step = 'tickets/logs (log internal)';
-      await addDoc(collection(db, `tickets/${customId}/logs`), {
-        text: `Admin/Front Desk (${agent.name}) membuat tiket Walk-In. Perangkat berstatus ${initialStatus}${isAtServiceCenter ? ' (dibuat langsung di Service Center).' : ' (menunggu kirim ke Service Center Pusat).'}`,
-        createdAt: serverTimestamp()
-      });
+        // Daftarkan unit ke customer_units jika belum ada
+        const isExistingUnit = foundUnits.some(u => u.productName === unit.productName);
+        if (!isExistingUnit) {
+          step = 'customer_units';
+          await addDoc(collection(db, "customer_units"), {
+            userId: finalUserId,
+            pin: pin,
+            productName: unit.productName,
+            sn: unit.sn.trim() || '',
+            createdAt: serverTimestamp()
+          });
+        }
 
-      toast.success("Tiket berhasil dibuat!", { id: toastId });
+        // Hitung status warranty berdasarkan sumber
+        let finalWarrantyStatus = 'PENDING_VERIFICATION';
+        let finalWarrantyExpiry: string | null = null;
+        let finalLinkedOrderId: string | null = null;
 
-      if (printWin) printWin.location.href = `/label/service/${customId}`;
-      else toast('Popup diblokir browser — buka manual: ' + `/label/service/${customId}`, { icon: '🖨️', duration: 6000 });
+        if (unit.warrantySource === 'OUR_ORDER' && unit.warrantyInfo?.found) {
+          finalWarrantyStatus = unit.warrantyInfo.inWarranty
+            ? 'IN_WARRANTY'
+            : unit.warrantyInfo.expiryDate
+            ? 'OUT_OF_WARRANTY'
+            : 'PENDING_ACTIVATION'; // Order ditemukan tapi belum COMPLETED
+          finalWarrantyExpiry = unit.warrantyInfo.expiryDate;
+          finalLinkedOrderId = unit.warrantyInfo.orderId;
+        } else if (unit.warrantySource === 'EXTERNAL' && unit.purchaseDate) {
+          const expiry = new Date(unit.purchaseDate);
+          expiry.setFullYear(expiry.getFullYear() + 1);
+          finalWarrantyExpiry = expiry.toISOString();
+          finalWarrantyStatus = expiry > new Date() ? 'IN_WARRANTY' : 'OUT_OF_WARRANTY';
+        }
+
+        step = 'tickets (buat tiket utama)';
+        await setDoc(doc(db, "tickets", customId), {
+          userId: finalUserId,
+          userName: walkInForm.name,
+          userEmail: walkInForm.email.toLowerCase() || 'walkin@store.local',
+          phone: walkInForm.phone,
+          productName: unit.productName,
+          serialNumber: unit.sn.trim() || '-',
+          issueSummary: unit.issue,
+          kelengkapan: unit.kelengkapan,
+          brand: walkInBrand,
+          trackingPin: pin,
+          batchId,
+          status: initialStatus,
+          origin: 'walk_in',
+          location: agent.storeId || 'Pusat',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+          ...(initialStatus === 'In Queue' && { techQueuedAt: serverTimestamp() }),
+          totalCost: 0,
+          unreadAdmin: false,
+          unreadCustomer: true,
+          lastMessage: "Perangkat diterima di Front Desk.",
+          warrantySource: unit.warrantySource,
+          warrantyStatus: finalWarrantyStatus,
+          warrantyExpiry: finalWarrantyExpiry,
+          linkedOrderId: finalLinkedOrderId,
+          ...(unit.warrantyProofUrl && { warrantyProofUrl: unit.warrantyProofUrl }),
+          ...(unit.purchaseDate && { warrantyPurchaseDate: unit.purchaseDate }),
+        });
+
+        step = 'tickets/messages (pesan pembuka)';
+        await addDoc(collection(db, `tickets/${customId}/messages`), {
+          text: isAtServiceCenter
+            ? `📦 Halo ${walkInForm.name}! Perangkat ${unit.productName} Anda telah kami terima di Service Center dan langsung masuk ke antrean teknisi kami.`
+            : `📦 Halo ${walkInForm.name}! Perangkat ${unit.productName} Anda telah kami terima di Front Desk. Saat ini sedang menunggu proses pengiriman internal menuju Service Center Pusat kami.`,
+          senderId: 'system',
+          senderName: conciergeName,
+          isSystem: true,
+          createdAt: serverTimestamp()
+        });
+
+        step = 'tickets/logs (log internal)';
+        await addDoc(collection(db, `tickets/${customId}/logs`), {
+          text: `Admin/Front Desk (${agent.name}) membuat tiket Walk-In. Perangkat berstatus ${initialStatus}${isAtServiceCenter ? ' (dibuat langsung di Service Center).' : ' (menunggu kirim ke Service Center Pusat).'}`,
+          createdAt: serverTimestamp()
+        });
+
+        createdTickets.push({ id: customId, productName: unit.productName });
+      }
+
+      toast.success(`${createdTickets.length} tiket berhasil dibuat!`, { id: toastId });
+
+      if (printWin) printWin.location.href = `/label/service-batch/${batchId}`;
+      else toast('Popup diblokir browser — buka manual: ' + `/label/service-batch/${batchId}`, { icon: '🖨️', duration: 6000 });
 
       setWalkInModal(false);
+      setWalkInUnits([]);
       setWalkInForm({ name: '', email: '', phone: '', product: '', sn: '', issue: '', kelengkapan: '' });
       setFoundUser(null);
       setFoundUnits([]);
@@ -416,11 +465,13 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
       setPurchaseDate('');
       setWarrantyProofUrl('');
 
+      const listHtml = createdTickets.map(t => `<div style="font-size:11px; font-weight:700; margin-top:4px;">${t.id} — ${t.productName}</div>`).join('');
       PremiumAlert.fire({
         title: 'Walk-In Sukses!',
-        html: isAtServiceCenter
-          ? `Tiket langsung berstatus Antrean Teknisi (In Queue), karena toko ini adalah Service Center.<br><br>Berikan data ini ke kustomer untuk Tracking:<br><br>ID Tiket: <b>${customId}</b><br>PIN Tracking: <b style="font-size:24px; letter-spacing:4px; color:#2563eb;">${pin}</b>`
-          : `Tiket berstatus Menunggu Unit (Awaiting Device).<br>Klik tombol 'Kirim ke Service Center' saat unit sudah dikirim internal ke pusat.<br><br>Berikan data ini ke kustomer untuk Tracking:<br><br>ID Tiket: <b>${customId}</b><br>PIN Tracking: <b style="font-size:24px; letter-spacing:4px; color:#2563eb;">${pin}</b>`,
+        html: (isAtServiceCenter
+          ? `Tiket langsung berstatus Antrean Teknisi (In Queue), karena toko ini adalah Service Center.`
+          : `Tiket berstatus Menunggu Unit (Awaiting Device).<br>Klik tombol 'Kirim ke Service Center' saat unit sudah dikirim internal ke pusat.`
+        ) + `<br><br>${listHtml}<br><br>Berikan data ini ke kustomer untuk Tracking:<br>PIN Tracking (berlaku buat semua unit): <b style="font-size:24px; letter-spacing:4px; color:#2563eb;">${pin}</b>`,
         icon: 'success'
       });
 
@@ -918,12 +969,23 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
                   <button type="button" onClick={() => { setWalkInBrand('Bose'); setWalkInForm(prev => ({ ...prev, product: '' })); }} className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-[9px] sm:text-[10px] font-bold uppercase tracking-widest transition-all ${walkInBrand === 'Bose' ? 'bg-black text-white shadow-sm' : 'text-gray-500 hover:text-black'}`}>Bose</button>
                   <button type="button" onClick={() => { setWalkInBrand('Breville'); setWalkInForm(prev => ({ ...prev, product: '' })); }} className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-[9px] sm:text-[10px] font-bold uppercase tracking-widest transition-all ${walkInBrand === 'Breville' ? 'bg-black text-white shadow-sm' : 'text-gray-500 hover:text-black'}`}>Breville</button>
                 </div>
-                <button onClick={() => { setWalkInModal(false); setWalkInForm({ name: '', email: '', phone: '', product: '', sn: '', issue: '', kelengkapan: '' }); setFoundUser(null); setFoundUnits([]); setUseManualProduct(false); setWarrantyInfo(null); setWarrantySource('UNKNOWN'); setOrderIdInput(''); setPurchaseDate(''); setWarrantyProofUrl(''); }} className="text-gray-400 hover:text-black transition-colors shrink-0"><X size={18} /></button>
+                <button onClick={() => { setWalkInModal(false); setWalkInUnits([]); setWalkInForm({ name: '', email: '', phone: '', product: '', sn: '', issue: '', kelengkapan: '' }); setFoundUser(null); setFoundUnits([]); setUseManualProduct(false); setWarrantyInfo(null); setWarrantySource('UNKNOWN'); setOrderIdInput(''); setPurchaseDate(''); setWarrantyProofUrl(''); }} className="text-gray-400 hover:text-black transition-colors shrink-0"><X size={18} /></button>
               </div>
             </div>
 
             {/* Body (scrollable, 2 kolom di layar lebar biar ga terlalu tinggi) */}
             <form id="walkInForm" onSubmit={handleWalkInSubmit} className="flex-1 overflow-y-auto custom-scrollbar px-5 sm:px-7 py-5">
+              {walkInUnits.length > 0 && (
+                <div className="bg-blue-50 border border-blue-100 rounded-xl p-3.5 mb-4 space-y-2">
+                  <p className="text-[10px] font-black text-blue-600 uppercase tracking-widest">{walkInUnits.length} Unit Siap Diajukan</p>
+                  {walkInUnits.map((u, i) => (
+                    <div key={i} className="flex items-center justify-between bg-white rounded-lg px-3 py-2 border border-blue-100">
+                      <span className="text-xs font-bold text-black line-clamp-1">{u.productName}</span>
+                      <button type="button" onClick={() => handleRemoveQueuedWalkInUnit(i)} className="text-[10px] font-bold text-red-400 hover:text-red-600 uppercase tracking-widest shrink-0 ml-2">Hapus</button>
+                    </div>
+                  ))}
+                </div>
+              )}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-5">
 
                 {/* KOLOM KIRI: Data Kustomer & Produk */}
@@ -1077,13 +1139,17 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
                 </div>
 
               </div>
+
+              <button type="button" onClick={handleAddAnotherWalkInUnit} className="w-full mt-5 border-2 border-dashed border-gray-300 text-gray-500 rounded-xl py-3 text-[11px] font-bold uppercase tracking-widest hover:border-black hover:text-black transition">
+                + Tambah Unit Servis Lain
+              </button>
             </form>
 
             {/* Footer (sticky) */}
             <div className="px-5 sm:px-7 py-4 border-t border-gray-100 flex gap-3 shrink-0 bg-white">
-              <button type="button" onClick={() => { setWalkInModal(false); setWalkInForm({ name: '', email: '', phone: '', product: '', sn: '', issue: '', kelengkapan: '' }); setFoundUser(null); setFoundUnits([]); setUseManualProduct(false); setWarrantyInfo(null); setWarrantySource('UNKNOWN'); setOrderIdInput(''); setPurchaseDate(''); setWarrantyProofUrl(''); }} className="w-full py-3 sm:py-3.5 bg-gray-100 font-bold rounded-xl text-[11px] uppercase tracking-widest hover:bg-gray-200 transition text-gray-600">Batal</button>
+              <button type="button" onClick={() => { setWalkInModal(false); setWalkInUnits([]); setWalkInForm({ name: '', email: '', phone: '', product: '', sn: '', issue: '', kelengkapan: '' }); setFoundUser(null); setFoundUnits([]); setUseManualProduct(false); setWarrantyInfo(null); setWarrantySource('UNKNOWN'); setOrderIdInput(''); setPurchaseDate(''); setWarrantyProofUrl(''); }} className="w-full py-3 sm:py-3.5 bg-gray-100 font-bold rounded-xl text-[11px] uppercase tracking-widest hover:bg-gray-200 transition text-gray-600">Batal</button>
               <button type="button" onClick={() => handleWalkInSubmit({ preventDefault: () => {} } as React.FormEvent)} disabled={isSubmittingWalkIn} className="w-full py-3 sm:py-3.5 bg-blue-600 text-white font-bold rounded-xl text-[11px] uppercase tracking-widest hover:bg-blue-700 transition disabled:opacity-50 flex justify-center items-center gap-2 shadow-md">
-                {isSubmittingWalkIn ? 'Menyimpan...' : 'Generate Ticket'}
+                {isSubmittingWalkIn ? 'Menyimpan...' : walkInUnits.length > 0 ? `Generate ${walkInUnits.length + 1} Ticket` : 'Generate Ticket'}
               </button>
             </div>
           </div>

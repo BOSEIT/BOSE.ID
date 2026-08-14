@@ -29,10 +29,16 @@ function BrevilleServiceContent() {
 
   // Form Data & Master Products
   const [formData, setFormData] = useState({ name: '', email: '', phone: '', product: '', issue: '', kelengkapan: '' });
+  // Unit yang udah "di-antre" lewat "+ Tambah Unit Lain" — formData di atas selalu
+  // representasiin unit yang LAGI diisi sekarang (belum masuk antrean).
+  const [units, setUnits] = useState<{ product: string; issue: string; kelengkapan: string }[]>([]);
   const [brevilleProducts, setBrevilleProducts] = useState<any[]>([]);
 
   // Chat Room States
   const [chatTicket, setChatTicket] = useState<any>(null);
+  // Non-null begitu PIN/hasil create nunjuk ke lebih dari 1 tiket sekaligus (pengajuan
+  // banyak barang) — tampilin grid kartu, bukan kartu tunggal.
+  const [batchTickets, setBatchTickets] = useState<any[] | null>(null);
   // Setelah PIN ketemu, tiketnya ditaruh dulu sebagai kartu dashboard (kayak Service
   // Center di /account) — bukan langsung nyemplung ke ruang chat. Tiket yang baru
   // dibuat dari form tetap langsung ke chat (showChat: true), biar nggak ganggu alur
@@ -115,8 +121,23 @@ function BrevilleServiceContent() {
   const generateBrevilleTicketId = () => {
     const today = new Date();
     const dateString = `${String(today.getDate()).padStart(2, '0')}${String(today.getMonth() + 1).padStart(2, '0')}${today.getFullYear()}`;
-    const randomSuffix = Math.floor(1000 + Math.random() * 9000); 
-    return { customId: `BREVILLE${dateString}-${randomSuffix}`, pin: Math.floor(100000 + Math.random() * 900000).toString() };
+    const randomSuffix = Math.floor(1000 + Math.random() * 9000);
+    return `BREVILLE${dateString}-${randomSuffix}`;
+  };
+
+  // Satu PIN dipakai bareng buat SEMUA unit dalam satu pengajuan (batch).
+  const generatePin = () => Math.floor(100000 + Math.random() * 900000).toString();
+
+  const handleAddAnotherUnit = () => {
+    if (!formData.product) return toast.error("Pilih produk dulu!");
+    if (!formData.issue.trim()) return toast.error("Isi kendala/kerusakan dulu!");
+    setUnits(prev => [...prev, { product: formData.product, issue: formData.issue, kelengkapan: formData.kelengkapan }]);
+    setFormData(prev => ({ ...prev, product: '', issue: '', kelengkapan: '' }));
+    toast.success("Unit ditambahkan ke antrean.");
+  };
+
+  const handleRemoveQueuedUnit = (index: number) => {
+    setUnits(prev => prev.filter((_, i) => i !== index));
   };
 
   const handleTrack = async () => {
@@ -129,16 +150,20 @@ function BrevilleServiceContent() {
         body: JSON.stringify({ mode: 'pin', value: trackPin }),
       });
       const data = await res.json();
-      if (!res.ok || !data.ticketId) {
+      if (!res.ok || !data.tickets || data.tickets.length === 0) {
         toast.error("PIN tidak valid atau tiket tidak ditemukan!");
         return;
       }
-      const docSnap = await getDoc(doc(db, "tickets", data.ticketId));
-      if (docSnap.exists()) {
-        setChatTicket({ id: docSnap.id, ...docSnap.data() });
-        setShowChat(false);
+      if (data.tickets.length === 1) {
+        const docSnap = await getDoc(doc(db, "tickets", data.tickets[0].id));
+        if (docSnap.exists()) {
+          setChatTicket({ id: docSnap.id, ...docSnap.data() });
+          setShowChat(false);
+        } else {
+          toast.error("PIN tidak valid atau tiket tidak ditemukan!");
+        }
       } else {
-        toast.error("PIN tidak valid atau tiket tidak ditemukan!");
+        setBatchTickets(data.tickets);
       }
     } catch (error) {
       toast.error("Terjadi kesalahan sistem.");
@@ -164,58 +189,82 @@ function BrevilleServiceContent() {
         setUser(currentUser);
       }
 
-      const { customId, pin } = generateBrevilleTicketId();
+      // Semua unit yang di-antre + unit yang lagi diisi sekarang — jadi tiket TERPISAH
+      // per unit, tapi berbagi 1 PIN & batchId biar cukup lacak sekali buat lihat semuanya.
+      const allUnits = [...units, { product: formData.product, issue: formData.issue, kelengkapan: formData.kelengkapan }];
+      const pin = generatePin();
+      const batchId = `BATCH-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      const createdTickets: { id: string; productName: string }[] = [];
 
-      // 1. BUAT TIKET BREVILLE
-      await setDoc(doc(db, "tickets", customId), {
-        userId: currentUser.uid,
-        userName: formData.name,
-        userEmail: formData.email.toLowerCase(),
-        phone: formData.phone,
-        productName: formData.product,
-        serialNumber: 'NO-SN', // SN Diabaikan
-        issueSummary: formData.issue,
-        kelengkapan: formData.kelengkapan,
-        brand: 'Breville',
-        trackingPin: pin,
-        status: 'Consultation',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-        unreadAdmin: true,
-        unreadCustomer: false,
-        totalCost: 0,
-        lastMessage: "Pendaftaran Layanan Perbaikan"
-      });
+      for (const unit of allUnits) {
+        const customId = generateBrevilleTicketId();
 
-      // 2. AUTO-VAULT LOGIC (Cek & Masukkan ke My Devices jika belum ada)
-      const qCheckUnit = query(collection(db, "customer_units"), where("userId", "==", currentUser.uid), where("productName", "==", formData.product));
-      const snapCheck = await getDocs(qCheckUnit);
-
-      if (snapCheck.empty) {
-        await addDoc(collection(db, "customer_units"), {
+        // 1. BUAT TIKET BREVILLE
+        await setDoc(doc(db, "tickets", customId), {
           userId: currentUser.uid,
-          productName: formData.product,
+          userName: formData.name,
+          userEmail: formData.email.toLowerCase(),
+          phone: formData.phone,
+          productName: unit.product,
+          serialNumber: 'NO-SN', // SN Diabaikan
+          issueSummary: unit.issue,
+          kelengkapan: unit.kelengkapan,
           brand: 'Breville',
-          sn: 'NO-SN',
-          createdAt: serverTimestamp()
+          trackingPin: pin,
+          batchId,
+          status: 'Consultation',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+          unreadAdmin: true,
+          unreadCustomer: false,
+          totalCost: 0,
+          lastMessage: "Pendaftaran Layanan Perbaikan"
         });
+
+        // 2. AUTO-VAULT LOGIC (Cek & Masukkan ke My Devices jika belum ada)
+        const qCheckUnit = query(collection(db, "customer_units"), where("userId", "==", currentUser.uid), where("productName", "==", unit.product));
+        const snapCheck = await getDocs(qCheckUnit);
+
+        if (snapCheck.empty) {
+          await addDoc(collection(db, "customer_units"), {
+            userId: currentUser.uid,
+            productName: unit.product,
+            brand: 'Breville',
+            sn: 'NO-SN',
+            createdAt: serverTimestamp()
+          });
+        }
+
+        // 3. PESAN SISTEM AWAL
+        await addDoc(collection(db, `tickets/${customId}/messages`), {
+          text: `Halo ${formData.name}! Layanan Breville Care telah menerima pengajuan untuk produk ${unit.product} Anda.\n\nSilakan detailkan keluhan Anda di sini. Tim teknisi kami akan segera merespon.`,
+          senderId: 'system', senderName: 'Breville Care', isSystem: true, createdAt: serverTimestamp()
+        });
+
+        createdTickets.push({ id: customId, productName: unit.product });
       }
 
-      // 3. PESAN SISTEM AWAL
-      await addDoc(collection(db, `tickets/${customId}/messages`), {
-        text: `Halo ${formData.name}! Layanan Breville Care telah menerima pengajuan untuk produk ${formData.product} Anda.\n\nSilakan detailkan keluhan Anda di sini. Tim teknisi kami akan segera merespon.`,
-        senderId: 'system', senderName: 'Breville Care', isSystem: true, createdAt: serverTimestamp()
-      });
-
       toast.success("Permintaan berhasil diajukan!", { id: toastId });
-      await PremiumAlert.fire({
-        title: 'Tiket Berhasil Dibuat!',
-        html: `ID Tiket: <b>${customId}</b><br>PIN Tracking: <b style="font-size:24px; letter-spacing:4px;">${pin}</b><br><br><small>Simpan PIN ini untuk melacak status servis Anda kapan saja.</small>`,
-        icon: 'success',
-      });
-      setChatTicket({ id: customId, trackingPin: pin, status: 'Consultation', productName: formData.product });
-      setShowChat(true);
-      
+      setUnits([]);
+
+      if (createdTickets.length === 1) {
+        await PremiumAlert.fire({
+          title: 'Tiket Berhasil Dibuat!',
+          html: `ID Tiket: <b>${createdTickets[0].id}</b><br>PIN Tracking: <b style="font-size:24px; letter-spacing:4px;">${pin}</b><br><br><small>Simpan PIN ini untuk melacak status servis Anda kapan saja.</small>`,
+          icon: 'success',
+        });
+        setChatTicket({ id: createdTickets[0].id, trackingPin: pin, status: 'Consultation', productName: createdTickets[0].productName });
+        setShowChat(true);
+      } else {
+        const listHtml = createdTickets.map(t => `<div style="font-size:11px; font-weight:700; margin-top:4px;">${t.id} — ${t.productName}</div>`).join('');
+        await PremiumAlert.fire({
+          title: `${createdTickets.length} Tiket Berhasil Dibuat!`,
+          html: `PIN Tracking (berlaku buat semua unit): <b style="font-size:24px; letter-spacing:4px;">${pin}</b><br><br>${listHtml}<br><br><small>Simpan PIN ini untuk melacak status servis Anda kapan saja.</small>`,
+          icon: 'success',
+        });
+        setBatchTickets(createdTickets.map(t => ({ ...t, status: 'Consultation' })));
+      }
+
     } catch (error: any) {
       toast.error(`Gagal membuat tiket: ${error.message}`, { id: toastId });
     } finally {
@@ -293,7 +342,49 @@ function BrevilleServiceContent() {
 
       <main className="flex-grow flex flex-col items-center py-12 md:py-20 px-4 md:px-0 relative z-10">
 
-        {chatTicket && !showChat ? (
+        {batchTickets ? (
+          // DASHBOARD BATCH — 1 PIN nunjuk ke banyak tiket (pengajuan banyak barang
+          // sekaligus). Guest nggak perlu daftar akun buat lihat semuanya.
+          <div className="w-full max-w-2xl animate-in fade-in zoom-in-95 duration-300">
+            <button onClick={() => setBatchTickets(null)} className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.2em] text-neutral-400 hover:text-black transition-colors mb-6">
+              <ArrowLeft size={13} /> Lacak Tiket Lain
+            </button>
+            <h3 className="text-lg font-black uppercase tracking-widest text-black mb-1">{batchTickets.length} Unit Servis Anda</h3>
+            <p className="text-[11px] font-medium text-neutral-500 mb-6">Pilih salah satu unit untuk membuka ruang konsultasinya.</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {batchTickets.map((t: any) => (
+                <div
+                  key={t.id}
+                  onClick={async () => {
+                    const docSnap = await getDoc(doc(db, "tickets", t.id));
+                    if (docSnap.exists()) {
+                      setChatTicket({ id: docSnap.id, ...docSnap.data() });
+                      setBatchTickets(null);
+                      setShowChat(true);
+                    }
+                  }}
+                  className="relative bg-black rounded-tl-[10px] rounded-br-[10px] rounded-tr-[16%] rounded-bl-[16%] p-6 overflow-hidden group cursor-pointer shadow-[0_30px_80px_-30px_rgba(0,0,0,0.4)] hover:shadow-[0_40px_100px_-30px_rgba(0,0,0,0.5)] transition-all duration-500 ring-1 ring-white/[0.06]"
+                >
+                  <div className="absolute -top-16 -right-16 w-40 h-40 bg-[#3FA873]/10 rounded-full blur-3xl group-hover:bg-[#3FA873]/20 transition-colors pointer-events-none"></div>
+                  <div className="flex justify-between items-start mb-5 relative z-10">
+                    <div className="flex items-center gap-2 bg-white/10 backdrop-blur-md px-3 py-1.5 rounded-full border border-white/10">
+                      <span className="relative flex h-2 w-2">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#3FA873] opacity-75"></span>
+                        <span className="relative inline-flex rounded-full h-2 w-2 bg-[#3FA873]"></span>
+                      </span>
+                      <span className="text-[9px] text-white font-bold uppercase tracking-widest">{t.status}</span>
+                    </div>
+                    <div className="w-9 h-9 rounded-full bg-white/10 flex items-center justify-center text-white backdrop-blur-md border border-white/20 group-hover:bg-white group-hover:text-black transition-all shrink-0">
+                      <ArrowRight size={14} />
+                    </div>
+                  </div>
+                  <h3 className="text-lg font-black text-white tracking-tighter mb-1 line-clamp-1 relative z-10">{t.productName}</h3>
+                  <p className="text-[10px] text-neutral-400 font-bold uppercase tracking-widest font-mono relative z-10">ID: {t.id}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : chatTicket && !showChat ? (
           // DASHBOARD — kartu ringkasan tiket abis PIN ketemu, sebelum masuk ruang chat
           // (gaya sama kayak "Active Services" di /account punya Bose).
           <div className="w-full max-w-md animate-in fade-in zoom-in-95 duration-300">
@@ -415,6 +506,17 @@ function BrevilleServiceContent() {
               <div className="p-6 sm:p-8 md:p-14">
                 {activeTab === 'request' ? (
                   <form onSubmit={handleRequestSubmit} className="space-y-8">
+                    {units.length > 0 && (
+                      <div className="bg-[#0F4C33]/5 border border-[#0F4C33]/15 rounded-xl p-4 space-y-2">
+                        <p className="text-[10px] font-bold text-[#0F4C33] uppercase tracking-[0.15em]">{units.length} Unit Siap Diajukan</p>
+                        {units.map((u, i) => (
+                          <div key={i} className="flex items-center justify-between bg-white rounded-lg px-3 py-2 border border-[#0F4C33]/10">
+                            <span className="text-xs font-bold text-black line-clamp-1">{u.product}</span>
+                            <button type="button" onClick={() => handleRemoveQueuedUnit(i)} className="text-[10px] font-bold text-red-400 hover:text-red-600 uppercase tracking-widest shrink-0 ml-2">Hapus</button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-8">
                       <div>
                         <label className="text-[10px] font-bold text-[#0F4C33] uppercase tracking-[0.15em] block mb-2.5">Nama Lengkap</label>
@@ -453,8 +555,12 @@ function BrevilleServiceContent() {
                       <input type="text" value={formData.kelengkapan} onChange={e => setFormData({...formData, kelengkapan: e.target.value})} placeholder="Cth: Charger, tanpa box" className="w-full bg-transparent border-b border-black/15 pb-3 text-sm font-medium outline-none focus:border-[#0F4C33] text-black transition" />
                     </div>
 
-                    <button type="submit" disabled={isSubmitting} className="w-full bg-black text-white py-5 rounded-full font-bold text-[11px] uppercase tracking-[0.25em] mt-6 hover:bg-[#0F4C33] transition shadow-lg flex items-center justify-center gap-2.5">
-                      {isSubmitting ? 'Memproses...' : <><ShieldCheck size={15}/> Ajukan Perbaikan</>}
+                    <button type="button" onClick={handleAddAnotherUnit} disabled={isSubmitting} className="w-full border-2 border-dashed border-black/15 text-neutral-500 rounded-full py-3.5 text-[11px] font-bold uppercase tracking-[0.15em] hover:border-black hover:text-black transition disabled:opacity-50">
+                      + Tambah Unit Servis Lain
+                    </button>
+
+                    <button type="submit" disabled={isSubmitting} className="w-full bg-black text-white py-5 rounded-full font-bold text-[11px] uppercase tracking-[0.25em] mt-2 hover:bg-[#0F4C33] transition shadow-lg flex items-center justify-center gap-2.5">
+                      {isSubmitting ? 'Memproses...' : <><ShieldCheck size={15}/> {units.length > 0 ? `Ajukan Semua (${units.length + 1} Unit)` : 'Ajukan Perbaikan'}</>}
                     </button>
                   </form>
                 ) : (
