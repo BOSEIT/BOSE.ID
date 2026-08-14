@@ -78,7 +78,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
   const proofFileRef = useRef<HTMLInputElement>(null);
 
   const [walkInForm, setWalkInForm] = useState({
-    name: '', email: '', phone: '', product: '', issue: '', kelengkapan: ''
+    name: '', email: '', phone: '', product: '', sn: '', issue: '', kelengkapan: ''
   });
 
   const isFirstSnapshot = useRef(true);
@@ -314,6 +314,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
           userId: finalUserId,
           pin: pin,
           productName: walkInForm.product,
+          sn: walkInForm.sn.trim() || '',
           createdAt: serverTimestamp()
         });
       }
@@ -353,7 +354,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
         userEmail: walkInForm.email.toLowerCase() || 'walkin@store.local',
         phone: walkInForm.phone,
         productName: walkInForm.product,
-        serialNumber: '-',
+        serialNumber: walkInForm.sn.trim() || '-',
         issueSummary: walkInForm.issue,
         kelengkapan: walkInForm.kelengkapan,
         brand: walkInBrand,
@@ -395,7 +396,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
 
       toast.success("Tiket berhasil dibuat!", { id: toastId });
       setWalkInModal(false);
-      setWalkInForm({ name: '', email: '', phone: '', product: '', issue: '', kelengkapan: '' });
+      setWalkInForm({ name: '', email: '', phone: '', product: '', sn: '', issue: '', kelengkapan: '' });
       setFoundUser(null);
       setFoundUnits([]);
       setUseManualProduct(false);
@@ -906,7 +907,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
                   <button type="button" onClick={() => { setWalkInBrand('Bose'); setWalkInForm(prev => ({ ...prev, product: '' })); }} className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-[9px] sm:text-[10px] font-bold uppercase tracking-widest transition-all ${walkInBrand === 'Bose' ? 'bg-black text-white shadow-sm' : 'text-gray-500 hover:text-black'}`}>Bose</button>
                   <button type="button" onClick={() => { setWalkInBrand('Breville'); setWalkInForm(prev => ({ ...prev, product: '' })); }} className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-[9px] sm:text-[10px] font-bold uppercase tracking-widest transition-all ${walkInBrand === 'Breville' ? 'bg-black text-white shadow-sm' : 'text-gray-500 hover:text-black'}`}>Breville</button>
                 </div>
-                <button onClick={() => { setWalkInModal(false); setWalkInForm({ name: '', email: '', phone: '', product: '', issue: '', kelengkapan: '' }); setFoundUser(null); setFoundUnits([]); setUseManualProduct(false); setWarrantyInfo(null); setWarrantySource('UNKNOWN'); setOrderIdInput(''); setPurchaseDate(''); setWarrantyProofUrl(''); }} className="text-gray-400 hover:text-black transition-colors shrink-0"><X size={18} /></button>
+                <button onClick={() => { setWalkInModal(false); setWalkInForm({ name: '', email: '', phone: '', product: '', sn: '', issue: '', kelengkapan: '' }); setFoundUser(null); setFoundUnits([]); setUseManualProduct(false); setWarrantyInfo(null); setWarrantySource('UNKNOWN'); setOrderIdInput(''); setPurchaseDate(''); setWarrantyProofUrl(''); }} className="text-gray-400 hover:text-black transition-colors shrink-0"><X size={18} /></button>
               </div>
             </div>
 
@@ -952,7 +953,15 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
                       )}
                     </div>
                     {foundUser && foundUnits.length > 0 && !useManualProduct ? (
-                      <select required value={walkInForm.product} onChange={e => setWalkInForm({...walkInForm, product: e.target.value})} className="w-full border border-gray-200 rounded-lg p-2.5 text-sm font-bold outline-none focus:border-blue-500 bg-white">
+                      <select
+                        required
+                        value={walkInForm.product}
+                        onChange={e => {
+                          const unit = foundUnits.find((u: any) => u.productName === e.target.value);
+                          setWalkInForm({ ...walkInForm, product: e.target.value, sn: unit?.sn || walkInForm.sn });
+                        }}
+                        className="w-full border border-gray-200 rounded-lg p-2.5 text-sm font-bold outline-none focus:border-blue-500 bg-white"
+                      >
                         <option value="">-- Pilih Produk --</option>
                         {foundUnits.map((u: any) => <option key={u.id} value={u.productName}>{u.productName}</option>)}
                       </select>
@@ -966,6 +975,11 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
                         inputClassName="w-full border border-gray-200 rounded-lg p-2.5 text-sm font-bold outline-none focus:border-blue-500 bg-white"
                       />
                     )}
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-bold text-gray-500 uppercase tracking-widest mb-1 block">Serial Number (SN) — Opsional</label>
+                    <input type="text" value={walkInForm.sn} onChange={e => setWalkInForm({...walkInForm, sn: e.target.value.toUpperCase()})} className="w-full border border-gray-200 rounded-lg p-2.5 text-sm font-mono font-bold uppercase tracking-widest outline-none focus:border-blue-500" placeholder="Kosongkan jika pudar/hilang" />
                   </div>
 
                   <div>
@@ -1056,7 +1070,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
 
             {/* Footer (sticky) */}
             <div className="px-5 sm:px-7 py-4 border-t border-gray-100 flex gap-3 shrink-0 bg-white">
-              <button type="button" onClick={() => { setWalkInModal(false); setWalkInForm({ name: '', email: '', phone: '', product: '', issue: '', kelengkapan: '' }); setFoundUser(null); setFoundUnits([]); setUseManualProduct(false); setWarrantyInfo(null); setWarrantySource('UNKNOWN'); setOrderIdInput(''); setPurchaseDate(''); setWarrantyProofUrl(''); }} className="w-full py-3 sm:py-3.5 bg-gray-100 font-bold rounded-xl text-[11px] uppercase tracking-widest hover:bg-gray-200 transition text-gray-600">Batal</button>
+              <button type="button" onClick={() => { setWalkInModal(false); setWalkInForm({ name: '', email: '', phone: '', product: '', sn: '', issue: '', kelengkapan: '' }); setFoundUser(null); setFoundUnits([]); setUseManualProduct(false); setWarrantyInfo(null); setWarrantySource('UNKNOWN'); setOrderIdInput(''); setPurchaseDate(''); setWarrantyProofUrl(''); }} className="w-full py-3 sm:py-3.5 bg-gray-100 font-bold rounded-xl text-[11px] uppercase tracking-widest hover:bg-gray-200 transition text-gray-600">Batal</button>
               <button type="button" onClick={() => handleWalkInSubmit({ preventDefault: () => {} } as React.FormEvent)} disabled={isSubmittingWalkIn} className="w-full py-3 sm:py-3.5 bg-blue-600 text-white font-bold rounded-xl text-[11px] uppercase tracking-widest hover:bg-blue-700 transition disabled:opacity-50 flex justify-center items-center gap-2 shadow-md">
                 {isSubmittingWalkIn ? 'Menyimpan...' : 'Generate Ticket'}
               </button>
