@@ -48,6 +48,22 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
   // STATE WALK-IN TICKET
   const [walkInModal, setWalkInModal] = useState(false);
   const [isSubmittingWalkIn, setIsSubmittingWalkIn] = useState(false);
+  // Belum semua toko punya printer sticker terpasang — toggle ini biarin auto-print
+  // di-skip sementara (tetap manual dulu) tanpa perlu ubah kode apa pun. Kesimpen di
+  // localStorage per-browser, jadi begitu printer udah keinstall di komputer itu,
+  // tinggal centang sekali dan auto-print langsung jalan lagi seterusnya.
+  const [autoPrintLabel, setAutoPrintLabel] = useState(false);
+  useEffect(() => {
+    const saved = localStorage.getItem('walkin_auto_print_label');
+    if (saved !== null) setAutoPrintLabel(saved === 'true');
+  }, []);
+  const toggleAutoPrintLabel = () => {
+    setAutoPrintLabel(prev => {
+      const next = !prev;
+      localStorage.setItem('walkin_auto_print_label', String(next));
+      return next;
+    });
+  };
   const [isSearchingEmail, setIsSearchingEmail] = useState(false);
 
   const [masterProducts, setMasterProducts] = useState<any[]>([]);
@@ -333,8 +349,10 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
 
     // Buka window kosong DI SINI (bukan setelah await) — begitu ada async gap, browser
     // udah nggak nganggep ini "user gesture" lagi dan window.open bakal ke-block popup.
-    // Diarahkan ke halaman label begitu ticket ID-nya udah ada.
-    const printWin = typeof window !== 'undefined' ? window.open('', '_blank', 'width=400,height=350') : null;
+    // Diarahkan ke halaman label begitu ticket ID-nya udah ada. Skip total kalau toggle
+    // auto-print lagi dimatiin (misal belum ada printer sticker terpasang) — begitu
+    // dinyalain lagi nanti, ini otomatis balik jalan tanpa perlu ubah kode.
+    const printWin = (autoPrintLabel && typeof window !== 'undefined') ? window.open('', '_blank', 'width=400,height=350') : null;
 
     // Nandain lagi nulis ke collection mana pas error, soalnya alur ini nulis
     // ke 4 tempat berbeda dan "permission-denied" doang nggak bilang yang mana.
@@ -451,7 +469,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
       toast.success(`${createdTickets.length} tiket berhasil dibuat!`, { id: toastId });
 
       if (printWin) printWin.location.href = `/label/service-batch/${batchId}`;
-      else toast('Popup diblokir browser — buka manual: ' + `/label/service-batch/${batchId}`, { icon: '🖨️', duration: 6000 });
+      else if (autoPrintLabel) toast('Popup diblokir browser — buka manual: ' + `/label/service-batch/${batchId}`, { icon: '🖨️', duration: 6000 });
 
       setWalkInModal(false);
       setWalkInUnits([]);
@@ -466,12 +484,15 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
       setWarrantyProofUrl('');
 
       const listHtml = createdTickets.map(t => `<div style="font-size:11px; font-weight:700; margin-top:4px;">${t.id} — ${t.productName}</div>`).join('');
+      // Auto-print mungkin lagi dimatiin (belum ada printer) — tetep kasih link manual
+      // biar staff bisa cetak/lihat labelnya sendiri kapan aja tanpa nunggu toggle nyala.
+      const printLinkHtml = `<div style="margin-top:14px;"><a href="/label/service-batch/${batchId}" target="_blank" style="font-size:10px; font-weight:800; text-transform:uppercase; letter-spacing:1px; color:#2563eb; text-decoration:underline;">🖨️ Buka / Cetak Label Manual</a></div>`;
       PremiumAlert.fire({
         title: 'Walk-In Sukses!',
         html: (isAtServiceCenter
           ? `Tiket langsung berstatus Antrean Teknisi (In Queue), karena toko ini adalah Service Center.`
           : `Tiket berstatus Menunggu Unit (Awaiting Device).<br>Klik tombol 'Kirim ke Service Center' saat unit sudah dikirim internal ke pusat.`
-        ) + `<br><br>${listHtml}<br><br>Berikan data ini ke kustomer untuk Tracking:<br>PIN Tracking (berlaku buat semua unit): <b style="font-size:24px; letter-spacing:4px; color:#2563eb;">${pin}</b>`,
+        ) + `<br><br>${listHtml}<br><br>Berikan data ini ke kustomer untuk Tracking:<br>PIN Tracking (berlaku buat semua unit): <b style="font-size:24px; letter-spacing:4px; color:#2563eb;">${pin}</b>${printLinkHtml}`,
         icon: 'success'
       });
 
@@ -1146,11 +1167,17 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
             </form>
 
             {/* Footer (sticky) */}
-            <div className="px-5 sm:px-7 py-4 border-t border-gray-100 flex gap-3 shrink-0 bg-white">
-              <button type="button" onClick={() => { setWalkInModal(false); setWalkInUnits([]); setWalkInForm({ name: '', email: '', phone: '', product: '', sn: '', issue: '', kelengkapan: '' }); setFoundUser(null); setFoundUnits([]); setUseManualProduct(false); setWarrantyInfo(null); setWarrantySource('UNKNOWN'); setOrderIdInput(''); setPurchaseDate(''); setWarrantyProofUrl(''); }} className="w-full py-3 sm:py-3.5 bg-gray-100 font-bold rounded-xl text-[11px] uppercase tracking-widest hover:bg-gray-200 transition text-gray-600">Batal</button>
-              <button type="button" onClick={() => handleWalkInSubmit({ preventDefault: () => {} } as React.FormEvent)} disabled={isSubmittingWalkIn} className="w-full py-3 sm:py-3.5 bg-blue-600 text-white font-bold rounded-xl text-[11px] uppercase tracking-widest hover:bg-blue-700 transition disabled:opacity-50 flex justify-center items-center gap-2 shadow-md">
-                {isSubmittingWalkIn ? 'Menyimpan...' : walkInUnits.length > 0 ? `Generate ${walkInUnits.length + 1} Ticket` : 'Generate Ticket'}
-              </button>
+            <div className="px-5 sm:px-7 py-4 border-t border-gray-100 flex flex-col gap-3 shrink-0 bg-white">
+              <label className="flex items-center gap-2 text-[10px] font-bold text-gray-500 uppercase tracking-widest cursor-pointer select-none w-max">
+                <input type="checkbox" checked={autoPrintLabel} onChange={toggleAutoPrintLabel} className="accent-blue-600" />
+                🖨️ Auto-print Label {autoPrintLabel ? '(Aktif)' : '(Nonaktif — belum ada printer? matiin dulu)'}
+              </label>
+              <div className="flex gap-3">
+                <button type="button" onClick={() => { setWalkInModal(false); setWalkInUnits([]); setWalkInForm({ name: '', email: '', phone: '', product: '', sn: '', issue: '', kelengkapan: '' }); setFoundUser(null); setFoundUnits([]); setUseManualProduct(false); setWarrantyInfo(null); setWarrantySource('UNKNOWN'); setOrderIdInput(''); setPurchaseDate(''); setWarrantyProofUrl(''); }} className="w-full py-3 sm:py-3.5 bg-gray-100 font-bold rounded-xl text-[11px] uppercase tracking-widest hover:bg-gray-200 transition text-gray-600">Batal</button>
+                <button type="button" onClick={() => handleWalkInSubmit({ preventDefault: () => {} } as React.FormEvent)} disabled={isSubmittingWalkIn} className="w-full py-3 sm:py-3.5 bg-blue-600 text-white font-bold rounded-xl text-[11px] uppercase tracking-widest hover:bg-blue-700 transition disabled:opacity-50 flex justify-center items-center gap-2 shadow-md">
+                  {isSubmittingWalkIn ? 'Menyimpan...' : walkInUnits.length > 0 ? `Generate ${walkInUnits.length + 1} Ticket` : 'Generate Ticket'}
+                </button>
+              </div>
             </div>
           </div>
         </div>
