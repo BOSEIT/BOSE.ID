@@ -147,6 +147,19 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
   const [rejectWarrantyModal, setRejectWarrantyModal] = useState({ isOpen: false, notes: '' });
   const [confirmModal, setConfirmModal] = useState<{ isOpen: boolean; action: string; title: string; message: string; autoMessage: string; silent?: boolean }>({ isOpen: false, action: '', title: '', message: '', autoMessage: '' });
   const [reportModal, setReportModal] = useState({ isOpen: false, techNotes: '' });
+
+  // Kesulitan kasus (1=Gampang, 2=Sedang, 3=Lama) — wajib dipilih tiap kali teknisi
+  // menutup tiket, dipakai buat skor performa di My Performance.
+  const [selectedDifficulty, setSelectedDifficulty] = useState<1 | 2 | 3 | null>(null);
+  const DIFFICULTY_OPTIONS: { value: 1 | 2 | 3; label: string }[] = [
+    { value: 1, label: 'Gampang' },
+    { value: 2, label: 'Sedang' },
+    { value: 3, label: 'Lama' },
+  ];
+  // outcome VOID: tiket "dicek, ternyata nggak perlu diperbaiki". outcome PART_DISCONTINUED:
+  // butuh sparepart yang udah nggak diproduksi/nggak tersedia jadi nggak bisa diperbaiki.
+  // Keduanya tetap lewat serah terima normal tapi kategori kesulitan otomatis 1 (Gampang).
+  const [pickupModal, setPickupModal] = useState<{ isOpen: boolean; outcome: 'REPAIR' | 'VOID' | 'PART_DISCONTINUED'; partNote: string }>({ isOpen: false, outcome: 'REPAIR', partNote: '' });
   
   // [+] STATE BARU: PENGIRIMAN & TOKO
   const [stores, setStores] = useState<any[]>([]);
@@ -567,6 +580,61 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
     } catch (e) { toast.error("Gagal memproses aksi.", { id: toastId }); }
   };
 
+  // Dipakai tombol "Mundur" teknisi — biar bisa balik ke On Check kalau butuh
+  // mark Void/Part Discontinued tapi kepalang lanjut ke tahap berikutnya.
+  const getPreviousStatus = (status: string) => {
+    if (status === 'On Check') return 'In Queue';
+    if (status === 'Waiting Sparepart') return 'On Check';
+    if (status === 'In Repair') return 'On Check';
+    return null;
+  };
+
+  // Serah terima teknisi (repair selesai / void / part discontinued) — sama persis
+  // alurnya dengan Tech Kanban, biar teknisi yang kerja dari Admin Chat Room nggak
+  // kejebak tanpa jalan keluar (dulu Void/Part Discontinued cuma ada di Tech Kanban).
+  const handlePickupChoice = async (method: 'PICKUP_HERE' | 'SHIP_TO_STORE') => {
+    if (!selectedTicket) return;
+    const { outcome, partNote } = pickupModal;
+    const ticketId = selectedTicket.id;
+    const difficulty = outcome !== 'REPAIR' ? 1 : selectedDifficulty;
+    if (!difficulty) return toast.error('Pilih kategori kesulitan dulu!');
+    const toastId = toast.loading('Memperbarui status...');
+    try {
+      // Berhenti di "Completed" — belum langsung Ready to Pickup/Ship. Pelanggan
+      // belum dikabari di sini; Front Desk yang akan set Ready Pickup/Ship setelah
+      // unit dicek/dikemas ulang, biar notifikasi cuma sekali dan nggak mendahului.
+      await updateDoc(doc(db, 'tickets', ticketId), {
+        status: 'Completed',
+        pickupMethod: method,
+        difficulty,
+        completedAt: serverTimestamp(),
+        checkPhaseEndedAt: serverTimestamp(),
+        ...(outcome === 'VOID' ? { voidCheck: true } : {}),
+        ...(outcome === 'PART_DISCONTINUED' ? { partDiscontinued: true, partDiscontinuedNote: partNote.trim() || '' } : {}),
+        // Void/Part Discontinued berarti nggak ada perbaikan yang beneran kejadian —
+        // bersihin proposal harga yang mungkin udah di-ACC sebelumnya biar invoice
+        // nggak salah nampilin tagihan yang udah nggak relevan.
+        ...(outcome !== 'REPAIR' ? { costStatus: null, costDetails: [], totalCost: 0 } : {}),
+        updatedAt: serverTimestamp(),
+      });
+      const outcomeLog = outcome === 'VOID'
+        ? 'Tiket di-Void — unit sudah dicek, tidak ada kerusakan yang perlu diperbaiki.'
+        : outcome === 'PART_DISCONTINUED'
+        ? `Tiket ditandai Part Discontinued — sparepart yang dibutuhkan sudah tidak diproduksi/tidak tersedia.${partNote.trim() ? ` Part: ${partNote.trim()}.` : ''}`
+        : `Repair selesai (kategori: ${DIFFICULTY_OPTIONS.find(d => d.value === difficulty)?.label}).`;
+      await addDoc(collection(db, `tickets/${ticketId}/logs`), {
+        text: `${outcomeLog} Metode pengambilan: ${method === 'PICKUP_HERE' ? 'Ambil di Service Center' : 'Kirim ke Toko Asal'}. Menunggu Front Desk set Ready.`,
+        createdAt: serverTimestamp()
+      });
+      toast.success('Status diperbarui! Menunggu Front Desk set Ready.', { id: toastId });
+    } catch {
+      toast.error('Gagal memperbarui status.', { id: toastId });
+    } finally {
+      setPickupModal({ isOpen: false, outcome: 'REPAIR', partNote: '' });
+      setSelectedDifficulty(null);
+    }
+  };
+
   const handleAddCostItem = () => {
     setCostModal({ ...costModal, items: [...costModal.items, { name: '', price: '', isApproved: false, productId: '', coaId: '', coaQuery: '' }] });
   };
@@ -973,6 +1041,20 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
                 <>
                   <button onClick={() => setReportModal({isOpen: true, techNotes: t.techNotes || ''})} className={`bg-blue-600 text-white hover:bg-blue-700 ${btnClass}`}><FileText size={14}/> Lapor Diagnosa (Admin)</button>
                   <button onClick={() => setConfirmModal({isOpen: true, action: 'In Repair', title: 'Langsung Perbaiki', message: 'Langsung mulai perbaikan tanpa tagihan?', autoMessage: '🔧 Pengecekan selesai. Perangkat Anda langsung masuk ke tahap perbaikan.'})} className={`bg-purple-600 text-white hover:bg-purple-700 ${btnClass}`}><Wrench size={14}/> Langsung Perbaiki</button>
+                  <button
+                    onClick={() => { setPickupModal({ isOpen: true, outcome: 'VOID', partNote: '' }); setSelectedDifficulty(1); }}
+                    title="Unit sudah dicek, ternyata tidak ada kerusakan yang perlu diperbaiki"
+                    className={`bg-white border border-gray-300 text-gray-500 hover:bg-gray-50 hover:text-black ${btnClass}`}
+                  >
+                    <Ban size={14}/> Void
+                  </button>
+                  <button
+                    onClick={() => { setPickupModal({ isOpen: true, outcome: 'PART_DISCONTINUED', partNote: '' }); setSelectedDifficulty(1); }}
+                    title="Butuh sparepart yang sudah tidak diproduksi/tidak tersedia — perbaikan tidak bisa dilakukan"
+                    className={`bg-white border border-orange-300 text-orange-500 hover:bg-orange-50 hover:text-orange-700 ${btnClass}`}
+                  >
+                    <ShieldAlert size={14}/> Part Discontinued
+                  </button>
                 </>
               )}
 
@@ -990,7 +1072,24 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
 
               {/* Silent: pelanggan belum dikabari di sini — notif "siap diambil" baru dikirim */}
               {/* saat Front Desk beneran set Ready Pickup, biar nggak dobel/nge-gantung janji. */}
-              {t.status === 'In Repair' && <button onClick={() => setConfirmModal({isOpen: true, action: 'Completed', title: 'Selesai & Lulus QC', message: 'Tandai perbaikan selesai? (Pelanggan belum akan dikabari — Front Desk yang akan set Ready Pickup)', autoMessage: '', silent: true})} className={`bg-green-600 text-white hover:bg-green-700 ${btnClass}`}><CheckCircle2 size={14}/> Selesai & Lulus QC</button>}
+              {t.status === 'In Repair' && (
+                <>
+                  <button onClick={() => { setPickupModal({ isOpen: true, outcome: 'REPAIR', partNote: '' }); setSelectedDifficulty(null); }} className={`bg-green-600 text-white hover:bg-green-700 ${btnClass}`}><CheckCircle2 size={14}/> Selesai & Lulus QC</button>
+                  <button
+                    onClick={() => { setPickupModal({ isOpen: true, outcome: 'PART_DISCONTINUED', partNote: '' }); setSelectedDifficulty(1); }}
+                    title="Baru ketauan pas udah di tengah perbaikan kalau sparepart-nya sudah tidak diproduksi/tidak tersedia"
+                    className={`bg-white border border-orange-300 text-orange-500 hover:bg-orange-50 hover:text-orange-700 ${btnClass}`}
+                  >
+                    <ShieldAlert size={14}/> Part Discontinued
+                  </button>
+                </>
+              )}
+
+              {(() => { const prevStatus = getPreviousStatus(t.status); return prevStatus && (
+                <button onClick={() => setConfirmModal({isOpen: true, action: prevStatus, title: 'Mundur Status', message: `Kembalikan tiket ke tahap ${prevStatus}?`, autoMessage: `⏪ Teknisi mengembalikan status tiket ke ${prevStatus} untuk peninjauan ulang.`})} title="Mundur Status" className={`bg-white border border-gray-200 text-orange-600 hover:bg-orange-50 ${btnClass}`}>
+                  <RotateCcw size={14}/> Mundur
+                </button>
+              ); })()}
 
               {t.status !== 'Completed' && <button onClick={transferTicket} className={`bg-white text-gray-500 border border-gray-200 hover:bg-gray-50 hover:text-black ${btnClass}`}><SendToBack size={14}/> Lepas Tiket</button>}
             </>
@@ -1301,6 +1400,89 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
           </div>
         </div>
       )}
+
+      {/* MODAL PILIHAN METODE PENGAMBILAN (Repair Selesai / Void / Part Discontinued) */}
+      {pickupModal.isOpen && (() => {
+        const isNoRepair = pickupModal.outcome !== 'REPAIR';
+        const closeModal = () => { setPickupModal({ isOpen: false, outcome: 'REPAIR', partNote: '' }); setSelectedDifficulty(null); };
+        return (
+        <div className="fixed inset-0 z-[200] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white p-8 rounded-3xl max-w-sm w-full shadow-2xl relative">
+            <button onClick={closeModal} className="absolute top-5 right-5 text-gray-400 hover:text-black"><X size={20} /></button>
+            <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 ${pickupModal.outcome === 'VOID' ? 'bg-gray-100 text-gray-500' : pickupModal.outcome === 'PART_DISCONTINUED' ? 'bg-orange-50 text-orange-500' : 'bg-green-50 text-green-600'}`}>
+              {pickupModal.outcome === 'VOID' ? <Ban size={32}/> : pickupModal.outcome === 'PART_DISCONTINUED' ? <ShieldAlert size={32}/> : <CheckCircle2 size={32}/>}
+            </div>
+            <h3 className="text-xl font-extrabold mb-1 uppercase tracking-widest text-center text-black">{pickupModal.outcome === 'VOID' ? 'Tandai Void' : pickupModal.outcome === 'PART_DISCONTINUED' ? 'Part Discontinued' : 'Repair Selesai!'}</h3>
+            <p className="text-gray-500 mb-2 text-sm text-center">Bagaimana pelanggan mengambil unitnya?</p>
+            {pickupModal.outcome === 'VOID' ? (
+              <p className="text-[10px] font-bold text-gray-600 text-center mb-4 bg-gray-100 border border-gray-200 rounded-xl px-3 py-2">
+                Unit sudah dicek — tidak ada kerusakan yang perlu diperbaiki. Kategori otomatis <b>1 · Gampang</b>.
+              </p>
+            ) : pickupModal.outcome === 'PART_DISCONTINUED' ? (
+              <p className="text-[10px] font-bold text-orange-700 text-center mb-4 bg-orange-50 border border-orange-200 rounded-xl px-3 py-2">
+                Sparepart yang dibutuhkan sudah tidak diproduksi/tidak tersedia — perbaikan tidak bisa dilakukan. Kategori otomatis <b>1 · Gampang</b>.
+              </p>
+            ) : (
+              <p className="text-[10px] font-bold text-blue-600 text-center mb-6 bg-blue-50 border border-blue-100 rounded-xl px-3 py-2">
+                Unit siap dikembalikan ke pemilik
+              </p>
+            )}
+
+            {pickupModal.outcome === 'PART_DISCONTINUED' && (
+              <div className="mb-4">
+                <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 mb-1.5 block">Nama Part (Opsional)</label>
+                <input
+                  type="text"
+                  value={pickupModal.partNote}
+                  onChange={e => setPickupModal(prev => ({ ...prev, partNote: e.target.value }))}
+                  placeholder="Cth: Driver Unit Kiri"
+                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-xs font-bold outline-none focus:border-orange-400"
+                />
+              </div>
+            )}
+
+            {!isNoRepair && (
+              <div className="mb-6">
+                <span className="text-[10px] font-black uppercase tracking-widest text-gray-500 mb-2 block">Kategori Kesulitan</span>
+                <div className="grid grid-cols-3 gap-2">
+                  {DIFFICULTY_OPTIONS.map(opt => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setSelectedDifficulty(opt.value)}
+                      className={`py-2.5 rounded-xl text-[11px] font-bold uppercase tracking-widest border-2 transition ${selectedDifficulty === opt.value ? 'bg-black text-white border-black' : 'bg-white text-gray-500 border-gray-200 hover:border-gray-400'}`}
+                    >
+                      {opt.value} · {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-3">
+              <button
+                onClick={() => handlePickupChoice('PICKUP_HERE')}
+                disabled={!isNoRepair && !selectedDifficulty}
+                className="w-full py-4 bg-black text-white font-black text-sm uppercase tracking-widest rounded-2xl hover:bg-gray-800 transition disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                🏪 Ambil Langsung di Sini
+                <span className="text-[10px] font-bold normal-case tracking-normal text-gray-400">→ Menunggu Front Desk</span>
+              </button>
+              <button
+                onClick={() => handlePickupChoice('SHIP_TO_STORE')}
+                disabled={!isNoRepair && !selectedDifficulty}
+                className="w-full py-4 bg-blue-50 border-2 border-blue-200 text-blue-700 font-black text-sm uppercase tracking-widest rounded-2xl hover:bg-blue-100 hover:border-blue-400 transition disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                🚚 Kirim ke Toko Asal
+                <span className="text-[10px] font-bold normal-case tracking-normal text-blue-400">→ Menunggu Front Desk</span>
+              </button>
+            </div>
+            <p className="text-[9px] text-gray-400 text-center mt-3">Pelanggan belum dikabari — Front Desk yang akan konfirmasi &amp; set Ready setelah unit dicek ulang.</p>
+            <button onClick={closeModal} className="w-full py-3 bg-gray-100 text-gray-600 text-[10px] font-bold uppercase tracking-widest rounded-xl hover:bg-gray-200 transition mt-4">Batal</button>
+          </div>
+        </div>
+        );
+      })()}
 
       {cancelModal.isOpen && (
         <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">

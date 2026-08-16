@@ -337,6 +337,11 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
         checkPhaseEndedAt: serverTimestamp(),
         ...(outcome === 'VOID' ? { voidCheck: true } : {}),
         ...(outcome === 'PART_DISCONTINUED' ? { partDiscontinued: true, partDiscontinuedNote: partNote.trim() || '' } : {}),
+        // Void/Part Discontinued berarti nggak ada perbaikan yang beneran kejadian —
+        // bersihin proposal harga yang mungkin udah di-ACC sebelumnya (misal ternyata
+        // part-nya baru ketauan discontinued pas udah di tengah proses), biar invoice
+        // nggak salah nampilin tagihan yang udah nggak relevan.
+        ...(outcome !== 'REPAIR' ? { costStatus: null, costDetails: [], totalCost: 0 } : {}),
         updatedAt: serverTimestamp(),
       });
       const outcomeLog = outcome === 'VOID'
@@ -757,9 +762,18 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                   Selesai & Tandai Hasil
                 </button>
               ) : (
-                <button onClick={() => { setPickupModal({ isOpen: true, ticketId: ticket.id, outcome: 'REPAIR', partNote: '' }); setSelectedDifficulty(null); }} className={`bg-green-600 text-white font-bold uppercase tracking-widest hover:bg-green-700 transition ${isCompact ? 'w-auto '+btnClass : 'w-full '+btnClass}`}>
-                  Selesai & Lulus QC
-                </button>
+                <div className={`flex flex-wrap ${isCompact ? 'flex-row gap-1.5' : 'gap-2 w-full'}`}>
+                  <button onClick={() => { setPickupModal({ isOpen: true, ticketId: ticket.id, outcome: 'REPAIR', partNote: '' }); setSelectedDifficulty(null); }} className={`bg-green-600 text-white font-bold uppercase tracking-widest hover:bg-green-700 transition ${isCompact ? 'w-auto '+btnClass : 'flex-1 '+btnClass}`}>
+                    Selesai & Lulus QC
+                  </button>
+                  <button
+                    onClick={() => { setPickupModal({ isOpen: true, ticketId: ticket.id, outcome: 'PART_DISCONTINUED', partNote: '' }); setSelectedDifficulty(1); }}
+                    title="Baru ketauan pas udah di tengah perbaikan kalau sparepart-nya sudah tidak diproduksi/tidak tersedia"
+                    className={`bg-white border border-orange-300 text-orange-500 hover:bg-orange-50 hover:text-orange-700 font-bold uppercase tracking-widest transition flex items-center justify-center gap-1 ${isCompact ? 'w-auto '+btnClass : 'flex-1 '+btnClass}`}
+                  >
+                    <ShieldAlert size={btnIconSize}/> Part Discontinued
+                  </button>
+                </div>
               )
             )}
 
