@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { db, auth } from "@/lib/firebase";
-import { collection, query, onSnapshot, doc, updateDoc, serverTimestamp, addDoc, getDoc, increment, where } from 'firebase/firestore';
+import { collection, query, onSnapshot, doc, updateDoc, serverTimestamp, addDoc, getDoc, increment, where, runTransaction } from 'firebase/firestore';
 import { Wrench, Package, ChevronRight, ChevronLeft, X, UserPlus, SendToBack, Search, Clock, CheckCircle2, Activity, LayoutList, Kanban, RotateCcw, GripHorizontal, FileText, ShieldAlert, Flame, ArrowUp, ArrowDown, Pencil, Ban } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -125,34 +125,59 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
     }
 
     const agentName = agent.name || agent.email.split('@')[0];
-    await updateDoc(doc(db, "tickets", ticketId), {
-      agentEmail: agent.email,
-      agentName: agentName,
-      requestTakeBy: null,
-      requestTakeName: null,
-      requestTakeStatus: null,
-      assignedAt: serverTimestamp(),
-      updatedAt: serverTimestamp()
-    });
-    await addDoc(collection(db, `tickets/${ticketId}/logs`), { 
-      text: `Teknisi ${agentName} mengambil alih tiket ini dari antrean.`, 
-      createdAt: serverTimestamp() 
-    });
-    toast.success("Tiket berhasil diambil!");
+    const ticketRef = doc(db, "tickets", ticketId);
+    try {
+      // Transaksi, bukan updateDoc biasa — 2 teknisi yang nge-klik "Ambil Tiket"
+      // nyaris bersamaan sebelumnya bisa dua-duanya sukses, yang belakangan nulis
+      // nimpa yang duluan tanpa keduanya sadar. Baca dulu di dalam transaksi biar
+      // yang kedua otomatis gagal kalau tiketnya udah keburu diambil.
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(ticketRef);
+        if (!snap.exists()) throw new Error('NOT_FOUND');
+        const data = snap.data();
+        if (data.agentEmail && data.agentEmail !== agent.email) throw new Error('ALREADY_TAKEN');
+        tx.update(ticketRef, {
+          agentEmail: agent.email,
+          agentName: agentName,
+          requestTakeBy: null,
+          requestTakeName: null,
+          requestTakeStatus: null,
+          assignedAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+      });
+      await addDoc(collection(db, `tickets/${ticketId}/logs`), {
+        text: `Teknisi ${agentName} mengambil alih tiket ini dari antrean.`,
+        createdAt: serverTimestamp()
+      });
+      toast.success("Tiket berhasil diambil!");
+    } catch (e: any) {
+      if (e?.message === 'ALREADY_TAKEN') toast.error("Gagal — tiket ini baru saja diambil teknisi lain.");
+      else toast.error("Gagal mengambil tiket.");
+    }
   };
 
   const requestTakeTicket = async (ticketId: string) => {
     const agentName = agent.name || agent.email.split('@')[0];
     const toastId = toast.loading("Mengirim request ke Admin...");
+    const ticketRef = doc(db, "tickets", ticketId);
     try {
-      await updateDoc(doc(db, "tickets", ticketId), {
-        requestTakeBy: agent.email,
-        requestTakeName: agentName,
-        requestTakeStatus: 'Pending',
-        unreadAdminInternal: true,
-        updatedAt: serverTimestamp()
+      // Sama kayak assignToMe — transaksi biar 2 teknisi yang request nyaris
+      // bersamaan nggak saling nimpa request masing-masing secara diam-diam.
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(ticketRef);
+        if (!snap.exists()) throw new Error('NOT_FOUND');
+        const data = snap.data();
+        if (data.requestTakeStatus === 'Pending' && data.requestTakeBy !== agent.email) throw new Error('ALREADY_REQUESTED');
+        tx.update(ticketRef, {
+          requestTakeBy: agent.email,
+          requestTakeName: agentName,
+          requestTakeStatus: 'Pending',
+          unreadAdminInternal: true,
+          updatedAt: serverTimestamp()
+        });
       });
-      
+
       await addDoc(collection(db, `tickets/${ticketId}/internalMessages`), {
         text: `[REQUEST AMBIL TIKET] Teknisi ${agentName} meminta izin untuk memproses tiket ini lebih dulu (Bypass Antrean). Mohon ACC di Kanban Admin.`,
         senderId: auth.currentUser?.uid || 'tech',
@@ -161,8 +186,9 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
         createdAt: serverTimestamp()
       });
       toast.success("Request terkirim, tunggu ACC Admin.", { id: toastId });
-    } catch (e) {
-      toast.error("Gagal mengirim request.", { id: toastId });
+    } catch (e: any) {
+      if (e?.message === 'ALREADY_REQUESTED') toast.error("Sudah ada teknisi lain yang request duluan.", { id: toastId });
+      else toast.error("Gagal mengirim request.", { id: toastId });
     }
   };
 

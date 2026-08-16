@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { db, auth, storage } from "@/lib/firebase";
-import { collection, query, onSnapshot, doc, updateDoc, serverTimestamp, addDoc, getDocs, where, setDoc, getDoc } from 'firebase/firestore';
+import { collection, query, onSnapshot, doc, updateDoc, serverTimestamp, addDoc, getDocs, where, getDoc, writeBatch } from 'firebase/firestore';
 import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { MessageSquare, Wrench, Package, ChevronRight, ChevronLeft, X, Clock, CheckCircle2, DollarSign, LayoutList, Kanban, RotateCcw, GripHorizontal, Activity, ShieldCheck, Flame, Ban, Plus, Search, UserCheck, Upload, Calendar, Download, AlertTriangle, Eye, Send } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -382,6 +382,13 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
       const batchId = `BATCH-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
       const createdTickets: { id: string; productName: string }[] = [];
 
+      // Semua unit ditulis lewat 1 writeBatch — commit-nya all-or-nothing. Sebelumnya
+      // tiap unit di-await satu-satu di luar batch: kalau unit ke-3 dari 5 gagal, unit
+      // 1-2 udah kepalang jadi tiket asli di database padahal staff cuma lihat 1 pesan
+      // error umum, dan submit ulang bisa nge-dobelin unit yang sebenernya udah kebuat.
+      // Dengan batch, gagal = nggak ada satu pun yang nyangkut, aman buat diulang.
+      const batch = writeBatch(db);
+
       for (const unit of allUnits) {
         const customId = generateTicketId(walkInBrand);
 
@@ -389,7 +396,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
         const isExistingUnit = foundUnits.some(u => u.productName === unit.productName);
         if (!isExistingUnit) {
           step = 'customer_units';
-          await addDoc(collection(db, "customer_units"), {
+          batch.set(doc(collection(db, "customer_units")), {
             userId: finalUserId,
             pin: pin,
             productName: unit.productName,
@@ -419,7 +426,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
         }
 
         step = 'tickets (buat tiket utama)';
-        await setDoc(doc(db, "tickets", customId), {
+        batch.set(doc(db, "tickets", customId), {
           userId: finalUserId,
           userName: walkInForm.name,
           userEmail: walkInForm.email.toLowerCase() || 'walkin@store.local',
@@ -450,7 +457,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
         });
 
         step = 'tickets/messages (pesan pembuka)';
-        await addDoc(collection(db, `tickets/${customId}/messages`), {
+        batch.set(doc(collection(db, `tickets/${customId}/messages`)), {
           text: isAtServiceCenter
             ? `📦 Halo ${walkInForm.name}! Perangkat ${unit.productName} Anda telah kami terima di Service Center dan langsung masuk ke antrean teknisi kami.`
             : `📦 Halo ${walkInForm.name}! Perangkat ${unit.productName} Anda telah kami terima di Front Desk. Saat ini sedang menunggu proses pengiriman internal menuju Service Center Pusat kami.`,
@@ -461,13 +468,16 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
         });
 
         step = 'tickets/logs (log internal)';
-        await addDoc(collection(db, `tickets/${customId}/logs`), {
+        batch.set(doc(collection(db, `tickets/${customId}/logs`)), {
           text: `Admin/Front Desk (${agent.name}) membuat tiket Walk-In. Perangkat berstatus ${initialStatus}${isAtServiceCenter ? ' (dibuat langsung di Service Center).' : ' (menunggu kirim ke Service Center Pusat).'}`,
           createdAt: serverTimestamp()
         });
 
         createdTickets.push({ id: customId, productName: unit.productName });
       }
+
+      step = 'commit batch';
+      await batch.commit();
 
       toast.success(`${createdTickets.length} tiket berhasil dibuat!`, { id: toastId });
 

@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { db, auth, storage } from '@/lib/firebase';
-import { collection, query, onSnapshot, doc, updateDoc, serverTimestamp, orderBy, addDoc, getDoc, where } from 'firebase/firestore';
+import { collection, query, onSnapshot, doc, updateDoc, serverTimestamp, orderBy, addDoc, getDoc, where, runTransaction } from 'firebase/firestore';
 import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 import { Search, Pin, Send, Paperclip, ChevronLeft, Headphones, MessageCircle, ShieldCheck, Users, Wrench, Activity, HelpCircle, Plus, Trash2, Clock, Ban, ShieldAlert, DollarSign, X, Archive, FileText, Package, CheckCircle2, RotateCcw, SendToBack, Pencil, Check } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -865,11 +865,27 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
   const assignToMe = async () => {
     const activeTickets = tickets.filter(t => t.agentEmail === agent.email && ['On Check', 'In Repair'].includes(t.status));
     if (activeTickets.length >= 1) return toast.error("Gagal! Anda masih memiliki tiket aktif.");
-    
+
     const agentName = agent.name || agent.email?.split('@')[0] || agent.uid;
-    await updateDoc(doc(db, "tickets", selectedTicket.id), { agentEmail: agent.email || agent.uid, agentName: agentName, requestTakeBy: null, requestTakeName: null, requestTakeStatus: null, updatedAt: serverTimestamp() });
-    await addDoc(collection(db, `tickets/${selectedTicket.id}/logs`), { text: `Teknisi ${agentName} mengambil alih tiket ini.`, createdAt: serverTimestamp() });
-    toast.success("Tiket berhasil diambil!");
+    const agentId = agent.email || agent.uid;
+    const ticketRef = doc(db, "tickets", selectedTicket.id);
+    try {
+      // Transaksi, bukan updateDoc biasa — 2 teknisi yang nge-klik "Ambil Tiket"
+      // nyaris bersamaan sebelumnya bisa dua-duanya sukses, yang belakangan nulis
+      // nimpa yang duluan tanpa keduanya sadar.
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(ticketRef);
+        if (!snap.exists()) throw new Error('NOT_FOUND');
+        const data = snap.data();
+        if (data.agentEmail && data.agentEmail !== agentId) throw new Error('ALREADY_TAKEN');
+        tx.update(ticketRef, { agentEmail: agentId, agentName: agentName, requestTakeBy: null, requestTakeName: null, requestTakeStatus: null, updatedAt: serverTimestamp() });
+      });
+      await addDoc(collection(db, `tickets/${selectedTicket.id}/logs`), { text: `Teknisi ${agentName} mengambil alih tiket ini.`, createdAt: serverTimestamp() });
+      toast.success("Tiket berhasil diambil!");
+    } catch (e: any) {
+      if (e?.message === 'ALREADY_TAKEN') toast.error("Gagal — tiket ini baru saja diambil teknisi lain.");
+      else toast.error("Gagal mengambil tiket.");
+    }
   };
 
   const transferTicket = async () => {
@@ -881,14 +897,27 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
 
   const requestTakeTicket = async () => {
     const agentName = agent.name || agent.email?.split('@')[0] || agent.uid;
+    const agentId = agent.email || agent.uid;
     const toastId = toast.loading("Mengirim request...");
+    const ticketRef = doc(db, "tickets", selectedTicket.id);
     try {
-      await updateDoc(doc(db, "tickets", selectedTicket.id), { requestTakeBy: agent.email || agent.uid, requestTakeName: agentName, requestTakeStatus: 'Pending', unreadAdminInternal: true, updatedAt: serverTimestamp() });
+      // Sama kayak assignToMe — transaksi biar 2 teknisi yang request nyaris
+      // bersamaan nggak saling nimpa request masing-masing secara diam-diam.
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(ticketRef);
+        if (!snap.exists()) throw new Error('NOT_FOUND');
+        const data = snap.data();
+        if (data.requestTakeStatus === 'Pending' && data.requestTakeBy !== agentId) throw new Error('ALREADY_REQUESTED');
+        tx.update(ticketRef, { requestTakeBy: agentId, requestTakeName: agentName, requestTakeStatus: 'Pending', unreadAdminInternal: true, updatedAt: serverTimestamp() });
+      });
       await addDoc(collection(db, `tickets/${selectedTicket.id}/internalMessages`), {
         text: `[REQUEST AMBIL TIKET] Teknisi ${agentName} meminta izin untuk memproses tiket ini lebih dulu.`, senderId: auth.currentUser?.uid || agent.uid || 'tech', senderName: agentName, senderRole: 'TECH', isAdmin: true, createdAt: serverTimestamp()
       });
       toast.success("Request terkirim.", { id: toastId });
-    } catch (e) { toast.error("Gagal mengirim request.", { id: toastId }); }
+    } catch (e: any) {
+      if (e?.message === 'ALREADY_REQUESTED') toast.error("Sudah ada teknisi lain yang request duluan.", { id: toastId });
+      else toast.error("Gagal mengirim request.", { id: toastId });
+    }
   };
 
   const submitTechReport = async () => {
