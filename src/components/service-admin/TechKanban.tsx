@@ -736,6 +736,15 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
               </div>
             )}
 
+            {/* Setelah admin ngajuin harga, status pindah ke 'Waiting Approval' (bukan
+                'Waiting Sparepart' lagi) — tanpa case ini, panel aksi kosong melompong
+                pas tiket lagi nunggu ACC pelanggan. */}
+            {ticket.status === 'Waiting Approval' && (
+              <div className={`bg-gray-50 border border-gray-200 text-gray-500 text-center font-extrabold uppercase tracking-widest ${isCompact ? 'w-auto '+btnClass : 'w-full '+btnClass}`}>
+                ⏳ Menunggu ACC Pelanggan
+              </div>
+            )}
+
             {ticket.status === 'Waiting Sparepart' && (
               ticket.costStatus === 'Needs Pricing' ? (
                 <div className={`bg-gray-50 border border-gray-200 text-gray-500 text-center font-extrabold uppercase tracking-widest ${isCompact ? 'w-auto '+btnClass : 'w-full '+btnClass}`}>

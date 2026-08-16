@@ -981,14 +981,23 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
     const disabledClass = "w-full py-2.5 rounded-xl text-[10px] font-bold uppercase tracking-widest bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed flex justify-center items-center gap-2";
 
     if (['Closed', 'Cancelled'].includes(selectedTicket.status)) {
+      // Tiket Walk-In / stok internal nggak pernah lewat tahap Konsultasi — balikin
+      // ke Consultation buat jenis ini malah nampilin pesan "bawa perangkat ke
+      // Service Center" yang salah konteks, padahal barangnya udah ada di tangan kita.
+      const skipConsultation = selectedTicket.ticketType === 'INTERNAL_STOCK_REPAIR' || selectedTicket.origin === 'walk_in';
+      const reopenTarget = skipConsultation ? 'In Queue' : 'Consultation';
+      const reopenLabel = skipConsultation ? 'Antrean Teknisi' : 'Konsultasi';
+      const reopenMessage = skipConsultation
+        ? '🔄 Tiket ini dibuka kembali dan masuk kembali ke antrean pengecekan teknisi.'
+        : '🔄 Tiket ini dibuka kembali dan akan diproses ulang.';
       return (
         <button
           onClick={() => setConfirmModal({
             isOpen: true,
-            action: 'Consultation',
+            action: reopenTarget,
             title: 'Buka Kembali Tiket',
-            message: 'Tiket ini sudah diarsipkan (Cancelled/Closed). Aktifkan kembali untuk lanjut diproses?',
-            autoMessage: '🔄 Tiket ini dibuka kembali dan akan diproses ulang.',
+            message: `Tiket ini sudah diarsipkan (Cancelled/Closed). Aktifkan kembali ke tahap ${reopenLabel} untuk lanjut diproses?`,
+            autoMessage: reopenMessage,
           })}
           className={`bg-blue-600 text-white hover:bg-blue-700 ${btnClass}`}
         >
@@ -1056,6 +1065,13 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
                     <ShieldAlert size={14}/> Part Discontinued
                   </button>
                 </>
+              )}
+
+              {/* Setelah admin ngajuin harga, status pindah ke 'Waiting Approval' (bukan
+                  'Waiting Sparepart' lagi) — tanpa case ini, panel aksi kosong melompong
+                  pas tiket lagi nunggu ACC pelanggan. */}
+              {t.status === 'Waiting Approval' && (
+                <div className={`bg-gray-50 text-gray-500 border border-gray-200 ${btnClass}`}>⏳ Menunggu ACC Pelanggan</div>
               )}
 
               {t.status === 'Waiting Sparepart' && (
@@ -1181,6 +1197,12 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
               <button onClick={() => setShippingModal({isOpen: true, type: 'store', storeName: '', courier: '', trackingNumber: ''})} className={`bg-blue-600 text-white hover:bg-blue-700 ${btnClass}`}><Package size={14}/> Proses Kirim (Toko / Kurir)</button>
               <button onClick={() => setConfirmModal({isOpen: true, action: 'Completed', title: 'Batal Ready', message: 'Batal Ready to Pickup?', autoMessage: ''})} className={`bg-white text-orange-600 border border-gray-200 hover:bg-orange-50 ${btnClass}`}><RotateCcw size={14}/> Batal Ready</button>
             </>
+          )}
+
+          {/* Sebelumnya kelewat — buka tiket status ini lewat Chat Room nampilin panel */}
+          {/* kosong sama sekali, padahal di Ticket Manager tombolnya udah ada. */}
+          {t.status === 'Ready to Ship' && (
+            <button onClick={() => setConfirmModal({isOpen: true, action: 'Shipped to Store', title: 'Tiba di Toko', message: 'Konfirmasi perangkat sudah tiba di toko tujuan?', autoMessage: '🚚 Perangkat Anda sudah dikirimkan ke toko. Silakan ambil sesuai konfirmasi dari toko.'})} className={`bg-blue-600 text-white hover:bg-blue-700 ${btnClass}`}><Send size={14}/> Tiba di Toko</button>
           )}
 
           {t.status === 'Shipped to Store' && (

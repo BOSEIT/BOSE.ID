@@ -54,10 +54,22 @@ export default function TicketArchive({ agent, scope, activeBrandFilter }: Ticke
     setCurrentPage(1);
   }, [searchTerm, filterMonth, activeBrandFilter]);
 
-  const handleReopen = async (id: string) => {
+  const handleReopen = async (ticket: any) => {
+    const id = ticket.id;
+    // Tiket Walk-In / stok internal nggak pernah lewat tahap Konsultasi (langsung
+    // masuk antrean teknisi dari awal) — balikin ke Consultation buat jenis ini
+    // malah nampilin pesan "bawa perangkat ke Service Center" yang salah konteks,
+    // padahal barangnya udah/lagi ada di tangan kita.
+    const skipConsultation = ticket.ticketType === 'INTERNAL_STOCK_REPAIR' || ticket.origin === 'walk_in';
+    const targetStatus = skipConsultation ? 'In Queue' : 'Consultation';
+    const targetLabel = skipConsultation ? 'Antrean Teknisi' : 'Konsultasi';
+    const autoMessage = skipConsultation
+      ? '🔄 Tiket ini dibuka kembali dan masuk kembali ke antrean pengecekan teknisi.'
+      : '🔄 Tiket ini dibuka kembali dan akan diproses ulang.';
+
     const result = await PremiumConfirm.fire({
       title: 'Buka Kembali Tiket?',
-      html: `Tiket <b>${id}</b> akan diaktifkan kembali (kembali ke tahap Konsultasi) untuk lanjut diproses.`,
+      html: `Tiket <b>${id}</b> akan diaktifkan kembali (kembali ke tahap ${targetLabel}) untuk lanjut diproses.`,
       icon: 'question',
       confirmButtonText: 'Ya, Buka Kembali',
       cancelButtonText: 'Batal',
@@ -66,15 +78,21 @@ export default function TicketArchive({ agent, scope, activeBrandFilter }: Ticke
     const toastId = toast.loading("Membuka kembali tiket...");
     try {
       await updateDoc(doc(db, "tickets", id), {
-        status: 'Consultation',
+        status: targetStatus,
         updatedAt: serverTimestamp(),
-        lastMessage: '🔄 Tiket ini dibuka kembali dan akan diproses ulang.',
+        lastMessage: autoMessage,
         cancelFee: null,
         cancelFeePaid: null,
+        // Tiket yang di-cancel langsung dari In Queue bisa masih bawa flag "Request
+        // Ambil Duluan" yang belum kelar — biar reopen nggak nyangkutin status lama.
+        requestTakeBy: null,
+        requestTakeName: null,
+        requestTakeStatus: null,
+        ...(skipConsultation ? { techQueuedAt: serverTimestamp() } : {}),
         unreadCustomer: true,
       });
       await addDoc(collection(db, `tickets/${id}/messages`), {
-        text: '🔄 Tiket ini dibuka kembali dan akan diproses ulang.',
+        text: autoMessage,
         senderId: 'system', senderName: 'System Update', isSystem: true, createdAt: serverTimestamp(),
       });
       await addDoc(collection(db, `tickets/${id}/logs`), {
@@ -355,7 +373,7 @@ export default function TicketArchive({ agent, scope, activeBrandFilter }: Ticke
                         </a>
                         {scope === 'master' && (
                           <>
-                            <button onClick={() => handleReopen(t.id)} className="inline-flex items-center gap-1 text-[9px] font-bold text-blue-600 border border-blue-200 px-3 py-2 rounded-xl hover:bg-blue-600 hover:text-white transition uppercase tracking-widest" title="Buka Kembali Tiket">
+                            <button onClick={() => handleReopen(t)} className="inline-flex items-center gap-1 text-[9px] font-bold text-blue-600 border border-blue-200 px-3 py-2 rounded-xl hover:bg-blue-600 hover:text-white transition uppercase tracking-widest" title="Buka Kembali Tiket">
                               <RotateCcw size={12}/> Buka Kembali
                             </button>
                             <button onClick={() => handleDelete(t.id)} className="text-red-400 hover:text-red-600 bg-white border border-gray-200 hover:border-red-200 p-2 rounded-xl transition" title="Hapus Permanen">
