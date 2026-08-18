@@ -838,9 +838,14 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
     { id: 'Completed', title: 'Selesai & Pickup', statuses: ['Completed', 'Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Shipped to Customer', 'Cancelled - Pending Payment'], icon: CheckCircle2, badge: 'bg-green-100 text-green-700', border: 'border-green-200' }
   ];
 
-  // [+] SLA Breach — tiket aktif yang total waktunya udah masuk zona merah (>= 48j) atau fase teknisi >= 24j
+  // [+] SLA Breach — tiket aktif yang total waktunya udah masuk zona merah (>= 48j) atau fase teknisi >= 24j.
+  // Dikecualikan: Closed/Cancelled (arsip) + semua status di kolom "Selesai & Pickup" —
+  // itu udah beres dikerjakan staff, tinggal nunggu customer ambil/terima unitnya, jadi
+  // nggak relevan ditandai "butuh perhatian segera" (dulu cuma 'Completed' yang dikecualikan,
+  // Ready to Pickup/Shipped to Store dkk ikut nyalain banner padahal bola udah di customer).
   const isSLABreached = (ticket: any) => {
-    if (['Closed', 'Cancelled', 'Completed'].includes(ticket.status)) return false;
+    const doneStatuses = ['Closed', 'Cancelled', ...columns.find(c => c.id === 'Completed')!.statuses];
+    if (doneStatuses.includes(ticket.status)) return false;
     const sla = getSLAInfo(ticket);
     return sla.totalClass.includes('red') || sla.techClass.includes('red');
   };
