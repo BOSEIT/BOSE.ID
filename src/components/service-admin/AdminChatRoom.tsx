@@ -140,6 +140,8 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
   const [cancelModal, setCancelModal] = useState({ isOpen: false, fee: '150000' });
   const [editingIssue, setEditingIssue] = useState(false);
   const [issueDraft, setIssueDraft] = useState('');
+  const [editingTechNotes, setEditingTechNotes] = useState(false);
+  const [techNotesDraft, setTechNotesDraft] = useState('');
   const [editingCustomerInfo, setEditingCustomerInfo] = useState(false);
   const [customerInfoDraft, setCustomerInfoDraft] = useState({ name: '', email: '', phone: '' });
   const [costModal, setCostModal] = useState({ isOpen: false, items: [{ name: '', price: '', isApproved: false, productId: '', coaId: '', coaQuery: '' }], notes: '' });
@@ -422,6 +424,26 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
       });
       toast.success("Deskripsi keluhan diperbarui.", { id: toastId });
       setEditingIssue(false);
+    } catch {
+      toast.error("Gagal menyimpan.", { id: toastId });
+    }
+  };
+
+  // Front desk merapikan bahasa diagnosa teknisi (sering kasar/singkatan) sebelum
+  // invoice dikirim ke pelanggan. Sengaja cuma front desk (bukan teknisi) yang bisa
+  // edit di sini — punya teknisi sendiri ada di modal "Lapor Diagnosa".
+  const handleSaveTechNotes = async () => {
+    if (!selectedTicket) return;
+    const trimmed = techNotesDraft.trim();
+    if (!trimmed) { toast.error("Diagnosa tidak boleh kosong."); return; }
+    const toastId = toast.loading("Menyimpan diagnosa...");
+    try {
+      await updateDoc(doc(db, "tickets", selectedTicket.id), { techNotes: trimmed, updatedAt: serverTimestamp() });
+      await addDoc(collection(db, `tickets/${selectedTicket.id}/logs`), {
+        text: `Admin menyempurnakan diagnosa teknisi.`, createdAt: serverTimestamp(),
+      });
+      toast.success("Diagnosa diperbarui.", { id: toastId });
+      setEditingTechNotes(false);
     } catch {
       toast.error("Gagal menyimpan.", { id: toastId });
     }
@@ -2050,10 +2072,41 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
                          <p className="text-xs text-gray-400 italic">Belum diisi — klik ikon pensil untuk menambahkan.</p>
                        )}
 
-                       {selectedTicket.techNotes && (
+                       {(selectedTicket.techNotes || editingTechNotes) && (
                          <div className="mt-4 pt-4 border-t border-gray-200">
-                           <p className="text-[9px] font-extrabold text-indigo-500 uppercase tracking-widest mb-1.5">Diagnosa Teknisi:</p>
-                           <p className="text-xs font-semibold text-indigo-900 leading-relaxed italic">"{selectedTicket.techNotes}"</p>
+                           <div className="flex items-center justify-between mb-1.5">
+                             <p className="text-[9px] font-extrabold text-indigo-500 uppercase tracking-widest">Diagnosa Teknisi:</p>
+                             {!editingTechNotes && !isTechnician && (
+                               <button
+                                 onClick={() => { setTechNotesDraft(selectedTicket.techNotes || ''); setEditingTechNotes(true); }}
+                                 className="text-gray-400 hover:text-black transition"
+                                 title="Sempurnakan bahasa diagnosa sebelum invoice"
+                               >
+                                 <Pencil size={11} />
+                               </button>
+                             )}
+                           </div>
+                           {editingTechNotes ? (
+                             <div>
+                               <textarea
+                                 value={techNotesDraft}
+                                 onChange={(e) => setTechNotesDraft(e.target.value)}
+                                 rows={3}
+                                 placeholder="Rapikan bahasa diagnosa teknisi di sini..."
+                                 className="w-full text-xs font-semibold text-indigo-900 leading-relaxed border border-indigo-200 rounded-lg p-2 outline-none focus:border-black resize-none"
+                               />
+                               <div className="flex gap-2 mt-1.5">
+                                 <button onClick={handleSaveTechNotes} className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest bg-black text-white px-3 py-1.5 rounded-lg hover:bg-gray-800">
+                                   <Check size={11} /> Simpan
+                                 </button>
+                                 <button onClick={() => setEditingTechNotes(false)} className="text-[10px] font-bold uppercase tracking-widest text-gray-500 px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50">
+                                   Batal
+                                 </button>
+                               </div>
+                             </div>
+                           ) : (
+                             <p className="text-xs font-semibold text-indigo-900 leading-relaxed italic">"{selectedTicket.techNotes}"</p>
+                           )}
                          </div>
                        )}
 
