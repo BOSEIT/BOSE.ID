@@ -21,8 +21,9 @@ import WarrantyRequests from '@/components/service-admin/WarrantyRequests';
 import TeamPerformance from '@/components/service-admin/TeamPerformance';
 import RequestApprovals from '@/components/service-admin/RequestApprovals';
 import SparepartApprovals from '@/components/service-admin/SparepartApprovals';
+import StorePartLoans from '@/components/service-admin/StorePartLoans';
 
-import { LayoutDashboard, Kanban, ShieldCheck, Wrench, Archive, MessageSquare, Settings, BadgeCheck, ChevronLeft, ChevronRight, Gauge, ClipboardCheck, Download, CalendarDays, PackageCheck, Package, Menu, X } from 'lucide-react';
+import { LayoutDashboard, Kanban, ShieldCheck, Wrench, Archive, MessageSquare, Settings, BadgeCheck, ChevronLeft, ChevronRight, Gauge, ClipboardCheck, Download, CalendarDays, PackageCheck, Package, Menu, X, ArrowLeftRight } from 'lucide-react';
 
 export default function AdminServicePage() {
   return <Suspense fallback={null}><AdminServicePortal /></Suspense>;
@@ -88,6 +89,8 @@ function AdminServicePortal() {
   // atau staff yang dicentang izinnya (Users & Staff → "ACC Sparepart (Warehouse)").
   const canAccessSparepartApproval = agent?.role === 'SUPERADMIN' || !!agent?.permissions?.sparepartApproval;
   const [pendingPartCount, setPendingPartCount] = useState(0);
+  const [activeLoanCount, setActiveLoanCount] = useState(0);
+
   useEffect(() => {
     if (!canAccessSparepartApproval) return;
     let ticketCount = 0, storeCount = 0;
@@ -96,6 +99,14 @@ function AdminServicePortal() {
     const u2 = onSnapshot(query(collection(db, 'store_part_requests'), where('status', '==', 'PENDING')), snap => { storeCount = snap.size; setPendingPartCount(ticketCount + storeCount); }, noop);
     return () => { u1(); u2(); };
   }, [canAccessSparepartApproval]);
+
+  useEffect(() => {
+    if (!canAccessSparepartApproval && !canAccessSpareparts) return;
+    const unsub = onSnapshot(query(collection(db, 'store_part_loans'), where('status', '==', 'BORROWED')), snap => {
+      setActiveLoanCount(snap.size);
+    }, () => {});
+    return () => unsub();
+  }, [canAccessSparepartApproval, canAccessSpareparts]);
 
   // Frontliner (Staff Retail/After Sales yang cuma jaga Front Desk) — permission
   // manual, nggak ada fallback role. Checkbox ini SELALU berlaku begitu di-ON-in di
@@ -367,7 +378,10 @@ function AdminServicePortal() {
                   <SidebarLink active={activeTab === 'sparepart_approvals'} onClick={() => setActiveTab('sparepart_approvals')} icon={PackageCheck} label="ACC Sparepart" badge={pendingPartCount} />
                 )}
                 {(canAccessSparepartApproval || canAccessSpareparts) && (
-                  <SidebarLink active={activeTab === 'warehouse_inventory'} onClick={() => setActiveTab('warehouse_inventory')} icon={Package} label="Katalog Sparepart" />
+                  <>
+                    <SidebarLink active={activeTab === 'store_part_loans'} onClick={() => setActiveTab('store_part_loans')} icon={ArrowLeftRight} label="Pinjaman Toko" badge={activeLoanCount} />
+                    <SidebarLink active={activeTab === 'warehouse_inventory'} onClick={() => setActiveTab('warehouse_inventory')} icon={Package} label="Katalog Sparepart" />
+                  </>
                 )}
               </>
             )}
@@ -490,6 +504,9 @@ function AdminServicePortal() {
             {activeTab === 'request_approvals' && <RequestApprovals agent={agent} />}
             {activeTab === 'sparepart_approvals' && canAccessSparepartApproval && (
               <SparepartApprovals onNavigateToInventory={() => setActiveTab('warehouse_inventory')} />
+            )}
+            {activeTab === 'store_part_loans' && (canAccessSpareparts || canAccessSparepartApproval) && (
+              <StorePartLoans />
             )}
             {activeTab === 'warehouse_inventory' && (canAccessSpareparts || canAccessSparepartApproval) && (
               <AdminSettings defaultTab="spareparts" standaloneWarehouseMode={true} canAccessSpareparts={true} onNavigate={tab => setActiveTab(tab)} />

@@ -115,7 +115,7 @@ service cloud.firestore {
 
     match /settings/{docId} {
       allow read: if true;
-      allow write: if isSuperAdmin();
+      allow write: if isAdmin();
     }
 
     match /spareparts/{partId} {
@@ -132,7 +132,31 @@ service cloud.firestore {
       allow read, write: if isStaff();
     }
 
+    // Request kiriman sparepart dari toko ke gudang. Toko cuma boleh bikin request
+    // baru (PENDING), batalin yang masih PENDING, dan konfirmasi terima kiriman
+    // (SHIPPED → RECEIVED). ACC / stok kosong / potong stok lewat Admin SDK di
+    // api/sparepart/approve — bukan dari browser.
+    match /store_part_requests/{requestId} {
+      allow read: if isStaff();
+      allow create: if isStaff() && request.resource.data.status == 'PENDING';
+      allow update: if isStaff()
+        && resource.data.status == 'SHIPPED'
+        && request.resource.data.status == 'RECEIVED'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'receivedAt', 'receivedByName', 'receivedByEmail']);
+      allow delete: if isStaff() && resource.data.status == 'PENDING';
+    }
+
+    // Peminjaman / konsinyasi sparepart ke toko (di-ACC & dikelola gudang).
+    match /store_part_loans/{loanId} {
+      allow read, write: if isStaff();
+    }
+
     match /quick_commands/{cmdId} {
+      allow read: if isAuthenticated();
+      allow write: if isStaff();
+    }
+
+    match /ticket_marks/{markId} {
       allow read: if isAuthenticated();
       allow write: if isStaff();
     }
@@ -163,16 +187,37 @@ service cloud.firestore {
     // ========================================================
     // TIKET SERVICE & SUB-KOLEKSI
     // ========================================================
+    // Tiket BUKAN dokumen publik: isinya data pelanggan + trackingPin, dan ID-nya urut
+    // (BS1026001, ...) jadi gampang ditebak. Pelanggan yang buka lewat PIN didaftarkan
+    // UID sesinya (anonymous pun boleh) ke viewerUids oleh /api/service/access setelah
+    // PIN dicek server-side.
+    function canViewTicket(data) {
+      return isStaff() || (isAuthenticated() && (
+        data.get('userId', '') == request.auth.uid ||
+        request.auth.uid in data.get('viewerUids', [])
+      ));
+    }
+
+    function canViewTicketId(ticketId) {
+      return canViewTicket(get(/databases/$(database)/documents/tickets/$(ticketId)).data);
+    }
+
     match /tickets/{ticketId} {
-      allow get: if true;
+      allow get: if canViewTicket(resource.data);
       allow list: if isStaff()
         || (isAuthenticated() && resource.data.userId == request.auth.uid);
-      allow create: if true;
-      allow update: if isStaff() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      // Pelanggan cuma boleh bikin tiket atas namanya sendiri (form /service & Breville
+      // selalu sign-in dulu, minimal anonymous); Walk-In dibuat staff.
+      allow create: if isStaff()
+        || (isAuthenticated() && request.resource.data.userId == request.auth.uid);
+      // Semua aksi pelanggan (setuju/tolak biaya, klaim garansi, resi, tandai dibaca)
+      // lewat /api/service/cost-decision (Admin SDK) — dulu pemilik tiket bisa nulis
+      // field apa pun termasuk costStatus/totalCost tiketnya sendiri.
+      allow update: if isStaff();
       allow delete: if isSuperAdmin();
 
       match /messages/{messageId} {
-        allow read, create: if isAuthenticated();
+        allow read, create: if canViewTicketId(ticketId);
         allow update, delete: if isStaff();
       }
 
@@ -181,7 +226,7 @@ service cloud.firestore {
       }
 
       match /logs/{logId} {
-        allow read, create: if true;
+        allow read, create: if canViewTicketId(ticketId);
         allow update, delete: if isStaff();
       }
     }
