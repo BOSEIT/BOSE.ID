@@ -1,10 +1,10 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   ArrowLeftRight, Plus, Search, X, Download, CheckCircle2, RotateCcw,
   FileText, Store, Clock, User, Phone, Tag, Calendar, DollarSign,
-  Package, Edit3, Trash2, Filter
+  Package, Edit3, Trash2, Filter, Upload
 } from 'lucide-react';
 import { db, auth } from '@/lib/firebase';
 import { collection, onSnapshot, query, orderBy } from 'firebase/firestore';
@@ -45,6 +45,8 @@ export default function StorePartLoans() {
   const [loans, setLoans] = useState<StorePartLoan[]>([]);
   const [spareparts, setSpareparts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [isImporting, setIsImporting] = useState(false);
 
   // Filter & Search State
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'BORROWED' | 'INVOICED' | 'RETURNED'>('ALL');
@@ -417,6 +419,177 @@ export default function StorePartLoans() {
     toast.success(`${rows.length} data berhasil diekspor ke Excel!`);
   };
 
+  const handleImportExcelFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsImporting(true);
+    const toastId = toast.loading('Membaca & memproses file Excel...');
+
+    try {
+      const buffer = await file.arrayBuffer();
+      const wb = XLSX.read(buffer, { type: 'array' });
+
+      // Buat peta partNumber ke sparepart
+      const partByPN = new Map<string, any>();
+      spareparts.forEach(p => {
+        if (p.partNumber) partByPN.set(String(p.partNumber).trim().toLowerCase(), p);
+      });
+
+      const existingSet = new Set(
+        loans.map(l => `${l.noPJ}_${l.customerName}_${l.partNumber}`.toLowerCase())
+      );
+
+      const itemsToImport: any[] = [];
+
+      for (const sheetName of wb.SheetNames) {
+        const ws = wb.Sheets[sheetName];
+        const rows: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1 });
+        let headerIdx = -1;
+        for (let i = 0; i < Math.min(10, rows.length); i++) {
+          const r = rows[i];
+          if (r && r.some(c => typeof c === 'string' && (c.includes('NO DD') || c.includes('PART NUMBER') || c.includes('NAMA CUSTOMER')))) {
+            headerIdx = i;
+            break;
+          }
+        }
+        if (headerIdx === -1) continue;
+
+        const headers = rows[headerIdx].map(h => (h ? String(h).trim().toUpperCase() : ''));
+        const colNoDD = headers.findIndex(h => h && (h.includes('NO DD') || h.includes('NO PJ')));
+        const colCust = headers.findIndex(h => h && (h.includes('NAMA CUSTOMER') || h.includes('CUSTOMER')));
+        const colPN = headers.findIndex(h => h && (h.includes('PART NUMBER') || h.includes('PN')));
+        const colReqBy = headers.findIndex(h => h && (h.includes('REQ BY') || h.includes('REQUEST')));
+        const colInvRetur = headers.findIndex(h => h && (h.includes('INV') || h.includes('RETUR')));
+        const colTgl = headers.findIndex(h => h && (h.includes('TGL') || h.includes('DATE')));
+
+        const dataRows = rows.slice(headerIdx + 1);
+        for (const r of dataRows) {
+          if (!r || r.length === 0) continue;
+          const noDD = colNoDD !== -1 ? String(r[colNoDD] || '').trim() : '';
+          const cust = colCust !== -1 ? String(r[colCust] || '').trim() : '';
+          const pn = colPN !== -1 ? String(r[colPN] || '').trim() : '';
+          if (!noDD && !cust && !pn) continue;
+
+          const dedupeKey = `${noDD}_${cust}_${pn}`.toLowerCase();
+          if (existingSet.has(dedupeKey)) continue;
+
+          let partName = '';
+          let note = '';
+          let qty = 1;
+
+          for (let c = 0; c < r.length; c++) {
+            if (typeof r[c] === 'string' && r[c].length > 3 && !r[c].startsWith('00') && !r[c].startsWith('TO') && r[c] !== cust && r[c] !== pn && !r[c].includes(':') && !r[c].includes('PPI')) {
+              if (!partName) partName = r[c];
+            }
+            if (typeof r[c] === 'string' && r[c].includes('PPI')) {
+              note = r[c];
+            }
+          }
+
+          for (let c = 3; c <= 7; c++) {
+            if (typeof r[c] === 'number' && r[c] > 0 && r[c] <= 50) {
+              qty = r[c];
+              break;
+            }
+          }
+
+          let rawDate = colTgl !== -1 ? r[colTgl] : null;
+          let dateStr = '';
+          if (typeof rawDate === 'number') {
+            const p = XLSX.SSF.parse_date_code(rawDate);
+            if (p) dateStr = `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`;
+          } else if (typeof rawDate === 'string') {
+            dateStr = rawDate.trim();
+          }
+
+          const reqBy = colReqBy !== -1 ? String(r[colReqBy] || '').trim() : '';
+          let price = 0;
+          for (let c = 7; c < r.length; c++) {
+            if (typeof r[c] === 'number' && r[c] >= 10000) {
+              price = r[c];
+              break;
+            }
+          }
+          const invRetur = colInvRetur !== -1 ? String(r[colInvRetur] || '').trim() : '';
+
+          let storeName = 'Toko';
+          let pic = reqBy;
+          if (reqBy.includes(':')) {
+            const parts = reqBy.split(':');
+            storeName = parts[0].trim() || 'Toko';
+            pic = parts[1].trim();
+          } else if (reqBy) {
+            storeName = reqBy;
+          }
+
+          let status = 'BORROWED';
+          let invoiceNumber = '';
+          let returnCode = '';
+
+          const upperInv = invRetur.toUpperCase();
+          if (upperInv.includes('RT') || upperInv.includes('RETUR') || upperInv.includes('CANCEL')) {
+            status = 'RETURNED';
+            returnCode = invRetur;
+          } else if (invRetur && invRetur !== '-' && invRetur !== 'null') {
+            status = 'INVOICED';
+            invoiceNumber = invRetur;
+          }
+
+          const matchedPart = partByPN.get(pn.toLowerCase());
+          const sparepartId = matchedPart ? matchedPart.id : `imported_${pn.replace(/[^a-zA-Z0-9]/g, '_')}`;
+          const finalPartName = partName || (matchedPart ? matchedPart.name : 'Sparepart');
+
+          itemsToImport.push({
+            noPJ: noDD,
+            date: dateStr || new Date().toISOString().split('T')[0],
+            storeName,
+            reqBy: pic,
+            customerName: cust,
+            sparepartId,
+            sparepartName: finalPartName,
+            partNumber: pn,
+            qty,
+            price,
+            note,
+            status,
+            ...(invoiceNumber ? { invoiceNumber } : {}),
+            ...(returnCode ? { returnCode } : {}),
+          });
+          existingSet.add(dedupeKey);
+        }
+      }
+
+      if (itemsToImport.length === 0) {
+        toast.error('Tidak ada data baru yang bisa diimpor (mungkin sudah ada di sistem).', { id: toastId });
+        return;
+      }
+
+      // Kirim ke API dalam batch maksimal 200 per request
+      const chunkSize = 200;
+      let totalImported = 0;
+      for (let i = 0; i < itemsToImport.length; i += chunkSize) {
+        const chunk = itemsToImport.slice(i, i + chunkSize);
+        const res = await fetch('/api/sparepart/loan', {
+          method: 'POST',
+          headers: await authHeaders(),
+          body: JSON.stringify({
+            action: 'bulk_import',
+            items: chunk,
+          }),
+        });
+        if (!res.ok) throw new Error('Gagal simpan ke database');
+        totalImported += chunk.length;
+      }
+
+      toast.success(`Berhasil mengimpor ${totalImported} data pinjaman toko!`, { id: toastId });
+    } catch (err: any) {
+      toast.error(err.message || 'Gagal memproses file Excel', { id: toastId });
+    } finally {
+      setIsImporting(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
   return (
     <div className="h-full overflow-y-auto custom-scrollbar p-4 sm:p-8 bg-gray-50/50">
       <div className="max-w-7xl mx-auto space-y-6">
@@ -440,10 +613,26 @@ export default function StorePartLoans() {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            <input
+              type="file"
+              accept=".xlsx,.xls"
+              ref={fileInputRef}
+              onChange={handleImportExcelFile}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={isImporting}
+              onClick={() => fileInputRef.current?.click()}
+              className="px-3.5 py-2.5 bg-white border border-gray-200 hover:border-black rounded-xl text-xs font-bold text-gray-700 hover:text-black flex items-center gap-1.5 transition shadow-xs disabled:opacity-50 cursor-pointer"
+            >
+              <Upload size={14} className="text-blue-600" /> {isImporting ? 'Mengimpor...' : 'Import Excel'}
+            </button>
+
             <button
               type="button"
               onClick={handleExportExcel}
-              className="px-3.5 py-2.5 bg-white border border-gray-200 hover:border-black rounded-xl text-xs font-bold text-gray-700 hover:text-black flex items-center gap-1.5 transition shadow-xs"
+              className="px-3.5 py-2.5 bg-white border border-gray-200 hover:border-black rounded-xl text-xs font-bold text-gray-700 hover:text-black flex items-center gap-1.5 transition shadow-xs cursor-pointer"
             >
               <Download size={14} className="text-emerald-600" /> Export Excel
             </button>
@@ -994,3 +1183,4 @@ export default function StorePartLoans() {
     </div>
   );
 }
+

@@ -283,5 +283,62 @@ export async function POST(request: Request) {
     }
   }
 
+  // 6. BULK IMPORT EXCEL
+  if (action === 'bulk_import') {
+    const { items } = body;
+    if (!Array.isArray(items) || items.length === 0) {
+      return NextResponse.json({ error: 'Tidak ada data untuk diimpor' }, { status: 400 });
+    }
+
+    try {
+      const batch = dbAdmin.batch();
+      for (const item of items) {
+        const ref = dbAdmin.collection('store_part_loans').doc();
+        batch.set(ref, {
+          noPJ: item.noPJ || '',
+          date: item.date || new Date().toISOString().split('T')[0],
+          storeName: item.storeName || 'Toko',
+          reqBy: item.reqBy || '',
+          customerName: item.customerName || 'Customer',
+          customerPhone: item.customerPhone || '',
+          sparepartId: item.sparepartId || '',
+          sparepartName: item.sparepartName || '',
+          partNumber: item.partNumber || '',
+          qty: item.qty || 1,
+          price: item.price || 0,
+          note: item.note || '',
+          status: item.status || 'BORROWED',
+          ...(item.invoiceNumber ? { invoiceNumber: item.invoiceNumber } : {}),
+          ...(item.returnCode ? { returnCode: item.returnCode } : {}),
+          createdBy: actor.name,
+          createdByEmail: actor.email,
+          createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+
+        // Catat ke usage log
+        const logRef = dbAdmin.collection('sparepart_usage_log').doc();
+        batch.set(logRef, {
+          sparepartId: item.sparepartId || '',
+          sparepartName: item.sparepartName || '',
+          partNumber: item.partNumber || '',
+          quantity: item.qty || 1,
+          actionType: item.status === 'RETURNED' ? 'LOAN_RETURNED' : 'LOAN_TO_STORE',
+          storeName: item.storeName || '',
+          customerName: item.customerName || '',
+          note: `Import Form Pinjaman Toko ${item.storeName} · No PJ: ${item.noPJ}${item.note ? ` · ${item.note}` : ''}`,
+          approvedBy: actor.name,
+          usedAt: FieldValue.serverTimestamp(),
+          source: item.status === 'RETURNED' ? 'STORE_LOAN_RETURN' : 'STORE_LOAN',
+        });
+      }
+      await batch.commit();
+      return NextResponse.json({ success: true, count: items.length });
+    } catch (err: any) {
+      return NextResponse.json({ error: err.message || 'Gagal menyimpan bulk import' }, { status: 400 });
+    }
+  }
+
   return NextResponse.json({ error: 'Aksi tidak didukung' }, { status: 400 });
 }
+

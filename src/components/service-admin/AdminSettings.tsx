@@ -5,7 +5,7 @@ import { db, auth } from "@/lib/firebase";
 import { collection, doc, setDoc, deleteDoc, onSnapshot, serverTimestamp, addDoc, updateDoc, query, orderBy, increment, writeBatch } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
 import * as XLSX from 'xlsx';
-import { Settings, PenTool, Type, Save, Trash2, Plus, MessageSquare, Clock, AlertCircle, Tags, Box, Upload, Edit2, Check as CheckIcon, X as XIcon, History, BarChart2, Package, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Landmark, Infinity as InfinityIcon, Bookmark, Search, FileSpreadsheet, Eye, PackageCheck, X } from 'lucide-react';
+import { Settings, PenTool, Type, Save, Trash2, Plus, MessageSquare, Clock, AlertCircle, Tags, Box, Upload, Edit2, Check as CheckIcon, X as XIcon, History, BarChart2, Package, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Landmark, Infinity as InfinityIcon, Bookmark, Search, FileSpreadsheet, Eye, PackageCheck, X, Users, User } from 'lucide-react';
 import { MARK_COLORS } from '@/lib/ticketMarks';
 import toast from 'react-hot-toast';
 import Swal from 'sweetalert2';
@@ -63,6 +63,10 @@ export default function AdminSettings({
   // Search & filter buat Riwayat Pemakaian
   const [usageLogSearch, setUsageLogSearch] = useState('');
   const [usageSourceFilter, setUsageSourceFilter] = useState('ALL');
+
+  // Modal Riwayat Customer per Sparepart (Customer A, B, C, D...)
+  const [partCustomerModal, setPartCustomerModal] = useState<{ id: string; name: string; partNumber?: string; brand?: string } | null>(null);
+  const [partCustomerSearch, setPartCustomerSearch] = useState('');
 
   // PO state
   const [sparepartPOs, setSparepartPOs] = useState<any[]>([]);
@@ -1157,6 +1161,17 @@ export default function AdminSettings({
                                 <td className="p-4 text-center">
                                   <div className="flex items-center justify-center gap-1.5">
                                     <button
+                                      type="button"
+                                      onClick={() => {
+                                        setPartCustomerModal({ id: p.id, name: p.name, partNumber: p.partNumber, brand: p.brand });
+                                        setPartCustomerSearch('');
+                                      }}
+                                      className="p-2 bg-indigo-50 rounded-lg border border-indigo-200 text-indigo-700 hover:bg-indigo-100 transition text-[9px] font-black uppercase tracking-wider whitespace-nowrap px-2.5 flex items-center gap-1 cursor-pointer"
+                                      title="Lihat Siapa Saja Customer yang Pernah Pakai Part Ini"
+                                    >
+                                      <Users size={12} /> Customer
+                                    </button>
+                                    <button
                                       onClick={() => handleOpenPOModal({ id: p.id, name: p.name, brand: p.brand || 'General' })}
                                       className="p-2 bg-amber-50 rounded-lg border border-amber-200 text-amber-600 hover:bg-amber-100 transition text-[9px] font-black uppercase tracking-widest whitespace-nowrap px-2.5"
                                       title="Buat PO Restock"
@@ -1564,6 +1579,183 @@ export default function AdminSettings({
           </div>
         </div>
       )}
+
+      {/* Modal: Riwayat Customer Pemakai Sparepart Ini (Customer A, B, C, D...) */}
+      {partCustomerModal && (() => {
+        const pn = partCustomerModal.partNumber?.toLowerCase().trim();
+        const pId = partCustomerModal.id;
+        const pName = partCustomerModal.name.toLowerCase().trim();
+
+        // Cari semua log yang cocok dengan ID / PN / Nama part ini
+        const matchedLogs = usageLog.filter(log => {
+          if (log.sparepartId === pId) return true;
+          if (pn && log.partNumber && String(log.partNumber).toLowerCase().trim() === pn) return true;
+          if (log.sparepartName && log.sparepartName.toLowerCase().trim() === pName) return true;
+          return false;
+        });
+
+        // Filter pencarian di dalam modal (by nama customer / SN / toko)
+        const q = partCustomerSearch.toLowerCase().trim();
+        const displayLogs = matchedLogs.filter(log => {
+          if (!q) return true;
+          const matchCust = log.customerName?.toLowerCase().includes(q);
+          const matchStore = log.storeName?.toLowerCase().includes(q);
+          const matchTicket = log.ticketId?.toLowerCase().includes(q);
+          const matchSN = log.serialNumber?.toLowerCase().includes(q);
+          const matchNote = log.note?.toLowerCase().includes(q);
+          const matchTech = (log.technicianName || log.usedBy)?.toLowerCase().includes(q);
+          return matchCust || matchStore || matchTicket || matchSN || matchNote || matchTech;
+        });
+
+        // Hitung total customer unik
+        const uniqueCustomers = new Set(
+          matchedLogs
+            .map(l => l.customerName?.trim())
+            .filter(Boolean)
+        );
+
+        const totalQtyUsed = matchedLogs
+          .filter(l => l.actionType !== 'RESTOCK' && l.source !== 'WAREHOUSE_RESTOCK' && l.source !== 'STORE_LOAN_RETURN')
+          .reduce((sum, l) => sum + (l.quantity ?? 1), 0);
+
+        return (
+          <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4" onClick={() => setPartCustomerModal(null)}>
+            <div className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl max-h-[85vh] flex flex-col border border-gray-100 animate-in fade-in zoom-in-95 duration-150" onClick={e => e.stopPropagation()}>
+              
+              {/* Header Modal */}
+              <div className="p-5 border-b border-gray-100 flex items-start justify-between shrink-0 bg-gray-50/70 rounded-t-3xl">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="p-2 bg-indigo-50 text-indigo-700 rounded-xl">
+                      <Users size={18} />
+                    </span>
+                    <div>
+                      <h3 className="text-sm font-black uppercase tracking-tight text-black">
+                        Riwayat Customer Pemakai
+                      </h3>
+                      <p className="text-xs font-bold text-gray-800 mt-0.5">
+                        {partCustomerModal.name}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 mt-2 flex-wrap">
+                    {partCustomerModal.partNumber && (
+                      <span className="font-mono text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded">
+                        PN: {partCustomerModal.partNumber}
+                      </span>
+                    )}
+                    <span className="text-[10px] font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                      Total Keluar: {totalQtyUsed} unit
+                    </span>
+                    <span className="text-[10px] font-black text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded">
+                      {uniqueCustomers.size} Customer Berbeda
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPartCustomerModal(null)}
+                  className="p-1.5 rounded-xl hover:bg-gray-100 text-gray-400 hover:text-black transition"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              {/* Toolbar Pencarian */}
+              <div className="p-3 border-b border-gray-100 bg-white shrink-0">
+                <div className="relative">
+                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                  <input
+                    type="text"
+                    placeholder="Cari nama customer, toko, tiket servis, SN..."
+                    value={partCustomerSearch}
+                    onChange={e => setPartCustomerSearch(e.target.value)}
+                    className="w-full bg-gray-50 border border-gray-200 pl-9 pr-8 py-2 rounded-xl text-xs font-bold text-black focus:outline-none focus:ring-2 focus:ring-black placeholder:text-gray-400"
+                  />
+                  {partCustomerSearch && (
+                    <button onClick={() => setPartCustomerSearch('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-black">
+                      <X size={13} />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Daftar Customer */}
+              <div className="flex-1 overflow-y-auto custom-scrollbar divide-y divide-gray-100">
+                {displayLogs.length === 0 ? (
+                  <div className="p-12 text-center">
+                    <Users size={32} className="text-gray-200 mx-auto mb-2" />
+                    <p className="text-xs font-bold text-gray-400">
+                      {partCustomerSearch ? 'Tidak ada customer yang cocok dengan pencarian' : 'Belum ada riwayat pemakaian untuk part ini'}
+                    </p>
+                  </div>
+                ) : (
+                  displayLogs.map(log => {
+                    const src = log.source || (log.ticketId ? 'SERVICE_TICKET' : 'STORE_LOAN');
+                    const isTicket = src === 'SERVICE_TICKET';
+                    const isLoan = src === 'STORE_LOAN' || src === 'STORE_LOAN_RETURN';
+
+                    return (
+                      <div key={log.id} className="p-3.5 hover:bg-gray-50/70 transition flex items-start justify-between gap-3 text-xs">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-black text-sm text-black flex items-center gap-1">
+                              <User size={13} className="text-gray-400" />
+                              {log.customerName || 'Customer Walk-In'}
+                            </span>
+                            {isTicket && (
+                              <span className="px-2 py-0.5 rounded text-[9px] font-black uppercase bg-purple-100 text-purple-700">
+                                Tiket: {log.ticketId}
+                              </span>
+                            )}
+                            {isLoan && log.storeName && (
+                              <span className="px-2 py-0.5 rounded text-[9px] font-black uppercase bg-amber-100 text-amber-800 flex items-center gap-1">
+                                Toko {log.storeName}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="text-[11px] text-gray-600 mt-1 space-y-0.5">
+                            {log.productName && <p className="font-medium text-gray-700">Unit: {log.productName}</p>}
+                            {log.serialNumber && <p className="font-mono text-gray-500 text-[10px]">SN: {log.serialNumber}</p>}
+                            {log.note && <p className="font-mono text-gray-500 text-[10px] bg-gray-50 px-1.5 py-0.5 rounded border border-gray-100 w-fit">{log.note}</p>}
+                          </div>
+
+                          <p className="text-[10px] text-gray-400 mt-1 flex items-center gap-2">
+                            <span>Teknisi / PIC: <b className="text-gray-700">{log.technicianName || log.usedBy || 'Staff'}</b></span>
+                            {log.approvedBy && <span>· ACC: <b className="text-gray-700">{log.approvedBy}</b></span>}
+                          </p>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <span className="font-black font-mono text-xs text-black block">
+                            x{log.quantity ?? 1} pcs
+                          </span>
+                          <span className="text-[10px] text-gray-400 mt-0.5 block whitespace-nowrap">
+                            {log.usedAt?.toDate ? log.usedAt.toDate().toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Footer Modal */}
+              <div className="p-3 bg-gray-50 border-t border-gray-100 rounded-b-3xl text-right">
+                <button
+                  type="button"
+                  onClick={() => setPartCustomerModal(null)}
+                  className="px-4 py-2 bg-black hover:bg-gray-800 text-white text-xs font-bold rounded-xl transition cursor-pointer"
+                >
+                  Tutup
+                </button>
+              </div>
+
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Modal: Sparepart yang ter-link ke satu produk (dari tombol "Lihat Sparepart" di Master Produk) */}
       {viewSparepartsFor && (
