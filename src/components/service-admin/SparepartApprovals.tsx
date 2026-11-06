@@ -49,13 +49,13 @@ export default function SparepartApprovals({ onNavigateToInventory }: SparepartA
   const [ticketRows, setTicketRows] = useState<Row[]>([]);
   const [storeRows, setStoreRows] = useState<Row[]>([]);
   const [recentStore, setRecentStore] = useState<any[]>([]);
-  const [stockById, setStockById] = useState<Record<string, { stock: number; unlimited: boolean }>>({});
+  const [stockById, setStockById] = useState<Record<string, { stock: number; unlimited: boolean; partNumber?: string }>>({});
   const [qtyEdits, setQtyEdits] = useState<Record<string, number>>({});
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
 
   // Quick Restock state
-  const [restockModal, setRestockModal] = useState<{ sparepartId: string; name: string; currentStock: number } | null>(null);
+  const [restockModal, setRestockModal] = useState<{ sparepartId: string; name: string; currentStock: number; partNumber?: string } | null>(null);
   const [restockQty, setRestockQty] = useState(1);
   const [restockUnlimited, setRestockUnlimited] = useState(false);
   const [isSubmittingRestock, setIsSubmittingRestock] = useState(false);
@@ -143,8 +143,15 @@ export default function SparepartApprovals({ onNavigateToInventory }: SparepartA
       setRecentStore(rows.slice(0, 15));
     }, noop);
     const unsubParts = onSnapshot(collection(db, 'spareparts'), snap => {
-      const map: Record<string, { stock: number; unlimited: boolean }> = {};
-      snap.docs.forEach(d => { map[d.id] = { stock: d.data().stock ?? 0, unlimited: !!d.data().unlimitedStock }; });
+      const map: Record<string, { stock: number; unlimited: boolean; partNumber?: string }> = {};
+      snap.docs.forEach(d => {
+        const data = d.data();
+        map[d.id] = {
+          stock: data.stock ?? 0,
+          unlimited: !!data.unlimitedStock,
+          partNumber: data.partNumber || '',
+        };
+      });
       setStockById(map);
     }, noop);
     return () => { unsubTickets(); unsubStore(); unsubRecent(); unsubParts(); };
@@ -165,7 +172,14 @@ export default function SparepartApprovals({ onNavigateToInventory }: SparepartA
     const matchSN = row.serialNumber?.toLowerCase().includes(q);
     const matchNote = row.note?.toLowerCase().includes(q);
     const matchPhone = digitsOnly.length >= 3 && row.customerPhone && row.customerPhone.replace(/\D/g, '').includes(digitsOnly);
-    const matchItem = row.items.some(i => i.name.toLowerCase().includes(q) || i.sparepartId.toLowerCase().includes(q));
+    const matchItem = row.items.some(i => {
+      const pNo = (i as any).partNumber || stockById[i.sparepartId]?.partNumber || '';
+      return (
+        i.name.toLowerCase().includes(q) ||
+        i.sparepartId.toLowerCase().includes(q) ||
+        (pNo && pNo.toLowerCase().includes(q))
+      );
+    });
     return matchId || matchTitle || matchSubtitle || matchReqBy || matchCust || matchEmail || matchPin || matchInv || matchSN || matchNote || matchPhone || matchItem;
   };
 
@@ -251,13 +265,21 @@ export default function SparepartApprovals({ onNavigateToInventory }: SparepartA
         <div className="space-y-1.5 mb-4">
           {row.items.map(i => {
             const s = stockById[i.sparepartId];
+            const pNo = (i as any).partNumber || s?.partNumber;
             const qtyKey = `${key}:${i.sparepartId}`;
             const qty = qtyEdits[qtyKey] ?? i.qty;
             const short = s && !s.unlimited && s.stock < qty;
             return (
               <div key={i.sparepartId} className="flex items-center justify-between gap-2 bg-gray-50 rounded-lg px-3 py-2">
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold text-black truncate">{i.name}</p>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="text-xs font-bold text-black truncate">{i.name}</p>
+                    {pNo && (
+                      <span className="font-mono text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded shrink-0">
+                        PN: {pNo}
+                      </span>
+                    )}
+                  </div>
                   <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                     <p className={`text-[10px] font-bold ${short ? 'text-red-600 font-extrabold' : 'text-gray-400'}`}>
                       Stok: {s ? (s.unlimited ? 'Unlimited' : s.stock) : '—'}
@@ -265,7 +287,7 @@ export default function SparepartApprovals({ onNavigateToInventory }: SparepartA
                     <button
                       type="button"
                       onClick={() => {
-                        setRestockModal({ sparepartId: i.sparepartId, name: i.name, currentStock: s?.stock ?? 0 });
+                        setRestockModal({ sparepartId: i.sparepartId, name: i.name, currentStock: s?.stock ?? 0, partNumber: pNo });
                         setRestockQty(Math.max(1, qty - (s?.stock ?? 0)));
                         setRestockUnlimited(false);
                       }}
@@ -331,7 +353,7 @@ export default function SparepartApprovals({ onNavigateToInventory }: SparepartA
               <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
               <input
                 type="text"
-                placeholder="Cari ID, Nama, No. HP, PIN, Invoice, SN..."
+                placeholder="Cari ID, Nama, No. HP, PIN, Invoice, SN, Part Number..."
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
                 className="w-full bg-white border border-gray-200 pl-10 pr-9 py-2.5 rounded-xl text-xs font-bold text-black focus:outline-none focus:ring-2 focus:ring-black placeholder:text-gray-400 shadow-xs"
@@ -404,7 +426,12 @@ export default function SparepartApprovals({ onNavigateToInventory }: SparepartA
                   <PackagePlus size={16} className="text-amber-600" /> Update Stok Fisik Gudang
                 </h3>
                 <p className="text-xs font-bold text-gray-800 mt-1">{restockModal.name}</p>
-                <p className="text-[10px] text-gray-400 font-medium">Stok sistem saat ini: <b className="text-red-600">{restockModal.currentStock} pcs</b></p>
+                {restockModal.partNumber && (
+                  <p className="text-[10px] font-mono font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded inline-block mt-0.5">
+                    PN: {restockModal.partNumber}
+                  </p>
+                )}
+                <p className="text-[10px] text-gray-400 font-medium mt-1">Stok sistem saat ini: <b className="text-red-600">{restockModal.currentStock} pcs</b></p>
               </div>
               <button onClick={() => setRestockModal(null)} className="p-1 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-black">
                 <X size={16} />
