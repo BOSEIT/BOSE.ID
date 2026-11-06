@@ -2,20 +2,37 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { db, auth } from "@/lib/firebase";
-import { collection, doc, setDoc, deleteDoc, onSnapshot, serverTimestamp, addDoc, updateDoc, query, orderBy, increment } from 'firebase/firestore';
+import { collection, doc, setDoc, deleteDoc, onSnapshot, serverTimestamp, addDoc, updateDoc, query, orderBy, increment, writeBatch } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
-import { Settings, PenTool, Type, Save, Trash2, Plus, MessageSquare, Clock, AlertCircle, Tags, Box, Upload, Edit2, Check as CheckIcon, X as XIcon, History, BarChart2, Package, ChevronUp, ChevronDown, Landmark, Infinity as InfinityIcon } from 'lucide-react';
+import * as XLSX from 'xlsx';
+import { Settings, PenTool, Type, Save, Trash2, Plus, MessageSquare, Clock, AlertCircle, Tags, Box, Upload, Edit2, Check as CheckIcon, X as XIcon, History, BarChart2, Package, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Landmark, Infinity as InfinityIcon, Bookmark, Search, FileSpreadsheet, Eye, PackageCheck, X } from 'lucide-react';
+import { MARK_COLORS } from '@/lib/ticketMarks';
 import toast from 'react-hot-toast';
 import Swal from 'sweetalert2';
 
-export default function AdminSettings({ canAccessSpareparts = true }: { canAccessSpareparts?: boolean }) {
-  const [activeTab, setActiveTab] = useState('general');
+interface AdminSettingsProps {
+  canAccessSpareparts?: boolean;
+  defaultTab?: string;
+  standaloneWarehouseMode?: boolean;
+  onNavigate?: (tab: string) => void;
+}
+
+export default function AdminSettings({
+  canAccessSpareparts = true,
+  defaultTab = 'general',
+  standaloneWarehouseMode = false,
+  onNavigate,
+}: AdminSettingsProps) {
+  const [activeTab, setActiveTab] = useState(defaultTab);
   const [sparepartTab, setSparepartTab] = useState<'overview' | 'list' | 'history' | 'po' | 'coa'>('list');
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [showImportBox, setShowImportBox] = useState(false);
 
   // Master Data States
   const [brands, setBrands] = useState<any[]>([]);
   const [spareparts, setSpareparts] = useState<any[]>([]);
   const [quickCommands, setQuickCommands] = useState<any[]>([]);
+  const [ticketMarks, setTicketMarks] = useState<any[]>([]);
   const [serviceProducts, setServiceProducts] = useState<any[]>([]);
   const [usageLog, setUsageLog] = useState<any[]>([]);
   const [coaList, setCoaList] = useState<any[]>([]);
@@ -23,15 +40,25 @@ export default function AdminSettings({ canAccessSpareparts = true }: { canAcces
   // Input States
   // unlimited: true = stok dianggap selalu tersedia, nggak kepotong tiap dipakai servis.
   // Begitu di-uncheck & diisi angka, stok baru mulai dipotong tiap proses perbaikan.
-  const [newSparepart, setNewSparepart] = useState({ name: '', productId: '', brand: '', stock: '0', unlimited: true, defaultCoaId: '' });
+  const [newSparepart, setNewSparepart] = useState({ name: '', partNumber: '', productId: '', brand: '', stock: '0', unlimited: true, defaultCoaId: '', price: '' });
   const [newCommand, setNewCommand] = useState({ shortcut: '/', text: '' });
+  const [newMark, setNewMark] = useState({ name: '', color: 'blue' });
   const [newBrand, setNewBrand] = useState('');
-  const [newProduct, setNewProduct] = useState({ name: '', brand: '', warrantyMonths: 12 });
+  const [newProduct, setNewProduct] = useState({ name: '', brand: '', warrantyMonths: 12, category: '' });
+  const [productSearch, setProductSearch] = useState('');
+  const [productBrandFilter, setProductBrandFilter] = useState('All');
   const [newCoa, setNewCoa] = useState({ code: '', name: '' });
 
   // Inline edit state for spareparts
   const [editingSparepart, setEditingSparepart] = useState<string | null>(null);
-  const [editValues, setEditValues] = useState({ name: '', productId: '', stock: '', unlimited: true, defaultCoaId: '' });
+  const [editValues, setEditValues] = useState({ name: '', partNumber: '', productId: '', stock: '', unlimited: true, defaultCoaId: '', price: '' });
+
+  // [+] Search & pagination buat Daftar Sparepart — sebelumnya render semua row sekaligus,
+  // berat begitu master data-nya udah ratusan item.
+  const [sparepartSearch, setSparepartSearch] = useState('');
+  const [sparepartBrandFilter, setSparepartBrandFilter] = useState('All');
+  const [sparepartPage, setSparepartPage] = useState(1);
+  const SPAREPART_PAGE_SIZE = 20;
 
   // PO state
   const [sparepartPOs, setSparepartPOs] = useState<any[]>([]);
@@ -47,15 +74,19 @@ export default function AdminSettings({ canAccessSpareparts = true }: { canAcces
   const [isSavingSetting, setIsSavingSetting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const sparepartImportRef = useRef<HTMLInputElement>(null);
+  const stockXlsxImportRef = useRef<HTMLInputElement>(null);
+  const [isImportingStock, setIsImportingStock] = useState(false);
+  const [viewSparepartsFor, setViewSparepartsFor] = useState<{ id: string; name: string } | null>(null);
 
   useEffect(() => {
-    let unsubBrands: any, unsubParts: any, unsubCmds: any, unsubSettings: any, unsubProducts: any, unsubLog: any, unsubCoa: any;
+    let unsubBrands: any, unsubParts: any, unsubCmds: any, unsubSettings: any, unsubProducts: any, unsubLog: any, unsubCoa: any, unsubMarks: any;
 
     const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
       if (user) {
         unsubBrands = onSnapshot(collection(db, 'brands'), snap => setBrands(snap.docs.map(d => ({ id: d.id, ...d.data() }))));
         unsubParts = onSnapshot(collection(db, 'spareparts'), snap => setSpareparts(snap.docs.map(d => ({ id: d.id, ...d.data() }))));
         unsubCmds = onSnapshot(collection(db, 'quick_commands'), snap => setQuickCommands(snap.docs.map(d => ({ id: d.id, ...d.data() }))));
+        unsubMarks = onSnapshot(collection(db, 'ticket_marks'), snap => setTicketMarks(snap.docs.map(d => ({ id: d.id, ...d.data() }))));
         unsubProducts = onSnapshot(collection(db, 'service_products'), snap => setServiceProducts(snap.docs.map(d => ({ id: d.id, ...d.data() }))));
         unsubLog = onSnapshot(query(collection(db, 'sparepart_usage_log'), orderBy('usedAt', 'desc')), snap =>
           setUsageLog(snap.docs.map(d => ({ id: d.id, ...d.data() })))
@@ -80,10 +111,19 @@ export default function AdminSettings({ canAccessSpareparts = true }: { canAcces
       if (unsubProducts) unsubProducts();
       if (unsubLog) unsubLog();
       if (unsubCoa) unsubCoa();
+      if (unsubMarks) unsubMarks();
       if (unsubSettings) unsubSettings();
       unsubscribeAuth();
     };
   }, []);
+
+  // Balikin ke halaman 1 tiap kali pencarian berubah, dan clamp kalau halaman
+  // sekarang jadi kosong (mis. abis item terakhir di halaman itu dihapus).
+  useEffect(() => { setSparepartPage(1); }, [sparepartSearch, sparepartBrandFilter]);
+  useEffect(() => {
+    const maxPage = Math.max(1, Math.ceil(spareparts.length / SPAREPART_PAGE_SIZE));
+    setSparepartPage(p => Math.min(p, maxPage));
+  }, [spareparts.length]);
 
   const handleSaveSettings = async () => {
     setIsSavingSetting(true);
@@ -101,21 +141,24 @@ export default function AdminSettings({ canAccessSpareparts = true }: { canAcces
     try {
       await addDoc(collection(db, 'spareparts'), {
         name: newSparepart.name,
+        partNumber: newSparepart.partNumber || '',
         productId: newSparepart.productId || '',
         brand: newSparepart.brand || 'General',
         stock: newSparepart.unlimited ? 0 : (Number(newSparepart.stock) || 0),
         unlimitedStock: newSparepart.unlimited,
         defaultCoaId: newSparepart.defaultCoaId || '',
+        price: Number(newSparepart.price) || 0,
         createdAt: serverTimestamp()
       });
       toast.success("Sparepart ditambahkan!", { id: toastId });
-      setNewSparepart({ name: '', productId: '', brand: '', stock: '0', unlimited: true, defaultCoaId: '' });
+      setNewSparepart({ name: '', partNumber: '', productId: '', brand: '', stock: '0', unlimited: true, defaultCoaId: '', price: '' });
+      setShowAddForm(false);
     } catch (e) { toast.error("Gagal menambahkan sparepart", { id: toastId }); }
   };
 
   const handleStartEdit = (p: any) => {
     setEditingSparepart(p.id);
-    setEditValues({ name: p.name, productId: p.productId || '', stock: String(p.stock ?? 0), unlimited: p.unlimitedStock ?? false, defaultCoaId: p.defaultCoaId || '' });
+    setEditValues({ name: p.name, partNumber: p.partNumber || '', productId: p.productId || '', stock: String(p.stock ?? 0), unlimited: p.unlimitedStock ?? false, defaultCoaId: p.defaultCoaId || '', price: p.price !== undefined ? String(p.price) : '' });
   };
 
   const handleSaveEdit = async (id: string) => {
@@ -123,10 +166,12 @@ export default function AdminSettings({ canAccessSpareparts = true }: { canAcces
     try {
       await updateDoc(doc(db, 'spareparts', id), {
         name: editValues.name,
+        partNumber: editValues.partNumber || '',
         productId: editValues.productId,
         stock: editValues.unlimited ? 0 : (Number(editValues.stock) || 0),
         unlimitedStock: editValues.unlimited,
         defaultCoaId: editValues.defaultCoaId || '',
+        price: Number(editValues.price) || 0,
       });
       toast.success("Disimpan!", { id: toastId });
       setEditingSparepart(null);
@@ -157,16 +202,36 @@ export default function AdminSettings({ canAccessSpareparts = true }: { canAcces
 
   const handleAddCommand = async (e: React.SyntheticEvent) => {
     e.preventDefault();
-    if (!newCommand.shortcut.startsWith('/')) return toast.error("Ketik tanda miring (/) di awal format. Contoh: /halo");
-    if (!newCommand.text.trim()) return toast.error("Teks format tidak boleh kosong!");
+    // [+] FIX: shortcut/text sebelumnya kesimpen APA ADANYA (nggak di-trim) — spasi
+    // nyempil di ujung (gampang kejadian pas ngetik/paste) bikin exact-match di chat
+    // room GAGAL SELAMANYA, kelihatan kayak "templatenya nggak jalan" padahal udah
+    // diisi di database.
+    const shortcut = newCommand.shortcut.trim();
+    const text = newCommand.text.trim();
+    if (!shortcut.startsWith('/')) return toast.error("Ketik tanda miring (/) di awal format. Contoh: /halo");
+    if (!text) return toast.error("Teks format tidak boleh kosong!");
     const toastId = toast.loading("Menambahkan template...");
     try {
       await addDoc(collection(db, 'quick_commands'), {
-        shortcut: newCommand.shortcut, text: newCommand.text, createdAt: serverTimestamp()
+        shortcut, text, createdAt: serverTimestamp()
       });
       toast.success("Template ditambahkan!", { id: toastId });
       setNewCommand({ shortcut: '/', text: '' });
     } catch (e) { toast.error("Gagal menambahkan template", { id: toastId }); }
+  };
+
+  const handleAddMark = async (e: React.SyntheticEvent) => {
+    e.preventDefault();
+    const name = newMark.name.trim();
+    if (!name) return toast.error("Nama mark tidak boleh kosong!");
+    const toastId = toast.loading("Menambahkan mark...");
+    try {
+      await addDoc(collection(db, 'ticket_marks'), {
+        name, color: newMark.color, createdAt: serverTimestamp()
+      });
+      toast.success("Mark ditambahkan!", { id: toastId });
+      setNewMark({ name: '', color: 'blue' });
+    } catch (e) { toast.error("Gagal menambahkan mark", { id: toastId }); }
   };
 
   const handleAddBrand = async (e: React.SyntheticEvent) => {
@@ -179,6 +244,13 @@ export default function AdminSettings({ canAccessSpareparts = true }: { canAcces
     } catch (err) { toast.error("Gagal menambah Brand"); }
   };
 
+  const handleUpdateProductCategory = async (productId: string, category: string) => {
+    try {
+      await updateDoc(doc(db, 'service_products', productId), { category: category || null });
+      toast.success(category ? `Kategori diubah ke ${category}` : 'Kategori dikosongkan');
+    } catch (err) { toast.error("Gagal mengubah kategori"); }
+  };
+
   const handleAddProduct = async (e: React.SyntheticEvent) => {
     e.preventDefault();
     if (!newProduct.name || !newProduct.brand) return toast.error("Isi nama dan pilih brand!");
@@ -187,9 +259,10 @@ export default function AdminSettings({ canAccessSpareparts = true }: { canAcces
         name: newProduct.name.trim(),
         brand: newProduct.brand,
         warrantyMonths: Number(newProduct.warrantyMonths) || 0,
+        ...(newProduct.category ? { category: newProduct.category } : {}),
         createdAt: serverTimestamp()
       });
-      setNewProduct({ name: '', brand: '', warrantyMonths: 12 });
+      setNewProduct({ name: '', brand: '', warrantyMonths: 12, category: '' });
       toast.success("Produk berhasil ditambahkan!");
     } catch (err) { toast.error("Gagal menambah Produk"); }
   };
@@ -321,6 +394,136 @@ export default function AdminSettings({ canAccessSpareparts = true }: { canAcces
     reader.readAsText(file);
   };
 
+  // [+] Import stok sparepart dari file Excel per-brand (mis. "STOCK BREVILLE BOSE.xlsx") —
+  // beda dari CSV di atas: 1 file bisa punya banyak sheet (nama sheet = Brand), header-nya
+  // nggak selalu di baris pertama, dan tiap baris punya kolom "RELATED PRODUCT" yang perlu
+  // di-link (atau di-buatin baru) ke Master Produk (service_products). Ditulis pakai
+  // writeBatch & di-chunk tiap 400 operasi (limit Firestore 500/batch) biar ratusan baris
+  // nggak nge-hang browser atau kena limit. Re-upload file yang sama aman (upsert by
+  // partNumber+brand), jadi bisa dipakai buat update saldo stok berkala juga.
+  const handleImportStockXlsx = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async (event) => {
+      setIsImportingStock(true);
+      const toastId = toast.loading('Membaca file Excel...');
+      try {
+        const data = new Uint8Array(event.target?.result as ArrayBuffer);
+        const workbook = XLSX.read(data, { type: 'array' });
+
+        // Cache produk (key: "brand::nama produk" lowercase) — dipakai biar RELATED PRODUCT
+        // yang sama nggak bikin duplikat entri Master Produk dalam 1x proses import ini.
+        const productCache = new Map<string, string>();
+        serviceProducts.forEach(sp => productCache.set(`${(sp.brand || '').toLowerCase()}::${(sp.name || '').toLowerCase()}`, sp.id));
+
+        // Sparepart existing (key: "brand::partNumber" lowercase) — biar re-upload file yang
+        // sama nge-update stok/link produk, bukan bikin dobel data.
+        const sparepartByKey = new Map<string, string>();
+        spareparts.forEach(p => { if (p.partNumber) sparepartByKey.set(`${(p.brand || '').toLowerCase()}::${p.partNumber.toLowerCase()}`, p.id); });
+
+        let batch = writeBatch(db);
+        let opsInBatch = 0;
+        let productsCreated = 0, sparepartsCreated = 0, sparepartsUpdated = 0;
+
+        const commitIfFull = async () => {
+          if (opsInBatch >= 400) {
+            await batch.commit();
+            batch = writeBatch(db);
+            opsInBatch = 0;
+          }
+        };
+
+        for (const sheetName of workbook.SheetNames) {
+          const sheet = workbook.Sheets[sheetName];
+          const rows: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+
+          // Header row-nya nggak selalu di baris pertama (di file Bose/Breville ada di baris
+          // ke-5) — cari baris yang punya kolom SALDO/STOCK & DESCRIPTION, itung dari situ.
+          const headerIdx = rows.findIndex(r =>
+            r.some(c => /saldo|stock|stok/i.test(String(c))) && r.some(c => /description|deskripsi|nama/i.test(String(c)))
+          );
+          if (headerIdx === -1) continue;
+
+          const header = rows[headerIdx].map(c => String(c).trim().toLowerCase());
+          const colIdx = (patterns: RegExp) => header.findIndex(h => patterns.test(h));
+          const partNumberCol = colIdx(/part number|product code|kode/i);
+          const descCol = colIdx(/description|deskripsi/i);
+          const relatedCol = colIdx(/related product/i);
+          const saldoCol = colIdx(/saldo|stock|stok/i);
+          if (descCol === -1 || saldoCol === -1) continue;
+
+          const brand = sheetName.trim().charAt(0).toUpperCase() + sheetName.trim().slice(1).toLowerCase();
+
+          for (let i = headerIdx + 1; i < rows.length; i++) {
+            const row = rows[i];
+            const description = String(row[descCol] ?? '').replace(/\s+/g, ' ').trim();
+            const partNumber = partNumberCol !== -1 ? String(row[partNumberCol] ?? '').replace(/\s+/g, ' ').trim() : '';
+            if (!description) { continue; } // baris kosong/total di ekor sheet
+
+            const relatedNameRaw = relatedCol !== -1 ? String(row[relatedCol] ?? '').replace(/\s+/g, ' ').trim() : '';
+            const relatedName = relatedNameRaw === '-' ? '' : relatedNameRaw;
+            const saldoRaw = row[saldoCol];
+            const stock = Number(saldoRaw) || 0;
+
+            let productId = '';
+            if (relatedName) {
+              const key = `${brand.toLowerCase()}::${relatedName.toLowerCase()}`;
+              const cached = productCache.get(key);
+              if (cached) {
+                productId = cached;
+              } else {
+                const newProductRef = doc(collection(db, 'service_products'));
+                batch.set(newProductRef, { name: relatedName, brand, warrantyMonths: 12, createdAt: serverTimestamp() });
+                opsInBatch++;
+                productCache.set(key, newProductRef.id);
+                productId = newProductRef.id;
+                productsCreated++;
+                await commitIfFull();
+              }
+            }
+
+            const sparepartKey = partNumber ? `${brand.toLowerCase()}::${partNumber.toLowerCase()}` : '';
+            const existingId = sparepartKey ? sparepartByKey.get(sparepartKey) : undefined;
+
+            if (existingId) {
+              batch.update(doc(db, 'spareparts', existingId), {
+                name: description, partNumber, brand, productId, relatedProduct: relatedName, stock, unlimitedStock: false,
+              });
+              sparepartsUpdated++;
+            } else {
+              const newSparepartRef = doc(collection(db, 'spareparts'));
+              batch.set(newSparepartRef, {
+                name: description, partNumber, brand, productId, relatedProduct: relatedName, stock, unlimitedStock: false, defaultCoaId: '', createdAt: serverTimestamp(),
+              });
+              if (sparepartKey) sparepartByKey.set(sparepartKey, newSparepartRef.id);
+              sparepartsCreated++;
+            }
+            opsInBatch++;
+            await commitIfFull();
+            if ((sparepartsCreated + sparepartsUpdated) % 50 === 0) {
+              toast.loading(`Memproses... ${sparepartsCreated + sparepartsUpdated} sparepart, ${productsCreated} produk baru`, { id: toastId });
+            }
+          }
+        }
+
+        if (opsInBatch > 0) await batch.commit();
+
+        toast.success(
+          `Selesai! ${sparepartsCreated} sparepart baru, ${sparepartsUpdated} diperbarui, ${productsCreated} produk baru dibuat.`,
+          { id: toastId, duration: 6000 }
+        );
+      } catch (err) {
+        console.error('Gagal import stok Excel:', err);
+        toast.error('Gagal mengimpor file. Cek format kolomnya.', { id: toastId });
+      } finally {
+        setIsImportingStock(false);
+        if (stockXlsxImportRef.current) stockXlsxImportRef.current.value = '';
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  };
+
   // Dashboard stats — item Unlimited nggak pernah dianggap menipis/habis, jadi dikeluarkan
   // dari perhitungan stok kritis (tapi tetap dihitung di Total Item).
   const totalSpareparts = spareparts.length;
@@ -329,34 +532,95 @@ export default function AdminSettings({ canAccessSpareparts = true }: { canAcces
   const outOfStock = trackedStockItems.filter(p => (p.stock ?? 0) === 0);
   const totalStock = trackedStockItems.reduce((sum, p) => sum + (p.stock ?? 0), 0);
 
+  const getProductName = (productId: string) => serviceProducts.find(sp => sp.id === productId)?.name || productId;
+
+  // Brand dibandingin tanpa peduli huruf besar/kecil — import Excel nulis brand dari
+  // nama sheet ("BOSE"), sedangkan input manual pakai nama di master brand ("Bose").
+  const sameBrand = (a?: string, b?: string) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
+  // Pilihan "Untuk Produk" cuma produk dari brand sparepart itu (produk yang udah
+  // kepilih tetap ditampilin walau brand-nya beda, biar nggak ilang diam-diam).
+  const productsForBrand = (brand?: string, keepId?: string) =>
+    serviceProducts.filter(sp => !brand || sameBrand(sp.brand, brand) || sp.id === keepId);
+  const brandCounts = new Map<string, { label: string; count: number }>();
+  spareparts.forEach(p => {
+    const key = (p.brand || 'General').trim().toLowerCase();
+    if (!brandCounts.has(key)) brandCounts.set(key, { label: (p.brand || 'General').trim(), count: 0 });
+    brandCounts.get(key)!.count++;
+  });
+  const sparepartBrandOptions = Array.from(brandCounts.entries()).sort((a, b) => a[1].label.localeCompare(b[1].label));
+
+  const filteredSpareparts = spareparts.filter(p => {
+    if (sparepartBrandFilter !== 'All' && (p.brand || 'General').trim().toLowerCase() !== sparepartBrandFilter) return false;
+    if (!sparepartSearch.trim()) return true;
+    const q = sparepartSearch.trim().toLowerCase();
+    return (
+      p.name?.toLowerCase().includes(q) ||
+      p.partNumber?.toLowerCase().includes(q) ||
+      p.brand?.toLowerCase().includes(q) ||
+      (p.productId && getProductName(p.productId).toLowerCase().includes(q))
+    );
+  });
+  const totalSparepartPages = Math.max(1, Math.ceil(filteredSpareparts.length / SPAREPART_PAGE_SIZE));
+  const paginatedSpareparts = filteredSpareparts.slice((sparepartPage - 1) * SPAREPART_PAGE_SIZE, sparepartPage * SPAREPART_PAGE_SIZE);
+
+  const filteredServiceProducts = serviceProducts.filter(p => {
+    if (productBrandFilter !== 'All' && p.brand !== productBrandFilter) return false;
+    if (productSearch.trim() && !p.name?.toLowerCase().includes(productSearch.trim().toLowerCase())) return false;
+    return true;
+  });
+
   return (
     <div className="p-6 md:p-10 h-full flex flex-col bg-[#F8FAFC]">
-      <header className="mb-8 shrink-0">
-        <h1 className="text-3xl font-black uppercase tracking-widest text-black flex items-center gap-3">
-          <Settings className="text-gray-800" /> System Settings
-        </h1>
-        <p className="text-sm text-gray-500 mt-2 font-medium">Kelola master data servis, sparepart, dan pengaturan sistem.</p>
-      </header>
+      {standaloneWarehouseMode ? (
+        <header className="mb-6 shrink-0 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <h1 className="text-2xl md:text-3xl font-black uppercase tracking-tight text-black flex items-center gap-2.5">
+              <Package className="text-green-600" /> Katalog & Stok Sparepart
+            </h1>
+            <p className="text-xs text-gray-500 mt-1 font-medium">Manajemen inventaris, restock fisik gudang, dan riwayat pemakaian suku cadang.</p>
+          </div>
+          {onNavigate && (
+            <button
+              onClick={() => onNavigate('sparepart_approvals')}
+              className="w-fit flex items-center gap-2 bg-white border border-gray-200 hover:border-black text-gray-700 hover:text-black px-4 py-2.5 rounded-xl text-xs font-bold transition shadow-xs"
+            >
+              <PackageCheck size={14} className="text-amber-600" /> Ke Antrean ACC Sparepart
+            </button>
+          )}
+        </header>
+      ) : (
+        <>
+          <header className="mb-8 shrink-0">
+            <h1 className="text-3xl font-black uppercase tracking-widest text-black flex items-center gap-3">
+              <Settings className="text-gray-800" /> System Settings
+            </h1>
+            <p className="text-sm text-gray-500 mt-2 font-medium">Kelola master data servis, sparepart, dan pengaturan sistem.</p>
+          </header>
 
-      <div className="flex gap-2 overflow-x-auto mb-6 shrink-0 custom-scrollbar pb-2">
-        <button onClick={() => setActiveTab('general')} className={`px-5 py-3 rounded-xl text-xs font-extrabold uppercase tracking-widest transition-all flex items-center gap-2 shrink-0 ${activeTab === 'general' ? 'bg-black text-white' : 'bg-white text-gray-500 border border-gray-200 hover:bg-gray-50'}`}>
-          <Clock size={16} /> Auto-Reply
-        </button>
-        <button onClick={() => setActiveTab('commands')} className={`px-5 py-3 rounded-xl text-xs font-extrabold uppercase tracking-widest transition-all flex items-center gap-2 shrink-0 ${activeTab === 'commands' ? 'bg-rose-600 text-white' : 'bg-white text-gray-500 border border-gray-200 hover:bg-gray-50'}`}>
-          <Type size={16} /> Template Chat
-        </button>
-        <button onClick={() => setActiveTab('brands')} className={`px-5 py-3 rounded-xl text-xs font-extrabold uppercase tracking-widest transition-all flex items-center gap-2 shrink-0 ${activeTab === 'brands' ? 'bg-blue-600 text-white' : 'bg-white text-gray-500 border border-gray-200 hover:bg-gray-50'}`}>
-          <Tags size={16} /> Master Brands
-        </button>
-        <button onClick={() => setActiveTab('products')} className={`px-5 py-3 rounded-xl text-xs font-extrabold uppercase tracking-widest transition-all flex items-center gap-2 shrink-0 ${activeTab === 'products' ? 'bg-indigo-600 text-white' : 'bg-white text-gray-500 border border-gray-200 hover:bg-gray-50'}`}>
-          <Box size={16} /> Master Produk
-        </button>
-        {canAccessSpareparts && (
-          <button onClick={() => setActiveTab('spareparts')} className={`px-5 py-3 rounded-xl text-xs font-extrabold uppercase tracking-widest transition-all flex items-center gap-2 shrink-0 ${activeTab === 'spareparts' ? 'bg-green-600 text-white' : 'bg-white text-gray-500 border border-gray-200 hover:bg-gray-50'}`}>
-            <PenTool size={16} /> Master Sparepart
-          </button>
-        )}
-      </div>
+          <div className="flex gap-2 overflow-x-auto mb-6 shrink-0 custom-scrollbar pb-2">
+            <button onClick={() => setActiveTab('general')} className={`px-5 py-3 rounded-xl text-xs font-extrabold uppercase tracking-widest transition-all flex items-center gap-2 shrink-0 ${activeTab === 'general' ? 'bg-black text-white' : 'bg-white text-gray-500 border border-gray-200 hover:bg-gray-50'}`}>
+              <Clock size={16} /> Auto-Reply
+            </button>
+            <button onClick={() => setActiveTab('commands')} className={`px-5 py-3 rounded-xl text-xs font-extrabold uppercase tracking-widest transition-all flex items-center gap-2 shrink-0 ${activeTab === 'commands' ? 'bg-rose-600 text-white' : 'bg-white text-gray-500 border border-gray-200 hover:bg-gray-50'}`}>
+              <Type size={16} /> Template Chat
+            </button>
+            <button onClick={() => setActiveTab('brands')} className={`px-5 py-3 rounded-xl text-xs font-extrabold uppercase tracking-widest transition-all flex items-center gap-2 shrink-0 ${activeTab === 'brands' ? 'bg-blue-600 text-white' : 'bg-white text-gray-500 border border-gray-200 hover:bg-gray-50'}`}>
+              <Tags size={16} /> Master Brands
+            </button>
+            <button onClick={() => setActiveTab('marks')} className={`px-5 py-3 rounded-xl text-xs font-extrabold uppercase tracking-widest transition-all flex items-center gap-2 shrink-0 ${activeTab === 'marks' ? 'bg-amber-600 text-white' : 'bg-white text-gray-500 border border-gray-200 hover:bg-gray-50'}`}>
+              <Bookmark size={16} /> Mark Tiket
+            </button>
+            <button onClick={() => setActiveTab('products')} className={`px-5 py-3 rounded-xl text-xs font-extrabold uppercase tracking-widest transition-all flex items-center gap-2 shrink-0 ${activeTab === 'products' ? 'bg-indigo-600 text-white' : 'bg-white text-gray-500 border border-gray-200 hover:bg-gray-50'}`}>
+              <Box size={16} /> Master Produk
+            </button>
+            {canAccessSpareparts && (
+              <button onClick={() => setActiveTab('spareparts')} className={`px-5 py-3 rounded-xl text-xs font-extrabold uppercase tracking-widest transition-all flex items-center gap-2 shrink-0 ${activeTab === 'spareparts' ? 'bg-green-600 text-white' : 'bg-white text-gray-500 border border-gray-200 hover:bg-gray-50'}`}>
+                <PenTool size={16} /> Master Sparepart
+              </button>
+            )}
+          </div>
+        </>
+      )}
 
       <div className="flex-1 overflow-y-auto custom-scrollbar pr-2">
         {activeTab === 'general' && (
@@ -444,6 +708,36 @@ export default function AdminSettings({ canAccessSpareparts = true }: { canAcces
           </div>
         )}
 
+        {activeTab === 'marks' && (
+          <div className="bg-white p-6 md:p-8 rounded-[2rem] border border-gray-100">
+            <h2 className="text-lg font-black uppercase tracking-widest text-black flex items-center gap-2 mb-2">
+              <Bookmark size={18} className="text-amber-600" /> Mark Tiket
+            </h2>
+            <p className="text-xs text-gray-500 font-medium mb-6">
+              Penanda kustom buat tiket Walk-In — muncul di sebelah badge toko asal, di kartu Kanban & Chat Room. Berguna buat nandain hal-hal khusus (mis. "Titipan", "VIP", "Urgent") yang di luar status/prioritas standar.
+            </p>
+            <form onSubmit={handleAddMark} className="flex flex-col md:flex-row gap-3 mb-8 bg-gray-50 p-4 rounded-2xl border border-gray-100">
+              <input required type="text" placeholder="Nama Mark (misal: Titipan)" value={newMark.name} onChange={e => setNewMark({ ...newMark, name: e.target.value })} className="flex-1 px-4 py-3 bg-white border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-amber-500" />
+              <select value={newMark.color} onChange={e => setNewMark({ ...newMark, color: e.target.value })} className="px-4 py-3 bg-white border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-amber-500">
+                {Object.keys(MARK_COLORS).map(color => (
+                  <option key={color} value={color}>{color.charAt(0).toUpperCase() + color.slice(1)}</option>
+                ))}
+              </select>
+              <button type="submit" className="bg-amber-600 text-white px-8 py-3 rounded-xl font-bold uppercase tracking-widest text-[10px] hover:bg-amber-700 transition flex items-center justify-center gap-1.5 shrink-0">
+                <Plus size={14} /> Tambah Mark
+              </button>
+            </form>
+            <div className="flex flex-wrap gap-2">
+              {ticketMarks.length === 0 && <p className="text-xs text-gray-400 font-medium">Belum ada mark. Tambahkan lewat form di atas.</p>}
+              {ticketMarks.map(m => (
+                <div key={m.id} className={`px-3 py-1.5 rounded-lg text-xs font-black uppercase tracking-widest flex items-center gap-2 border ${MARK_COLORS[m.color] || MARK_COLORS.gray}`}>
+                  {m.name} <button onClick={() => handleDeleteMaster('ticket_marks', m.id, m.name)} className="hover:opacity-60"><Trash2 size={12} /></button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {activeTab === 'products' && (
           <div className="grid grid-cols-1 md:grid-cols-12 gap-8">
             <div className="md:col-span-4 space-y-6">
@@ -455,6 +749,11 @@ export default function AdminSettings({ canAccessSpareparts = true }: { canAcces
                     {brands.map(b => <option key={b.id} value={b.name}>{b.name}</option>)}
                   </select>
                   <input type="text" value={newProduct.name} onChange={e => setNewProduct({ ...newProduct, name: e.target.value })} placeholder="Contoh: QuietComfort 45" className="w-full bg-gray-50 border border-gray-200 px-4 py-3 rounded-xl text-sm font-bold focus:border-black outline-none" />
+                  <select value={newProduct.category} onChange={e => setNewProduct({ ...newProduct, category: e.target.value })} className="w-full bg-gray-50 border border-gray-200 px-4 py-3 rounded-xl text-sm font-bold outline-none cursor-pointer">
+                    <option value="">-- Kategori (CE / PRO) --</option>
+                    <option value="CE">CE (Consumer Electronics)</option>
+                    <option value="PRO">PRO (Professional)</option>
+                  </select>
                   <div className="flex items-center gap-2 bg-gray-50 border border-gray-200 px-4 py-3 rounded-xl">
                     <span className="text-[10px] font-bold text-gray-500 uppercase tracking-widest whitespace-nowrap">Masa Garansi:</span>
                     <input type="number" min="0" value={newProduct.warrantyMonths} onChange={e => setNewProduct({ ...newProduct, warrantyMonths: parseInt(e.target.value) || 0 })} className="w-full bg-transparent text-sm font-black focus:outline-none text-right" />
@@ -473,8 +772,24 @@ export default function AdminSettings({ canAccessSpareparts = true }: { canAcces
               </div>
             </div>
             <div className="md:col-span-8 bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden flex flex-col h-[500px]">
-              <div className="p-5 border-b border-gray-100 bg-gray-50">
-                <h3 className="text-sm font-black uppercase tracking-widest">Daftar Master Produk ({serviceProducts.length})</h3>
+              <div className="p-5 border-b border-gray-100 bg-gray-50 space-y-3 shrink-0">
+                <h3 className="text-sm font-black uppercase tracking-widest">Daftar Master Produk ({filteredServiceProducts.length})</h3>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="relative flex-1">
+                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                    <input
+                      type="text"
+                      placeholder="Cari nama produk..."
+                      value={productSearch}
+                      onChange={(e) => setProductSearch(e.target.value)}
+                      className="w-full pl-8 pr-3 py-2 bg-white border border-gray-200 rounded-lg text-xs font-bold focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/10 transition"
+                    />
+                  </div>
+                  <select value={productBrandFilter} onChange={(e) => setProductBrandFilter(e.target.value)} className="px-3 py-2 bg-white border border-gray-200 rounded-lg text-xs font-bold text-gray-600 focus:outline-none focus:border-indigo-500 cursor-pointer shrink-0">
+                    <option value="All">Semua Brand</option>
+                    {brands.map(b => <option key={b.id} value={b.name}>{b.name}</option>)}
+                  </select>
+                </div>
               </div>
               <div className="flex-1 overflow-y-auto p-5 custom-scrollbar">
                 <table className="w-full text-left">
@@ -482,17 +797,45 @@ export default function AdminSettings({ canAccessSpareparts = true }: { canAcces
                     <tr className="text-[10px] font-bold text-gray-400 uppercase tracking-widest border-b border-gray-100">
                       <th className="pb-3 px-2">Brand</th>
                       <th className="pb-3 px-2">Nama Produk</th>
+                      <th className="pb-3 px-2">Kategori</th>
                       <th className="pb-3 px-2 text-right">Aksi</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {serviceProducts.map(p => (
-                      <tr key={p.id} className="border-b border-gray-50 hover:bg-gray-50">
-                        <td className="py-3 px-2 text-xs font-bold text-gray-500">{p.brand}</td>
-                        <td className="py-3 px-2 text-sm font-black text-black">{p.name}</td>
-                        <td className="py-3 px-2 text-right"><button onClick={() => handleDeleteMaster('service_products', p.id, p.name)} className="text-red-400 hover:text-red-600 p-2"><Trash2 size={16} /></button></td>
-                      </tr>
-                    ))}
+                    {filteredServiceProducts.length === 0 && (
+                      <tr><td colSpan={4} className="py-10 text-center text-xs font-bold text-gray-400 uppercase tracking-widest">Tidak ada produk yang cocok</td></tr>
+                    )}
+                    {filteredServiceProducts.map(p => {
+                      const linkedCount = spareparts.filter(sp => sp.productId === p.id).length;
+                      return (
+                        <tr key={p.id} className="border-b border-gray-50 hover:bg-gray-50">
+                          <td className="py-3 px-2 text-xs font-bold text-gray-500">{p.brand}</td>
+                          <td className="py-3 px-2 text-sm font-black text-black">{p.name}</td>
+                          <td className="py-3 px-2">
+                            {/* CE / PRO — keisi otomatis dari Walk-In, bisa dikoreksi di sini. */}
+                            <select
+                              value={p.category || ''}
+                              onChange={e => handleUpdateProductCategory(p.id, e.target.value)}
+                              className={`px-2 py-1 border rounded-lg text-[11px] font-black outline-none focus:border-indigo-500 cursor-pointer ${p.category === 'PRO' ? 'bg-purple-50 border-purple-200 text-purple-700' : p.category === 'CE' ? 'bg-blue-50 border-blue-200 text-blue-700' : 'bg-white border-gray-200 text-gray-400'}`}
+                            >
+                              <option value="">—</option>
+                              <option value="CE">CE</option>
+                              <option value="PRO">PRO</option>
+                            </select>
+                          </td>
+                          <td className="py-3 px-2 text-right">
+                            <div className="flex items-center justify-end gap-1">
+                              {linkedCount > 0 && (
+                                <button onClick={() => setViewSparepartsFor({ id: p.id, name: p.name })} title="Lihat sparepart untuk produk ini" className="flex items-center gap-1 text-green-600 hover:text-green-700 bg-green-50 hover:bg-green-100 border border-green-200 rounded-lg px-2.5 py-1.5 text-[10px] font-black uppercase tracking-widest transition">
+                                  <Eye size={12} /> {linkedCount}
+                                </button>
+                              )}
+                              <button onClick={() => handleDeleteMaster('service_products', p.id, p.name)} className="text-red-400 hover:text-red-600 p-2"><Trash2 size={16} /></button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -580,82 +923,183 @@ export default function AdminSettings({ canAccessSpareparts = true }: { canAcces
 
             {/* LIST */}
             {sparepartTab === 'list' && (
-              <div className="space-y-6">
-                {/* Add form */}
-                <div className="bg-white p-6 rounded-2xl border border-gray-100">
-                  <h3 className="text-sm font-black uppercase tracking-widest mb-4 flex items-center gap-2"><Plus size={16} className="text-green-600" /> Tambah Sparepart Baru</h3>
-                  <form onSubmit={handleAddSparepart} className="grid grid-cols-2 md:grid-cols-5 gap-3">
-                    <select value={newSparepart.brand} onChange={e => setNewSparepart({ ...newSparepart, brand: e.target.value })} className="px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-green-500 col-span-1">
-                      <option value="">-- Brand --</option>
-                      {brands.map(b => <option key={b.id} value={b.name}>{b.name}</option>)}
+              <div className="space-y-4">
+                {/* Action & Filter Toolbar */}
+                <div className="bg-white p-4 rounded-2xl border border-gray-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-xs">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => { setShowAddForm(prev => !prev); if (!showAddForm) setShowImportBox(false); }}
+                      className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition ${showAddForm ? 'bg-black text-white shadow-xs' : 'bg-green-600 hover:bg-green-700 text-white shadow-xs'}`}
+                    >
+                      <Plus size={15} /> {showAddForm ? 'Tutup Form' : 'Tambah Sparepart'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setShowImportBox(prev => !prev); if (!showImportBox) setShowAddForm(false); }}
+                      className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-1.5 border transition ${showImportBox ? 'bg-gray-900 text-white border-gray-900 shadow-xs' : 'bg-white hover:bg-gray-50 text-gray-700 border-gray-200'}`}
+                    >
+                      <Upload size={14} /> {showImportBox ? 'Tutup Import' : 'Import Excel / CSV'}
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-wrap flex-1 lg:justify-end">
+                    <select
+                      value={sparepartBrandFilter}
+                      onChange={(e) => setSparepartBrandFilter(e.target.value)}
+                      className="px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-700 focus:outline-none focus:border-green-500"
+                      title="Filter Brand"
+                    >
+                      <option value="All">Semua Brand ({spareparts.length})</option>
+                      {sparepartBrandOptions.map(([key, o]) => (
+                        <option key={key} value={key}>{o.label} ({o.count})</option>
+                      ))}
                     </select>
-                    <input required type="text" placeholder="Nama Komponen (Cth: LCD Panel)" value={newSparepart.name} onChange={e => setNewSparepart({ ...newSparepart, name: e.target.value })} className="col-span-2 px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-green-500" />
-                    <input type="text" placeholder="Product ID (Opsional)" value={newSparepart.productId} onChange={e => setNewSparepart({ ...newSparepart, productId: e.target.value })} className="px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-green-500" />
-                    <select value={newSparepart.defaultCoaId} onChange={e => setNewSparepart({ ...newSparepart, defaultCoaId: e.target.value })} className="px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-green-500">
-                      <option value="">-- COA (Opsional) --</option>
-                      {coaList.map(c => <option key={c.id} value={c.id}>{c.code} — {c.name}</option>)}
-                    </select>
-                    <div className="col-span-2 md:col-span-5 flex flex-wrap items-center gap-3">
-                      <label className="flex items-center gap-2 px-4 py-2.5 bg-blue-50 border border-blue-200 rounded-xl text-[11px] font-bold text-blue-700 cursor-pointer select-none">
-                        <input type="checkbox" checked={newSparepart.unlimited} onChange={e => setNewSparepart({ ...newSparepart, unlimited: e.target.checked })} className="accent-blue-600" />
-                        <InfinityIcon size={14} /> Stok Unlimited
-                      </label>
-                      {!newSparepart.unlimited && (
-                        <input type="number" min="0" placeholder="Stok" value={newSparepart.stock} onChange={e => setNewSparepart({ ...newSparepart, stock: e.target.value })} className="w-28 px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-green-500" />
-                      )}
-                      <button type="submit" className="bg-green-600 text-white px-5 py-2.5 rounded-xl font-bold uppercase tracking-widest text-[10px] hover:bg-green-700 transition flex items-center gap-1.5 whitespace-nowrap ml-auto">
-                        <Plus size={14} /> Tambah
+                    <div className="relative w-full sm:w-64">
+                      <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
+                      <input
+                        type="text"
+                        placeholder="Cari sparepart / kode part..."
+                        value={sparepartSearch}
+                        onChange={(e) => setSparepartSearch(e.target.value)}
+                        className="w-full pl-9 pr-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-green-500 focus:bg-white transition"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Collapsible Add form */}
+                {showAddForm && (
+                  <div className="bg-white p-6 rounded-2xl border-2 border-green-500/30 shadow-md animate-in fade-in slide-in-from-top-2 duration-150">
+                    <div className="flex items-center justify-between mb-4">
+                      <h3 className="text-sm font-black uppercase tracking-widest flex items-center gap-2 text-black">
+                        <Plus size={16} className="text-green-600" /> Tambah Sparepart Baru
+                      </h3>
+                      <button type="button" onClick={() => setShowAddForm(false)} className="text-gray-400 hover:text-black p-1 rounded-lg">
+                        <X size={16} />
                       </button>
                     </div>
-                  </form>
-                </div>
-
-                {/* Bulk import */}
-                <div className="bg-green-50 border border-green-200 p-4 rounded-2xl flex flex-col md:flex-row items-start md:items-center gap-4">
-                  <div className="flex-1">
-                    <h3 className="text-xs font-black uppercase tracking-widest text-green-800 mb-1">Bulk Import Excel/CSV</h3>
-                    <p className="text-[10px] text-green-700 font-medium">Format 4 kolom: <b>Nama Item, Brand, Product ID, Stock</b> · kosongkan Stock = Unlimited · Baris pertama (header) diabaikan</p>
+                    <form onSubmit={handleAddSparepart} className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                      <select value={newSparepart.brand} onChange={e => setNewSparepart({ ...newSparepart, brand: e.target.value, productId: '' })} className="px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-green-500 col-span-1">
+                        <option value="">-- Brand --</option>
+                        {brands.map(b => <option key={b.id} value={b.name}>{b.name}</option>)}
+                      </select>
+                      <input required type="text" placeholder="Nama Komponen (Cth: LCD Panel)" value={newSparepart.name} onChange={e => setNewSparepart({ ...newSparepart, name: e.target.value })} className="col-span-1 px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-green-500" />
+                      <input type="text" placeholder="No. Part (Opsional)" value={newSparepart.partNumber} onChange={e => setNewSparepart({ ...newSparepart, partNumber: e.target.value })} className="col-span-1 px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-green-500" />
+                      <select value={newSparepart.productId} onChange={e => setNewSparepart({ ...newSparepart, productId: e.target.value })} className="px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-green-500">
+                        <option value="">-- Untuk Produk Apa? (Opsional) --</option>
+                        {productsForBrand(newSparepart.brand, newSparepart.productId).map(sp => (
+                          <option key={sp.id} value={sp.id}>{sp.name}</option>
+                        ))}
+                      </select>
+                      <select value={newSparepart.defaultCoaId} onChange={e => setNewSparepart({ ...newSparepart, defaultCoaId: e.target.value })} className="px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-green-500">
+                        <option value="">-- COA (Opsional) --</option>
+                        {coaList.map(c => <option key={c.id} value={c.id}>{c.code} — {c.name}</option>)}
+                      </select>
+                      <div className="col-span-1 flex items-center gap-1.5">
+                        <span className="text-xs font-extrabold text-gray-400 shrink-0">Rp</span>
+                        <input type="number" min="0" placeholder="Harga Satuan (Opsional)" value={newSparepart.price} onChange={e => setNewSparepart({ ...newSparepart, price: e.target.value })} className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-green-500" />
+                      </div>
+                      <div className="col-span-2 md:col-span-5 flex flex-wrap items-center gap-3">
+                        <label className="flex items-center gap-2 px-4 py-2.5 bg-blue-50 border border-blue-200 rounded-xl text-[11px] font-bold text-blue-700 cursor-pointer select-none">
+                          <input type="checkbox" checked={newSparepart.unlimited} onChange={e => setNewSparepart({ ...newSparepart, unlimited: e.target.checked })} className="accent-blue-600" />
+                          <InfinityIcon size={14} /> Stok Unlimited
+                        </label>
+                        {!newSparepart.unlimited && (
+                          <input type="number" min="0" placeholder="Stok" value={newSparepart.stock} onChange={e => setNewSparepart({ ...newSparepart, stock: e.target.value })} className="w-28 px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-green-500" />
+                        )}
+                        <div className="ml-auto flex items-center gap-2">
+                          <button type="button" onClick={() => setShowAddForm(false)} className="px-4 py-2.5 rounded-xl font-bold text-[10px] text-gray-500 hover:bg-gray-100 transition uppercase">
+                            Batal
+                          </button>
+                          <button type="submit" className="bg-green-600 text-white px-5 py-2.5 rounded-xl font-bold uppercase tracking-widest text-[10px] hover:bg-green-700 transition flex items-center gap-1.5 whitespace-nowrap shadow-xs">
+                            <Plus size={14} /> Simpan Sparepart
+                          </button>
+                        </div>
+                      </div>
+                    </form>
                   </div>
-                  <input type="file" accept=".csv,.xlsx" ref={sparepartImportRef} onChange={handleBulkImportSpareparts} className="hidden" />
-                  <button onClick={() => sparepartImportRef.current?.click()} className="bg-white border border-green-300 text-green-700 py-2.5 px-5 rounded-xl text-xs font-bold uppercase tracking-widest hover:bg-green-100 transition flex items-center gap-2 shrink-0">
-                    <Upload size={14} /> Upload CSV
-                  </button>
-                </div>
+                )}
+
+                {/* Collapsible Bulk import */}
+                {showImportBox && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 animate-in fade-in slide-in-from-top-2 duration-150">
+                    <div className="bg-green-50 border border-green-200 p-4 rounded-2xl flex flex-col justify-between gap-3">
+                      <div>
+                        <h3 className="text-xs font-black uppercase tracking-widest text-green-800 mb-1">Bulk Import CSV / Excel Sederhana</h3>
+                        <p className="text-[10px] text-green-700 font-medium">Format 4 kolom: <b>Nama Item, Brand, Product ID, Stock</b> · kosongkan Stock = Unlimited</p>
+                      </div>
+                      <input type="file" accept=".csv,.xlsx" ref={sparepartImportRef} onChange={handleBulkImportSpareparts} className="hidden" />
+                      <button onClick={() => sparepartImportRef.current?.click()} className="bg-white border border-green-300 text-green-700 py-2 px-4 rounded-xl text-xs font-bold uppercase tracking-widest hover:bg-green-100 transition flex items-center justify-center gap-2 w-fit">
+                        <Upload size={14} /> Upload CSV / Sederhana
+                      </button>
+                    </div>
+
+                    <div className="bg-blue-50 border border-blue-200 p-4 rounded-2xl flex flex-col justify-between gap-3">
+                      <div>
+                        <h3 className="text-xs font-black uppercase tracking-widest text-blue-800 mb-1 flex items-center gap-1.5"><FileSpreadsheet size={14} /> Import Stok Excel per-Brand (Master)</h3>
+                        <p className="text-[10px] text-blue-700 font-medium">1 file Excel, nama tiap sheet = Brand. Kolom: <b>No. Part, Description, Related Product, Saldo</b>. Otomatis update stok real.</p>
+                      </div>
+                      <input type="file" accept=".xlsx,.xls" ref={stockXlsxImportRef} onChange={handleImportStockXlsx} className="hidden" />
+                      <button disabled={isImportingStock} onClick={() => stockXlsxImportRef.current?.click()} className="bg-white border border-blue-300 text-blue-700 py-2 px-4 rounded-xl text-xs font-bold uppercase tracking-widest hover:bg-blue-100 transition flex items-center justify-center gap-2 w-fit disabled:opacity-50">
+                        <Upload size={14} /> {isImportingStock ? 'Memproses...' : 'Upload Excel per-Brand'}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Table */}
-                <div className="bg-white border border-gray-100 rounded-2xl overflow-hidden">
-                  <div className="p-5 border-b border-gray-100 bg-gray-50 flex justify-between items-center">
-                    <h3 className="text-sm font-black uppercase tracking-widest">Daftar Sparepart ({spareparts.length})</h3>
+                <div className="bg-white border border-gray-100 rounded-2xl overflow-hidden shadow-xs">
+                  <div className="p-4 border-b border-gray-100 bg-gray-50 flex items-center justify-between">
+                    <h3 className="text-xs font-black uppercase tracking-widest text-gray-700">Daftar Sparepart ({filteredSpareparts.length} item)</h3>
+                    {sparepartBrandFilter !== 'All' && (
+                      <span className="text-[10px] font-bold bg-white border border-gray-200 px-2 py-0.5 rounded text-gray-600">
+                        Brand: {sparepartBrandFilter}
+                      </span>
+                    )}
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                       <thead className="bg-gray-50 border-b border-gray-100 sticky top-0">
                         <tr>
                           <th className="p-4 text-[10px] font-black uppercase tracking-widest text-gray-400">Nama Item</th>
+                          <th className="p-4 text-[10px] font-black uppercase tracking-widest text-gray-400">No. Part</th>
                           <th className="p-4 text-[10px] font-black uppercase tracking-widest text-gray-400">Brand</th>
-                          <th className="p-4 text-[10px] font-black uppercase tracking-widest text-gray-400">Product ID</th>
+                          <th className="p-4 text-[10px] font-black uppercase tracking-widest text-gray-400">Untuk Produk</th>
                           <th className="p-4 text-[10px] font-black uppercase tracking-widest text-gray-400">COA</th>
+                          <th className="p-4 text-right text-[10px] font-black uppercase tracking-widest text-gray-400">Harga</th>
                           <th className="p-4 text-center text-[10px] font-black uppercase tracking-widest text-gray-400">Stok</th>
                           <th className="p-4 text-center text-[10px] font-black uppercase tracking-widest text-gray-400">Aksi</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-50">
-                        {spareparts.map(p => (
+                        {paginatedSpareparts.map(p => (
                           <tr key={p.id} className="hover:bg-gray-50/50 transition">
                             {editingSparepart === p.id ? (
                               <>
                                 <td className="p-3">
                                   <input value={editValues.name} onChange={e => setEditValues({ ...editValues, name: e.target.value })} className="w-full px-3 py-2 border border-green-400 rounded-lg text-xs font-bold focus:outline-none" />
                                 </td>
+                                <td className="p-3">
+                                  <input value={editValues.partNumber} onChange={e => setEditValues({ ...editValues, partNumber: e.target.value })} placeholder="No. Part" className="w-full px-3 py-2 border border-green-400 rounded-lg text-xs font-bold font-mono focus:outline-none" />
+                                </td>
                                 <td className="p-3 text-xs text-gray-500 font-bold">{p.brand}</td>
                                 <td className="p-3">
-                                  <input value={editValues.productId} onChange={e => setEditValues({ ...editValues, productId: e.target.value })} placeholder="Product ID" className="w-full px-3 py-2 border border-green-400 rounded-lg text-xs font-bold focus:outline-none" />
+                                  <select value={editValues.productId} onChange={e => setEditValues({ ...editValues, productId: e.target.value })} className="w-full px-3 py-2 border border-green-400 rounded-lg text-xs font-bold focus:outline-none">
+                                    <option value="">-- Semua Produk (General) --</option>
+                                    {productsForBrand(p.brand && p.brand !== 'General' ? p.brand : '', editValues.productId).map(sp => (
+                                      <option key={sp.id} value={sp.id}>{sp.name}</option>
+                                    ))}
+                                  </select>
                                 </td>
                                 <td className="p-3">
                                   <select value={editValues.defaultCoaId} onChange={e => setEditValues({ ...editValues, defaultCoaId: e.target.value })} className="w-full px-3 py-2 border border-green-400 rounded-lg text-xs font-bold focus:outline-none">
                                     <option value="">-- Tanpa COA --</option>
                                     {coaList.map(c => <option key={c.id} value={c.id}>{c.code}</option>)}
                                   </select>
+                                </td>
+                                <td className="p-3">
+                                  <input type="number" min="0" placeholder="0" value={editValues.price} onChange={e => setEditValues({ ...editValues, price: e.target.value })} className="w-full px-3 py-2 border border-green-400 rounded-lg text-xs font-bold text-right focus:outline-none" />
                                 </td>
                                 <td className="p-3">
                                   <div className="flex flex-col items-center gap-1.5">
@@ -677,10 +1121,14 @@ export default function AdminSettings({ canAccessSpareparts = true }: { canAcces
                             ) : (
                               <>
                                 <td className="p-4 font-bold text-sm text-black">{p.name}</td>
+                                <td className="p-4 text-[11px] font-mono font-bold text-gray-500">{p.partNumber || <span className="text-gray-300">—</span>}</td>
                                 <td className="p-4">{p.brand && p.brand !== 'General' ? <span className="bg-gray-100 text-gray-600 px-2 py-1 rounded border text-[9px] font-bold uppercase tracking-widest">{p.brand}</span> : <span className="text-[9px] text-gray-400 font-medium">General</span>}</td>
-                                <td className="p-4 text-xs font-bold text-blue-500">{p.productId || <span className="text-gray-300">—</span>}</td>
+                                <td className="p-4 text-xs font-bold text-blue-500">{p.productId ? getProductName(p.productId) : <span className="text-gray-300">—</span>}</td>
                                 <td className="p-4 text-[10px] font-bold text-gray-500">
                                   {p.defaultCoaId ? (coaList.find(c => c.id === p.defaultCoaId)?.code || <span className="text-gray-300">—</span>) : <span className="text-gray-300">—</span>}
+                                </td>
+                                <td className="p-4 text-right text-xs font-bold text-black">
+                                  {p.price ? `Rp ${Number(p.price).toLocaleString('id-ID')}` : <span className="text-gray-300 font-medium">—</span>}
                                 </td>
                                 <td className="p-4">
                                   {p.unlimitedStock ? (
@@ -719,9 +1167,31 @@ export default function AdminSettings({ canAccessSpareparts = true }: { canAcces
                             )}
                           </tr>
                         ))}
+                        {filteredSpareparts.length === 0 && (
+                          <tr>
+                            <td colSpan={7} className="p-12 text-center">
+                              <p className="text-sm font-bold text-gray-400 uppercase tracking-widest">Tidak ada sparepart yang cocok</p>
+                            </td>
+                          </tr>
+                        )}
                       </tbody>
                     </table>
                   </div>
+                  {filteredSpareparts.length > 0 && (
+                    <div className="flex items-center justify-between px-6 py-4 border-t border-gray-100">
+                      <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">
+                        {filteredSpareparts.length} item &middot; Halaman {sparepartPage} / {totalSparepartPages}
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <button onClick={() => setSparepartPage(p => Math.max(1, p - 1))} disabled={sparepartPage === 1} className="p-2 rounded-lg border border-gray-200 text-gray-500 hover:bg-gray-50 disabled:opacity-30 disabled:cursor-not-allowed transition">
+                          <ChevronLeft size={16} />
+                        </button>
+                        <button onClick={() => setSparepartPage(p => Math.min(totalSparepartPages, p + 1))} disabled={sparepartPage === totalSparepartPages} className="p-2 rounded-lg border border-gray-200 text-gray-500 hover:bg-gray-50 disabled:opacity-30 disabled:cursor-not-allowed transition">
+                          <ChevronRight size={16} />
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -947,6 +1417,42 @@ export default function AdminSettings({ canAccessSpareparts = true }: { canAcces
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Sparepart yang ter-link ke satu produk (dari tombol "Lihat Sparepart" di Master Produk) */}
+      {viewSparepartsFor && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setViewSparepartsFor(null)}>
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[80vh] flex flex-col" onClick={e => e.stopPropagation()}>
+            <div className="flex justify-between items-start p-6 border-b border-gray-100 shrink-0">
+              <div>
+                <h3 className="text-sm font-black uppercase tracking-widest text-black flex items-center gap-2"><Package size={16} className="text-green-600" /> Sparepart Terkait</h3>
+                <p className="text-[11px] text-gray-400 font-medium mt-0.5">{viewSparepartsFor.name}</p>
+              </div>
+              <button onClick={() => setViewSparepartsFor(null)} className="text-gray-400 hover:text-black p-1 rounded-lg transition">
+                <XIcon size={18} />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto custom-scrollbar divide-y divide-gray-50">
+              {spareparts.filter(sp => sp.productId === viewSparepartsFor.id).map(sp => (
+                <div key={sp.id} className="p-4 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-black truncate">{sp.name}</p>
+                    {sp.partNumber && <p className="text-[10px] font-mono text-gray-400">{sp.partNumber}</p>}
+                  </div>
+                  {sp.unlimitedStock ? (
+                    <span className="shrink-0 flex items-center gap-1 text-[9px] font-black uppercase tracking-widest text-blue-600 bg-blue-50 border border-blue-200 px-2 py-1 rounded-full whitespace-nowrap">
+                      <InfinityIcon size={11} /> Unlimited
+                    </span>
+                  ) : (
+                    <span className={`shrink-0 font-black text-sm px-2.5 py-1 rounded-lg ${(sp.stock ?? 0) === 0 ? 'text-red-600 bg-red-50' : (sp.stock ?? 0) <= 3 ? 'text-amber-600 bg-amber-50' : 'text-green-600 bg-green-50'}`}>
+                      {sp.stock ?? 0} pcs
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       )}

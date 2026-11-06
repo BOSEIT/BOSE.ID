@@ -22,7 +22,7 @@ import TeamPerformance from '@/components/service-admin/TeamPerformance';
 import RequestApprovals from '@/components/service-admin/RequestApprovals';
 import SparepartApprovals from '@/components/service-admin/SparepartApprovals';
 
-import { LayoutDashboard, Kanban, ShieldCheck, Wrench, Archive, MessageSquare, Settings, BadgeCheck, ChevronLeft, ChevronRight, Gauge, ClipboardCheck, Download, CalendarDays, PackageCheck, Menu, X } from 'lucide-react';
+import { LayoutDashboard, Kanban, ShieldCheck, Wrench, Archive, MessageSquare, Settings, BadgeCheck, ChevronLeft, ChevronRight, Gauge, ClipboardCheck, Download, CalendarDays, PackageCheck, Package, Menu, X } from 'lucide-react';
 
 export default function AdminServicePage() {
   return <Suspense fallback={null}><AdminServicePortal /></Suspense>;
@@ -366,6 +366,9 @@ function AdminServicePortal() {
                 {canAccessSparepartApproval && (
                   <SidebarLink active={activeTab === 'sparepart_approvals'} onClick={() => setActiveTab('sparepart_approvals')} icon={PackageCheck} label="ACC Sparepart" badge={pendingPartCount} />
                 )}
+                {(canAccessSparepartApproval || canAccessSpareparts) && (
+                  <SidebarLink active={activeTab === 'warehouse_inventory'} onClick={() => setActiveTab('warehouse_inventory')} icon={Package} label="Katalog Sparepart" />
+                )}
               </>
             )}
           </div>
@@ -485,7 +488,12 @@ function AdminServicePortal() {
             {activeTab === 'warranty' && <WarrantyRequests />}
             {activeTab === 'team_performance' && <TeamPerformance agent={agent} activeBrandFilter={activeBrandFilter} />}
             {activeTab === 'request_approvals' && <RequestApprovals agent={agent} />}
-            {activeTab === 'sparepart_approvals' && canAccessSparepartApproval && <SparepartApprovals />}
+            {activeTab === 'sparepart_approvals' && canAccessSparepartApproval && (
+              <SparepartApprovals onNavigateToInventory={() => setActiveTab('warehouse_inventory')} />
+            )}
+            {activeTab === 'warehouse_inventory' && (canAccessSpareparts || canAccessSparepartApproval) && (
+              <AdminSettings defaultTab="spareparts" standaloneWarehouseMode={true} canAccessSpareparts={true} onNavigate={tab => setActiveTab(tab)} />
+            )}
           </div>
         </div>
       </div>

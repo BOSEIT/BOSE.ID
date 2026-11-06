@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { db } from "@/lib/firebase";
 import { collection, query, onSnapshot, where, limit } from 'firebase/firestore';
-import { PackageCheck, PackageX, Store, Wrench, Clock, Search, X, Phone, Hash, User, ShieldCheck } from 'lucide-react';
+import { PackageCheck, PackageX, Store, Wrench, Clock, Search, X, Phone, Hash, User, ShieldCheck, Plus, Package, PackagePlus } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { authHeaders } from '@/lib/ticketAccess';
 import { PremiumConfirm } from '@/lib/premiumAlert';
@@ -41,7 +41,11 @@ const timeAgo = (ts: any) => {
   return `${Math.floor(mins / 1440)} hari lalu`;
 };
 
-export default function SparepartApprovals() {
+interface SparepartApprovalsProps {
+  onNavigateToInventory?: () => void;
+}
+
+export default function SparepartApprovals({ onNavigateToInventory }: SparepartApprovalsProps = {}) {
   const [ticketRows, setTicketRows] = useState<Row[]>([]);
   const [storeRows, setStoreRows] = useState<Row[]>([]);
   const [recentStore, setRecentStore] = useState<any[]>([]);
@@ -49,6 +53,50 @@ export default function SparepartApprovals() {
   const [qtyEdits, setQtyEdits] = useState<Record<string, number>>({});
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
+
+  // Quick Restock state
+  const [restockModal, setRestockModal] = useState<{ sparepartId: string; name: string; currentStock: number } | null>(null);
+  const [restockQty, setRestockQty] = useState(1);
+  const [restockUnlimited, setRestockUnlimited] = useState(false);
+  const [isSubmittingRestock, setIsSubmittingRestock] = useState(false);
+
+  const handleExecuteRestock = async () => {
+    if (!restockModal) return;
+    setIsSubmittingRestock(true);
+    const toastId = toast.loading('Memperbarui stok fisik...');
+    try {
+      const res = await fetch('/api/sparepart/restock', {
+        method: 'POST',
+        headers: await authHeaders(),
+        body: JSON.stringify({
+          sparepartId: restockModal.sparepartId,
+          delta: restockUnlimited ? 0 : restockQty,
+          unlimited: restockUnlimited,
+          note: `Quick Restock (+${restockQty}) via panel ACC Sparepart`
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Gagal update stok');
+
+      // Update local state real-time
+      setStockById(prev => ({
+        ...prev,
+        [restockModal.sparepartId]: {
+          stock: restockUnlimited ? 0 : (restockModal.currentStock + restockQty),
+          unlimited: restockUnlimited
+        }
+      }));
+
+      toast.success(restockUnlimited ? 'Stok diubah jadi Unlimited!' : `Stok "${restockModal.name}" ditambah +${restockQty}!`, { id: toastId });
+      setRestockModal(null);
+      setRestockQty(1);
+      setRestockUnlimited(false);
+    } catch (e: any) {
+      toast.error(e.message, { id: toastId });
+    } finally {
+      setIsSubmittingRestock(false);
+    }
+  };
 
   useEffect(() => {
     const noop = (err: any) => console.warn('Supressed sparepart-approvals sync:', err?.message);
@@ -208,17 +256,31 @@ export default function SparepartApprovals() {
             const short = s && !s.unlimited && s.stock < qty;
             return (
               <div key={i.sparepartId} className="flex items-center justify-between gap-2 bg-gray-50 rounded-lg px-3 py-2">
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="text-xs font-bold text-black truncate">{i.name}</p>
-                  <p className={`text-[10px] font-bold ${short ? 'text-red-500' : 'text-gray-400'}`}>
-                    Stok: {s ? (s.unlimited ? 'Unlimited' : s.stock) : '—'}
-                  </p>
+                  <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                    <p className={`text-[10px] font-bold ${short ? 'text-red-600 font-extrabold' : 'text-gray-400'}`}>
+                      Stok: {s ? (s.unlimited ? 'Unlimited' : s.stock) : '—'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRestockModal({ sparepartId: i.sparepartId, name: i.name, currentStock: s?.stock ?? 0 });
+                        setRestockQty(Math.max(1, qty - (s?.stock ?? 0)));
+                        setRestockUnlimited(false);
+                      }}
+                      className={`text-[9px] font-black uppercase px-2 py-0.5 rounded flex items-center gap-1 transition ${short ? 'bg-amber-100 hover:bg-amber-200 text-amber-800 border border-amber-300 shadow-xs' : 'bg-gray-100 hover:bg-gray-200 text-gray-600 border border-gray-200'}`}
+                      title="Update atau tambah stok fisik barang ini"
+                    >
+                      <Plus size={10} /> Tambah Stok
+                    </button>
+                  </div>
                 </div>
                 <input
                   type="number" min={1} value={qty}
                   onChange={e => setQtyEdits(prev => ({ ...prev, [qtyKey]: Math.max(1, Number(e.target.value) || 1) }))}
-                  className="w-16 border border-gray-200 rounded-lg px-2 py-1.5 text-xs font-bold text-center"
-                  title="Jumlah"
+                  className="w-16 border border-gray-200 rounded-lg px-2 py-1.5 text-xs font-bold text-center bg-white"
+                  title="Jumlah yang disetujui"
                 />
               </div>
             );
@@ -247,25 +309,39 @@ export default function SparepartApprovals() {
       <div className="max-w-5xl mx-auto space-y-8">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <h2 className="text-xl font-black uppercase tracking-tight text-black">ACC Sparepart</h2>
+            <h2 className="text-xl font-black uppercase tracking-tight text-black flex items-center gap-2">
+              <PackageCheck className="text-green-600" /> ACC Sparepart
+            </h2>
             <p className="text-xs text-gray-500 mt-1">Permintaan dari teknisi & toko. ACC langsung memotong stok — tiket teknisi otomatis bisa lanjut.</p>
           </div>
           
-          {/* SEARCH BAR */}
-          <div className="relative w-full md:w-96">
-            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
-            <input
-              type="text"
-              placeholder="Cari ID, Nama, No. HP, PIN, Invoice, SN, Part..."
-              value={searchTerm}
-              onChange={e => setSearchTerm(e.target.value)}
-              className="w-full bg-white border border-gray-200 pl-10 pr-9 py-2.5 rounded-xl text-xs font-bold text-black focus:outline-none focus:ring-2 focus:ring-black placeholder:text-gray-400 shadow-xs"
-            />
-            {searchTerm && (
-              <button onClick={() => setSearchTerm('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-black">
-                <X size={14} />
+          <div className="flex items-center gap-2 flex-wrap">
+            {onNavigateToInventory && (
+              <button
+                type="button"
+                onClick={onNavigateToInventory}
+                className="px-3.5 py-2.5 bg-white border border-gray-200 hover:border-black rounded-xl text-xs font-bold text-gray-700 hover:text-black flex items-center gap-1.5 transition shadow-xs"
+              >
+                <Package size={14} className="text-green-600" /> Buka Katalog Sparepart ↗
               </button>
             )}
+
+            {/* SEARCH BAR */}
+            <div className="relative w-full md:w-80">
+              <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
+              <input
+                type="text"
+                placeholder="Cari ID, Nama, No. HP, PIN, Invoice, SN..."
+                value={searchTerm}
+                onChange={e => setSearchTerm(e.target.value)}
+                className="w-full bg-white border border-gray-200 pl-10 pr-9 py-2.5 rounded-xl text-xs font-bold text-black focus:outline-none focus:ring-2 focus:ring-black placeholder:text-gray-400 shadow-xs"
+              />
+              {searchTerm && (
+                <button onClick={() => setSearchTerm('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-black">
+                  <X size={14} />
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -317,6 +393,83 @@ export default function SparepartApprovals() {
           </section>
         )}
       </div>
+
+      {/* QUICK RESTOCK MODAL */}
+      {restockModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-gray-100 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-start justify-between mb-3">
+              <div>
+                <h3 className="text-sm font-black uppercase tracking-tight text-black flex items-center gap-1.5">
+                  <PackagePlus size={16} className="text-amber-600" /> Update Stok Fisik Gudang
+                </h3>
+                <p className="text-xs font-bold text-gray-800 mt-1">{restockModal.name}</p>
+                <p className="text-[10px] text-gray-400 font-medium">Stok sistem saat ini: <b className="text-red-600">{restockModal.currentStock} pcs</b></p>
+              </div>
+              <button onClick={() => setRestockModal(null)} className="p-1 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-black">
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="space-y-3 my-4">
+              <div>
+                <label className="text-[10px] font-bold uppercase tracking-wider text-gray-400 block mb-1.5">
+                  Tambah Jumlah Fisik di Rak
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min="1"
+                    value={restockQty}
+                    onChange={e => setRestockQty(Math.max(1, Number(e.target.value) || 1))}
+                    className="w-24 bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm font-black text-center focus:outline-none focus:ring-2 focus:ring-black"
+                  />
+                  <div className="flex gap-1 flex-1">
+                    {[1, 2, 5, 10].map(amt => (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() => setRestockQty(amt)}
+                        className={`flex-1 py-2 rounded-xl text-xs font-bold border transition ${restockQty === amt ? 'bg-black text-white border-black' : 'bg-gray-100 hover:bg-gray-200 border-gray-200 text-gray-700'}`}
+                      >
+                        +{amt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 p-2.5 bg-blue-50 border border-blue-200 rounded-xl text-xs font-bold text-blue-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={restockUnlimited}
+                  onChange={e => setRestockUnlimited(e.target.checked)}
+                  className="accent-blue-600 rounded"
+                />
+                <span>Set sebagai Stok Unlimited (Selalu Tersedia)</span>
+              </label>
+            </div>
+
+            <div className="flex gap-2 pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setRestockModal(null)}
+                className="flex-1 py-2.5 rounded-xl text-xs font-bold text-gray-600 hover:bg-gray-100 transition"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={isSubmittingRestock}
+                onClick={handleExecuteRestock}
+                className="flex-1 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider bg-black hover:bg-gray-800 text-white transition disabled:opacity-50"
+              >
+                {isSubmittingRestock ? 'Menyimpan...' : 'Simpan Stok'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
