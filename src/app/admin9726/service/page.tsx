@@ -79,15 +79,14 @@ function AdminServicePortal() {
 
   // Modul lintas-role buat atasan liat performa staff After Sales & Teknisi lain —
   // murni permission manual, nggak ada fallback role (harus di-ON-in eksplisit di Directory & Authorities).
-  const canAccessTeamPerformance = agent?.permissions ? !!agent.permissions.teamPerformance : agent?.role === 'SUPERADMIN';
+  const canAccessTeamPerformance = agent?.role === 'SUPERADMIN' || !!agent?.permissions?.teamPerformance;
 
-  // Daftar terpusat "Request Ambil Duluan" — sama-sama permission manual, nggak ada
-  // fallback role, biar cuma staff yang eksplisit dikasih akses yang bisa lihat.
-  const canAccessRequestApprovals = agent?.permissions ? !!agent.permissions.requestApprovals : agent?.role === 'SUPERADMIN';
+  // Daftar terpusat "Request Ambil Duluan" — Superadmin selalu punya akses, atau staff dengan izin eksplisit.
+  const canAccessRequestApprovals = agent?.role === 'SUPERADMIN' || !!agent?.permissions?.requestApprovals;
 
-  // Warehouse sparepart — ACC part dari teknisi & request toko. Permission manual
-  // (Users & Staff → "ACC Sparepart (Warehouse)"), fallback cuma SUPERADMIN.
-  const canAccessSparepartApproval = agent?.permissions ? !!agent.permissions.sparepartApproval : agent?.role === 'SUPERADMIN';
+  // Warehouse sparepart — ACC part dari teknisi & request toko. Superadmin selalu punya akses,
+  // atau staff yang dicentang izinnya (Users & Staff → "ACC Sparepart (Warehouse)").
+  const canAccessSparepartApproval = agent?.role === 'SUPERADMIN' || !!agent?.permissions?.sparepartApproval;
   const [pendingPartCount, setPendingPartCount] = useState(0);
   useEffect(() => {
     if (!canAccessSparepartApproval) return;
@@ -180,12 +179,12 @@ function AdminServicePortal() {
       <button
         onClick={onClick}
         title={label}
-        className={`w-full flex items-center gap-2.5 py-2.5 rounded-xl text-xs font-bold transition-all ${sidebarCollapsed ? 'justify-center px-0' : 'px-3.5'} ${active ? activeClasses : inactiveClasses}`}
+        className={`w-full flex items-center gap-2.5 py-2.5 rounded-xl text-xs font-bold transition-all max-md:px-3.5 max-md:py-3.5 max-md:text-sm ${sidebarCollapsed ? 'md:justify-center md:px-0' : 'px-3.5'} ${active ? activeClasses : inactiveClasses}`}
       >
         <Icon size={16} className="shrink-0" />
-        {!sidebarCollapsed && <span className="truncate flex-1 text-left">{label}</span>}
-        {!sidebarCollapsed && badge !== undefined && badge > 0 && (
-          <span className="ml-auto bg-rose-500 text-white text-[9px] font-black px-1.5 py-0.5 rounded-full">
+        <span className={`truncate flex-1 text-left ${sidebarCollapsed ? 'md:hidden' : ''}`}>{label}</span>
+        {badge !== undefined && badge > 0 && (
+          <span className={`ml-auto ${sidebarCollapsed ? 'md:hidden' : ''} bg-rose-500 text-white text-[9px] font-black px-1.5 py-0.5 rounded-full`}>
             {badge > 99 ? '99+' : badge}
           </span>
         )}
@@ -278,33 +277,41 @@ function AdminServicePortal() {
   const unreadCustomerChatsCount = tickets.filter(t => t.unreadAdmin).length;
   const techUnreadChatsCount = tickets.filter(t => t.unreadAdmin && (t.agentEmail === agent?.email || !t.agentEmail)).length;
 
+  // Tab bawah di HP: maksimal 4 menu utama sesuai akses, plus tombol Menu.
+  const mobileTabs = [
+    { id: 'kanban', tabs: ['kanban'], label: 'Manager', icon: Kanban, badge: unreadCustomerChatsCount, show: isAfterSales || isRetailAdmin || canAccessFrontliner },
+    { id: 'tech_kanban', tabs: ['tech_kanban'], label: 'Workspace', icon: Wrench, badge: techUnreadChatsCount, show: canAccessTechWorkspace || agent?.role === 'SUPERADMIN' },
+    { id: 'admin_chat', tabs: ['admin_chat'], label: 'Chat', icon: MessageSquare, badge: unreadCustomerChatsCount, show: isAfterSales && !canAccessFrontliner },
+    { id: 'dashboard', tabs: ['dashboard'], label: 'Dashboard', icon: LayoutDashboard, badge: 0, show: isAfterSales },
+    { id: isTechnician ? 'tech_archive' : 'master_archive', tabs: ['master_archive', 'tech_archive'], label: 'Arsip', icon: Archive, badge: 0, show: true },
+  ].filter(t => t.show).slice(0, 4);
+  const menuTabActive = !mobileTabs.some(t => t.tabs.includes(activeTab));
+
   return (
-    <div className="flex flex-col h-[calc(100dvh-76px)] md:h-[calc(100vh-32px)] bg-white border border-gray-200/80 rounded-2xl shadow-xs overflow-hidden font-sans">
-      <div className="flex flex-1 overflow-hidden">
+    <div className="svc-mobile flex flex-col h-[calc(100dvh-56px)] md:h-[calc(100vh-32px)] max-md:-mt-2 max-md:-ml-3 max-md:-mr-2.5 max-md:-mb-2.5 sm:max-md:-mx-4 sm:max-md:-mb-4 bg-white md:border md:border-gray-200/80 md:rounded-2xl md:shadow-xs overflow-hidden font-sans">
+      <div className="flex flex-1 min-h-0 overflow-hidden">
         
-        {/* SUB-SIDEBAR UNTUK SERVICE CENTER (Desktop: Sidebar, Mobile: Full Drawer dengan backdrop) */}
+        {/* SUB-SIDEBAR UNTUK SERVICE CENTER (Desktop: Sidebar, Mobile: Bottom Sheet dengan backdrop) */}
         {mobileNavOpen && (
           <div
             className="md:hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200"
             onClick={() => setMobileNavOpen(false)}
           />
         )}
-        <div className={`${sidebarCollapsed ? 'md:w-16' : 'md:w-60'} max-md:w-72 max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-50 ${mobileNavOpen ? 'max-md:translate-x-0' : 'max-md:-translate-x-full'} bg-white md:bg-gray-50 border-r border-gray-200/80 flex flex-col z-10 shrink-0 transition-transform md:transition-all duration-300 shadow-2xl md:shadow-none`}>
+        <div className={`${sidebarCollapsed ? 'md:w-16' : 'md:w-60'} max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:max-h-[85dvh] max-md:rounded-t-3xl max-md:z-50 ${mobileNavOpen ? 'max-md:translate-y-0' : 'max-md:translate-y-full max-md:invisible'} bg-white md:bg-gray-50 md:border-r border-gray-200/80 flex flex-col z-10 shrink-0 transition-all duration-300 shadow-2xl md:shadow-none`}>
           {/* Header Mobile Drawer */}
-          <div className="md:hidden px-4 py-3.5 border-b border-gray-100 flex items-center justify-between bg-gray-50 shrink-0">
-            <div className="flex items-center gap-2">
-              <Wrench size={16} className="text-black" />
-              <span className="text-xs font-black uppercase tracking-wider text-black">Menu Service Center</span>
-            </div>
+          <div className="md:hidden pl-5 pr-3 pt-3.5 pb-1 flex items-center justify-between shrink-0">
+            <span className="text-base font-bold text-black">Menu Service Center</span>
             <button
               onClick={() => setMobileNavOpen(false)}
-              className="w-8 h-8 rounded-xl bg-gray-200/60 flex items-center justify-center text-gray-500 hover:text-black transition"
+              aria-label="Tutup menu"
+              className="w-10 h-10 rounded-full flex items-center justify-center text-gray-500 active:bg-gray-100 transition"
             >
-              <X size={15} />
+              <X size={20} />
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-2.5 space-y-1 custom-scrollbar">
+          <div className="flex-1 overflow-y-auto p-2.5 max-md:px-3 max-md:pb-[calc(1rem+env(safe-area-inset-bottom))] space-y-1 custom-scrollbar">
 
             {/* Tombol ciutkan panel hanya ada di desktop */}
             <div className="hidden md:block">
@@ -320,7 +327,7 @@ function AdminServicePortal() {
 
             {(isAfterSales || isRetailAdmin || canAccessFrontliner) && (
               <>
-                {!sidebarCollapsed && <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 mt-2 ml-1">Front Desk & CS</p>}
+                <p className={`text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 mt-2 ml-1 ${sidebarCollapsed ? 'md:hidden' : ''}`}>Front Desk & CS</p>
                 {isAfterSales && (
                   <SidebarLink active={activeTab === 'dashboard'} onClick={() => setActiveTab('dashboard')} icon={LayoutDashboard} label="Master Dashboard" />
                 )}
@@ -331,7 +338,7 @@ function AdminServicePortal() {
                     <SidebarLink active={activeTab === 'master_archive'} onClick={() => setActiveTab('master_archive')} icon={Archive} label="Master Archive" />
                     <SidebarLink active={activeTab === 'warranty'} onClick={() => setActiveTab('warranty')} icon={BadgeCheck} label="Warranty Requests" />
 
-                    {!sidebarCollapsed && <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 mt-6 ml-1">System & Data</p>}
+                    <p className={`text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 mt-6 ml-1 ${sidebarCollapsed ? 'md:hidden' : ''}`}>System & Data</p>
                     <SidebarLink active={activeTab === 'settings'} onClick={() => setActiveTab('settings')} icon={Settings} label="System Settings" />
                   </>
                 )}
@@ -340,7 +347,7 @@ function AdminServicePortal() {
 
             {(canAccessTechWorkspace || agent.role === 'SUPERADMIN') && (
               <>
-                {!sidebarCollapsed && <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 mt-6 ml-1">Technician Area</p>}
+                <p className={`text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 mt-6 ml-1 ${sidebarCollapsed ? 'md:hidden' : ''}`}>Technician Area</p>
                 <SidebarLink variant="tech" active={activeTab === 'tech_dashboard'} onClick={() => setActiveTab('tech_dashboard')} icon={ShieldCheck} label="My Performance" />
                 <SidebarLink variant="tech" active={activeTab === 'tech_kanban'} onClick={() => setActiveTab('tech_kanban')} icon={Wrench} label="Workspace" badge={techUnreadChatsCount} />
                 <SidebarLink variant="tech" active={activeTab === 'tech_archive'} onClick={() => setActiveTab('tech_archive')} icon={Archive} label="My Archive" />
@@ -349,7 +356,7 @@ function AdminServicePortal() {
 
             {(canAccessTeamPerformance || canAccessRequestApprovals || canAccessSparepartApproval) && (
               <>
-                {!sidebarCollapsed && <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 mt-6 ml-1">Cross-Team</p>}
+                <p className={`text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 mt-6 ml-1 ${sidebarCollapsed ? 'md:hidden' : ''}`}>Cross-Team</p>
                 {canAccessTeamPerformance && (
                   <SidebarLink active={activeTab === 'team_performance'} onClick={() => setActiveTab('team_performance')} icon={Gauge} label="Team Performance" />
                 )}
@@ -365,102 +372,10 @@ function AdminServicePortal() {
         </div>
 
         {/* KONTEN UTAMA KANAN */}
-        <div className="flex-1 flex flex-col overflow-hidden relative bg-white">
+        <div className="flex-1 min-w-0 flex flex-col overflow-hidden relative bg-white">
           
-          {/* MOBILE QUICK TAB PILLS (md:hidden) — Memudahkan staf pindah tab dengan 1 ketukan jempol tanpa harus buka drawer */}
-          <div className="md:hidden bg-gray-50/90 border-b border-gray-200/60 px-2.5 py-2 flex items-center gap-1.5 overflow-x-auto custom-scrollbar shrink-0">
-            {/* 1. Ticket Manager */}
-            {(isAfterSales || isRetailAdmin || canAccessFrontliner) && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('kanban')}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-wider shrink-0 transition-all ${
-                  activeTab === 'kanban' ? 'bg-black text-white shadow-xs' : 'bg-white text-gray-600 border border-gray-200/80 hover:bg-gray-100'
-                }`}
-              >
-                <Kanban size={13} />
-                <span>Manager</span>
-                {unreadCustomerChatsCount > 0 && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
-                )}
-              </button>
-            )}
-
-            {/* 2. Workspace (Teknisi) */}
-            {(canAccessTechWorkspace || agent?.role === 'SUPERADMIN') && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('tech_kanban')}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-wider shrink-0 transition-all ${
-                  activeTab === 'tech_kanban' ? 'bg-black text-white shadow-xs' : 'bg-white text-gray-600 border border-gray-200/80 hover:bg-gray-100'
-                }`}
-              >
-                <Wrench size={13} />
-                <span>Workspace</span>
-                {techUnreadChatsCount > 0 && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                )}
-              </button>
-            )}
-
-            {/* 3. Chat Room */}
-            {isAfterSales && !canAccessFrontliner && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('admin_chat')}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-wider shrink-0 transition-all ${
-                  activeTab === 'admin_chat' ? 'bg-black text-white shadow-xs' : 'bg-white text-gray-600 border border-gray-200/80 hover:bg-gray-100'
-                }`}
-              >
-                <MessageSquare size={13} />
-                <span>Chat</span>
-                {unreadCustomerChatsCount > 0 && (
-                  <span className="bg-rose-500 text-white text-[9px] px-1.5 py-0.2 rounded-full font-black">
-                    {unreadCustomerChatsCount}
-                  </span>
-                )}
-              </button>
-            )}
-
-            {/* 4. Dashboard */}
-            {isAfterSales && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('dashboard')}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-wider shrink-0 transition-all ${
-                  activeTab === 'dashboard' ? 'bg-black text-white shadow-xs' : 'bg-white text-gray-600 border border-gray-200/80 hover:bg-gray-100'
-                }`}
-              >
-                <LayoutDashboard size={13} />
-                <span>Dashboard</span>
-              </button>
-            )}
-
-            {/* 5. Arsip */}
-            <button
-              type="button"
-              onClick={() => setActiveTab(isTechnician ? 'tech_archive' : 'master_archive')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-black uppercase tracking-wider shrink-0 transition-all ${
-                ['master_archive', 'tech_archive'].includes(activeTab) ? 'bg-black text-white shadow-xs' : 'bg-white text-gray-600 border border-gray-200/80 hover:bg-gray-100'
-              }`}
-            >
-              <Archive size={13} />
-              <span>Arsip</span>
-            </button>
-
-            {/* 6. Tombol Buka Menu Lengkap */}
-            <button
-              type="button"
-              onClick={() => setMobileNavOpen(true)}
-              className="flex items-center gap-1 px-3 py-1.5 rounded-xl text-[11px] font-bold text-gray-700 bg-gray-200/80 hover:bg-gray-300/80 shrink-0"
-            >
-              <Menu size={13} />
-              <span>Semua Menu</span>
-            </button>
-          </div>
-
           {/* SUB-HEADER UTAMA (Brand Scope, Notif Chat, Export) */}
-          <div className="bg-white border-b border-gray-100 px-3 md:px-5 py-2 flex items-center justify-between shrink-0 z-10 gap-2">
+          <div className="bg-white border-b border-gray-100 px-3 md:px-5 py-2 flex items-center justify-between shrink-0 z-10 gap-2 max-md:pb-0 max-md:border-b-0">
              <div className="flex items-center gap-2 shrink-0">
                 <span className="max-md:hidden text-[9px] font-bold text-gray-400 uppercase tracking-widest bg-gray-50 px-2.5 py-1.5 rounded-lg border border-gray-100 shrink-0">
                   Brand Scope:
@@ -498,7 +413,7 @@ function AdminServicePortal() {
                   <button
                     type="button"
                     onClick={() => setActiveTab(isTechnician ? 'tech_kanban' : isAfterSales && !canAccessFrontliner ? 'admin_chat' : 'kanban')}
-                    className="flex items-center gap-1.5 bg-rose-50 hover:bg-rose-100 border border-rose-200/80 px-2.5 md:px-3 py-1.5 rounded-xl transition shrink-0"
+                    className="max-md:hidden flex items-center gap-1.5 bg-rose-50 hover:bg-rose-100 border border-rose-200/80 px-2.5 md:px-3 py-1.5 rounded-xl transition shrink-0"
                     title="Buka daftar chat pelanggan"
                   >
                     <span className="relative flex h-2 w-2">
@@ -558,7 +473,7 @@ function AdminServicePortal() {
              </div>
           </div>
 
-          <div className="flex-1 flex flex-col overflow-hidden">
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             {activeTab === 'dashboard' && <TicketDashboard agent={agent} activeBrandFilter={activeBrandFilter} setActiveTab={setActiveTab} setSelectedChatTicketId={setSelectedChatTicketId} />}
             {activeTab === 'kanban' && <TicketManagement agent={agent} activeBrandFilter={activeBrandFilter} setActiveTab={setActiveTab} setSelectedChatTicketId={setSelectedChatTicketId} readOnly={isTicketManagerReadOnly} />}
             {activeTab === 'admin_chat' && <AdminChatRoom agent={agent} activeBrandFilter={activeBrandFilter} selectedChatTicketId={selectedChatTicketId} setActiveTab={setActiveTab} setSelectedChatTicketId={setSelectedChatTicketId} />}
@@ -574,6 +489,43 @@ function AdminServicePortal() {
           </div>
         </div>
       </div>
+
+      {/* TAB BAR BAWAH (HP) — menu utama dalam jangkauan jempol, sisanya di sheet Menu */}
+      <nav aria-label="Navigasi Service Center" className="md:hidden shrink-0 flex items-stretch bg-white border-t border-gray-200 pb-[env(safe-area-inset-bottom)]">
+        {mobileTabs.map(tab => {
+          const active = tab.tabs.includes(activeTab);
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              aria-current={active ? 'page' : undefined}
+              className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 h-[60px] transition-colors ${active ? 'text-black' : 'text-gray-500'}`}
+            >
+              <span className={`relative w-14 h-7 rounded-full flex items-center justify-center transition-colors ${active ? 'bg-gray-200/80' : ''}`}>
+                <tab.icon size={20} strokeWidth={active ? 2.4 : 2} />
+                {tab.badge > 0 && (
+                  <span className="absolute -top-1 right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[11px] font-bold flex items-center justify-center ring-2 ring-white">
+                    {tab.badge > 99 ? '99+' : tab.badge}
+                  </span>
+                )}
+              </span>
+              <span className={`text-xs truncate max-w-full ${active ? 'font-bold' : 'font-medium'}`}>{tab.label}</span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => setMobileNavOpen(true)}
+          className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 h-[60px] transition-colors ${menuTabActive || mobileNavOpen ? 'text-black' : 'text-gray-500'}`}
+        >
+          <span className={`relative w-14 h-7 rounded-full flex items-center justify-center transition-colors ${menuTabActive || mobileNavOpen ? 'bg-gray-200/80' : ''}`}>
+            <Menu size={20} />
+            {pendingPartCount > 0 && <span className="absolute top-0 right-3 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-white" />}
+          </span>
+          <span className="text-xs font-medium">Menu</span>
+        </button>
+      </nav>
     </div>
   );
 }
