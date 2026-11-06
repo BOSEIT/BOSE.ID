@@ -75,8 +75,20 @@ export async function POST(request: Request) {
           sparepartName: ps.data()?.name || items[idx].name || '',
           quantity: items[idx].qty,
           ...(kind === 'ticket'
-            ? { ticketId: id, productName: data.productName || '', usedBy: current.requestedByName || 'Teknisi' }
-            : { storeRequestId: id, storeId: data.storeId || '', usedBy: `Toko ${data.storeName || data.storeId || ''}`.trim() }),
+            ? {
+                ticketId: id,
+                productName: data.productName || '',
+                customerName: data.customerName || '',
+                serialNumber: data.serialNumber || '',
+                usedBy: current.requestedByName || data.assignedTechName || data.technician || 'Teknisi',
+                technicianName: current.requestedByName || data.assignedTechName || data.technician || 'Teknisi',
+              }
+            : {
+                storeRequestId: id,
+                storeId: data.storeId || '',
+                storeName: data.storeName || data.storeId || '',
+                usedBy: `Toko ${data.storeName || data.storeId || ''}`.trim(),
+              }),
           approvedBy: actor.name,
           approvedByUid: actor.uid,
           usedAt: FieldValue.serverTimestamp(),

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { db, auth } from "@/lib/firebase";
 import { collection, doc, setDoc, deleteDoc, onSnapshot, serverTimestamp, addDoc, updateDoc, query, orderBy, increment, writeBatch } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -59,6 +59,10 @@ export default function AdminSettings({
   const [sparepartBrandFilter, setSparepartBrandFilter] = useState('All');
   const [sparepartPage, setSparepartPage] = useState(1);
   const SPAREPART_PAGE_SIZE = 20;
+
+  // Search & filter buat Riwayat Pemakaian
+  const [usageLogSearch, setUsageLogSearch] = useState('');
+  const [usageSourceFilter, setUsageSourceFilter] = useState('ALL');
 
   // PO state
   const [sparepartPOs, setSparepartPOs] = useState<any[]>([]);
@@ -1270,54 +1274,194 @@ export default function AdminSettings({
             )}
 
             {/* HISTORY */}
-            {sparepartTab === 'history' && (
-              <div className="bg-white border border-gray-100 rounded-2xl overflow-hidden">
-                <div className="p-5 border-b border-gray-100 bg-gray-50 flex justify-between items-center">
-                  <h3 className="text-sm font-black uppercase tracking-widest flex items-center gap-2"><History size={16} className="text-green-600" /> Riwayat Pemakaian Sparepart ({usageLog.length})</h3>
-                </div>
-                {usageLog.length === 0 ? (
-                  <div className="p-12 text-center">
-                    <History size={32} className="text-gray-200 mx-auto mb-3" />
-                    <p className="text-sm font-bold text-gray-400 uppercase tracking-widest">Belum ada riwayat pemakaian</p>
-                    <p className="text-xs text-gray-400 mt-1">Log akan muncul saat teknisi mencatat pemakaian sparepart pada tiket servis</p>
+            {sparepartTab === 'history' && (() => {
+              const q = usageLogSearch.toLowerCase().trim();
+              const filteredLogs = usageLog.filter(log => {
+                const src = log.source || (log.ticketId ? 'SERVICE_TICKET' : 'OTHER');
+                if (usageSourceFilter !== 'ALL' && src !== usageSourceFilter) return false;
+                if (!q) return true;
+                const matchPart = log.sparepartName?.toLowerCase().includes(q);
+                const matchTicket = log.ticketId?.toLowerCase().includes(q);
+                const matchCust = log.customerName?.toLowerCase().includes(q);
+                const matchProd = log.productName?.toLowerCase().includes(q);
+                const matchStore = log.storeName?.toLowerCase().includes(q);
+                const matchUsedBy = (log.technicianName || log.usedBy)?.toLowerCase().includes(q);
+                const matchAppr = log.approvedBy?.toLowerCase().includes(q);
+                const matchNote = log.note?.toLowerCase().includes(q);
+                return matchPart || matchTicket || matchCust || matchProd || matchStore || matchUsedBy || matchAppr || matchNote;
+              });
+
+              return (
+                <div className="bg-white border border-gray-100 rounded-2xl overflow-hidden shadow-xs space-y-0">
+                  <div className="p-4 sm:p-5 border-b border-gray-100 bg-gray-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm font-black uppercase tracking-widest flex items-center gap-2">
+                        <History size={16} className="text-green-600" /> Riwayat Mutasi & Pemakaian Sparepart ({filteredLogs.length})
+                      </h3>
+                      <p className="text-[11px] text-gray-500 mt-0.5">
+                        Log lengkap pemakaian teknisi di tiket, request toko, pinjaman konsinyasi, dan restock gudang.
+                      </p>
+                    </div>
+
+                    {/* Filter & Search Bar */}
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <select
+                        value={usageSourceFilter}
+                        onChange={e => setUsageSourceFilter(e.target.value)}
+                        className="bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs font-bold text-gray-700 focus:outline-none focus:ring-2 focus:ring-black cursor-pointer"
+                      >
+                        <option value="ALL">Semua Sumber</option>
+                        <option value="SERVICE_TICKET">Tiket Servis</option>
+                        <option value="STORE_REQUEST">Request Toko</option>
+                        <option value="STORE_LOAN">Pinjaman Toko</option>
+                        <option value="STORE_LOAN_RETURN">Retur Toko</option>
+                        <option value="WAREHOUSE_RESTOCK">Restock Gudang</option>
+                      </select>
+
+                      <div className="relative">
+                        <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                        <input
+                          type="text"
+                          placeholder="Cari part, tiket, customer, toko, teknisi..."
+                          value={usageLogSearch}
+                          onChange={e => setUsageLogSearch(e.target.value)}
+                          className="bg-white border border-gray-200 pl-8 pr-7 py-2 rounded-xl text-xs font-bold text-black focus:outline-none focus:ring-2 focus:ring-black placeholder:text-gray-400 w-56 sm:w-64"
+                        />
+                        {usageLogSearch && (
+                          <button onClick={() => setUsageLogSearch('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-black">
+                            <X size={12} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse">
-                      <thead className="bg-gray-50 border-b border-gray-100">
-                        <tr>
-                          <th className="p-4 text-[10px] font-black uppercase tracking-widest text-gray-400">Tanggal</th>
-                          <th className="p-4 text-[10px] font-black uppercase tracking-widest text-gray-400">Sparepart</th>
-                          <th className="p-4 text-[10px] font-black uppercase tracking-widest text-gray-400">Produk Diservis</th>
-                          <th className="p-4 text-[10px] font-black uppercase tracking-widest text-gray-400">Customer</th>
-                          <th className="p-4 text-[10px] font-black uppercase tracking-widest text-gray-400">Tiket</th>
-                          <th className="p-4 text-center text-[10px] font-black uppercase tracking-widest text-gray-400">Qty</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-gray-50">
-                        {usageLog.map(log => (
-                          <tr key={log.id} className="hover:bg-gray-50/50 transition">
-                            <td className="p-4 text-xs text-gray-500 font-medium whitespace-nowrap">
-                              {log.usedAt?.toDate ? log.usedAt.toDate().toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
-                            </td>
-                            <td className="p-4">
-                              <p className="font-black text-sm text-black">{log.sparepartName}</p>
-                              {log.brand && <p className="text-[10px] text-gray-400">{log.brand}</p>}
-                            </td>
-                            <td className="p-4 text-xs font-bold text-gray-700">{log.productName || '—'}</td>
-                            <td className="p-4 text-xs font-bold text-gray-700">{log.customerName || '—'}</td>
-                            <td className="p-4">
-                              {log.ticketId ? <span className="bg-gray-100 text-gray-600 px-2 py-1 rounded text-[9px] font-black uppercase">{log.ticketId}</span> : <span className="text-gray-300 text-xs">—</span>}
-                            </td>
-                            <td className="p-4 text-center font-black text-green-600">{log.quantity ?? 1}</td>
+
+                  {filteredLogs.length === 0 ? (
+                    <div className="p-12 text-center">
+                      <History size={32} className="text-gray-200 mx-auto mb-3" />
+                      <p className="text-sm font-bold text-gray-400 uppercase tracking-widest">
+                        {usageLogSearch || usageSourceFilter !== 'ALL' ? 'Tidak ada riwayat yang cocok dengan filter' : 'Belum ada riwayat pemakaian'}
+                      </p>
+                      <p className="text-xs text-gray-400 mt-1">Log tercatat otomatis setiap kali sparepart di-ACC, dipinjamkan, atau direstock.</p>
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead className="bg-gray-50 border-b border-gray-100 text-[10px] font-black uppercase tracking-wider text-gray-400 select-none">
+                          <tr>
+                            <th className="p-3.5">Waktu</th>
+                            <th className="p-3.5">Sumber Alur</th>
+                            <th className="p-3.5">Sparepart</th>
+                            <th className="p-3.5">Referensi / Keperluan</th>
+                            <th className="p-3.5">Customer / Toko</th>
+                            <th className="p-3.5">Teknisi / Pemohon</th>
+                            <th className="p-3.5">Admin ACC</th>
+                            <th className="p-3.5 text-center">Qty</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            )}
+                        </thead>
+                        <tbody className="divide-y divide-gray-100">
+                          {filteredLogs.map(log => {
+                            const src = log.source || (log.ticketId ? 'SERVICE_TICKET' : 'OTHER');
+                            const isRestock = src === 'WAREHOUSE_RESTOCK' || src === 'STORE_LOAN_RETURN';
+
+                            return (
+                              <tr key={log.id} className="hover:bg-gray-50/60 transition">
+                                <td className="p-3.5 text-gray-500 font-medium whitespace-nowrap text-[11px]">
+                                  {log.usedAt?.toDate
+                                    ? log.usedAt.toDate().toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })
+                                    : '—'}
+                                  {log.usedAt?.toDate && (
+                                    <span className="block text-[10px] text-gray-400">
+                                      {log.usedAt.toDate().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
+                                    </span>
+                                  )}
+                                </td>
+
+                                {/* SUMBER / ALUR */}
+                                <td className="p-3.5 whitespace-nowrap">
+                                  {src === 'SERVICE_TICKET' && (
+                                    <span className="inline-block px-2 py-0.5 rounded text-[9px] font-black uppercase bg-purple-100 text-purple-700">
+                                      Tiket Servis
+                                    </span>
+                                  )}
+                                  {src === 'STORE_REQUEST' && (
+                                    <span className="inline-block px-2 py-0.5 rounded text-[9px] font-black uppercase bg-blue-100 text-blue-700">
+                                      Request Toko
+                                    </span>
+                                  )}
+                                  {src === 'STORE_LOAN' && (
+                                    <span className="inline-block px-2 py-0.5 rounded text-[9px] font-black uppercase bg-amber-100 text-amber-800">
+                                      Pinjaman Toko
+                                    </span>
+                                  )}
+                                  {src === 'STORE_LOAN_RETURN' && (
+                                    <span className="inline-block px-2 py-0.5 rounded text-[9px] font-black uppercase bg-cyan-100 text-cyan-800">
+                                      Retur Toko
+                                    </span>
+                                  )}
+                                  {src === 'WAREHOUSE_RESTOCK' && (
+                                    <span className="inline-block px-2 py-0.5 rounded text-[9px] font-black uppercase bg-emerald-100 text-emerald-800">
+                                      Restock
+                                    </span>
+                                  )}
+                                  {src === 'OTHER' && (
+                                    <span className="inline-block px-2 py-0.5 rounded text-[9px] font-black uppercase bg-gray-100 text-gray-700">
+                                      Lainnya
+                                    </span>
+                                  )}
+                                </td>
+
+                                {/* SPAREPART */}
+                                <td className="p-3.5">
+                                  <p className="font-bold text-black">{log.sparepartName}</p>
+                                  {log.brand && <p className="text-[10px] text-gray-400">{log.brand}</p>}
+                                </td>
+
+                                {/* REFERENSI / KEPERLUAN */}
+                                <td className="p-3.5 min-w-[150px]">
+                                  {log.ticketId && (
+                                    <span className="bg-gray-100 font-mono border border-gray-200 text-gray-700 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase inline-block mb-0.5">
+                                      {log.ticketId}
+                                    </span>
+                                  )}
+                                  {log.productName && <p className="text-xs text-gray-700 font-medium">{log.productName}</p>}
+                                  {log.serialNumber && <p className="text-[10px] font-mono text-gray-400">SN: {log.serialNumber}</p>}
+                                  {log.note && <p className="text-[10px] text-gray-500 italic mt-0.5">{log.note}</p>}
+                                </td>
+
+                                {/* CUSTOMER / TOKO */}
+                                <td className="p-3.5 whitespace-nowrap">
+                                  <p className="font-bold text-gray-800">{log.customerName || log.storeName || '—'}</p>
+                                </td>
+
+                                {/* TEKNISI / PEMOHON */}
+                                <td className="p-3.5 whitespace-nowrap">
+                                  <span className="font-bold text-gray-700">{log.technicianName || log.usedBy || '—'}</span>
+                                </td>
+
+                                {/* ADMIN ACC (WAREHOUSE) */}
+                                <td className="p-3.5 whitespace-nowrap">
+                                  <span className="text-[11px] font-mono text-gray-600 bg-gray-50 border border-gray-100 px-1.5 py-0.5 rounded">
+                                    {log.approvedBy || 'System'}
+                                  </span>
+                                </td>
+
+                                {/* QTY */}
+                                <td className="p-3.5 text-center whitespace-nowrap">
+                                  <span className={`font-mono font-black ${isRestock ? 'text-blue-600' : 'text-emerald-700'}`}>
+                                    {isRestock ? `+${log.quantity ?? 1}` : `-${log.quantity ?? 1}`}
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* CHART OF ACCOUNTS */}
             {sparepartTab === 'coa' && (
