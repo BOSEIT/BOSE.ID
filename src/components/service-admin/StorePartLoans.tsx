@@ -5,7 +5,7 @@ import {
   ArrowLeftRight, Plus, Search, X, Download, CheckCircle2, RotateCcw,
   Store, User, Phone, Calendar, DollarSign, Package, Edit3, Trash2,
   Upload, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight,
-  Copy, Check, Layers, Filter, Sparkles, AlertCircle
+  Copy, Check, Layers, Filter, Sparkles, AlertCircle, Eye, ArrowUpRight
 } from 'lucide-react';
 import { db } from '@/lib/firebase';
 import { collection, onSnapshot } from 'firebase/firestore';
@@ -55,15 +55,15 @@ function formatDateIndo(dateStr?: string) {
 }
 
 function getInitialColor(name?: string) {
-  if (!name) return 'bg-gray-100 text-gray-700';
+  if (!name) return 'bg-slate-100 text-slate-700 border-slate-200';
   const colors = [
-    'bg-blue-100 text-blue-800 border-blue-200',
-    'bg-purple-100 text-purple-800 border-purple-200',
-    'bg-amber-100 text-amber-800 border-amber-200',
-    'bg-emerald-100 text-emerald-800 border-emerald-200',
-    'bg-rose-100 text-rose-800 border-rose-200',
-    'bg-indigo-100 text-indigo-800 border-indigo-200',
-    'bg-teal-100 text-teal-800 border-teal-200',
+    'bg-blue-50 text-blue-700 border-blue-200/80',
+    'bg-purple-50 text-purple-700 border-purple-200/80',
+    'bg-amber-50 text-amber-700 border-amber-200/80',
+    'bg-emerald-50 text-emerald-700 border-emerald-200/80',
+    'bg-rose-50 text-rose-700 border-rose-200/80',
+    'bg-indigo-50 text-indigo-700 border-indigo-200/80',
+    'bg-teal-50 text-teal-700 border-teal-200/80',
   ];
   let sum = 0;
   for (let i = 0; i < name.length; i++) sum += name.charCodeAt(i);
@@ -84,7 +84,7 @@ export default function StorePartLoans() {
   const [monthFilter, setMonthFilter] = useState('ALL');
   const [searchTerm, setSearchTerm] = useState('');
 
-  // Pagination State
+  // Pagination State (Default 25 rows)
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
 
@@ -132,11 +132,11 @@ export default function StorePartLoans() {
   }, []);
 
   // Copy helper
-  const handleCopy = (text: string, id: string) => {
+  const handleCopy = (text: string, id: string, label: string = 'Teks') => {
     if (!text) return;
     navigator.clipboard.writeText(text);
     setCopiedId(id);
-    toast.success(`Disalin: ${text}`, { duration: 1200 });
+    toast.success(`${label} disalin: ${text}`, { duration: 1500 });
     setTimeout(() => setCopiedId(null), 2000);
   };
 
@@ -147,7 +147,7 @@ export default function StorePartLoans() {
 
     loans.forEach(l => {
       if (l.date && l.date.length >= 7) {
-        const ym = l.date.slice(0, 7); // e.g. "2026-11"
+        const ym = l.date.slice(0, 7);
         if (!map.has(ym)) {
           const [y, m] = ym.split('-');
           const mIdx = parseInt(m, 10) - 1;
@@ -178,16 +178,10 @@ export default function StorePartLoans() {
     const digitsOnly = q.replace(/\D/g, '');
 
     return loans.filter(item => {
-      // Filter Status
       if (statusFilter !== 'ALL' && item.status !== statusFilter) return false;
-
-      // Filter Toko
       if (storeFilter !== 'ALL' && item.storeName?.toLowerCase() !== storeFilter.toLowerCase()) return false;
-
-      // Filter Bulan
       if (monthFilter !== 'ALL' && item.date && !item.date.startsWith(monthFilter)) return false;
 
-      // Search Query
       if (!q) return true;
       const matchNoPJ = item.noPJ?.toLowerCase().includes(q);
       const matchStore = item.storeName?.toLowerCase().includes(q);
@@ -464,7 +458,7 @@ export default function StorePartLoans() {
     }
   };
 
-  // Export to Excel (Matching Ci Vina's Spreadsheet Format)
+  // Export to Excel
   const handleExportExcel = () => {
     if (!filteredLoans.length) {
       toast.error('Tidak ada data untuk diekspor.');
@@ -597,7 +591,6 @@ export default function StorePartLoans() {
           }
 
           const effectiveCust = (cust || lastCust).trim();
-          // STRICT FILTER: Only rows with real customer names are allowed
           if (!effectiveCust || effectiveCust === '-' || effectiveCust.toLowerCase() === 'customer') {
             continue;
           }
@@ -677,33 +670,35 @@ export default function StorePartLoans() {
   };
 
   return (
-    <div className="h-full overflow-y-auto custom-scrollbar p-3 sm:p-6 bg-slate-50/50">
-      <div className="max-w-[1440px] mx-auto space-y-5">
+    <div className="h-full overflow-y-auto custom-scrollbar p-4 sm:p-8 bg-[#f8fafc]">
+      <div className="max-w-[1500px] mx-auto space-y-6">
         
-        {/* HEADER SECTION */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-xs">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="w-11 h-11 bg-slate-900 text-white rounded-2xl flex items-center justify-center shadow-xs">
-                <ArrowLeftRight size={22} />
+        {/* ============================================================
+            1. HEADER SECTION (Spacious, Clean & High-End)
+        ============================================================ */}
+        <div className="bg-white border border-slate-200/70 rounded-2xl p-5 sm:p-6 shadow-xs">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+            <div className="flex items-start gap-4">
+              <div className="w-12 h-12 bg-slate-900 text-white rounded-2xl flex items-center justify-center shadow-xs shrink-0 mt-0.5">
+                <ArrowLeftRight size={22} className="stroke-[2.2]" />
               </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h1 className="text-xl font-black uppercase tracking-tight text-slate-900">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <h1 className="text-xl sm:text-2xl font-black uppercase tracking-tight text-slate-900">
                     Pinjaman Sparepart Toko
                   </h1>
-                  <span className="bg-slate-100 text-slate-600 text-[11px] font-mono font-bold px-2 py-0.5 rounded-full border border-slate-200">
-                    {loans.length} Total
+                  <span className="bg-slate-100 text-slate-700 text-xs font-mono font-bold px-2.5 py-0.5 rounded-full border border-slate-200">
+                    {loans.length} Catatan
                   </span>
                 </div>
-                <p className="text-xs text-slate-500 font-medium mt-0.5">
-                  Pencatatan sirkulasi part titipan toko cabang (bukan pemakaian tiket langsung) hingga invoice laku atau retur kembali ke gudang.
+                <p className="text-xs sm:text-sm text-slate-500 font-normal leading-relaxed max-w-2xl">
+                  Sirkulasi peminjaman sparepart titipan toko cabang ke customer. Pantau status barang hingga terbit invoice penjualan atau fisik barang diretur kembali ke gudang.
                 </p>
               </div>
             </div>
 
             {/* ACTION BUTTONS */}
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-2.5 flex-wrap self-start lg:self-center">
               <input
                 type="file"
                 accept=".xlsx,.xls"
@@ -715,25 +710,25 @@ export default function StorePartLoans() {
                 type="button"
                 disabled={isImporting}
                 onClick={() => fileInputRef.current?.click()}
-                className="px-3.5 py-2.5 bg-white border border-slate-200 hover:border-slate-400 rounded-xl text-xs font-bold text-slate-700 hover:text-black flex items-center gap-1.5 transition shadow-2xs disabled:opacity-50 cursor-pointer"
+                className="px-4 py-2.5 bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold text-slate-700 hover:text-slate-900 flex items-center gap-2 transition shadow-xs disabled:opacity-50 cursor-pointer"
               >
-                <Upload size={14} className="text-blue-600" />
+                <Upload size={15} className="text-blue-600" />
                 <span>{isImporting ? 'Mengimpor...' : 'Import Excel'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleExportExcel}
-                className="px-3.5 py-2.5 bg-white border border-slate-200 hover:border-slate-400 rounded-xl text-xs font-bold text-slate-700 hover:text-black flex items-center gap-1.5 transition shadow-2xs cursor-pointer"
+                className="px-4 py-2.5 bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold text-slate-700 hover:text-slate-900 flex items-center gap-2 transition shadow-xs cursor-pointer"
               >
-                <Download size={14} className="text-emerald-600" />
+                <Download size={15} className="text-emerald-600" />
                 <span>Export Excel</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleOpenCreate}
-                className="px-4 py-2.5 bg-slate-950 hover:bg-slate-800 text-white rounded-xl text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition shadow-xs hover:shadow cursor-pointer"
+                className="px-5 py-2.5 bg-slate-950 hover:bg-slate-800 text-white rounded-xl text-xs font-bold uppercase tracking-wider flex items-center gap-2 transition shadow-sm hover:shadow cursor-pointer"
               >
                 <Plus size={16} />
                 <span>Pinjamkan ke Toko</span>
@@ -742,89 +737,93 @@ export default function StorePartLoans() {
           </div>
         </div>
 
-        {/* STATS OVERVIEW CARDS */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        {/* ============================================================
+            2. STATS OVERVIEW CARDS (Spacious & Refined)
+        ============================================================ */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
           {/* SEDANG DI TOKO */}
-          <div className="bg-white border border-amber-200/90 rounded-2xl p-4 shadow-xs relative overflow-hidden group hover:border-amber-400 transition-colors">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[10px] font-black uppercase tracking-wider text-amber-700">Sedang di Toko</span>
-              <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center border border-amber-200">
-                <Package size={16} />
+          <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-xs hover:shadow-md hover:border-amber-300 transition-all duration-200">
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-[11px] font-black uppercase tracking-wider text-amber-700">Sedang di Toko</span>
+              <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center border border-amber-200/70">
+                <Package size={18} />
               </div>
             </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl font-black text-slate-900">{borrowedCount}</span>
+            <div className="flex items-baseline gap-2">
+              <span className="text-3xl font-black text-slate-900 tracking-tight">{borrowedCount}</span>
               <span className="text-xs font-bold text-amber-600">unit part</span>
             </div>
-            <p className="text-[11px] font-medium text-slate-500 mt-1">
-              Nilai: <span className="font-mono font-bold text-slate-800">Rp {borrowedValue.toLocaleString('id-ID')}</span>
+            <p className="text-xs font-medium text-slate-500 mt-2">
+              Nilai: <span className="font-mono font-bold text-slate-900">Rp {borrowedValue.toLocaleString('id-ID')}</span>
             </p>
           </div>
 
           {/* LAKU (INVOICED) */}
-          <div className="bg-white border border-emerald-200/90 rounded-2xl p-4 shadow-xs relative overflow-hidden group hover:border-emerald-400 transition-colors">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700">Laku (Invoiced)</span>
-              <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-200">
-                <CheckCircle2 size={16} />
+          <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-xs hover:shadow-md hover:border-emerald-300 transition-all duration-200">
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-[11px] font-black uppercase tracking-wider text-emerald-700">Laku (Invoiced)</span>
+              <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-200/70">
+                <CheckCircle2 size={18} />
               </div>
             </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl font-black text-slate-900">{invoicedCount}</span>
+            <div className="flex items-baseline gap-2">
+              <span className="text-3xl font-black text-slate-900 tracking-tight">{invoicedCount}</span>
               <span className="text-xs font-bold text-emerald-600">transaksi</span>
             </div>
-            <p className="text-[11px] font-medium text-slate-500 mt-1">
-              Sudah dibayar / Invoice Xero terbit
+            <p className="text-xs font-medium text-slate-500 mt-2">
+              Terbit invoice Xero / kasir POS
             </p>
           </div>
 
           {/* DIRETUR KE GUDANG */}
-          <div className="bg-white border border-blue-200/90 rounded-2xl p-4 shadow-xs relative overflow-hidden group hover:border-blue-400 transition-colors">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[10px] font-black uppercase tracking-wider text-blue-700">Diretur ke Gudang</span>
-              <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center border border-blue-200">
-                <RotateCcw size={16} />
+          <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-xs hover:shadow-md hover:border-blue-300 transition-all duration-200">
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-[11px] font-black uppercase tracking-wider text-blue-700">Diretur ke Gudang</span>
+              <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center border border-blue-200/70">
+                <RotateCcw size={18} />
               </div>
             </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl font-black text-slate-900">{returnedCount}</span>
+            <div className="flex items-baseline gap-2">
+              <span className="text-3xl font-black text-slate-900 tracking-tight">{returnedCount}</span>
               <span className="text-xs font-bold text-blue-600">unit part</span>
             </div>
-            <p className="text-[11px] font-medium text-slate-500 mt-1">
-              Fisik kembali & stok gudang nambah
+            <p className="text-xs font-medium text-slate-500 mt-2">
+              Fisik kembali & stok gudang otomatis nambah
             </p>
           </div>
 
           {/* TOTAL CATATAN */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs relative overflow-hidden group hover:border-slate-400 transition-colors">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">Total Catatan</span>
-              <div className="w-8 h-8 rounded-xl bg-slate-50 text-slate-600 flex items-center justify-center border border-slate-200">
-                <Layers size={16} />
+          <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-xs hover:shadow-md hover:border-slate-300 transition-all duration-200">
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-[11px] font-black uppercase tracking-wider text-slate-500">Total Catatan</span>
+              <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center border border-slate-200/70">
+                <Layers size={18} />
               </div>
             </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl font-black text-slate-900">{loans.length}</span>
+            <div className="flex items-baseline gap-2">
+              <span className="text-3xl font-black text-slate-900 tracking-tight">{loans.length}</span>
               <span className="text-xs font-bold text-slate-500">pinjaman</span>
             </div>
-            <p className="text-[11px] font-medium text-slate-500 mt-1">
-              Arsip Januari s/d Sekarang
+            <p className="text-xs font-medium text-slate-500 mt-2">
+              Januari s/d November 2026
             </p>
           </div>
         </div>
 
-        {/* FILTER & SEARCH TOOLBAR */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-3 sm:p-4 shadow-xs space-y-3">
+        {/* ============================================================
+            3. FILTER & SEARCH TOOLBAR (Clean, Roomy & Intuitive)
+        ============================================================ */}
+        <div className="bg-white border border-slate-200/70 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4">
           
-          {/* ROW 1: STATUS TABS */}
+          {/* TAB STATUS FILTER */}
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0 custom-scrollbar">
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 lg:pb-0 custom-scrollbar">
               <button
                 type="button"
                 onClick={() => setStatusFilter('ALL')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
                   statusFilter === 'ALL'
-                    ? 'bg-slate-950 text-white shadow-2xs'
+                    ? 'bg-slate-950 text-white shadow-xs'
                     : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
                 }`}
               >
@@ -834,10 +833,10 @@ export default function StorePartLoans() {
               <button
                 type="button"
                 onClick={() => setStatusFilter('BORROWED')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap flex items-center gap-2 cursor-pointer ${
                   statusFilter === 'BORROWED'
-                    ? 'bg-amber-600 text-white shadow-2xs'
-                    : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200/60'
+                    ? 'bg-amber-600 text-white shadow-xs'
+                    : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200/70'
                 }`}
               >
                 <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
@@ -847,33 +846,33 @@ export default function StorePartLoans() {
               <button
                 type="button"
                 onClick={() => setStatusFilter('INVOICED')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap flex items-center gap-2 cursor-pointer ${
                   statusFilter === 'INVOICED'
-                    ? 'bg-emerald-600 text-white shadow-2xs'
-                    : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/60'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200/70'
                 }`}
               >
-                <CheckCircle2 size={13} />
+                <CheckCircle2 size={14} />
                 Laku / Invoice ({invoicedCount})
               </button>
 
               <button
                 type="button"
                 onClick={() => setStatusFilter('RETURNED')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap flex items-center gap-2 cursor-pointer ${
                   statusFilter === 'RETURNED'
-                    ? 'bg-blue-600 text-white shadow-2xs'
-                    : 'bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200/60'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200/70'
                 }`}
               >
-                <RotateCcw size={13} />
+                <RotateCcw size={14} />
                 Retur ke Gudang ({returnedCount})
               </button>
             </div>
 
-            {/* QUICK STAT FILTER SUMMARY */}
-            <div className="text-xs text-slate-500 font-medium flex items-center gap-2 self-end lg:self-auto">
-              <span>Menampilkan <b className="text-slate-900">{filteredLoans.length}</b> dari {loans.length} data</span>
+            {/* FILTER STATUS / RESET */}
+            <div className="flex items-center gap-3 self-end lg:self-auto text-xs text-slate-500 font-medium">
+              <span>Menampilkan <b className="text-slate-900">{filteredLoans.length}</b> data cocok</span>
               {(statusFilter !== 'ALL' || storeFilter !== 'ALL' || monthFilter !== 'ALL' || searchTerm) && (
                 <button
                   type="button"
@@ -883,45 +882,45 @@ export default function StorePartLoans() {
                     setMonthFilter('ALL');
                     setSearchTerm('');
                   }}
-                  className="text-xs font-bold text-rose-600 hover:text-rose-800 underline ml-1 cursor-pointer"
+                  className="text-xs font-bold text-rose-600 hover:text-rose-800 underline cursor-pointer"
                 >
-                  Reset Filter
+                  Reset Semua
                 </button>
               )}
             </div>
           </div>
 
-          {/* ROW 2: SEARCH + PERIODE + STORE DROPDOWNS */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 pt-2 border-t border-slate-100">
+          {/* SEARCH & DROPDOWNS ROW */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 pt-3 border-t border-slate-100">
             {/* SEARCH INPUT */}
             <div className="lg:col-span-6 relative">
-              <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 placeholder="Cari Customer, Part Number, No PJ, Toko, Invoice, SN..."
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 pl-10 pr-9 py-2 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-950 placeholder:text-slate-400 transition"
+                className="w-full bg-slate-50/80 border border-slate-200 pl-10 pr-9 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-950 focus:bg-white placeholder:text-slate-400 transition"
               />
               {searchTerm && (
                 <button
                   onClick={() => setSearchTerm('')}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-black cursor-pointer"
                 >
-                  <X size={14} />
+                  <X size={15} />
                 </button>
               )}
             </div>
 
-            {/* PERIODE / BULAN DROPDOWN */}
+            {/* BULAN / PERIODE DROPDOWN */}
             <div className="lg:col-span-3 relative">
-              <Calendar size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <Calendar size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
               <select
                 value={monthFilter}
                 onChange={e => setMonthFilter(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 pl-8 pr-7 py-2 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-950 cursor-pointer appearance-none"
+                className="w-full bg-slate-50/80 border border-slate-200 pl-9 pr-8 py-2.5 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-950 focus:bg-white cursor-pointer appearance-none transition"
               >
-                <option value="ALL">Semua Bulan</option>
+                <option value="ALL">Semua Bulan (Periode)</option>
                 {availableMonths.map(([ym, label]) => (
                   <option key={ym} value={ym}>{label}</option>
                 ))}
@@ -930,13 +929,13 @@ export default function StorePartLoans() {
 
             {/* TOKO DROPDOWN */}
             <div className="lg:col-span-3 relative">
-              <Store size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <Store size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
               <select
                 value={storeFilter}
                 onChange={e => setStoreFilter(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 pl-8 pr-7 py-2 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-950 cursor-pointer appearance-none"
+                className="w-full bg-slate-50/80 border border-slate-200 pl-9 pr-8 py-2.5 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-950 focus:bg-white cursor-pointer appearance-none transition"
               >
-                <option value="ALL">Semua Toko</option>
+                <option value="ALL">Semua Toko Cabang</option>
                 {availableStores.map(s => (
                   <option key={s} value={s}>{s}</option>
                 ))}
@@ -945,20 +944,22 @@ export default function StorePartLoans() {
           </div>
         </div>
 
-        {/* DATA TABLE CONTAINER */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl shadow-xs overflow-hidden">
+        {/* ============================================================
+            4. DATA TABLE (Lega, Comfortable, Clean Typography)
+        ============================================================ */}
+        <div className="bg-white border border-slate-200/70 rounded-2xl shadow-xs overflow-hidden">
           {loading ? (
-            <div className="py-24 text-center">
-              <div className="w-9 h-9 border-4 border-slate-200 border-t-slate-900 rounded-full animate-spin mx-auto mb-3" />
+            <div className="py-28 text-center">
+              <div className="w-10 h-10 border-4 border-slate-200 border-t-slate-900 rounded-full animate-spin mx-auto mb-3" />
               <p className="text-xs font-bold text-slate-500">Memuat data pinjaman toko...</p>
             </div>
           ) : filteredLoans.length === 0 ? (
-            <div className="py-20 text-center px-4">
-              <div className="w-12 h-12 bg-slate-100 rounded-2xl flex items-center justify-center mx-auto mb-3 text-slate-400">
-                <AlertCircle size={24} />
+            <div className="py-24 text-center px-4">
+              <div className="w-14 h-14 bg-slate-100 rounded-3xl flex items-center justify-center mx-auto mb-3.5 text-slate-400">
+                <AlertCircle size={26} />
               </div>
-              <h3 className="text-sm font-black text-slate-900">Tidak ada pinjaman toko yang cocok</h3>
-              <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+              <h3 className="text-base font-black text-slate-900">Tidak ada pinjaman toko yang cocok</h3>
+              <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-md mx-auto">
                 Coba sesuaikan kata kunci pencarian, filter status, toko, atau pilih periode bulan lain.
               </p>
               {(statusFilter !== 'ALL' || storeFilter !== 'ALL' || monthFilter !== 'ALL' || searchTerm) && (
@@ -970,7 +971,7 @@ export default function StorePartLoans() {
                     setMonthFilter('ALL');
                     setSearchTerm('');
                   }}
-                  className="mt-3 px-3 py-1.5 bg-slate-900 text-white rounded-xl text-xs font-bold hover:bg-slate-800 transition cursor-pointer"
+                  className="mt-4 px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-bold hover:bg-slate-800 transition cursor-pointer"
                 >
                   Bersihkan Filter
                 </button>
@@ -979,15 +980,15 @@ export default function StorePartLoans() {
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
-                <thead className="sticky top-0 z-10 bg-slate-100/90 backdrop-blur-xs border-b border-slate-200 text-[10px] font-black uppercase tracking-wider text-slate-500 select-none">
+                <thead className="sticky top-0 z-10 bg-slate-100/95 backdrop-blur-xs border-b border-slate-200 text-[11px] font-black uppercase tracking-wider text-slate-500 select-none">
                   <tr>
-                    <th className="py-3 px-3.5 w-36">No. PJ & Tgl</th>
-                    <th className="py-3 px-3.5 min-w-[150px]">Customer</th>
-                    <th className="py-3 px-3.5 w-40">Toko & Pemohon</th>
-                    <th className="py-3 px-3.5 min-w-[260px]">Sparepart & Part Number</th>
-                    <th className="py-3 px-3.5 text-right w-28">Harga</th>
-                    <th className="py-3 px-3.5 text-center w-40">Status / Ref</th>
-                    <th className="py-3 px-3.5 text-right w-36">Aksi</th>
+                    <th className="py-4 px-5 w-40">No. PJ & Tanggal</th>
+                    <th className="py-4 px-5 min-w-[170px]">Customer</th>
+                    <th className="py-4 px-5 w-44">Toko & Pemohon</th>
+                    <th className="py-4 px-5 min-w-[280px]">Sparepart & Part Number</th>
+                    <th className="py-4 px-5 text-right w-32">Harga</th>
+                    <th className="py-4 px-5 text-center w-44">Status / Referensi</th>
+                    <th className="py-4 px-5 text-right w-40">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-medium">
@@ -1000,144 +1001,142 @@ export default function StorePartLoans() {
                       <tr
                         key={l.id}
                         className={`hover:bg-slate-50/90 transition-colors ${
-                          rowIdx % 2 === 0 ? 'bg-white' : 'bg-slate-50/30'
+                          rowIdx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40'
                         }`}
                       >
                         {/* NO PJ & TANGGAL */}
-                        <td className="py-3.5 px-3.5 whitespace-nowrap align-top">
+                        <td className="py-4 px-5 whitespace-nowrap align-top">
                           <div className="flex items-center gap-1.5">
-                            <span className="font-mono font-bold text-slate-900 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded text-[11px] block w-fit">
+                            <span className="font-mono font-bold text-slate-900 bg-slate-100/90 border border-slate-200 px-2.5 py-0.5 rounded-md text-xs block w-fit">
                               {l.noPJ || '—'}
                             </span>
                             <button
                               type="button"
-                              onClick={() => handleCopy(l.noPJ, `pj-${l.id}`)}
-                              className="text-slate-400 hover:text-slate-800 p-0.5 transition cursor-pointer"
+                              onClick={() => handleCopy(l.noPJ, `pj-${l.id}`, 'No. PJ')}
+                              className="text-slate-400 hover:text-slate-800 p-1 transition cursor-pointer"
                               title="Salin No. PJ"
                             >
                               {copiedId === `pj-${l.id}` ? (
-                                <Check size={12} className="text-emerald-600" />
+                                <Check size={13} className="text-emerald-600" />
                               ) : (
-                                <Copy size={12} />
+                                <Copy size={13} />
                               )}
                             </button>
                           </div>
-                          <span className="text-[11px] text-slate-500 mt-1 block flex items-center gap-1">
-                            <Calendar size={11} className="text-slate-400" /> {formatDateIndo(l.date)}
+                          <span className="text-xs text-slate-500 mt-1.5 flex items-center gap-1.5 font-normal">
+                            <Calendar size={12} className="text-slate-400" /> {formatDateIndo(l.date)}
                           </span>
                         </td>
 
                         {/* CUSTOMER */}
-                        <td className="py-3.5 px-3.5 whitespace-nowrap align-top">
-                          <div className="flex items-center gap-2">
-                            <div className={`w-7 h-7 rounded-full border flex items-center justify-center font-bold text-xs shrink-0 ${getInitialColor(l.customerName)}`}>
+                        <td className="py-4 px-5 whitespace-nowrap align-top">
+                          <div className="flex items-center gap-2.5">
+                            <div className={`w-8 h-8 rounded-full border flex items-center justify-center font-black text-xs shrink-0 ${getInitialColor(l.customerName)}`}>
                               {(l.customerName || '?').charAt(0).toUpperCase()}
                             </div>
                             <div className="min-w-0">
-                              <span className="font-bold text-slate-900 block truncate" title={l.customerName}>
+                              <span className="font-bold text-slate-900 text-sm block truncate" title={l.customerName}>
                                 {l.customerName}
                               </span>
                               {l.customerPhone ? (
-                                <span className="font-mono text-[10px] text-slate-500 flex items-center gap-1 mt-0.5">
-                                  <Phone size={10} className="text-slate-400" /> {l.customerPhone}
+                                <span className="font-mono text-xs text-slate-500 flex items-center gap-1 mt-0.5">
+                                  <Phone size={11} className="text-slate-400" /> {l.customerPhone}
                                 </span>
                               ) : (
-                                <span className="text-[10px] text-slate-400 block mt-0.5">Customer Toko</span>
+                                <span className="text-[11px] text-slate-400 block mt-0.5 font-normal">Customer Toko</span>
                               )}
                             </div>
                           </div>
                         </td>
 
                         {/* TOKO & REQ BY */}
-                        <td className="py-3.5 px-3.5 whitespace-nowrap align-top">
-                          <div className="inline-flex items-center gap-1 bg-indigo-50 border border-indigo-200/80 text-indigo-700 px-2 py-0.5 rounded-lg text-xs font-bold">
-                            <Store size={12} />
+                        <td className="py-4 px-5 whitespace-nowrap align-top">
+                          <div className="inline-flex items-center gap-1.5 bg-indigo-50/80 border border-indigo-200/70 text-indigo-700 px-2.5 py-1 rounded-lg text-xs font-bold">
+                            <Store size={13} />
                             <span>{l.storeName || 'Toko'}</span>
                           </div>
-                          <p className="text-[10px] text-slate-500 mt-1 truncate" title={l.reqBy}>
-                            Req: <b className="text-slate-700 font-semibold">{l.reqBy || '—'}</b>
+                          <p className="text-xs text-slate-500 mt-1.5 truncate font-normal" title={l.reqBy}>
+                            Req: <b className="text-slate-800 font-semibold">{l.reqBy || '—'}</b>
                           </p>
                         </td>
 
                         {/* SPAREPART & PART NUMBER */}
-                        <td className="py-3.5 px-3.5 min-w-[260px] align-top">
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex-1">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="font-bold text-slate-900 text-xs">
-                                  {l.sparepartName}
+                        <td className="py-4 px-5 min-w-[280px] align-top">
+                          <div className="space-y-1.5">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-bold text-slate-900 text-sm">
+                                {l.sparepartName}
+                              </span>
+                              {l.qty > 1 && (
+                                <span className="bg-slate-900 text-white text-[10px] font-black px-2 py-0.5 rounded-md">
+                                  x{l.qty}
                                 </span>
-                                {l.qty > 1 && (
-                                  <span className="bg-slate-900 text-white text-[9px] font-black px-1.5 py-0.5 rounded">
-                                    x{l.qty}
-                                  </span>
-                                )}
-                              </div>
-
-                              {/* Part Number Badge */}
-                              {l.partNumber && (
-                                <div className="flex items-center gap-1 mt-1">
-                                  <span className="font-mono text-[11px] font-bold text-slate-700 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded inline-block">
-                                    PN: {l.partNumber}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleCopy(l.partNumber!, `pn-${l.id}`)}
-                                    className="text-slate-400 hover:text-slate-800 p-0.5 transition cursor-pointer"
-                                    title="Salin Part Number"
-                                  >
-                                    {copiedId === `pn-${l.id}` ? (
-                                      <Check size={11} className="text-emerald-600" />
-                                    ) : (
-                                      <Copy size={11} />
-                                    )}
-                                  </button>
-                                </div>
-                              )}
-
-                              {/* Note / SN pill */}
-                              {l.note && (
-                                <div className="mt-1 flex items-center gap-1 text-[10px] font-mono text-slate-600 bg-slate-50 border border-slate-200/80 rounded px-2 py-1 max-w-sm">
-                                  <span className="truncate flex-1" title={l.note}>{l.note}</span>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleCopy(l.note!, `sn-${l.id}`)}
-                                    className="text-slate-400 hover:text-slate-800 shrink-0 cursor-pointer"
-                                    title="Salin Keterangan / SN"
-                                  >
-                                    {copiedId === `sn-${l.id}` ? (
-                                      <Check size={11} className="text-emerald-600" />
-                                    ) : (
-                                      <Copy size={11} />
-                                    )}
-                                  </button>
-                                </div>
                               )}
                             </div>
+
+                            {/* Part Number Badge */}
+                            {l.partNumber && (
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono text-xs font-bold text-slate-700 bg-slate-100 border border-slate-200/90 px-2 py-0.5 rounded inline-block">
+                                  PN: {l.partNumber}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopy(l.partNumber!, `pn-${l.id}`, 'Part Number')}
+                                  className="text-slate-400 hover:text-slate-800 p-0.5 transition cursor-pointer"
+                                  title="Salin Part Number"
+                                >
+                                  {copiedId === `pn-${l.id}` ? (
+                                    <Check size={12} className="text-emerald-600" />
+                                  ) : (
+                                    <Copy size={12} />
+                                  )}
+                                </button>
+                              </div>
+                            )}
+
+                            {/* Note / SN pill */}
+                            {l.note && (
+                              <div className="flex items-center gap-1.5 text-xs font-mono text-slate-600 bg-slate-50 border border-slate-200/70 rounded-lg px-2.5 py-1 max-w-md">
+                                <span className="truncate flex-1" title={l.note}>{l.note}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopy(l.note!, `sn-${l.id}`, 'Keterangan / SN')}
+                                  className="text-slate-400 hover:text-slate-800 shrink-0 cursor-pointer p-0.5"
+                                  title="Salin Keterangan / SN"
+                                >
+                                  {copiedId === `sn-${l.id}` ? (
+                                    <Check size={12} className="text-emerald-600" />
+                                  ) : (
+                                    <Copy size={12} />
+                                  )}
+                                </button>
+                              </div>
+                            )}
                           </div>
                         </td>
 
                         {/* HARGA */}
-                        <td className="py-3.5 px-3.5 text-right whitespace-nowrap align-top font-mono font-bold text-slate-800 text-xs">
+                        <td className="py-4 px-5 text-right whitespace-nowrap align-top font-mono font-bold text-slate-900 text-xs sm:text-sm">
                           {l.price ? `Rp ${l.price.toLocaleString('id-ID')}` : '—'}
                         </td>
 
                         {/* STATUS / REFERENSI */}
-                        <td className="py-3.5 px-3.5 text-center whitespace-nowrap align-top">
+                        <td className="py-4 px-5 text-center whitespace-nowrap align-top">
                           {isBorrowed && (
-                            <span className="inline-flex items-center gap-1.5 bg-amber-50 text-amber-900 border border-amber-200 px-2.5 py-1 rounded-lg font-black text-[10px] uppercase tracking-wider">
+                            <span className="inline-flex items-center gap-1.5 bg-amber-50 text-amber-900 border border-amber-200 px-3 py-1 rounded-lg font-black text-[11px] uppercase tracking-wider">
                               <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
                               Dipinjam
                             </span>
                           )}
 
                           {isInvoiced && (
-                            <div className="inline-flex flex-col items-center">
-                              <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider">
-                                <CheckCircle2 size={11} /> Laku
+                            <div className="inline-flex flex-col items-center gap-1">
+                              <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-800 border border-emerald-200 px-2.5 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider">
+                                <CheckCircle2 size={12} /> Laku
                               </span>
                               {l.invoiceNumber && (
-                                <span className="font-mono text-[10px] font-black text-emerald-700 bg-emerald-50/50 border border-emerald-100 px-1.5 py-0.5 rounded mt-1">
+                                <span className="font-mono text-xs font-black text-emerald-700 bg-emerald-50/70 border border-emerald-200/80 px-2 py-0.5 rounded-md">
                                   {l.invoiceNumber}
                                 </span>
                               )}
@@ -1145,12 +1144,12 @@ export default function StorePartLoans() {
                           )}
 
                           {isReturned && (
-                            <div className="inline-flex flex-col items-center">
-                              <span className="inline-flex items-center gap-1 bg-blue-50 text-blue-800 border border-blue-200 px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider">
-                                <RotateCcw size={11} /> Retur Gudang
+                            <div className="inline-flex flex-col items-center gap-1">
+                              <span className="inline-flex items-center gap-1 bg-blue-50 text-blue-800 border border-blue-200 px-2.5 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider">
+                                <RotateCcw size={12} /> Retur Gudang
                               </span>
                               {l.returnCode && (
-                                <span className="font-mono text-[10px] font-black text-blue-700 bg-blue-50/50 border border-blue-100 px-1.5 py-0.5 rounded mt-1">
+                                <span className="font-mono text-xs font-black text-blue-700 bg-blue-50/70 border border-blue-200/80 px-2 py-0.5 rounded-md">
                                   {l.returnCode}
                                 </span>
                               )}
@@ -1159,25 +1158,27 @@ export default function StorePartLoans() {
                         </td>
 
                         {/* AKSI */}
-                        <td className="py-3.5 px-3.5 text-right whitespace-nowrap align-top">
-                          <div className="flex items-center justify-end gap-1">
+                        <td className="py-4 px-5 text-right whitespace-nowrap align-top">
+                          <div className="flex items-center justify-end gap-1.5">
                             {isBorrowed && (
                               <>
                                 <button
                                   type="button"
                                   onClick={() => handleInvoice(l)}
-                                  className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] rounded-lg transition shadow-2xs flex items-center gap-1 cursor-pointer"
-                                  title="Customer beli: Masukkan No. Invoice Xero"
+                                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl transition shadow-2xs flex items-center gap-1.5 cursor-pointer"
+                                  title="Customer deal: Masukkan No. Invoice Xero"
                                 >
-                                  <CheckCircle2 size={11} /> Invoice
+                                  <CheckCircle2 size={13} />
+                                  <span>Invoice</span>
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => handleReturn(l)}
-                                  className="px-2.5 py-1 bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 font-bold text-[10px] rounded-lg transition flex items-center gap-1 cursor-pointer"
+                                  className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-bold text-xs rounded-xl transition flex items-center gap-1.5 cursor-pointer"
                                   title="Customer batal: Barang fisik kembali ke gudang & stok bertambah"
                                 >
-                                  <RotateCcw size={11} /> Retur
+                                  <RotateCcw size={13} />
+                                  <span>Retur</span>
                                 </button>
                               </>
                             )}
@@ -1185,20 +1186,20 @@ export default function StorePartLoans() {
                             <button
                               type="button"
                               onClick={() => handleEditNote(l)}
-                              className="p-1.5 hover:bg-slate-100 text-slate-500 hover:text-black rounded-lg transition cursor-pointer"
+                              className="p-2 hover:bg-slate-100 text-slate-500 hover:text-black rounded-xl transition cursor-pointer"
                               title="Edit Keterangan / Serial Number"
                             >
-                              <Edit3 size={13} />
+                              <Edit3 size={15} />
                             </button>
 
                             {isBorrowed && (
                               <button
                                 type="button"
                                 onClick={() => handleDelete(l)}
-                                className="p-1.5 hover:bg-rose-50 text-slate-400 hover:text-rose-600 rounded-lg transition cursor-pointer"
+                                className="p-2 hover:bg-rose-50 text-slate-400 hover:text-rose-600 rounded-xl transition cursor-pointer"
                                 title="Batalkan Pinjaman"
                               >
-                                <Trash2 size={13} />
+                                <Trash2 size={15} />
                               </button>
                             )}
                           </div>
@@ -1211,42 +1212,44 @@ export default function StorePartLoans() {
             </div>
           )}
 
-          {/* PAGINATION FOOTER */}
+          {/* ============================================================
+              5. AIRY & COMFORTABLE PAGINATION BAR
+          ============================================================ */}
           {filteredLoans.length > 0 && (
-            <div className="p-3 sm:p-4 bg-slate-50/70 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="px-5 sm:px-6 py-4 bg-slate-50/80 border-t border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               
-              {/* ITEM COUNT & PAGE SIZE SELECTOR */}
-              <div className="flex items-center gap-3">
-                <p className="text-xs text-slate-600 font-medium">
+              {/* ITEM COUNT & ROWS SELECTOR */}
+              <div className="flex items-center gap-4">
+                <p className="text-xs sm:text-sm text-slate-600 font-medium">
                   Menampilkan <b className="text-slate-900">{startIndex + 1}</b> - <b className="text-slate-900">{endIndex}</b> dari <b className="text-slate-900">{filteredLoans.length}</b> data
                 </p>
 
-                <div className="flex items-center gap-1.5 text-xs text-slate-500">
-                  <span className="hidden sm:inline">| Baris:</span>
+                <div className="flex items-center gap-2 text-xs text-slate-500">
+                  <span className="hidden sm:inline">| Tampilkan:</span>
                   <select
                     value={pageSize}
                     onChange={e => setPageSize(Number(e.target.value))}
-                    className="bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-black cursor-pointer"
+                    className="bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-black cursor-pointer shadow-2xs"
                   >
-                    <option value={15}>15</option>
-                    <option value={25}>25</option>
-                    <option value={50}>50</option>
-                    <option value={100}>100</option>
+                    <option value={15}>15 baris</option>
+                    <option value={25}>25 baris</option>
+                    <option value={50}>50 baris</option>
+                    <option value={100}>100 baris</option>
                   </select>
                 </div>
               </div>
 
               {/* PAGINATION BUTTONS */}
-              <div className="flex items-center gap-1 self-center sm:self-auto">
+              <div className="flex items-center gap-1.5 self-center sm:self-auto">
                 {/* First Page */}
                 <button
                   type="button"
                   disabled={currentPage === 1}
                   onClick={() => setCurrentPage(1)}
-                  className="p-1.5 bg-white border border-slate-200 rounded-lg text-slate-600 hover:text-black hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-2xs cursor-pointer"
+                  className="w-9 h-9 bg-white border border-slate-200 rounded-xl text-slate-600 hover:text-black hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-2xs flex items-center justify-center cursor-pointer"
                   title="Halaman Pertama"
                 >
-                  <ChevronsLeft size={14} />
+                  <ChevronsLeft size={16} />
                 </button>
 
                 {/* Prev */}
@@ -1254,10 +1257,10 @@ export default function StorePartLoans() {
                   type="button"
                   disabled={currentPage === 1}
                   onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                  className="p-1.5 bg-white border border-slate-200 rounded-lg text-slate-600 hover:text-black hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-2xs cursor-pointer"
+                  className="w-9 h-9 bg-white border border-slate-200 rounded-xl text-slate-600 hover:text-black hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-2xs flex items-center justify-center cursor-pointer"
                   title="Halaman Sebelumnya"
                 >
-                  <ChevronLeft size={14} />
+                  <ChevronLeft size={16} />
                 </button>
 
                 {/* Page Pill Indicators */}
@@ -1279,7 +1282,7 @@ export default function StorePartLoans() {
                     return pages.map((page, idx) => {
                       if (page === '...') {
                         return (
-                          <span key={`dots-${idx}`} className="px-1.5 text-xs text-slate-400 font-bold select-none">
+                          <span key={`dots-${idx}`} className="px-2 text-xs text-slate-400 font-bold select-none">
                             ...
                           </span>
                         );
@@ -1290,9 +1293,9 @@ export default function StorePartLoans() {
                           key={`page-${page}`}
                           type="button"
                           onClick={() => setCurrentPage(Number(page))}
-                          className={`w-7 h-7 rounded-lg text-xs font-bold transition flex items-center justify-center cursor-pointer ${
+                          className={`w-9 h-9 rounded-xl text-xs font-bold transition flex items-center justify-center cursor-pointer ${
                             isCurrent
-                              ? 'bg-slate-950 text-white shadow-2xs'
+                              ? 'bg-slate-950 text-white shadow-xs'
                               : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
                           }`}
                         >
@@ -1308,10 +1311,10 @@ export default function StorePartLoans() {
                   type="button"
                   disabled={currentPage === totalPages}
                   onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                  className="p-1.5 bg-white border border-slate-200 rounded-lg text-slate-600 hover:text-black hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-2xs cursor-pointer"
+                  className="w-9 h-9 bg-white border border-slate-200 rounded-xl text-slate-600 hover:text-black hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-2xs flex items-center justify-center cursor-pointer"
                   title="Halaman Selanjutnya"
                 >
-                  <ChevronRight size={14} />
+                  <ChevronRight size={16} />
                 </button>
 
                 {/* Last Page */}
@@ -1319,10 +1322,10 @@ export default function StorePartLoans() {
                   type="button"
                   disabled={currentPage === totalPages}
                   onClick={() => setCurrentPage(totalPages)}
-                  className="p-1.5 bg-white border border-slate-200 rounded-lg text-slate-600 hover:text-black hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-2xs cursor-pointer"
+                  className="w-9 h-9 bg-white border border-slate-200 rounded-xl text-slate-600 hover:text-black hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-2xs flex items-center justify-center cursor-pointer"
                   title="Halaman Terakhir"
                 >
-                  <ChevronsRight size={14} />
+                  <ChevronsRight size={16} />
                 </button>
               </div>
 
@@ -1332,22 +1335,24 @@ export default function StorePartLoans() {
 
       </div>
 
-      {/* MODAL: PINJAMKAN SPAREPART KE TOKO */}
+      {/* ============================================================
+          6. MODAL: PINJAMKAN SPAREPART KE TOKO
+      ============================================================ */}
       {isCreateModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-100 animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto custom-scrollbar">
             
             {/* MODAL HEADER */}
-            <div className="flex items-start justify-between pb-3 border-b border-slate-100 mb-4">
-              <div className="flex items-center gap-2.5">
-                <span className="p-2 bg-slate-900 text-white rounded-xl">
+            <div className="flex items-start justify-between pb-4 border-b border-slate-100 mb-5">
+              <div className="flex items-center gap-3">
+                <span className="p-2.5 bg-slate-900 text-white rounded-2xl">
                   <ArrowLeftRight size={18} />
                 </span>
                 <div>
                   <h3 className="text-base font-black uppercase tracking-tight text-slate-900">
                     Pinjamkan Sparepart ke Toko
                   </h3>
-                  <p className="text-[11px] text-slate-500 font-medium">
+                  <p className="text-xs text-slate-500 font-medium">
                     Stok gudang akan otomatis dipotong saat disimpan.
                   </p>
                 </div>
@@ -1355,7 +1360,7 @@ export default function StorePartLoans() {
               <button
                 type="button"
                 onClick={() => setIsCreateModalOpen(false)}
-                className="p-1.5 rounded-xl hover:bg-slate-100 text-slate-400 hover:text-black transition cursor-pointer"
+                className="p-2 rounded-xl hover:bg-slate-100 text-slate-400 hover:text-black transition cursor-pointer"
               >
                 <X size={18} />
               </button>
@@ -1364,7 +1369,7 @@ export default function StorePartLoans() {
             {/* FORM */}
             <form onSubmit={handleCreateLoan} className="space-y-4">
               
-              {/* BARIS 1: TANGGAL & NO PJ */}
+              {/* TANGGAL & NO PJ */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
@@ -1392,7 +1397,7 @@ export default function StorePartLoans() {
                 </div>
               </div>
 
-              {/* BARIS 2: TOKO TUJUAN & PIC */}
+              {/* TOKO TUJUAN */}
               <div>
                 <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
                   Toko Tujuan (Cabang)
@@ -1419,6 +1424,7 @@ export default function StorePartLoans() {
                 />
               </div>
 
+              {/* PIC & CUSTOMER */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
@@ -1447,7 +1453,7 @@ export default function StorePartLoans() {
                 </div>
               </div>
 
-              {/* BARIS 3: PILIH SPAREPART */}
+              {/* PILIH SPAREPART */}
               <div>
                 <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
                   Pilih Sparepart / Aksesoris
@@ -1466,7 +1472,6 @@ export default function StorePartLoans() {
                   />
                 </div>
 
-                {/* Dropdown Hasil Pencarian Part */}
                 {!formSparepartId && (
                   <div className="max-h-40 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100 bg-white shadow-xs custom-scrollbar">
                     {selectableParts.map(p => (
@@ -1490,9 +1495,8 @@ export default function StorePartLoans() {
                   </div>
                 )}
 
-                {/* Info Part Terpilih */}
                 {selectedPart && (
-                  <div className="bg-indigo-50/70 border border-indigo-100 rounded-xl p-2.5 mt-1.5 flex items-center justify-between">
+                  <div className="bg-indigo-50/70 border border-indigo-100 rounded-xl p-3 mt-1.5 flex items-center justify-between">
                     <div>
                       <p className="text-xs font-black text-indigo-950">{selectedPart.name}</p>
                       <p className="text-[10px] font-mono text-indigo-700">
@@ -1503,7 +1507,7 @@ export default function StorePartLoans() {
                     <button
                       type="button"
                       onClick={() => { setFormSparepartId(''); setFormPartSearch(''); }}
-                      className="text-[10px] font-bold text-indigo-600 hover:text-black underline cursor-pointer"
+                      className="text-xs font-bold text-indigo-600 hover:text-black underline cursor-pointer"
                     >
                       Ganti
                     </button>
@@ -1511,7 +1515,7 @@ export default function StorePartLoans() {
                 )}
               </div>
 
-              {/* BARIS 4: QTY & HARGA */}
+              {/* QTY & HARGA */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
@@ -1541,7 +1545,7 @@ export default function StorePartLoans() {
                 </div>
               </div>
 
-              {/* BARIS 5: KETERANGAN / SERIAL NUMBER */}
+              {/* KETERANGAN / SN */}
               <div>
                 <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
                   Keterangan (Serial Number / PPI)
@@ -1556,7 +1560,7 @@ export default function StorePartLoans() {
               </div>
 
               {/* ACTION BUTTONS */}
-              <div className="flex gap-2 pt-3 border-t border-slate-100">
+              <div className="flex gap-2.5 pt-4 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={() => setIsCreateModalOpen(false)}
