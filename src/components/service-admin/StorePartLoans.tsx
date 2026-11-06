@@ -462,94 +462,105 @@ export default function StorePartLoans() {
         const colInvRetur = headers.findIndex(h => h && (h.includes('INV') || h.includes('RETUR')));
         const colTgl = headers.findIndex(h => h && (h.includes('TGL') || h.includes('DATE')));
 
+        const isNovStyle = headers.includes('TO') && headers.indexOf('TO') === 3;
+        let lastNoDD = '';
+        let lastDate = '';
+        let lastCust = '';
+        let lastReqBy = '';
+        let lastStore = '';
+
         const dataRows = rows.slice(headerIdx + 1);
         for (const r of dataRows) {
           if (!r || r.length === 0) continue;
-          const noDD = colNoDD !== -1 ? String(r[colNoDD] || '').trim() : '';
-          const cust = colCust !== -1 ? String(r[colCust] || '').trim() : '';
-          const pn = colPN !== -1 ? String(r[colPN] || '').trim() : '';
-          if (!noDD && !cust && !pn) continue;
 
-          const dedupeKey = `${noDD}_${cust}_${pn}`.toLowerCase();
-          if (existingSet.has(dedupeKey)) continue;
-
-          let partName = '';
-          let note = '';
+          let noDD = '';
+          let cust = '';
           let qty = 1;
-
-          for (let c = 0; c < r.length; c++) {
-            if (typeof r[c] === 'string' && r[c].length > 3 && !r[c].startsWith('00') && !r[c].startsWith('TO') && r[c] !== cust && r[c] !== pn && !r[c].includes(':') && !r[c].includes('PPI')) {
-              if (!partName) partName = r[c];
-            }
-            if (typeof r[c] === 'string' && r[c].includes('PPI')) {
-              note = r[c];
-            }
-          }
-
-          for (let c = 3; c <= 7; c++) {
-            if (typeof r[c] === 'number' && r[c] > 0 && r[c] <= 50) {
-              qty = r[c];
-              break;
-            }
-          }
-
-          let rawDate = colTgl !== -1 ? r[colTgl] : null;
-          let dateStr = '';
-          if (typeof rawDate === 'number') {
-            const p = XLSX.SSF.parse_date_code(rawDate);
-            if (p) dateStr = `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`;
-          } else if (typeof rawDate === 'string') {
-            dateStr = rawDate.trim();
-          }
-
-          const reqBy = colReqBy !== -1 ? String(r[colReqBy] || '').trim() : '';
+          let partName = '';
+          let pn = '';
+          let reqBy = '';
           let price = 0;
-          for (let c = 7; c < r.length; c++) {
-            if (typeof r[c] === 'number' && r[c] >= 10000) {
-              price = r[c];
-              break;
+          let invRet = '';
+          let note = '';
+
+          if (isNovStyle) {
+            noDD = r[2] ? String(r[2]).trim() : '';
+            cust = r[4] ? String(r[4]).trim() : '';
+            qty = typeof r[5] === 'number' && r[5] > 0 ? r[5] : 1;
+            partName = r[6] ? String(r[6]).trim() : '';
+            pn = r[7] ? String(r[7]).trim() : '';
+            reqBy = r[8] ? String(r[8]).trim() : '';
+            price = typeof r[10] === 'number' ? r[10] : 0;
+            invRet = r[11] || r[12] ? String(r[11] || r[12]).trim() : '';
+            note = r[14] || r[13] ? String(r[14] || r[13]).trim() : '';
+            if (r[1]) {
+              const p = typeof r[1] === 'number' ? XLSX.SSF.parse_date_code(r[1]) : null;
+              if (p) lastDate = `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`;
+            }
+          } else {
+            noDD = colNoDD !== -1 && r[colNoDD] ? String(r[colNoDD]).trim() : '';
+            cust = colCust !== -1 && r[colCust] ? String(r[colCust]).trim() : '';
+            qty = typeof r[4] === 'number' && r[4] > 0 ? r[4] : 1;
+            partName = r[5] ? String(r[5]).trim() : '';
+            pn = colPN !== -1 && r[colPN] ? String(r[colPN]).trim() : '';
+            reqBy = colReqBy !== -1 && r[colReqBy] ? String(r[colReqBy]).trim() : '';
+            price = typeof r[8] === 'number' ? r[8] : (typeof r[9] === 'number' ? r[9] : 0);
+            invRet = colInvRetur !== -1 && r[colInvRetur] ? String(r[colInvRetur]).trim() : '';
+            note = r[11] || r[12] ? String(r[11] || r[12]).trim() : '';
+            if (colTgl !== -1 && r[colTgl]) {
+              const p = typeof r[colTgl] === 'number' ? XLSX.SSF.parse_date_code(r[colTgl]) : null;
+              if (p) lastDate = `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`;
             }
           }
-          const invRetur = colInvRetur !== -1 ? String(r[colInvRetur] || '').trim() : '';
 
-          let storeName = 'Toko';
-          let pic = reqBy;
-          if (reqBy.includes(':')) {
-            const parts = reqBy.split(':');
-            storeName = parts[0].trim() || 'Toko';
-            pic = parts[1].trim();
-          } else if (reqBy) {
-            storeName = reqBy;
+          if (noDD) lastNoDD = noDD;
+          if (cust) lastCust = cust;
+          if (reqBy) {
+            lastReqBy = reqBy;
+            lastStore = reqBy.split(':')[0]?.trim() || 'Toko';
           }
+
+          const effectiveCust = (cust || lastCust).trim();
+          // STRICT FILTER: Only rows with real customer names are allowed
+          if (!effectiveCust || effectiveCust === '-' || effectiveCust.toLowerCase() === 'customer') {
+            continue;
+          }
+
+          if (!partName && !pn) {
+            continue;
+          }
+
+          const dedupeKey = `${lastNoDD}_${effectiveCust}_${pn}`.toLowerCase();
+          if (existingSet.has(dedupeKey)) continue;
 
           let status = 'BORROWED';
           let invoiceNumber = '';
           let returnCode = '';
 
-          const upperInv = invRetur.toUpperCase();
+          const upperInv = invRet.toUpperCase();
           if (upperInv.includes('RT') || upperInv.includes('RETUR') || upperInv.includes('CANCEL')) {
             status = 'RETURNED';
-            returnCode = invRetur;
-          } else if (invRetur && invRetur !== '-' && invRetur !== 'null') {
+            returnCode = invRet;
+          } else if (invRet && invRet !== '-' && invRet !== 'null') {
             status = 'INVOICED';
-            invoiceNumber = invRetur;
+            invoiceNumber = invRet;
           }
 
-          const matchedPart = partByPN.get(pn.toLowerCase());
-          const sparepartId = matchedPart ? matchedPart.id : `imported_${pn.replace(/[^a-zA-Z0-9]/g, '_')}`;
+          const matchedPart = pn ? partByPN.get(pn.toLowerCase()) : null;
+          const sparepartId = matchedPart ? matchedPart.id : (pn ? `imported_${pn.replace(/[^a-zA-Z0-9]/g, '_')}` : 'imported_sparepart');
           const finalPartName = partName || (matchedPart ? matchedPart.name : 'Sparepart');
 
           itemsToImport.push({
-            noPJ: noDD,
-            date: dateStr || new Date().toISOString().split('T')[0],
-            storeName,
-            reqBy: pic,
-            customerName: cust,
+            noPJ: lastNoDD,
+            date: lastDate || new Date().toISOString().split('T')[0],
+            storeName: lastStore || 'Toko',
+            reqBy: lastReqBy,
+            customerName: effectiveCust,
             sparepartId,
             sparepartName: finalPartName,
             partNumber: pn,
             qty,
-            price,
+            price: price || (matchedPart?.price || 0),
             note,
             status,
             ...(invoiceNumber ? { invoiceNumber } : {}),
