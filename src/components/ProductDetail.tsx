@@ -135,59 +135,11 @@ function YouTubeEmbed({ url, className }: { url: string; className?: string }) {
 }
 
 // --- Gambar panjang dengan collapse/expand ---
+/** Gambar detail ditampilkan penuh dan ditumpuk tanpa jarak — seperti area "상세정보" bose.co.kr (tanpa tombol per gambar). */
 function CollapsibleImage({ img, title }: { img: any; title?: string }) {
-  const [expanded, setExpanded] = useState(false);
-  const [isTall, setIsTall] = useState(false);
-  const imgRef = useRef<HTMLImageElement>(null);
   const imgUrl = getSanityImageUrl(img);
-
-  useEffect(() => {
-    if (imgRef.current && imgRef.current.complete) {
-      const threshold = window.innerHeight * 0.75;
-      if (imgRef.current.clientHeight > threshold || imgRef.current.naturalHeight > 1400) {
-        setIsTall(true);
-      }
-    }
-  }, [imgUrl]);
-
   if (!imgUrl) return null;
-
-  const handleImageLoad = () => {
-    if (imgRef.current) {
-      const threshold = window.innerHeight * 0.75;
-      if (imgRef.current.clientHeight > threshold || imgRef.current.naturalHeight > 1400) {
-        setIsTall(true);
-      }
-    }
-  };
-
-  return (
-    <div className="w-full">
-      <div className={`relative overflow-hidden transition-[max-height] duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] ${isTall && !expanded ? 'max-h-[70vh]' : 'max-h-none'}`}>
-        <img
-          ref={imgRef}
-          src={imgUrl}
-          alt={title || ''}
-          className="w-full h-auto block"
-          loading="lazy"
-          onLoad={handleImageLoad}
-        />
-        {isTall && !expanded && (
-          <div className="absolute bottom-0 left-0 w-full h-32 bg-gradient-to-t from-white to-transparent pointer-events-none" />
-        )}
-      </div>
-      {isTall && (
-        <div className="flex justify-center mt-4 mb-8">
-          <button
-            onClick={() => setExpanded(v => !v)}
-            className="text-[11px] font-bold uppercase tracking-widest border border-gray-300 px-6 py-2.5 rounded-none hover:border-black transition-colors"
-          >
-            {expanded ? 'Lebih Sedikit ↑' : 'Lihat Selengkapnya ↓'}
-          </button>
-        </div>
-      )}
-    </div>
-  );
+  return <img src={imgUrl} alt={title || ''} className="w-full h-auto block" loading="lazy" />;
 }
 
 // --- Sub-Komponen DYNAMIC LONG DESCRIPTION BLOCKS ---
@@ -305,7 +257,7 @@ const LongDescriptionRenderer = ({ blocks }: { blocks: any[] }) => {
         // [+] ADD STYLE 5: SEAMLESS IMAGES LOOP (MARKETPLACE BANNER) — tall images auto-collapse
         if (layoutStyle === 'style5') {
           return (
-            <div key={idx} className="w-full flex flex-col -my-6">
+            <div key={idx} className="w-full flex flex-col">
               {(title || description) && (
                 <div className="text-center mb-6 px-4">
                   {title && <h3 className="text-[22px] md:text-[26px] font-bold leading-[1.4] mb-4 text-[#181818]">{title}</h3>}
@@ -439,6 +391,7 @@ export default function ProductDetail({ product }: { product: any }) {
   const [reviewPhotoOnly, setReviewPhotoOnly] = useState(false);
   const [reviewStarFilter, setReviewStarFilter] = useState(0);
   const [reviewVisible, setReviewVisible] = useState(5);
+  const [qnaPage, setQnaPage] = useState(1);
   const [newComment, setNewComment] = useState('');
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
   const [avgRating, setAvgRating] = useState(0);
@@ -574,11 +527,30 @@ export default function ProductDetail({ product }: { product: any }) {
     return () => clearInterval(timer);
   }, []);
 
+  // Scroll-spy: tab aktif = section terakhir yang sudah melewati bar tab
+  useEffect(() => {
+    const ids = ['reviews', 'overview', 'qna', 'returns'];
+    let raf = 0;
+    const onScroll = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        let current = '';
+        for (const id of ids) {
+          const el = document.getElementById(id);
+          if (el && el.getBoundingClientRect().top <= 120) current = id;
+        }
+        if (current) setActiveTab(current);
+      });
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => { window.removeEventListener('scroll', onScroll); cancelAnimationFrame(raf); };
+  }, []);
+
   const handleScrollTo = (id: string) => {
     setActiveTab(id);
     const element = document.getElementById(id);
     if (element) {
-      const offset = 60; // bar tab sticky 42px + ruang
+      const offset = 56; // tinggi bar tab sticky + ruang
       const offsetPosition = element.getBoundingClientRect().top + window.pageYOffset - offset;
       window.scrollTo({ top: offsetPosition, behavior: 'smooth' });
     }
@@ -926,18 +898,20 @@ export default function ProductDetail({ product }: { product: any }) {
           </div>
         </div>
 
-        {/* ===== BAR TAB ===== */}
-        <div className="sticky top-0 z-30 bg-white mt-[34px] md:mt-[40px]">
-          <div className="grid grid-cols-4">
+      </div>
+
+      {/* ===== BAR TAB — menempel saat scroll, tab aktif mengikuti posisi (seperti bose.co.kr) ===== */}
+      <div className="sticky top-0 z-30 bg-white mt-[34px] md:mt-[40px]">
+        <div className="max-w-[1340px] mx-auto md:px-[20px]">
+          <div className="grid grid-cols-4 border-b border-[#e5e5e5]">
             {pdpTabs.map((t) => (
-              <button key={t.id} type="button" onClick={() => handleScrollTo(t.id)}
-                className={`h-[42px] text-[12px] md:text-[15.3px] leading-[42px] truncate px-1 ${activeTab === t.id ? 'bg-[#181818] text-white' : 'bg-[rgba(24,24,24,0.03)] text-[#181818] hover:bg-[#ececec]'}`}>
-                {t.label}{typeof t.count === 'number' && <span className={`ml-1 text-[11px] md:text-[13px] ${activeTab === t.id ? 'text-white/80' : 'text-[#757575]'}`}>{t.count}</span>}
+              <button key={t.id} type="button" onClick={() => handleScrollTo(t.id)} aria-current={activeTab === t.id ? 'true' : undefined}
+                className={`h-[42px] md:h-[46px] text-[12px] md:text-[15.3px] truncate px-1 transition-colors ${activeTab === t.id ? 'bg-[#181818] text-white' : 'bg-[#f8f8f8] text-[#181818] hover:bg-[#efefef]'}`}>
+                {t.label}{typeof t.count === 'number' && <span className="ml-1 text-[11px] md:text-[13px]">({t.count})</span>}
               </button>
             ))}
           </div>
         </div>
-
       </div>
 
       <div className="max-w-[1440px] mx-auto px-4 md:px-8 lg:px-12">
@@ -1152,40 +1126,72 @@ export default function ProductDetail({ product }: { product: any }) {
           )}
         </div>
 
-        {/* ===== Q&A (FAQ produk) ===== */}
+        {/* ===== Q&A — papan tanya-jawab gaya bose.co.kr (Status / Judul / Penanya / Tanggal) ===== */}
         <div id="qna" className="kr-ui max-w-[1300px] mx-auto pt-[60px]">
-          <p className="text-[16px] font-semibold text-[#181818] pb-[15px]">Q&amp;A <span className="text-[13px] font-normal text-[#757575]">({product.faqs?.length || 0})</span></p>
-          {product.faqs && product.faqs.length > 0 ? (
-            <div className="border-t border-[#181818]">
-              {product.faqs.map((faq: any, idx: number) => (
-                <div key={idx} className="border-b border-[#e8e8e8]">
-                  <button type="button" onClick={() => setOpenFaqItem(openFaqItem === idx ? null : idx)} aria-expanded={openFaqItem === idx}
-                    className="w-full flex justify-between items-center gap-4 py-[18px] text-left">
-                    <span className="text-[15px] text-[#181818]"><strong className="mr-2">Q.</strong>{faq.question}</span>
-                    <ChevronDown size={18} className={`shrink-0 text-[#999] transition-transform ${openFaqItem === idx ? 'rotate-180' : ''}`} />
-                  </button>
-                  {openFaqItem === idx && (
-                    <p className="pb-[18px] pl-[26px] text-[15px] leading-[1.7] text-[rgba(24,24,24,0.7)] whitespace-pre-line"><strong className="mr-2 text-[#181818]">A.</strong>{faq.answer}</p>
-                  )}
-                </div>
+          <p className="text-[16px] font-semibold text-[#181818] pb-[15px]">Q&amp;A <span className="text-[13.6px] font-normal">({product.faqs?.length || 0})</span></p>
+          <p className="text-[13px] text-[rgba(24,24,24,0.7)] mb-[16px]">Punya pertanyaan tentang produk ini? Tanyakan kepada kami.</p>
+          <div className="flex gap-[8px]">
+            <Link href={`/contact-us?product=${encodeURIComponent(product.name)}`} className="inline-flex items-center h-[39px] px-[20px] bg-[#181818] text-white text-[12px] tracking-[1px]">Tanya produk</Link>
+            <Link href="/contact-us" className="inline-flex items-center h-[39px] px-[25px] border border-[rgba(24,24,24,0.2)] text-[#181818] text-[12px] tracking-[1px]">Tanya 1:1</Link>
+          </div>
+          <div className="mt-[24px] border-t border-[#181818]">
+            <div className="hidden md:grid grid-cols-[130px_1fr_195px_195px] text-[12px] text-[#181818] text-center border-b border-[#e8e8e8]">
+              <span className="py-[10px]">Status</span><span className="py-[10px]">Judul</span><span className="py-[10px]">Penanya</span><span className="py-[10px]">Tanggal</span>
+            </div>
+            {product.faqs && product.faqs.length > 0 ? (
+              product.faqs.slice((qnaPage - 1) * 10, qnaPage * 10).map((faq: any, i: number) => {
+                const idx = (qnaPage - 1) * 10 + i;
+                const open = openFaqItem === idx;
+                return (
+                  <div key={idx} className="border-b border-[#e8e8e8]">
+                    <button type="button" onClick={() => setOpenFaqItem(open ? null : idx)} aria-expanded={open}
+                      className="w-full grid grid-cols-[70px_1fr] md:grid-cols-[130px_1fr_195px_195px] items-center text-left md:text-center py-[10px] min-h-[43px]">
+                      <span className="text-[13px] text-[#181818] md:text-center">Dijawab</span>
+                      <span className="text-[14px] text-[#181818] md:text-left line-clamp-2 pr-2">{faq.question}</span>
+                      <span className="hidden md:block text-[13px] text-[rgba(24,24,24,0.7)]">Bose Indonesia</span>
+                      <span className="hidden md:block text-[13px] text-[rgba(24,24,24,0.7)]">{product._updatedAt ? new Date(product._updatedAt).toLocaleDateString('id-ID', { year: 'numeric', month: '2-digit', day: '2-digit' }) : '-'}</span>
+                    </button>
+                    {open && (
+                      <div className="bg-[rgba(24,24,24,0.03)] px-[16px] md:pl-[200px] md:pr-[40px] py-[18px] text-[14px] leading-[1.7]">
+                        <p className="text-[#181818]"><strong className="mr-2">Q.</strong>{faq.question}</p>
+                        <p className="mt-[10px] text-[rgba(24,24,24,0.75)] whitespace-pre-line"><strong className="mr-2 text-[#181818]">A.</strong>{faq.answer}</p>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            ) : (
+              <p className="py-[30px] text-center text-[14px] text-[#757575] border-b border-[#e8e8e8]">Belum ada pertanyaan untuk produk ini.</p>
+            )}
+          </div>
+          {(product.faqs?.length || 0) > 10 && (
+            <div className="flex justify-center gap-[6px] mt-[20px]">
+              {Array.from({ length: Math.ceil(product.faqs.length / 10) }).map((_, i) => (
+                <button key={i} type="button" onClick={() => { setQnaPage(i + 1); setOpenFaqItem(null); }}
+                  className={`w-[24px] h-[24px] rounded-full text-[14.45px] ${qnaPage === i + 1 ? 'font-bold text-[#181818]' : 'text-[rgba(24,24,24,0.4)]'}`}>{i + 1}</button>
               ))}
             </div>
-          ) : (
-            <p className="border-t border-[#181818] py-[30px] text-[14px] text-[#757575]">Belum ada pertanyaan untuk produk ini.</p>
           )}
-          <p className="text-[13px] text-[#757575] mt-[14px]">Ada pertanyaan lain? <Link href="/contact-us" className="text-[#181818] underline underline-offset-2">Hubungi tim kami</Link></p>
         </div>
 
-        {/* ===== PENGEMBALIAN / PENUKARAN ===== */}
+        {/* ===== RETUR / TUKAR — tabel gaya bose.co.kr ===== */}
         <div id="returns" className="kr-ui max-w-[1300px] mx-auto pt-[60px] pb-[40px]">
-          <p className="text-[16px] font-semibold text-[#181818] pb-[15px]">Pengembalian / Penukaran</p>
-          <div className="border-t border-[#181818] pt-[20px] grid gap-[18px] md:grid-cols-3 text-[14px] leading-[1.7] text-[rgba(24,24,24,0.7)]">
-            <div><p className="font-semibold text-[#181818] mb-1">Cara mengajukan</p>Hubungi layanan pelanggan dengan nomor pesanan Anda. Tim kami akan memandu proses pengembalian atau penukaran.</div>
-            <div><p className="font-semibold text-[#181818] mb-1">Syarat produk</p>Produk dalam kondisi asli, tidak rusak, dan lengkap dengan seluruh aksesori serta kemasan.</div>
-            <div><p className="font-semibold text-[#181818] mb-1">Ketentuan lengkap</p>
-              <Link href="/why-buy" className="text-[#181818] underline underline-offset-2">Kebijakan pengembalian</Link> · <Link href="/legal?tab=sale" className="text-[#181818] underline underline-offset-2">Syarat penjualan</Link> · <Link href="/contact-us" className="text-[#181818] underline underline-offset-2">Hubungi kami</Link>
-            </div>
-          </div>
+          <p className="text-[16px] font-semibold text-[#181818] pb-[15px]">Retur &amp; Tukar</p>
+          <table className="w-full border-collapse text-[13px] md:text-[14px] leading-[20px] text-[#181818]">
+            <tbody>
+              {[
+                { k: 'Cara pengajuan', v: <>Hubungi layanan pelanggan melalui <a href="https://wa.me/628111000888" target="_blank" rel="noopener noreferrer" className="underline">WhatsApp 0811-1000-888</a> atau <Link href="/contact-us" className="underline">halaman Hubungi Kami</Link> dengan menyertakan nomor pesanan.</> },
+                { k: 'Syarat produk', v: 'Produk dalam kondisi asli, tidak rusak, lengkap dengan seluruh aksesori, kemasan, dan bukti pembelian.' },
+                { k: 'Garansi & perbaikan', v: <>Klaim kerusakan produk ditangani melalui garansi resmi. <Link href="/warranty" className="underline">Cek garansi</Link> · <Link href="/service" className="underline">Ajukan servis</Link></> },
+                { k: 'Ketentuan lengkap', v: <><Link href="/why-buy" className="underline">Kebijakan pengembalian</Link> · <Link href="/legal?tab=sale" className="underline">Syarat penjualan</Link></> },
+              ].map((r) => (
+                <tr key={r.k}>
+                  <td className="w-[110px] md:w-[210px] align-top bg-[rgba(24,24,24,0.03)] border border-[#ececec] px-[12px] md:px-[24px] py-[14px]">{r.k}</td>
+                  <td className="border border-[#ececec] px-[12px] md:px-[24px] py-[14px]">{r.v}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
 
         {product.relatedAccessories && product.relatedAccessories.length > 0 && (
