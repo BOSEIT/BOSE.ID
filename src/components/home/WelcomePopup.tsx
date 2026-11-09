@@ -43,7 +43,7 @@ export default function WelcomePopup({ data }: { data: WelcomePopupData | null }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const unsub = onAuthStateChanged(auth, (user) => {
       clearTimeout(timer);
-      if (user) { setAutoOpen(false); return; }
+      if (user && !user.isAnonymous) { setAutoOpen(false); return; }
       timer = setTimeout(() => setAutoOpen(true), 1200);
     });
     return () => { unsub(); clearTimeout(timer); };

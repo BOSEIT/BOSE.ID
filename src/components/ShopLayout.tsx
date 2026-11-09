@@ -276,7 +276,7 @@ export default function ShopLayout({ products, categoryTitle, categorySlug, pare
         </div>
 
         {/* PERBAIKAN GRID: lg:grid-cols-3 dengan gap-0.5 untuk efek garis batas tipis yang super nempel */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-0.5 transition-all duration-500 bg-white">
+        <div className="kr-ui grid grid-cols-2 lg:grid-cols-4 gap-x-[15px] md:gap-x-[30px] gap-y-[40px] md:gap-y-[48px] bg-white">
           
           {/* IKLAN HERO (MENGAMBIL 2 KOTAK / lg:col-span-2) */}
           {promoAd && promoAd.image && (
@@ -284,7 +284,7 @@ export default function ShopLayout({ products, categoryTitle, categorySlug, pare
             // saat lebar layar menyempit ke ~375px), plus minta Sanity CDN crop hotspot+crop-aware
             // server-side (bukan CSS object-position dari hotspot mentah) biar fokus foto benar
             // walau editor sudah nge-crop gambarnya di Studio.
-            <div className="col-span-1 sm:col-span-2 lg:col-span-2 relative bg-[#131317] flex flex-col justify-end p-8 md:p-12 overflow-hidden group min-h-[420px] md:min-h-[594px]">
+            <div className="col-span-2 lg:col-span-2 relative bg-[#131317] flex flex-col justify-end p-8 md:p-12 overflow-hidden group min-h-[420px] md:min-h-[594px]">
                {/* OPTIMASI NEXT/IMAGE */}
                <Image
                  src={sanityImageUrl(promoAd.mobileImage || promoAd.image, ...PROMO_AD_MOBILE_CROP, 90)}

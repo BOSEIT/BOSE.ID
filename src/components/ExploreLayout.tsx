@@ -397,7 +397,7 @@ export default function ExploreLayout({ data, products }: { data: any, products:
         </h2>
         
         {products && products.length > 0 ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-0.5 transition-all duration-500 bg-white border border-gray-100 shadow-sm">
+          <div className="kr-ui grid grid-cols-2 lg:grid-cols-4 gap-x-[15px] md:gap-x-[30px] gap-y-[40px] md:gap-y-[48px] bg-white">
             {products.map((product: any) => (
               <ProductCard key={product._id} product={product} />
             ))}

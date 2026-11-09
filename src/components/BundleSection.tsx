@@ -1,5 +1,7 @@
 "use client";
 
+import KrRail from '@/components/home/KrRail';
+import { KrTag } from '@/components/ProductCard';
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useCartStore } from '@/store/cart';
@@ -443,105 +445,70 @@ function BundleModal({ bundle, onClose }: { bundle: Bundle; onClose: () => void 
   );
 }
 
-/* ─── Bundle card — matches ProductCard style ─── */
+/* ─── Bundle card — pola kartu produk bose.co.kr (+ kotak "GIFT" berisi item bundle) ─── */
 function BundleCard({ bundle }: { bundle: Bundle }) {
   const [showModal, setShowModal] = useState(false);
 
   const maxSavings = bundle.bundleItems.reduce((s, it) => s + it.discountAmount, 0);
   const regularTotal = bundle.mainProduct.price + bundle.bundleItems.reduce((s, it) => s + it.product.price, 0);
   const bundleTotal = regularTotal - maxSavings;
+  const pct = regularTotal > 0 && maxSavings > 0 ? Math.round((maxSavings / regularTotal) * 100) : 0;
 
   return (
     <>
       <div
-        className="group flex flex-col relative w-full bg-white pb-4 cursor-pointer"
+        role="button"
+        tabIndex={0}
         onClick={() => setShowModal(true)}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setShowModal(true); } }}
+        className="kr-ui group w-full cursor-pointer text-center md:text-left"
       >
-        {/* Image area */}
-        <div className="relative w-full aspect-square bg-white overflow-hidden mb-4">
-          {/* Badges */}
-          <span className="absolute top-3 left-3 z-10 bg-[#131317] text-white text-[8px] font-black uppercase tracking-widest px-2.5 py-1 rounded-none">
-            Bundle
-          </span>
-          {bundle.badge && (
-            <span className="absolute top-3 right-3 z-10 bg-[#0255cc] text-white text-[8px] font-black uppercase tracking-widest px-2.5 py-1 rounded-none">
-              {bundle.badge}
-            </span>
-          )}
-
-          {/* Main product image */}
+        <div className="relative w-full aspect-square bg-[#f4f4f4] overflow-hidden">
           {bundle.mainProduct.imageUrl ? (
-            <img
-              src={`${bundle.mainProduct.imageUrl}?w=800&q=90&auto=format`}
-              alt={bundle.mainProduct.name}
-              className="absolute inset-0 w-full h-full object-contain p-10 md:p-14 transition-transform duration-700 group-hover:scale-105 mix-blend-multiply"
-            />
+            <img src={`${bundle.mainProduct.imageUrl}?w=700&q=90&auto=format`} alt={bundle.mainProduct.name} loading="lazy"
+              className="absolute inset-0 w-full h-full object-contain p-[10%] mix-blend-multiply transition-transform duration-700 md:group-hover:scale-[1.04]" />
           ) : (
-            <div className="absolute inset-0 flex items-center justify-center">
-              <Package size={48} className="text-[#ddd]" />
-            </div>
+            <span className="absolute inset-0 flex items-center justify-center"><Package size={44} className="text-[#ccc]" /></span>
           )}
 
-          {/* Bundle item thumbnails */}
+          <span className="absolute top-[3px] left-[3px] z-10 bg-[#ff0000] text-white text-[10px] md:text-[10.6px] leading-[17px] md:leading-[18px] p-[3px] md:p-[4.5px] rounded-[3px]">
+            PAKET
+          </span>
+
+          {/* Kotak item bundle di kanan bawah — seperti kotak "+ GIFT" bose.co.kr */}
           {bundle.bundleItems.length > 0 && (
-            <div className="absolute bottom-2 left-0 right-0 flex justify-center gap-1.5 z-10">
-              {bundle.bundleItems.slice(0, 3).map((item, i) => (
-                <div
-                  key={i}
-                  className="w-9 h-9 bg-white rounded-lg border border-[#e0e0e0] shadow-sm overflow-hidden flex items-center justify-center"
-                >
+            <div className="absolute right-[6%] bottom-[38px] md:bottom-[44px] z-10 flex items-center gap-[4px]">
+              <span className="w-[14px] h-[14px] rounded-full bg-[#181818] text-white text-[11px] leading-[14px] font-bold text-center">+</span>
+              {bundle.bundleItems.slice(0, 2).map((item, i) => (
+                <span key={i} className="w-[44px] h-[44px] md:w-[64px] md:h-[64px] bg-white rounded-[8px] border border-[#ddd] flex items-center justify-center overflow-hidden">
                   {item.product.imageUrl
-                    ? <img src={`${item.product.imageUrl}?w=72&q=80&auto=format`} alt={item.product.name} className="w-full h-full object-contain p-1 mix-blend-multiply" />
-                    : <div className="w-4 h-4 bg-[#eee] rounded" />}
-                </div>
+                    ? <img src={`${item.product.imageUrl}?w=140&q=80&auto=format`} alt={item.product.name} className="w-full h-full object-contain p-[4px] mix-blend-multiply" />
+                    : <Package size={18} className="text-[#ccc]" />}
+                </span>
               ))}
             </div>
           )}
+
+          <div className="absolute inset-x-0 bottom-0 z-10 h-[28px] md:h-[33px] bg-[rgba(33,33,33,0.64)] text-white text-[12px] leading-[20px] md:leading-[20.6px] p-[4px] md:p-[6px] text-center truncate">
+            {bundle.bundleItems.length + 1} produk{maxSavings > 0 ? ` · Hemat Rp ${maxSavings.toLocaleString('id-ID')}` : ''}
+          </div>
         </div>
 
-        {/* Text area */}
-        <div className="flex flex-col flex-grow px-1.5">
-          <p className="text-[9px] md:text-[10px] font-bold uppercase tracking-[0.15em] text-[#0255cc] mb-1.5">
-            {bundle.bundleItems.length + 1} Produk dalam Bundle
+        <h3 className="font-poppins text-[13px] leading-[18.2px] md:text-[15px] md:leading-[21px] text-[#181818] mt-[16px] md:mt-[18px] line-clamp-2">
+          {bundle.title}
+        </h3>
+        {maxSavings > 0 && (
+          <p className="text-[11px] md:text-[11.2px] leading-[15.7px] text-[rgba(24,24,24,0.5)] line-through mt-[8px]">
+            Rp {regularTotal.toLocaleString('id-ID')}
           </p>
-          <h3 className="text-[13px] md:text-[16px] font-medium text-[#131317] mb-1 leading-snug line-clamp-2">
-            {bundle.title}
-          </h3>
-          <p className="text-[11px] text-[#999] leading-relaxed line-clamp-2 mb-2">
-            {[bundle.mainProduct.name, ...bundle.bundleItems.map(it => it.product.name)].join(' + ')}
-          </p>
-
-          <div className="mt-auto" />
-
-          {/* Pricing */}
-          <div className="pt-2">
-            {maxSavings > 0 && (
-              <span className="text-[11px] font-bold text-[#aaa] line-through block leading-none mb-0.5">
-                Rp {regularTotal.toLocaleString('id-ID')}
-              </span>
-            )}
-            <div className="flex items-baseline gap-2 flex-wrap">
-              <span className="text-[14px] md:text-[16px] font-bold text-[#131317]">
-                Rp {bundleTotal.toLocaleString('id-ID')}
-              </span>
-              {maxSavings > 0 && (
-                <span className="text-[10px] font-black text-emerald-600">
-                  Hemat Rp {maxSavings.toLocaleString('id-ID')}
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* CTA — div not button to avoid nested interactive elements */}
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={e => { e.stopPropagation(); setShowModal(true); }}
-            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') setShowModal(true); }}
-            className="mt-3 w-full border border-[#131317] text-[#131317] text-[10px] font-black uppercase tracking-widest py-2 text-center hover:bg-[#131317] hover:text-white transition-colors duration-300 select-none"
-          >
-            Lihat Bundle →
-          </div>
+        )}
+        <p className={`text-[15px] md:text-[16px] leading-[20.8px] font-bold text-[#181818] ${maxSavings > 0 ? 'mt-[1px]' : 'mt-[10px]'}`}>
+          {pct > 0 && <span className="text-[#fe5356] mr-[4px]">{pct}%</span>}
+          Rp {bundleTotal.toLocaleString('id-ID')}
+        </p>
+        <div className="flex flex-wrap gap-[4px] mt-[11px] md:mt-[12px]">
+          <KrTag text="PAKET" tone="dark" />
+          {bundle.badge && <KrTag text={bundle.badge} tone="red" />}
         </div>
       </div>
 
@@ -551,33 +518,11 @@ function BundleCard({ bundle }: { bundle: Bundle }) {
 }
 
 /* ─── Section ─── */
-export default function BundleSection({ bundles }: { bundles: Bundle[] }) {
+export default function BundleSection({ bundles, title = 'Paket Hemat' }: { bundles: Bundle[]; title?: string }) {
   if (!bundles || bundles.length === 0) return null;
-
   return (
-    <section className="max-w-[1440px] w-full mx-auto px-4 md:px-8 lg:px-10 pt-16 pb-8">
-      <div className="flex items-end justify-between mb-10">
-        <div>
-          <p className="text-[11px] font-black uppercase tracking-[0.25em] text-[#0255cc] mb-2">
-            Sering Dibeli Bersama
-          </p>
-          <h2 className="text-4xl md:text-[42px] font-headline font-black text-[#131317] tracking-tighter uppercase leading-none">
-            Bundle Deals
-          </h2>
-        </div>
-        <p className="text-sm text-[#888] font-medium max-w-xs text-right hidden md:block leading-relaxed">
-          Pilih paket terbaik untuk Anda.<br />
-          Klik bundle untuk lihat detail produk.
-        </p>
-      </div>
-
-      <div className={`grid gap-x-4 gap-y-8 ${
-        bundles.length === 1 ? 'grid-cols-1 max-w-xs' :
-        bundles.length === 2 ? 'grid-cols-2 max-w-sm' :
-        'grid-cols-2 md:grid-cols-3 lg:grid-cols-4'
-      }`}>
-        {bundles.map(b => <BundleCard key={b._id} bundle={b} />)}
-      </div>
-    </section>
+    <KrRail title={title}>
+      {bundles.map(b => <BundleCard key={b._id} bundle={b} />)}
+    </KrRail>
   );
 }

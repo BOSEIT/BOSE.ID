@@ -31,6 +31,14 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* 1b. STOREFRONT GAYA BOSE KOREA — dipasang per halaman/komponen lewat .kr-ui */
+.kr-ui {
+  font-family: var(--font-noto), "Noto Sans", ui-sans-serif, system-ui, sans-serif;
+}
+.font-poppins {
+  font-family: var(--font-poppins), "Poppins", ui-sans-serif, system-ui, sans-serif !important;
+}
+
 /* 2. KUNCI FONT JUDUL RAKSASA (HERO & BANNER) */
 .font-headline {
   font-family: var(--font-bose-headline), "Impact", "Arial Narrow", sans-serif !important;
@@ -278,6 +286,7 @@ body.swal2-toast-shown .swal2-container {
    site, while leaving genuinely circular elements (rounded-full: avatars, dots,
    round icon buttons) untouched. Scoped out of the admin dashboard (.admin-shell),
    which keeps its own separate design system. */
-body:not(:has(.admin-shell)) [class*="rounded-"]:not([class*="rounded-full"]) {
+/* Komponen gaya Bose Korea (.kr-ui) memakai radius persis dari bose.co.kr, jadi dikecualikan. */
+body:not(:has(.admin-shell)) [class*="rounded-"]:not([class*="rounded-full"]):not(.kr-ui [class*="rounded-"]) {
   border-radius: 0 !important;
 }

@@ -1,12 +1,18 @@
 import type { Metadata, Viewport } from "next"; // [+] Tambahkan Viewport
 import { Suspense } from "react";
 import localFont from "next/font/local";
+import { Poppins, Noto_Sans } from "next/font/google";
 import "./globals.css";
 import CloudSync from '@/components/CloudSync';
 import CookieBanner from '@/components/CookieBanner';
 import TrackingScripts from '@/components/TrackingScripts';
 import CustomerChrome from '@/components/CustomerChrome';
 import DraftModeBanner from '@/components/DraftModeBanner';
+
+// Font tampilan storefront gaya Bose Korea (diukur dari bose.co.kr):
+// Poppins untuk menu, nama produk & judul section; Noto Sans untuk teks umum.
+const poppins = Poppins({ subsets: ["latin"], weight: ["400", "500", "600", "700"], variable: "--font-poppins", display: "swap" });
+const notoSans = Noto_Sans({ subsets: ["latin"], weight: ["400", "500", "600", "700"], variable: "--font-noto", display: "swap" });
 
 // 1. Setup Font Khusus Judul (Headline)
 const boseHeadline = localFont({
@@ -66,7 +72,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" className="overflow-x-clip w-full">
       {/* [+] FIX HORIZONTAL SCROLL & STICKY BUG: Gunakan 'clip' menggantikan 'hidden' */}
-      <body className={`${boseText.variable} ${boseHeadline.variable} font-sans antialiased overflow-x-clip w-full max-w-[100vw] relative`}>
+      <body className={`${boseText.variable} ${boseHeadline.variable} ${poppins.variable} ${notoSans.variable} font-sans antialiased overflow-x-clip w-full max-w-[100vw] relative`}>
         {/* Google Tag Manager (noscript fallback) */}
         {gtmId && (
           <noscript>

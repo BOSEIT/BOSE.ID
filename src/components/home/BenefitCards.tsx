@@ -3,29 +3,36 @@ import type { ReactNode } from 'react';
 
 export type Benefit = { title: string; linkText?: string; link?: string; iconSrc?: string; iconNode?: ReactNode };
 
-/** Tiga kotak abu-abu keunggulan (pola Bose Korea). */
+/**
+ * Kartu keunggulan — ukuran bose.co.kr:
+ * Desktop: 3 kartu 413×188px, jarak 30px, radius 16px, latar #f1f1f1.
+ * HP: kartu 360×216px radius 20px yang bisa digeser (satu per layar).
+ */
 export default function BenefitCards({ items }: { items: Benefit[] }) {
   if (!items.length) return null;
   return (
-    <section aria-label="Keunggulan belanja" className="bg-white pt-8 md:pt-10">
-      <div className="max-w-[1200px] mx-auto px-4 md:px-6 grid grid-cols-1 md:grid-cols-3 gap-3 md:gap-5">
-        {items.map((b, i) => {
-          const body = (
-            <div className="h-full flex items-center justify-between gap-4 bg-[#f3f3f3] rounded-md px-5 py-3.5 md:px-7 md:py-6 transition-colors hover:bg-[#ececec]">
-              <div className="min-w-0">
-                <p className="text-[14px] md:text-[15px] font-bold text-[#131317] leading-snug whitespace-pre-line">{b.title}</p>
-                {b.linkText && <p className="text-[11px] md:text-[12px] text-gray-500 mt-1 md:mt-2">{b.linkText}</p>}
+    <section aria-label="Keunggulan belanja" className="kr-ui bg-white pt-[18px] md:pt-[30px]">
+      <div className="max-w-[1340px] mx-auto md:px-[20px]">
+        <div className="flex md:grid md:grid-cols-3 gap-[15px] md:gap-[30px] overflow-x-auto md:overflow-visible snap-x snap-mandatory scroll-px-[15px] px-[15px] md:px-0 hide-scrollbar">
+          {items.map((b, i) => {
+            const body = (
+              <div className="h-[216px] md:h-[188px] flex items-center justify-between bg-[#f1f1f1] rounded-[20px] md:rounded-[16px] pl-[40px] pr-[30px] md:pl-[52px] md:pr-[44px] transition-colors hover:bg-[#ebebeb]">
+                <div className="min-w-0">
+                  <p className="text-[18px] leading-[27px] md:text-[20px] md:leading-[30px] font-bold text-[#222] whitespace-pre-line">{b.title}</p>
+                  {b.linkText && <p className="text-[14px] leading-[22px] text-[#333] mt-[18px]">{b.linkText}</p>}
+                </div>
+                <div className="shrink-0 w-[96px] h-[96px] md:w-[100px] md:h-[100px] flex items-center justify-center">
+                  {b.iconSrc ? <img src={b.iconSrc} alt="" loading="lazy" className="max-w-full max-h-full object-contain" /> : b.iconNode}
+                </div>
               </div>
-              <div className="shrink-0 w-11 h-11 md:w-16 md:h-16 flex items-center justify-center">
-                {b.iconSrc ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={b.iconSrc} alt="" loading="lazy" className="max-w-full max-h-full object-contain" />
-                ) : b.iconNode}
+            );
+            return (
+              <div key={i} className="snap-start shrink-0 w-[calc(100vw-30px)] max-w-[360px] md:max-w-none md:w-auto">
+                {b.link ? <Link href={b.link} className="block">{body}</Link> : body}
               </div>
-            </div>
-          );
-          return b.link ? <Link key={i} href={b.link} className="block">{body}</Link> : <div key={i}>{body}</div>;
-        })}
+            );
+          })}
+        </div>
       </div>
     </section>
   );
