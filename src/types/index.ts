@@ -22,6 +22,8 @@ export interface Product {
   filterFeatures?: string[];
   filterActivity?: string[];
   isNewItem?: boolean;
+  cardHighlight?: string; // Teks strip abu-abu di kartu produk (dari Sanity)
+  cardTags?: string[];    // Label manual: best | pick | hot
 }
 
 export interface StoreLocation {

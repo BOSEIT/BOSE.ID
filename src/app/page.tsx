@@ -1,12 +1,18 @@
 import Header from '@/components/Header';
-import Hero from '@/components/Hero';
-import CategoryNav from '@/components/CategoryNav';
 import Footer from '@/components/Footer';
+import { Suspense } from 'react';
+import { Coins, Wrench } from 'lucide-react';
+import HomeSubNav from '@/components/home/HomeSubNav';
+import HeroCards, { type HeroCard } from '@/components/home/HeroCards';
+import ShortcutCircles, { type Shortcut } from '@/components/home/ShortcutCircles';
+import BenefitCards, { type Benefit } from '@/components/home/BenefitCards';
+import LifestyleBanner from '@/components/home/LifestyleBanner';
+import ProductGridSection from '@/components/home/ProductGridSection';
+import WelcomePopup from '@/components/home/WelcomePopup';
 
 // [+] OPTIMASI LAZY LOADING (Core Web Vitals)
 // Hanya memuat carousel berat ketika kustomer mulai scroll ke bawah!
 import dynamic from 'next/dynamic';
-const ProductCarousel = dynamic(() => import('@/components/ProductCarousel'));
 const SoundPowerCarousel = dynamic(() => import('@/components/SoundPowerCarousel'));
 const BundleSection = dynamic(() => import('@/components/BundleSection'));
 import Link from 'next/link';
@@ -90,6 +96,13 @@ export default async function Home({ searchParams }: { searchParams?: Promise<{ 
       heroButtonText,
       heroButtonLink,
 
+      // --- Homepage V2 (pola Bose Korea) ---
+      heroCards[] { image, title, subtitle, badge, link },
+      shortcutCircles[] { image, eyebrow, label, link },
+      benefitCards[] { title, linkText, link, "iconUrl": icon.asset->url },
+      lifestyleBanner { image, mobileImage, eyebrow, title, buttonText, buttonLink, bgColor },
+      welcomePopup { enabled, "imageUrl": bannerImage.asset->url, badgeText, title, subtitle, buttonText, buttonLink },
+
       "promoTop": promoTop { title, subtitle, image, mobileImage, buttonText, buttonLink, textColor },
       "promoSplitLeft": promoSplitLeft { title, subtitle, image, mobileImage, buttonText, buttonLink, textColor },
       "promoSplitRight": promoSplitRight { title, subtitle, image, mobileImage, buttonText, buttonLink, textColor },
@@ -112,24 +125,22 @@ export default async function Home({ searchParams }: { searchParams?: Promise<{ 
     }
   `);
 
-  // 2. Ambil data Produk NEW ARRIVALS (Syarat: status == 'preorder')
-  const newArrivals = await sanityClient.fetch(`
-    *[_type == "product" && status == "preorder"] {
-      _id,
-      name,
-      price,
-      originalPrice,
-      promoEndDate,
-      status,
+  // 2. Produk BARU: isNewItem / preorder, terbaru dulu. Kalau kurang dari 4,
+  //    lengkapi dengan produk terbaru supaya grid tidak bolong.
+  const CARD_FIELDS = `
+      _id, name, price, originalPrice, promoEndDate, status, isNewItem, cardHighlight, cardTags,
       "slug": slug.current,
       "imageUrl": images[0].asset->url,
-      variants[] {
-        colorName,
-        colorHex,
-        "imageUrls": images[].asset->url
-      }
-    }
+      "images": images[0...2].asset->url,
+      variants[] { colorName, colorHex, "imageUrls": images[].asset->url }`;
+  let newArrivals = await sanityClient.fetch(`
+    *[_type == "product" && (isNewItem == true || status == "preorder")] | order(_createdAt desc)[0...8] { ${CARD_FIELDS} }
   `);
+  if (newArrivals.length < 4) {
+    const latest = await sanityClient.fetch(`*[_type == "product"] | order(_createdAt desc)[0...8] { ${CARD_FIELDS} }`);
+    const ids = new Set(newArrivals.map((p: any) => p._id));
+    newArrivals = [...newArrivals, ...latest.filter((p: any) => !ids.has(p._id))].slice(0, 8);
+  }
 
   // 3. Ambil data Produk TRENDING (Syarat: punya originalPrice / lagi diskon)
   const bundles = await sanityClient.fetch(`
@@ -168,21 +179,7 @@ export default async function Home({ searchParams }: { searchParams?: Promise<{ 
   `);
 
   const trendingProducts = await sanityClient.fetch(`
-    *[_type == "product" && defined(originalPrice)] {
-      _id,
-      name,
-      price,
-      originalPrice,
-      promoEndDate,
-      status,
-      "slug": slug.current,
-      "imageUrl": images[0].asset->url,
-      variants[] {
-        colorName,
-        colorHex,
-        "imageUrls": images[].asset->url
-      }
-    }
+    *[_type == "product" && defined(originalPrice) && originalPrice > price] | order(_updatedAt desc)[0...8] { ${CARD_FIELDS} }
   `);
 
   // 4. Ambil data Navigasi untuk Header
@@ -212,41 +209,78 @@ export default async function Home({ searchParams }: { searchParams?: Promise<{ 
     }
   `);
 
+  // ===== Data Homepage V2 — isi dari Sanity, dengan dummy dari konten yang sudah ada =====
+  const slugify = (t: string) => t.toLowerCase().replace(/\s+/g, '-').replace(/[^\w-]+/g, '').replace(/--+/g, '-').replace(/^-+|-+$/g, '');
+  const shopCategories: any[] = navData?.shopCategories || [];
+  const seenCat = new Set<string>();
+  const uniqueCategories = shopCategories.filter((c) => c?.title && !seenCat.has(c.title) && seenCat.add(c.title));
+
+  const subNavItems = [
+    { label: 'Promo', href: '/shop?filter=sale' },
+    ...uniqueCategories.map((c) => ({ label: c.title, href: `/shop?category=${slugify(c.title)}` })),
+    { label: 'Garansi Resmi', href: '/warranty' },
+    { label: 'Layanan Service', href: '/service' },
+    { label: 'Toko Kami', href: '/stores' },
+  ];
+
+  const cmsHeroCards: HeroCard[] = (homepageData?.heroCards || [])
+    .map((c: any) => ({ src: sanityImageUrl(c.image, 800, 1066, 85), title: c.title, subtitle: c.subtitle, badge: c.badge, link: c.link }))
+    .filter((c: HeroCard) => c.src);
+  // Dummy: foto Hero Slider + 4 Promo yang sudah ada di Sanity, di-crop portrait.
+  const promoBlocks = [homepageData?.promoTop, homepageData?.promoSplitLeft, homepageData?.promoSplitRight, homepageData?.promoBottom].filter((b: any) => b?.image);
+  const dummyHeroCards: HeroCard[] = [
+    ...(homepageData?.heroImages || []).map((img: any, i: number) => ({
+      src: sanityImageUrl(img, 800, 1066, 85), title: i === 0 ? homepageData?.heroTitle : undefined, subtitle: i === 0 ? homepageData?.heroSubtitle?.split('.').slice(0, 2).join('.') : undefined, link: homepageData?.heroButtonLink || '/shop',
+    })),
+    ...promoBlocks.map((b: any) => ({ src: sanityImageUrl(b.image, 800, 1066, 85), title: b.title, subtitle: b.subtitle, link: b.buttonLink || '/shop' })),
+  ].filter((c) => c.src);
+  const heroCards = cmsHeroCards.length ? cmsHeroCards : dummyHeroCards;
+
+  const cmsShortcuts: Shortcut[] = (homepageData?.shortcutCircles || [])
+    .filter((c: any) => c?.label)
+    .map((c: any) => ({ src: sanityImageUrl(c.image, 240, 240, 85) || undefined, eyebrow: c.eyebrow, label: c.label, link: c.link || '/shop' }));
+  const shortcuts: Shortcut[] = cmsShortcuts.length ? cmsShortcuts : [
+    { label: 'Promo', eyebrow: 'Sale', link: '/shop?filter=sale', fallbackText: 'Big Sale' },
+    ...uniqueCategories.map((c) => ({ src: c.imageUrl ? `${c.imageUrl}?w=240&h=240&fit=max&auto=format` : undefined, eyebrow: c.title, label: c.title, link: `/shop?category=${slugify(c.title)}` })),
+  ];
+
+  const cmsBenefits: Benefit[] = (homepageData?.benefitCards || [])
+    .filter((b: any) => b?.title)
+    .map((b: any) => ({ title: b.title, linkText: b.linkText, link: b.link, iconSrc: b.iconUrl }));
+  const iconBox = (bg: string, node: React.ReactNode) => (
+    <span className={`w-12 h-12 md:w-14 md:h-14 rounded-xl ${bg} text-white flex items-center justify-center shadow-md rotate-[-6deg]`}>{node}</span>
+  );
+  const benefits: Benefit[] = cmsBenefits.length ? cmsBenefits : [
+    { title: 'Produk Resmi Bose Indonesia\nBergaransi Resmi', linkText: 'Cek ketentuan garansi', link: '/warranty', iconNode: iconBox('bg-[#e4002b]', <ShieldCheck size={26} />) },
+    { title: 'Kumpulkan Bose Points\nsetiap belanja', linkText: 'Lihat poin saya', link: '/account', iconNode: iconBox('bg-[#f5b301]', <Coins size={26} />) },
+    { title: 'Service Center Resmi\n& Suku Cadang Asli', linkText: 'Ajukan servis', link: '/service', iconNode: iconBox('bg-[#2f6fde]', <Wrench size={24} />) },
+  ];
+
+  const lb = homepageData?.lifestyleBanner;
+  const lifestyle = lb?.image
+    ? { src: sanityImageUrl(lb.image, 2400, 480, 85), mobileSrc: sanityImageUrl(lb.mobileImage, 800, 400, 85) || undefined, eyebrow: lb.eyebrow, title: lb.title, buttonText: lb.buttonText, link: lb.buttonLink, bgColor: lb.bgColor }
+    : homepageData?.promoTop?.image
+      ? { src: sanityImageUrl(homepageData.promoTop.image, 2400, 480, 85), eyebrow: homepageData.promoTop.subtitle, title: homepageData.promoTop.title, buttonText: 'Lihat Produk', link: homepageData.promoTop.buttonLink || '/shop' }
+      : null;
+
   return (
     <main className="min-h-screen bg-white">
       <Header navData={navData} />
-      <Hero data={homepageData} />
-      <CategoryNav categories={navData?.shopCategories || []} />
+      <HomeSubNav items={subNavItems} />
+      <HeroCards cards={heroCards} />
+      <ShortcutCircles items={shortcuts} />
+      <BenefitCards items={benefits} />
+      <LifestyleBanner data={lifestyle} />
+      <ProductGridSection title="Produk Baru" href="/shop?filter=new" products={newArrivals} />
+      <ProductGridSection title="Sedang Promo" href="/shop?filter=sale" products={trendingProducts} />
 
-      {newArrivals.length > 0 && (
-        <div className="pt-24 max-w-[1440px] w-full mx-auto px-4 md:px-8 lg:px-10 pb-8">
-          <div className="flex items-end justify-between mb-12">
-            <h2 className="text-4xl md:text-[42px] font-headline font-black text-[#131317] tracking-tighter uppercase">
-              New Arrivals
-            </h2>
-            <Link href="/shop?filter=new" className="text-sm font-bold text-[#131317] uppercase tracking-widest flex items-center gap-1.5 hover:gap-3 transition-all duration-300 pb-1 border-b border-[#131317]">
-              View All <ChevronRight size={14} />
-            </Link>
-          </div>
-          <ProductCarousel products={newArrivals} />
-        </div>
-      )}
+      <div className="pt-16">
+        <BundleSection bundles={bundles} />
+      </div>
 
-      <BundleSection bundles={bundles} />
-
-      {trendingProducts.length > 0 && (
-        <div className="pt-8 max-w-[1440px] w-full mx-auto px-4 md:px-8 lg:px-10 pb-12">
-          <div className="flex items-end justify-between mb-12">
-            <h2 className="text-4xl md:text-[42px] font-headline font-black text-[#131317] tracking-tighter uppercase">
-              Trending Products
-            </h2>
-            <Link href="/shop?filter=sale" className="text-sm font-bold text-[#131317] uppercase tracking-widest flex items-center gap-1.5 hover:gap-3 transition-all duration-300 pb-1 border-b border-[#131317]">
-              View All <ChevronRight size={14} />
-            </Link>
-          </div>
-          <ProductCarousel products={trendingProducts} />
-        </div>
-      )}
+      <Suspense fallback={null}>
+        <WelcomePopup data={homepageData?.welcomePopup || null} />
+      </Suspense>
 
       {/* CTA Browse All Products */}
       <div className="max-w-[1440px] w-full mx-auto px-4 md:px-8 lg:px-10 pb-12 flex justify-center">
@@ -254,7 +288,7 @@ export default async function Home({ searchParams }: { searchParams?: Promise<{ 
           href="/shop"
           className="inline-flex items-center gap-3 px-10 py-4 bg-[#131317] text-white font-black text-[12px] uppercase tracking-[0.2em] hover:bg-black transition-colors shadow-xl"
         >
-          Browse All Products <ChevronRight size={16} />
+          Lihat Semua Produk <ChevronRight size={16} />
         </Link>
       </div>
 

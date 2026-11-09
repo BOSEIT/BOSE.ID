@@ -69,7 +69,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
   let products = [];
   if (categorySlug === 'all') {
     products = await sanityClient.fetch(`*[_type == "product"]{
-      _id, name, price, originalPrice, status, "slug": slug.current, "imageUrl": images[0].asset->url, "filterFeatures": filterFeatures[]->title, filterActivity, isNewItem,
+      _id, name, price, originalPrice, status, "slug": slug.current, "imageUrl": images[0].asset->url, "filterFeatures": filterFeatures[]->title, filterActivity, isNewItem, promoEndDate, cardHighlight, cardTags,
       variants[] { colorName, colorHex, "imageUrls": images[].asset->url }
     }`);
   } else if (parentCategory && parentCategory.slug === categorySlug) {
@@ -77,7 +77,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
     // Ambil produk milik Bapak (jika ada) ATAU yang mereferensikan ID anak-anak dari si Bapak
     products = await sanityClient.fetch(`
       *[_type == "product" && (references($id) || references(*[_type == "category" && _id == $id][0].subCategories[]._ref))] {
-        _id, name, price, originalPrice, status, "slug": slug.current, "imageUrl": images[0].asset->url, "filterFeatures": filterFeatures[]->title, filterActivity, isNewItem,
+        _id, name, price, originalPrice, status, "slug": slug.current, "imageUrl": images[0].asset->url, "filterFeatures": filterFeatures[]->title, filterActivity, isNewItem, promoEndDate, cardHighlight, cardTags,
         variants[] { colorName, colorHex, "imageUrls": images[].asset->url }
       }
     `, { id: parentCategory._id });
@@ -85,7 +85,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
     // Jika berada di spesifik Sub-kategori, ambil produk milik Sub-kategori tsb
     products = await sanityClient.fetch(`
       *[_type == "product" && references($id)] {
-        _id, name, price, originalPrice, status, "slug": slug.current, "imageUrl": images[0].asset->url, "filterFeatures": filterFeatures[]->title, filterActivity, isNewItem,
+        _id, name, price, originalPrice, status, "slug": slug.current, "imageUrl": images[0].asset->url, "filterFeatures": filterFeatures[]->title, filterActivity, isNewItem, promoEndDate, cardHighlight, cardTags,
         variants[] { colorName, colorHex, "imageUrls": images[].asset->url }
       }
     `, { id: currentCategory._id });

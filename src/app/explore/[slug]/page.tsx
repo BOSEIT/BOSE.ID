@@ -67,7 +67,7 @@ export default async function ExplorePage({
   const products = await sanityClient.fetch(`
     *[_type == "product" && references(*[_type == "purpose" && slug.current == $slug][0]._id)] {
       _id, name, price, originalPrice, status, "slug": slug.current,
-      "imageUrl": images[0].asset->url, "filterFeatures": filterFeatures[]->title, filterActivity, isNewItem,
+      "imageUrl": images[0].asset->url, "filterFeatures": filterFeatures[]->title, filterActivity, isNewItem, promoEndDate, cardHighlight, cardTags,
       variants[] { colorName, colorHex, "imageUrls": images[].asset->url }
     }
   `, { slug });
