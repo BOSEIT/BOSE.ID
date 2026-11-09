@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import { authHeaders } from '@/lib/ticketAccess';
 import { billedRepairAmount } from '@/lib/serviceBilling';
-import { PremiumAlert } from '@/lib/premiumAlert';
+import { PremiumAlert, PremiumConfirm } from '@/lib/premiumAlert';
+import { UNCLAIMED_DAYS } from '@/lib/unclaimedPolicy';
 import { FileText, X, CreditCard } from 'lucide-react';
 
 interface CostApprovalPopupProps {
@@ -30,14 +31,27 @@ export default function CostApprovalPopup({ ticketId, ticket, onApproved, onReje
     // Tombol SENGAJA selalu bisa dipencet (bukan disabled/pointer-events-none) — kalau
     // belum centang, kasih reaksi jelas (checkbox jadi merah + teks peringatan) daripada
     // diem aja kayak nggak ngapa-ngapain, yang bisa kelihatan kayak "rusak" lagi.
-    if (!agreed) { setShowAgreeError(true); return; }
+    // Centang ini pernyataan SETUJU, jadi cuma syarat buat Setuju — menolak nggak boleh
+    // lewat pernyataan setuju, tapi tetap dikonfirmasi biar nggak kepencet.
+    if (approved && !agreed) { setShowAgreeError(true); return; }
+    if (!approved) {
+      const confirm = await PremiumConfirm.fire({
+        title: 'Tolak Penawaran?',
+        text: 'Tim kami akan menghubungi Anda untuk proses selanjutnya.',
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: 'Ya, Tolak',
+        cancelButtonText: 'Kembali',
+      });
+      if (!confirm.isConfirmed) return;
+    }
     setBusy(approved ? 'approve' : 'reject');
     try {
       const pin = ticket?.trackingPin || (typeof window !== 'undefined' ? localStorage.getItem('saved_pin_bose') : '') || '';
       const res = await fetch('/api/service/cost-decision', {
         method: 'POST',
         headers: await authHeaders(),
-        body: JSON.stringify({ ticketId, pin, approved }),
+        body: JSON.stringify({ ticketId, pin, approved, unclaimedPolicyAccepted: approved && agreed }),
       });
       const data = await res.json().catch(() => ({}));
       // Udah diputusin duluan (tab lain / double-tap) — bukan error, popup cukup ditutup;
@@ -151,7 +165,7 @@ export default function CostApprovalPopup({ ticketId, ticket, onApproved, onReje
             <CreditCard size={24} className="text-white/20" />
           </div>
 
-          {/* Checkbox persetujuan biaya & pemahaman batas pengambilan unit 90 hari */}
+          {/* Checkbox persetujuan biaya & pemahaman batas pengambilan unit */}
           <div className="mb-4">
             <label className={`flex items-start gap-2.5 cursor-pointer select-none rounded-2xl p-3 border transition-colors ${showAgreeError ? 'bg-red-50/80 border-red-200' : 'bg-gray-50/80 border-gray-100 hover:bg-gray-50'}`}>
               <input
@@ -165,7 +179,7 @@ export default function CostApprovalPopup({ ticketId, ticket, onApproved, onReje
                   Saya menyetujui rincian biaya perbaikan ini
                 </span>
                 <p className="text-[10px] text-gray-500 mt-0.5 leading-normal">
-                  Memahami unit wajib diambil dalam 90 hari setelah siap diambil (atau akan diproses daur ulang tanpa ganti rugi).
+                  Memahami unit wajib diambil dalam {UNCLAIMED_DAYS} hari setelah siap diambil (atau akan diproses daur ulang tanpa ganti rugi).
                 </p>
               </div>
             </label>

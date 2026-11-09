@@ -1,35 +1,283 @@
 @import "tailwindcss";
 
+/* Situs ini cuma punya desain terang. Jangan ikut mode gelap perangkat: teks jadi
+   hampir putih di atas kotak putih (terutama modal yang di-portal ke body). */
 :root {
   --background: #ffffff;
-  --foreground: #171717;
+  --foreground: #131317;
+  color-scheme: only light;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+/* CRITICAL: Prevent horizontal overflow / page drift on iOS Safari.
+   Use clip (not hidden) so position:sticky children keep working.
+   Hidden is listed first as a fallback for older Safari that lacks clip support. */
+html {
+  overflow-x: hidden;
+  overflow-x: clip;
+  max-width: 100%;
+}
+body {
+  overflow-x: hidden;
+  overflow-x: clip;
+  max-width: 100%;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
+/* 1. KUNCI FONT NORMAL (BODY & PRODUCT CARD) */
+/* Ini yang akan mengembalikan teks normal ke Bose Text yang rapih! */
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-bose-text), ui-sans-serif, system-ui, sans-serif !important; 
+  -webkit-font-smoothing: antialiased;
 }
 
-/* Sembunyikan scrollbar untuk elemen yang bisa di-scroll (seperti Category Nav) */
+/* 2. KUNCI FONT JUDUL RAKSASA (HERO & BANNER) */
+.font-headline {
+  font-family: var(--font-bose-headline), "Impact", "Arial Narrow", sans-serif !important;
+  font-weight: 900 !important;
+  
+  /* FIX: Tambahkan sedikit spasi antar huruf (kerning) biar nggak tabrakan */
+  letter-spacing: 0.015em !important; 
+}
+
+/* Sembunyikan scrollbar untuk elemen yang bisa di-scroll horizontal */
 .hide-scrollbar::-webkit-scrollbar {
   display: none;
 }
 .hide-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+/* CUSTOM SCROLLBAR GLOBAL (Gaya Elegan macOS) */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent; 
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.2); 
+  border-radius: 10px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.5); 
+}
+
+/* Service Center di HP: teks mikro dinaikkan biar kebaca, dan font input 16px
+   supaya iOS nggak auto-zoom saat fokus. Desktop nggak kena. */
+@media (max-width: 767.98px) {
+  .svc-mobile .text-\[7px\], .svc-mobile .text-\[8px\] { font-size: 10px; }
+  .svc-mobile .text-\[9px\] { font-size: 11px; }
+  .svc-mobile .text-\[10px\] { font-size: 11.5px; }
+  .svc-mobile .text-\[11px\] { font-size: 12.5px; }
+  .svc-mobile .tracking-widest { letter-spacing: 0.05em; }
+  .svc-mobile input:not([type="checkbox"]):not([type="radio"]), .svc-mobile textarea, .svc-mobile select { font-size: 16px; }
+}
+
+/* FORCE INPUT FIELD ROUNDED NONE */
+input[type="text"], input[type="email"], input[type="password"], input[type="number"], select, textarea {
+  border-radius: 0px !important;
+}
+
+/* ─── BOSE PREMIUM POPUP — SweetAlert2 Design System ─── */
+
+/* Backdrop blur overlay — real modal popups (PremiumAlert/PremiumConfirm) only */
+.swal2-container.swal2-backdrop-show {
+  backdrop-filter: blur(6px) !important;
+  -webkit-backdrop-filter: blur(6px) !important;
+  background: rgba(0, 0, 0, 0.35) !important;
+}
+/* Toasts (PremiumToast) still get swal2-backdrop-show from SweetAlert2 in this
+   version, which was leaking the dark blurred overlay behind every toast
+   notification. body.swal2-toast-shown is the reliable "this is a toast" marker,
+   so explicitly reset the backdrop for that case. */
+body.swal2-toast-shown .swal2-container {
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Main popup card */
+.bose-popup {
+  background: #ffffff !important;
+  border-radius: 0 !important;
+  padding: 36px 32px 32px !important;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.18), 0 4px 16px rgba(0, 0, 0, 0.08) !important;
+  font-family: var(--font-bose-text), ui-sans-serif, system-ui, sans-serif !important;
+  max-width: 400px !important;
+  width: calc(100% - 32px) !important;
+}
+
+/* Entrance / exit animations */
+@keyframes bosePopupIn {
+  from { opacity: 0; transform: scale(0.94) translateY(8px); }
+  to   { opacity: 1; transform: scale(1) translateY(0); }
+}
+@keyframes bosePopupOut {
+  from { opacity: 1; transform: scale(1) translateY(0); }
+  to   { opacity: 0; transform: scale(0.96) translateY(4px); }
+}
+.bose-popup-enter {
+  animation: bosePopupIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
+}
+.bose-popup-exit {
+  animation: bosePopupOut 0.16s ease-in forwards !important;
+}
+
+/* Icon strip — removed. SweetAlert2's default success/error glyphs draw
+   themselves out of 2 chunky diagonal bars, which read as messy rather than
+   premium. Clean title + body copy alone is sharper and more professional. */
+.bose-icon {
+  display: none !important;
+}
+
+/* Title */
+.bose-title {
+  font-family: var(--font-bose-text), ui-sans-serif, system-ui, sans-serif !important;
+  font-size: 17px !important;
+  font-weight: 900 !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.08em !important;
+  color: #131317 !important;
+  padding: 0 !important;
+  margin-top: 4px !important;
+  line-height: 1.3 !important;
+}
+
+/* Body text */
+.bose-body {
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  color: #6b7280 !important;
+  line-height: 1.6 !important;
+  margin-top: 10px !important;
+  padding: 0 !important;
+}
+
+/* Primary (confirm) button */
+.bose-btn-primary {
+  background: #131317 !important;
+  color: #ffffff !important;
+  font-family: var(--font-bose-text), ui-sans-serif, system-ui, sans-serif !important;
+  font-size: 11px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.18em !important;
+  text-transform: uppercase !important;
+  padding: 14px 28px !important;
+  border-radius: 0 !important;
+  border: none !important;
+  cursor: pointer !important;
+  transition: background 0.15s, transform 0.1s !important;
+  width: 100% !important;
+}
+.bose-btn-primary:hover {
+  background: #000000 !important;
+}
+.bose-btn-primary:active {
+  transform: scale(0.97) !important;
+}
+
+/* Ghost (cancel) button */
+.bose-btn-ghost {
+  background: transparent !important;
+  color: #9ca3af !important;
+  font-family: var(--font-bose-text), ui-sans-serif, system-ui, sans-serif !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.12em !important;
+  text-transform: uppercase !important;
+  padding: 14px 20px !important;
+  border-radius: 0 !important;
+  border: 1px solid #e5e7eb !important;
+  cursor: pointer !important;
+  transition: border-color 0.15s, color 0.15s, transform 0.1s !important;
+}
+.bose-btn-ghost:hover {
+  border-color: #9ca3af !important;
+  color: #374151 !important;
+}
+.bose-btn-ghost:active {
+  transform: scale(0.97) !important;
+}
+
+/* Actions row (confirm + cancel side by side) */
+.bose-actions {
+  display: flex !important;
+  flex-direction: row-reverse !important;
+  gap: 10px !important;
+  margin-top: 24px !important;
+  width: 100% !important;
+  justify-content: stretch !important;
+}
+.bose-actions > button {
+  flex: 1 !important;
+}
+
+/* Toast pill (stays dark/minimal) */
+.bose-toast {
+  background: rgba(19, 19, 23, 0.88) !important;
+  backdrop-filter: blur(16px) !important;
+  -webkit-backdrop-filter: blur(16px) !important;
+  border-radius: 100px !important;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25) !important;
+  padding: 8px 18px 8px 12px !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  margin-top: 80px !important;
+  margin-right: 16px !important;
+  width: max-content !important;
+  max-width: calc(100vw - 32px) !important;
+}
+.bose-toast-title {
+  color: #ffffff !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.2em !important;
+  text-transform: uppercase !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+.bose-toast-icon {
+  width: 20px !important;
+  height: 20px !important;
+  margin: 0 8px 0 0 !important;
+  border-width: 1.5px !important;
+  font-size: 0.75rem !important;
+  flex-shrink: 0 !important;
+}
+.bose-toast-icon.swal2-success {
+  border-color: rgba(255,255,255,0.4) !important;
+}
+.bose-toast-icon.swal2-success [class^='swal2-success-line'] {
+  background: #ffffff !important;
+}
+.bose-toast-icon.swal2-success .swal2-success-ring {
+  border-color: rgba(255,255,255,0.15) !important;
+}
+.bose-toast-icon.swal2-error [class^='swal2-x-mark-line'] {
+  background: #f87171 !important;
+}
+.bose-toast-icon.swal2-warning {
+  color: #fbbf24 !important;
+  border-color: rgba(251,191,36,0.5) !important;
+}
+
+/* Timer progress bar (minimal 2px line) */
+.swal2-timer-progress-bar-container {
+  border-radius: 0 !important;
+}
+.swal2-timer-progress-bar {
+  background: rgba(19, 19, 23, 0.12) !important;
+  height: 2px !important;
+}
+
+/* ─── BOSE BRAND: SHARP CORNERS ON THE STOREFRONT ───
+   Bose's real identity is sharp, minimal, rectilinear — not soft/rounded.
+   This squares off every soft "rounded-*" card/button/image on the customer-facing
+   site, while leaving genuinely circular elements (rounded-full: avatars, dots,
+   round icon buttons) untouched. Scoped out of the admin dashboard (.admin-shell),
+   which keeps its own separate design system. */
+body:not(:has(.admin-shell)) [class*="rounded-"]:not([class*="rounded-full"]) {
+  border-radius: 0 !important;
 }

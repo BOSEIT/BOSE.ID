@@ -1,6 +1,7 @@
 "use client";
 
 import Link from 'next/link';
+import Image from 'next/image';
 import { useRef, useState, useEffect } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
@@ -24,13 +25,17 @@ export default function CategoryNav({ categories = [] }: CategoryNavProps) {
     { title: 'Portable PA', image: dummyImage }
   ];
 
-  // Gunakan data CMS jika dikirim, pastikan ngambil imageUrl-nya juga
-  const displayCategories = categories.length > 0 
-    ? categories.map((cat: any) => ({
-        title: cat.title,
-        image: cat.imageUrl || dummyImage // <-- Fallback kalo CMS belum ada gambar
-      }))
+  // Gunakan data CMS jika dikirim, deduplikasi by title
+  const rawCategories = categories.length > 0
+    ? categories.map((cat: any) => ({ title: cat.title, image: cat.imageUrl || dummyImage }))
     : defaultCategories;
+
+  const seen = new Set<string>();
+  const displayCategories = rawCategories.filter((cat) => {
+    if (seen.has(cat.title)) return false;
+    seen.add(cat.title);
+    return true;
+  });
 
   // Fungsi helper untuk bikin URL Slug persis seperti di Header!
   const makeUrl = (text: string) => {
@@ -63,7 +68,7 @@ export default function CategoryNav({ categories = [] }: CategoryNavProps) {
     handleScroll();
     window.addEventListener('resize', handleScroll);
     return () => window.removeEventListener('resize', handleScroll);
-  }, []);
+  }, [categories]);
 
   return (
     <nav className="w-full bg-white relative z-30" aria-label="Secondary navigation">
@@ -80,23 +85,30 @@ export default function CategoryNav({ categories = [] }: CategoryNavProps) {
         </div>
 
         {/* --- DAFTAR KATEGORI --- */}
+        {/* [+] UPGRADE: Proteksi WebKit Prefix agar gradasi tidak jorok/hilang di Safari iPhone iOS */}
         <ul 
           ref={scrollRef}
           onScroll={handleScroll} 
-          className="flex overflow-x-auto hide-scrollbar items-start py-8 scroll-smooth md:justify-center gap-6 px-4 md:px-0"
+          className="flex overflow-x-auto hide-scrollbar items-start py-8 scroll-smooth md:justify-center gap-6 px-6 md:px-0 snap-x snap-mandatory"
+          style={{ 
+            WebkitMaskImage: 'linear-gradient(to right, transparent, black 5%, black 95%, transparent)',
+            maskImage: 'linear-gradient(to right, transparent, black 5%, black 95%, transparent)' 
+          }}
         >
           {displayCategories.map((cat, index) => (
             <li 
               key={`${cat.title}-${index}`} 
-              className="flex-shrink-0 flex flex-col items-center justify-start w-24 md:w-32 group/nav cursor-pointer"
+              className="flex-shrink-0 flex flex-col items-center justify-start w-20 md:w-32 group/nav cursor-pointer snap-center"
             >
               <Link href={makeUrl(cat.title)} className="flex flex-col items-center w-full">
                 {/* Circle Image Premium dengan Named Group/Nav */}
-                <div className="w-16 h-16 md:w-20 md:h-20 rounded-full overflow-hidden bg-gray-100 shadow-[0_4px_15px_rgba(0,0,0,0.08)] mb-4 border border-transparent group-hover/nav:border-black transition-all duration-300">
-                  <img 
+                <div className="relative w-16 h-16 md:w-20 md:h-20 rounded-full overflow-hidden bg-gray-100 shadow-[0_4px_15px_rgba(0,0,0,0.08)] mb-4 border border-transparent group-hover/nav:border-black transition-all duration-300">
+                  <Image 
                     src={cat.image} 
                     alt={cat.title} 
-                    className="w-full h-full object-cover transform group-hover/nav:scale-110 transition-transform duration-500"
+                    fill
+                    sizes="(max-width: 768px) 64px, 80px"
+                    className="object-cover transform group-hover/nav:scale-110 transition-transform duration-500"
                   />
                 </div>
                 {/* Text di Bawah Gambar */}

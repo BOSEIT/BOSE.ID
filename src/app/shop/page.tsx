@@ -1,27 +1,25 @@
-import { createClient } from 'next-sanity';
 import ShopLayout from '@/components/ShopLayout';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
+import { getSanityClient } from '@/lib/sanityServer';
 
-const sanityClient = createClient({
-  projectId: process.env.NEXT_PUBLIC_SANITY_PROJECT_ID || '',
-  dataset: process.env.NEXT_PUBLIC_SANITY_DATASET || 'production',
-  apiVersion: '2024-01-01',
-  useCdn: false,
-});
+export const revalidate = 0;
 
-export default async function ShopPage({ searchParams }: { searchParams: Promise<{ category?: string }> }) {
-  
+export default async function ShopPage({ searchParams }: { searchParams: Promise<{ category?: string, q?: string, filter?: string, preview?: string }> }) {
+
   const resolvedSearchParams = await searchParams;
+  const sanityClient = await getSanityClient(resolvedSearchParams.preview);
   const categorySlug = resolvedSearchParams.category || 'all';
+  const searchQuery = resolvedSearchParams.q?.toLowerCase() || '';
+  const filterParam = resolvedSearchParams.filter || '';
 
   const navData = await sanityClient.fetch(`
     *[_type == "navigation"][0] {
       ...,
-      "shopPromo": { ..., "imageUrl": shopPromo.image.asset->url },
-      "explorePromo": { ..., "imageUrl": explorePromo.image.asset->url },
-      "supportPromo": { ..., "imageUrl": supportPromo.image.asset->url },
-      "mothersDayPromo": { ..., "imageUrl": mothersDayPromo.image.asset->url },
+      "shopPromo": { ...shopPromo, "imageUrl": shopPromo.image.asset->url },
+      "explorePromo": { ...explorePromo, "imageUrl": explorePromo.image.asset->url },
+      "supportPromo": { ...supportPromo, "imageUrl": supportPromo.image.asset->url },
+      "mothersDayPromo": { ...mothersDayPromo, "imageUrl": mothersDayPromo.image.asset->url },
       shopCategories[] { ..., "imageUrl": categoryImage.asset->url }
     }
   `);
@@ -33,7 +31,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
 
   if (categorySlug !== 'all') {
     currentCategory = await sanityClient.fetch(`*[_type == "category" && slug.current == $slug][0] {
-      _id, title, "slug": slug.current, description, promoAd { ..., "imageUrl": image.asset->url }
+      _id, title, "slug": slug.current, description, promoAd
     }`, { slug: categorySlug });
 
     if (currentCategory) {
@@ -52,7 +50,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
       } else {
         const parent = await sanityClient.fetch(`
           *[_type == "category" && references($id)][0] {
-            _id, title, "slug": slug.current, promoAd { ..., "imageUrl": image.asset->url },
+            _id, title, "slug": slug.current, promoAd,
             subCategories[]->{ title, "slug": slug.current }
           }
         `, { id: currentCategory._id });
@@ -71,7 +69,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
   let products = [];
   if (categorySlug === 'all') {
     products = await sanityClient.fetch(`*[_type == "product"]{
-      _id, name, price, originalPrice, status, "slug": slug.current, "imageUrl": images[0].asset->url, filterFeatures, filterActivity, isNewItem,
+      _id, name, price, originalPrice, status, "slug": slug.current, "imageUrl": images[0].asset->url, "filterFeatures": filterFeatures[]->title, filterActivity, isNewItem,
       variants[] { colorName, colorHex, "imageUrls": images[].asset->url }
     }`);
   } else if (parentCategory && parentCategory.slug === categorySlug) {
@@ -79,7 +77,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
     // Ambil produk milik Bapak (jika ada) ATAU yang mereferensikan ID anak-anak dari si Bapak
     products = await sanityClient.fetch(`
       *[_type == "product" && (references($id) || references(*[_type == "category" && _id == $id][0].subCategories[]._ref))] {
-        _id, name, price, originalPrice, status, "slug": slug.current, "imageUrl": images[0].asset->url, filterFeatures, filterActivity, isNewItem,
+        _id, name, price, originalPrice, status, "slug": slug.current, "imageUrl": images[0].asset->url, "filterFeatures": filterFeatures[]->title, filterActivity, isNewItem,
         variants[] { colorName, colorHex, "imageUrls": images[].asset->url }
       }
     `, { id: parentCategory._id });
@@ -87,22 +85,31 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
     // Jika berada di spesifik Sub-kategori, ambil produk milik Sub-kategori tsb
     products = await sanityClient.fetch(`
       *[_type == "product" && references($id)] {
-        _id, name, price, originalPrice, status, "slug": slug.current, "imageUrl": images[0].asset->url, filterFeatures, filterActivity, isNewItem,
+        _id, name, price, originalPrice, status, "slug": slug.current, "imageUrl": images[0].asset->url, "filterFeatures": filterFeatures[]->title, filterActivity, isNewItem,
         variants[] { colorName, colorHex, "imageUrls": images[].asset->url }
       }
     `, { id: currentCategory._id });
   }
 
+  // [+] FILTER PRODUK JIKA ADA PENCARIAN DARI HEADER SEARCH BAR
+  if (searchQuery) {
+    products = products.filter((p: any) => 
+      p.name?.toLowerCase().includes(searchQuery) || 
+      p.variants?.some((v: any) => v.colorName?.toLowerCase().includes(searchQuery))
+    );
+  }
+
   return (
     <main className="min-h-screen bg-white">
       <Header navData={navData} />
-      <ShopLayout 
+      <ShopLayout
         products={products}
-        categoryTitle={currentCategory?.title || 'All Products'}
+        categoryTitle={searchQuery ? `Search Results for "${resolvedSearchParams.q}"` : filterParam === 'new' ? 'New Arrivals' : filterParam === 'sale' ? 'On Sale' : (currentCategory?.title || 'All Products')}
         categorySlug={categorySlug}
         parentCategory={parentCategory}
         subLinks={subLinks}
         promoAd={promoAd}
+        initialFilter={filterParam || ''}
       />
       <Footer />
     </main>

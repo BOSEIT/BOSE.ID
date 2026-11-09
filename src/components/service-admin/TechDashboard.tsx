@@ -3,10 +3,12 @@
 import { useState, useEffect } from 'react';
 import { db } from "@/lib/firebase";
 import { collection, query, onSnapshot, where } from 'firebase/firestore';
-import { Ticket, Wrench, CheckCircle, Timer, Download, CalendarDays, ShieldCheck, TrendingUp, Award, Clock, Star, Ban } from 'lucide-react';
+import { Ticket, Wrench, CheckCircle, Timer, Download, CalendarDays, ShieldCheck, TrendingUp, Award, Clock, Star, Ban, AlertTriangle } from 'lucide-react';
 import toast from 'react-hot-toast';
 import * as XLSX from 'xlsx';
+import { techExportRow } from '@/lib/teamPerformanceExport';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
+import { isSLABreached } from '@/lib/slaCheck';
 
 const DIFFICULTY_POINTS: Record<number, number> = { 1: 1, 2: 3, 3: 5 };
 const DIFFICULTY_LABELS: Record<number, string> = { 1: 'Gampang', 2: 'Sedang', 3: 'Lama' };
@@ -59,12 +61,22 @@ export default function TechDashboard({ agent, activeBrandFilter, targetAgent }:
   const filteredTickets = myTickets.filter(t => activeBrandFilterLocal === 'All' || t.brand === activeBrandFilterLocal);
   
   const totalAssigned = filteredTickets.length;
-  const inProgress = filteredTickets.filter(t => ['On Check', 'In Repair'].includes(t.status)).length;
+  const inProgress = filteredTickets.filter(t => ['On Check', 'Approved - Ready to Repair', 'In Repair'].includes(t.status)).length;
   const waitingPart = filteredTickets.filter(t => t.status === 'Waiting Sparepart').length;
-  const completed = filteredTickets.filter(t => ['Completed', 'Closed', 'Ready to Pickup', 'Ready to Ship', 'Shipped to Store'].includes(t.status)).length;
+  // [+] Dulu numpang di 'waitingPart' — sekarang statusnya sendiri ('Waiting Pricing'),
+  // jadi kelihatan jelas mana yang beneran nunggu part fisik vs nunggu Admin ngajuin harga.
+  const waitingPricing = filteredTickets.filter(t => t.status === 'Waiting Pricing').length;
+  const cancelPerbaikanTickets = filteredTickets.filter(t => t.status === 'Cancel Perbaikan');
+  const cancelPerbaikanCount = cancelPerbaikanTickets.length;
+  const completed = filteredTickets.filter(t => ['Completed', 'Closed', 'Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store'].includes(t.status)).length;
   const completionRate = totalAssigned > 0 ? Math.round((completed / totalAssigned) * 100) : 0;
   const warrantyCount = filteredTickets.filter(t => t.isWarranty).length;
   const priorityCount = filteredTickets.filter(t => t.isPriority).length;
+  // SLA breach — tiket AKTIF teknisi ini yang udah lewat ambang batas (sama
+  // persis definisinya kayak Order Management), biar teknisi juga langsung
+  // liat kalau ada tiketnya sendiri yang udah "telat", bukan cuma admin.
+  const slaBreachedTickets = filteredTickets.filter(isSLABreached);
+  const slaBreachCount = slaBreachedTickets.length;
 
   // Tiket yang punya kategori kesulitan (ditutup lewat alur baru) — tiket lama
   // sebelum fitur ini ada nggak punya field ini, jadi otomatis dikecualikan.
@@ -89,13 +101,20 @@ export default function TechDashboard({ agent, activeBrandFilter, targetAgent }:
     .filter(t => monthKeyOf(t.completedAt) === currentMonthKey)
     .reduce((sum, t) => sum + (DIFFICULTY_POINTS[t.difficulty] || 0), 0);
 
+  // Rentang techQueuedAt -> completedAt suka kepotong lama nunggu ACC biaya dari
+  // pelanggan (waitingApprovalMs) atau nunggu sparepart datang (waitingSparepartMs)
+  // — dua-duanya di luar kendali teknisi, jadi dikurangin biar yang keukur cuma
+  // waktu kerja teknisi beneran. Tiket lama (sebelum field ini ada) nilainya 0,
+  // otomatis balik ke perhitungan lama (durasi penuh) tanpa perlu migrasi data.
   const avgTimeByDifficulty = [1, 2, 3].map(level => {
     const withTimes = ticketsWithDifficulty.filter(t => t.difficulty === level && t.techQueuedAt && t.completedAt);
     if (withTimes.length === 0) return { level, label: DIFFICULTY_LABELS[level], avgHours: null as number | null };
     const totalHours = withTimes.reduce((sum, t) => {
       const start = t.techQueuedAt.toDate ? t.techQueuedAt.toDate() : new Date(t.techQueuedAt);
       const end = t.completedAt.toDate ? t.completedAt.toDate() : new Date(t.completedAt);
-      return sum + (end.getTime() - start.getTime()) / 3_600_000;
+      const waitingMs = (t.waitingApprovalMs || 0) + (t.waitingSparepartMs || 0);
+      const activeMs = Math.max(0, (end.getTime() - start.getTime()) - waitingMs);
+      return sum + activeMs / 3_600_000;
     }, 0);
     return { level, label: DIFFICULTY_LABELS[level], avgHours: totalHours / withTimes.length };
   });
@@ -109,7 +128,7 @@ export default function TechDashboard({ agent, activeBrandFilter, targetAgent }:
       d.setDate(d.getDate() - i);
       const dateStr = d.toISOString().slice(0, 10);
       const selesai = myTickets.filter(t => {
-        if (!['Completed', 'Closed', 'Ready to Pickup', 'Ready to Ship', 'Shipped to Store'].includes(t.status)) return false;
+        if (!['Completed', 'Closed', 'Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store'].includes(t.status)) return false;
         // Pakai completedAt (kapan teknisi beneran kelar) — bukan updatedAt, yang
         // ke-overwrite belakangan pas Front Desk baru sempat proses "Set Ready".
         const raw = t.completedAt || t.updatedAt;
@@ -139,35 +158,13 @@ export default function TechDashboard({ agent, activeBrandFilter, targetAgent }:
       return;
     }
 
-    const dataForExcel = ticketsToExport.map((t, index) => {
-      const hasTimes = t.techQueuedAt && t.completedAt;
-      const jamPengerjaan = hasTimes
-        ? (((t.completedAt.toDate ? t.completedAt.toDate() : new Date(t.completedAt)).getTime()
-          - (t.techQueuedAt.toDate ? t.techQueuedAt.toDate() : new Date(t.techQueuedAt)).getTime()) / 3_600_000).toFixed(1)
-        : '-';
-      return {
-        "No": index + 1,
-        "Ticket ID": t.id,
-        "Tgl Masuk Antrean": t.createdAt?.toDate ? t.createdAt.toDate().toLocaleDateString('id-ID') : '-',
-        "Tgl Update Terakhir": t.updatedAt?.toDate ? t.updatedAt.toDate().toLocaleDateString('id-ID') : '-',
-        "Merk": t.brand || '-',
-        "Perangkat": t.productName || '-',
-        "Toko/Cabang": t.location || 'Pusat',
-        "Keluhan Awal": t.issueSummary || '-',
-        "Diagnosa Teknisi": t.techNotes || '-',
-        "Status Saat Ini": t.status,
-        "Kategori": typeof t.difficulty === 'number' ? `${t.difficulty} · ${DIFFICULTY_LABELS[t.difficulty]}` : '-',
-        "Waktu Pengerjaan (jam)": jamPengerjaan,
-        "Tingkat Prioritas": t.isPriority ? 'PRIORITAS TINGGI' : 'Reguler',
-        "Klaim Garansi": t.isWarranty ? 'Ya' : 'Tidak'
-      };
-    });
+    const dataForExcel = ticketsToExport.map((t, index) => techExportRow(t, index));
 
     const worksheet = XLSX.utils.json_to_sheet(dataForExcel);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, "Kinerja Teknisi");
 
-    const wscols = [{wch: 5}, {wch: 18}, {wch: 18}, {wch: 18}, {wch: 15}, {wch: 25}, {wch: 15}, {wch: 35}, {wch: 35}, {wch: 20}, {wch: 14}, {wch: 16}, {wch: 15}, {wch: 15}];
+    const wscols = [{wch: 5}, {wch: 18}, {wch: 22}, {wch: 14}, {wch: 18}, {wch: 15}, {wch: 25}, {wch: 15}, {wch: 35}, {wch: 35}, {wch: 20}, {wch: 25}, {wch: 14}, {wch: 16}, {wch: 16}, {wch: 12}];
     worksheet['!cols'] = wscols;
 
     const fileName = `Kinerja_${viewAgent.email.split('@')[0]}_${activeBrandFilterLocal}_${exportMonth || 'Semua_Waktu'}.xlsx`;
@@ -205,15 +202,39 @@ export default function TechDashboard({ agent, activeBrandFilter, targetAgent }:
       </div>
 
       <div className="px-8 pb-8 space-y-6 shrink-0">
+        {/* ALERT CANCEL PERBAIKAN */}
+        {cancelPerbaikanCount > 0 && (
+          <div className="bg-red-50 border-2 border-red-500 rounded-2xl p-5 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="p-3 bg-red-600 text-white rounded-xl shadow shrink-0">
+                <AlertTriangle size={24} />
+              </div>
+              <div>
+                <h3 className="text-sm font-black text-red-800 uppercase tracking-widest flex items-center gap-2">
+                  ⚠️ Perhatian: Ada {cancelPerbaikanCount} Tiket Cancel Perbaikan!
+                </h3>
+                <p className="text-xs font-bold text-red-600 mt-0.5">
+                  Unit dibatalkan customer / After Sales. Harap segera copot sparepart yang sempat dipasang, lalu konfirmasi di Kanban Teknisi.
+                </p>
+              </div>
+            </div>
+            <span className="text-[10px] font-black uppercase tracking-widest bg-red-600 text-white px-3 py-1.5 rounded-lg shrink-0">
+              {cancelPerbaikanCount} Unit Perlu Dicopot
+            </span>
+          </div>
+        )}
+
         {/* STAT CARDS */}
-        <div className="grid grid-cols-2 xl:grid-cols-6 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-8 gap-4">
           {[
             { label: 'Total Tiket', value: totalAssigned, icon: Ticket, color: 'bg-blue-50 text-blue-600', border: 'border-blue-100' },
             { label: 'Sedang Dikerjakan', value: inProgress, icon: Wrench, color: 'bg-purple-50 text-purple-600', border: 'border-purple-100' },
             { label: 'Tunggu Sparepart', value: waitingPart, icon: Timer, color: 'bg-orange-50 text-orange-600', border: 'border-orange-100' },
+            { label: 'Tunggu Harga', value: waitingPricing, icon: Timer, color: 'bg-amber-50 text-amber-600', border: 'border-amber-100' },
             { label: 'Selesai', value: completed, icon: CheckCircle, color: 'bg-emerald-50 text-emerald-600', border: 'border-emerald-100' },
             { label: 'Skor Bulan Ini', value: weightedScoreThisMonth, icon: Star, color: 'bg-indigo-50 text-indigo-600', border: 'border-indigo-100' },
             { label: 'Tiket Void', value: voidCount, icon: Ban, color: 'bg-slate-50 text-slate-600', border: 'border-slate-200' },
+            { label: 'SLA Breach', value: slaBreachCount, icon: AlertTriangle, color: slaBreachCount > 0 ? 'bg-red-50 text-red-600' : 'bg-slate-50 text-slate-400', border: slaBreachCount > 0 ? 'border-red-200' : 'border-slate-200' },
           ].map(({ label, value, icon: Icon, color, border }) => (
             <div key={label} className={`bg-white rounded-2xl border ${border} p-5 flex items-center gap-4 shadow-sm`}>
               <div className={`p-3 rounded-xl ${color} shrink-0`}><Icon size={20}/></div>
@@ -316,7 +337,7 @@ export default function TechDashboard({ agent, activeBrandFilter, targetAgent }:
                 <span className="text-[11px] font-black text-black">{avgHours != null ? `${avgHours.toFixed(1)} jam` : '—'}</span>
               </div>
             ))}
-            <p className="text-[9px] text-gray-300 mt-1">*Tiket yang ditutup sebelum fitur kategori ini aktif belum tercatat waktunya.</p>
+            <p className="text-[9px] text-gray-300 mt-1">*Tidak termasuk waktu nunggu ACC biaya & sparepart. Tiket yang ditutup sebelum fitur kategori ini aktif belum tercatat waktunya.</p>
           </div>
         </div>
 
@@ -361,17 +382,40 @@ export default function TechDashboard({ agent, activeBrandFilter, targetAgent }:
               <thead className="sticky top-0 bg-white z-10">
                 <tr className="text-[10px] text-gray-400 font-black uppercase tracking-widest border-b border-gray-100">
                   <th className="px-6 py-3">Ticket ID</th>
+                  <th className="px-6 py-3">Customer</th>
                   <th className="px-6 py-3">Perangkat & Lokasi</th>
                   <th className="px-6 py-3">Catatan Teknisi</th>
                   <th className="px-6 py-3">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50">
-                {filteredTickets.map(t => (
+                {filteredTickets.map(t => {
+                  // Status mentah ("Completed"/"Closed") kepake sama-sama buat Void
+                  // maupun repair beneran — dari tabel doang nggak kebedain. Turunin
+                  // label yang jelas: Cancelled / Void / Part Discontinued / Selesai.
+                  const isCancelPerbaikan = t.status === 'Cancel Perbaikan';
+                  const isCancelledTicket = ['Cancelled', 'Waiting Cancel', 'Cancelled - Pending Payment'].includes(t.status);
+                  const statusLabel = isCancelPerbaikan ? 'Cancel Perbaikan'
+                    : isCancelledTicket ? 'Cancelled'
+                    : t.voidCheck ? 'Void'
+                    : t.partDiscontinued ? 'Part Discontinued'
+                    : ['Completed', 'Closed', 'Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store'].includes(t.status) ? 'Selesai'
+                    : t.status;
+                  const statusClass = isCancelPerbaikan ? 'bg-red-100 border-red-400 text-red-800 font-black'
+                    : isCancelledTicket ? 'bg-red-50 border-red-200 text-red-700'
+                    : t.voidCheck || t.partDiscontinued ? 'bg-gray-100 border-gray-300 text-gray-600'
+                    : ['Completed', 'Closed', 'Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store'].includes(t.status) ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                    : t.status === 'In Repair' ? 'bg-purple-50 border-purple-200 text-purple-700'
+                    : t.status === 'On Check' ? 'bg-blue-50 border-blue-200 text-blue-700'
+                    : 'bg-gray-100 border-gray-200 text-gray-600';
+                  return (
                   <tr key={t.id} className="hover:bg-gray-50/60 transition-colors">
                     <td className="px-6 py-3.5">
                       <p className="text-[10px] font-black text-black">{t.id.slice(0, 14)}</p>
                       <p className="text-[9px] font-bold text-gray-400 mt-0.5">{t.updatedAt?.toDate ? t.updatedAt.toDate().toLocaleDateString('id-ID') : ''}</p>
+                    </td>
+                    <td className="px-6 py-3.5">
+                      <p className="text-xs font-bold text-gray-800 line-clamp-1">{t.userName || t.guestName || 'Pelanggan'}</p>
                     </td>
                     <td className="px-6 py-3.5">
                       <p className="text-xs font-bold text-gray-800 line-clamp-1">{t.productName}</p>
@@ -393,18 +437,20 @@ export default function TechDashboard({ agent, activeBrandFilter, targetAgent }:
                         : <p className="text-[10px] italic text-gray-300">Belum ada diagnosa</p>}
                     </td>
                     <td className="px-6 py-3.5">
-                      <span className={`text-[9px] font-black uppercase px-2.5 py-1.5 rounded-lg border w-max block ${
-                        ['Completed', 'Closed', 'Ready to Pickup', 'Ready to Ship', 'Shipped to Store'].includes(t.status)
-                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                          : t.status === 'In Repair' ? 'bg-purple-50 border-purple-200 text-purple-700'
-                          : t.status === 'On Check' ? 'bg-blue-50 border-blue-200 text-blue-700'
-                          : 'bg-gray-100 border-gray-200 text-gray-600'
-                      }`}>{t.status}</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className={`text-[9px] font-black uppercase px-2.5 py-1.5 rounded-lg border w-max block ${statusClass}`}>{statusLabel}</span>
+                        {isSLABreached(t) && (
+                          <span className="flex items-center gap-1 text-[9px] font-black uppercase px-2 py-1.5 rounded-lg border border-red-200 bg-red-50 text-red-600" title="Sudah lewat batas SLA">
+                            <AlertTriangle size={10}/> SLA
+                          </span>
+                        )}
+                      </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
                 {filteredTickets.length === 0 && (
-                  <tr><td colSpan={4} className="text-center py-10 text-[10px] font-bold text-gray-300 uppercase tracking-widest">Belum ada tiket</td></tr>
+                  <tr><td colSpan={5} className="text-center py-10 text-[10px] font-bold text-gray-300 uppercase tracking-widest">Belum ada tiket</td></tr>
                 )}
               </tbody>
             </table>

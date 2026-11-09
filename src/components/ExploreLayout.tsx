@@ -2,13 +2,30 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import Image from 'next/image'; // <-- TAMBAHAN IMPORT INI
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import ProductCard from './ProductCard';
+import { sanityImageUrl, type SanityImageRef } from '@/lib/sanityImage';
+
+// [+] FIX: Sanity hotspot x/y disimpan relatif terhadap area crop yang diset di
+// Studio, bukan terhadap file mentah — CSS object-position dari hotspot mentah
+// jadi salah kalau crop-nya tidak nol. Sekarang minta Sanity CDN yang bikin
+// crop hotspot+crop-aware server-side (fit=crop&crop=focalpoint) per breakpoint,
+// baru object-cover/object-center default yang menampilkannya (sama pola
+// dengan src/lib/sanityImage.ts + Hero.tsx di homepage).
+const HERO_DESKTOP_CROP: [number, number] = [1920, 960];
+const HERO_MOBILE_CROP: [number, number] = [828, 1472];
+const EXPAND_DESKTOP_CROP: [number, number] = [1600, 1200];
+const EXPAND_MOBILE_CROP: [number, number] = [900, 1200];
+const SLIDER_DESKTOP_CROP: [number, number] = [1360, 624];
+const SLIDER_MOBILE_CROP: [number, number] = [800, 464];
 
 // ==========================================
 // 1. KOMPONEN: TEKS TEMBUS PANDANG (HERO 3)
 // ==========================================
-function TextMaskReveal({ topText, bottomText, imageUrl }: { topText: string, bottomText: string, imageUrl: string }) {
+function TextMaskReveal({ topText, bottomText, image }: { topText: string, bottomText: string, image?: SanityImageRef }) {
+  const desktopSrc = sanityImageUrl(image, ...HERO_DESKTOP_CROP, 90);
+  const mobileSrc = sanityImageUrl(image, ...HERO_MOBILE_CROP, 90);
   const containerRef = useRef<HTMLDivElement>(null);
   const [progress, setProgress] = useState(0);
 
@@ -27,37 +44,52 @@ function TextMaskReveal({ topText, bottomText, imageUrl }: { topText: string, bo
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
-  // Skala membesar eksponensial biar efek masuk ke dalam hurufnya dapet
   const scale = 1 + Math.pow(progress * 12, 3); 
-  // Layar putih pelan-pelan ngilang pas udah nge-zoom mentok
   const overlayOpacity = progress > 0.8 ? 1 - ((progress - 0.8) * 5) : 1; 
 
   return (
     <div ref={containerRef} className="h-[300vh] w-full relative bg-white">
       <div className="sticky top-0 h-screen overflow-hidden flex items-center justify-center bg-white">
         
-        {/* Gambar Background Asli */}
+        {/* Gambar Background Asli (OPTIMASI NEXT/IMAGE) */}
         <div className="absolute inset-0 w-full h-full">
-           <img src={imageUrl} className="w-full h-full object-cover" />
+           <Image
+             src={desktopSrc}
+             alt={topText || "Explore"}
+             fill
+             quality={100}
+             unoptimized // [+] ULTIMATE FIX
+             sizes="100vw"
+             className="object-cover hidden md:block"
+           />
+           <Image
+             src={mobileSrc}
+             alt={topText || "Explore"}
+             fill
+             quality={100}
+             unoptimized // [+] ULTIMATE FIX
+             sizes="100vw"
+             className="object-cover md:hidden"
+           />
         </div>
-        
+
         {/* Layar Tembus Pandang (Mix Blend Mode) */}
-        <div 
-          className="absolute inset-0 bg-white flex flex-col items-center justify-center mix-blend-screen"
+        <div
+          className="absolute inset-0 bg-white flex flex-col items-center justify-center mix-blend-screen text-center px-4"
           style={{ opacity: Math.max(overlayOpacity, 0) }}
         >
-           <h3 
-             className="text-2xl md:text-5xl font-medium text-black mb-4 transition-opacity" 
-             style={{ opacity: 1 - progress * 2 }}
-           >
-             {topText}
-           </h3>
-           <h2 
-             className="text-[15vw] md:text-[180px] font-black uppercase text-black leading-none transform-origin-center will-change-transform"
-             style={{ transform: `scale(${scale})` }}
-           >
-             {bottomText}
-           </h2>
+          <h3
+            className="text-2xl md:text-5xl font-medium text-black mb-4 transition-opacity max-w-2xl"
+            style={{ opacity: 1 - progress * 2 }}
+          >
+            {topText}
+          </h3>
+          <h2
+            className="text-[22vw] md:text-[180px] font-black text-black leading-none transform-origin-center will-change-transform"
+            style={{ transform: `scale(${scale})` }}
+          >
+            {bottomText}
+          </h2>
         </div>
 
       </div>
@@ -66,9 +98,32 @@ function TextMaskReveal({ topText, bottomText, imageUrl }: { topText: string, bo
 }
 
 // ==========================================
+// 1.5. KOMPONEN: SMART VIDEO (Intersection Observer)
+// ==========================================
+function SmartVideo({ src, className }: { src: string, className?: string }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) {
+          videoRef.current?.play().catch(()=>{});
+        } else {
+          videoRef.current?.pause();
+        }
+      });
+    }, { threshold: 0.5 });
+    if (videoRef.current) observer.observe(videoRef.current);
+    return () => observer.disconnect();
+  }, []);
+  return <video ref={videoRef} src={src} loop muted playsInline className={className} />;
+}
+
+// ==========================================
 // 2. KOMPONEN: KOTAK EXPAND MEMBESAR
 // ==========================================
-function ExpandBox({ isVideo, src, link }: { isVideo?: boolean, src: string, link?: string }) {
+function ExpandBox({ isVideo, src, link, image }: { isVideo?: boolean, src?: string, link?: string, image?: SanityImageRef }) {
+  const desktopSrc = sanityImageUrl(image, ...EXPAND_DESKTOP_CROP, 90);
+  const mobileSrc = sanityImageUrl(image, ...EXPAND_MOBILE_CROP, 90);
   const containerRef = useRef<HTMLDivElement>(null);
   const [progress, setProgress] = useState(0);
 
@@ -87,9 +142,11 @@ function ExpandBox({ isVideo, src, link }: { isVideo?: boolean, src: string, lin
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
-  // Ukuran bergerak dari 60vw/vh membesar ke 100vw/vh
-  const width = 60 + progress * 40; 
-  const height = 60 + progress * 40;
+  const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+  const startW = isMobile ? 88 : 60;
+  const startH = isMobile ? 50 : 60;
+  const width = startW + progress * (100 - startW);
+  const height = startH + progress * (100 - startH);
 
   const content = (
     <div 
@@ -97,9 +154,13 @@ function ExpandBox({ isVideo, src, link }: { isVideo?: boolean, src: string, lin
       style={{ width: `${width}vw`, height: `${height}vh` }}
     >
       {isVideo ? (
-        <video src={src} autoPlay loop muted playsInline className="w-full h-full object-cover" />
+        <SmartVideo src={src!} className="w-full h-full object-cover" />
       ) : (
-        <img src={src} alt="Expand" className="w-full h-full object-cover" />
+        // OPTIMASI NEXT/IMAGE
+        <>
+          <Image src={desktopSrc} alt="Expand" fill quality={100} unoptimized sizes="80vw" className="object-cover hidden md:block" />
+          <Image src={mobileSrc} alt="Expand" fill quality={100} unoptimized sizes="100vw" className="object-cover md:hidden" />
+        </>
       )}
     </div>
   );
@@ -107,7 +168,7 @@ function ExpandBox({ isVideo, src, link }: { isVideo?: boolean, src: string, lin
   return (
     <div ref={containerRef} className="h-[200vh] w-full relative bg-white">
       <div className="sticky top-0 h-screen flex items-center justify-center overflow-hidden">
-        {link ? <Link href={link} className="flex justify-center items-center">{content}</Link> : content}
+        {link ? <Link href={link} className="flex justify-center items-center w-full h-full">{content}</Link> : content}
       </div>
     </div>
   );
@@ -127,7 +188,7 @@ function ZoomText({ topText, bottomText }: { topText: string, bottomText: string
       const windowHeight = window.innerHeight;
       let p = 0;
       if (rect.top <= 0) {
-        p = Math.abs(rect.top) / windowHeight; 
+        p = Math.abs(rect.top) / windowHeight;
       }
       setProgress(Math.min(Math.max(p, 0), 1));
     };
@@ -135,18 +196,18 @@ function ZoomText({ topText, bottomText }: { topText: string, bottomText: string
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
-  const scale = 1 + progress * 25; 
-  const blur = progress * 15;      
-  const opacity = 1 - progress * 1.5; 
+  const scale = 1 + progress * 25;
+  const blur = progress * 15;
+  const opacity = 1 - progress * 1.5;
 
   return (
     <div ref={containerRef} className="h-[200vh] w-full relative bg-white">
-      <div className="sticky top-0 h-screen flex flex-col items-center justify-center overflow-hidden">
-        <h2 className="text-3xl md:text-5xl font-medium text-black z-10 transition-opacity mb-4" style={{ opacity: opacity }}>
+      <div className="sticky top-0 h-screen flex flex-col items-center justify-center overflow-hidden text-center px-4">
+        <h2 className="text-2xl md:text-5xl font-medium text-black z-10 transition-opacity mb-4 max-w-2xl" style={{ opacity: opacity }}>
           {topText}
         </h2>
-        <h2 
-          className="text-6xl md:text-[150px] font-black uppercase text-black transform-origin-center will-change-transform leading-none"
+        <h2
+          className="text-[18vw] md:text-[150px] font-black text-black transform-origin-center will-change-transform leading-none"
           style={{ transform: `scale(${scale})`, filter: `blur(${blur}px)`, opacity: opacity }}
         >
           {bottomText}
@@ -172,26 +233,31 @@ function BigSlider({ slides }: { slides: any[] }) {
   if (!slides || slides.length === 0) return null;
 
   return (
-    <section className="py-24 bg-white px-4 md:px-12">
+    <section className="py-10 md:py-24 bg-white px-0 md:px-12">
       <div className="max-w-[1360px] mx-auto">
-        
+
         {/* Track Slider */}
-        <div ref={scrollRef} className="flex overflow-x-auto gap-6 snap-x snap-mandatory hide-scrollbar">
-          {slides.map((slide, i) => (
-            <Link key={i} href={slide.link || '#'} className="min-w-full h-[40vh] md:h-[624px] snap-center shrink-0 block group overflow-hidden relative">
-              <img src={slide.imageUrl} className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-700" />
-            </Link>
-          ))}
+        <div ref={scrollRef} className="flex overflow-x-auto gap-0 md:gap-6 snap-x snap-mandatory hide-scrollbar">
+          {slides.map((slide, i) => {
+            const desktopSrc = sanityImageUrl(slide.image, ...SLIDER_DESKTOP_CROP, 90);
+            const mobileSrc = sanityImageUrl(slide.image, ...SLIDER_MOBILE_CROP, 90);
+            return (
+              <Link key={i} href={slide.link || '#'} className="min-w-full h-[58vw] md:h-[624px] snap-center shrink-0 block group overflow-hidden relative">
+                <img src={desktopSrc} className="absolute inset-0 w-full h-full object-cover hidden md:block group-hover:scale-105 transition-transform duration-700" alt="" />
+                <img src={mobileSrc} className="absolute inset-0 w-full h-full object-cover md:hidden group-hover:scale-105 transition-transform duration-700" alt="" />
+              </Link>
+            );
+          })}
         </div>
 
         {/* Tombol Panah Kiri Kanan */}
-        <div className="flex gap-4 mt-8 justify-end">
-           <button onClick={() => scroll('left')} className="w-12 h-12 rounded-full border border-gray-300 flex items-center justify-center hover:bg-gray-100 transition-colors">
-              <ChevronLeft className="w-6 h-6" strokeWidth={1.5} />
-           </button>
-           <button onClick={() => scroll('right')} className="w-12 h-12 rounded-full border border-gray-300 flex items-center justify-center hover:bg-gray-100 transition-colors">
-              <ChevronRight className="w-6 h-6" strokeWidth={1.5} />
-           </button>
+        <div className="flex gap-3 mt-5 md:mt-8 justify-end px-4 md:px-0">
+          <button onClick={() => scroll('left')} className="w-10 h-10 md:w-12 md:h-12 rounded-full border border-gray-300 flex items-center justify-center hover:bg-gray-100 transition-colors">
+            <ChevronLeft className="w-5 h-5 md:w-6 md:h-6" strokeWidth={1.5} />
+          </button>
+          <button onClick={() => scroll('right')} className="w-10 h-10 md:w-12 md:h-12 rounded-full border border-gray-300 flex items-center justify-center hover:bg-gray-100 transition-colors">
+            <ChevronRight className="w-5 h-5 md:w-6 md:h-6" strokeWidth={1.5} />
+          </button>
         </div>
 
       </div>
@@ -204,37 +270,55 @@ function BigSlider({ slides }: { slides: any[] }) {
 // 5. MAIN LAYOUT BERDASARKAN ALUR BOSE.COM
 // ==========================================
 export default function ExploreLayout({ data, products }: { data: any, products: any[] }) {
+  const hero1Desktop = sanityImageUrl(data.heroImage1, ...HERO_DESKTOP_CROP, 90);
+  const hero1Mobile = sanityImageUrl(data.heroImage1, ...HERO_MOBILE_CROP, 90);
+
   return (
     <div className="bg-white">
-      
+
       {/* 1. HERO 1: Fullscreen Gambar & Teks Tengah */}
-      {data.heroImageUrl1 && (
+      {data.heroImage1 && (
         <section className="relative w-full h-screen flex flex-col items-center justify-center text-center overflow-hidden">
-          <img src={data.heroImageUrl1} className="absolute inset-0 w-full h-full object-cover" />
+          <Image
+            src={hero1Desktop}
+            alt="Hero Background"
+            fill
+            priority
+            sizes="100vw"
+            className="object-cover hidden md:block"
+          />
+          <Image
+            src={hero1Mobile}
+            alt="Hero Background"
+            fill
+            priority
+            sizes="100vw"
+            className="object-cover md:hidden"
+          />
           <div className="absolute inset-0 bg-black/30" />
-          <div className="relative z-10 text-white px-4">
-             <h2 className="text-2xl md:text-5xl font-medium mb-4">{data.heroText1Top}</h2>
-             <h1 className="text-4xl md:text-8xl font-black uppercase tracking-tighter">{data.heroText1Bottom}</h1>
+          <div className="relative z-10 text-white px-6 text-center">
+            <h2 className="text-xl md:text-5xl font-medium mb-3 md:mb-4">{data.heroText1Top}</h2>
+            <h1 className="text-4xl md:text-8xl font-black tracking-tighter">{data.heroText1Bottom}</h1>
           </div>
         </section>
       )}
 
       {/* 2. HERO 2: Judul Teks + Gambar Membesar */}
-      {data.heroImageUrl2 && (
+      {data.heroImage2 && (
         <>
-          <div className="bg-white pt-32 pb-10 text-center px-4">
-             <h2 className="text-3xl md:text-5xl font-black uppercase tracking-tighter">{data.heroText2}</h2>
+          <div className="bg-white pt-16 md:pt-32 pb-8 md:pb-10 text-center px-6">
+            <h2 className="text-2xl md:text-5xl font-black tracking-tighter">{data.heroText2}</h2>
           </div>
-          <ExpandBox src={data.heroImageUrl2} link="/shop" />
+          <ExpandBox image={data.heroImage2} link="/shop" />
         </>
       )}
 
       {/* 3. HERO 3: Teks Tembus Pandang Membesar ke Gambar */}
-      {data.heroImageUrl3 && (
-        <TextMaskReveal 
-          topText={data.heroText3Top} 
-          bottomText={data.heroText3Bottom} 
-          imageUrl={data.heroImageUrl3} 
+      {data.heroImage3 && (
+        <TextMaskReveal
+          topText={data.heroText3Top}
+          bottomText={data.heroText3Bottom}
+          image={data.heroImage3}
         />
       )}
 
@@ -247,8 +331,8 @@ export default function ExploreLayout({ data, products }: { data: any, products:
       )}
 
       {/* 6. EXPAND GAMBAR 1 */}
-      {data.expandImage1Url && (
-        <ExpandBox src={data.expandImage1Url} link={data.expandImage1Link} />
+      {data.expandImage1 && (
+        <ExpandBox image={data.expandImage1} link={data.expandImage1Link} />
       )}
 
       {/* 7. ZOOM TEKS 2 (Makin dekat makin blur) */}
@@ -257,18 +341,58 @@ export default function ExploreLayout({ data, products }: { data: any, products:
       )}
 
       {/* 8. EXPAND VIDEO (Autoplay Berulang Tanpa Diklik) */}
-      {data.expandVideoUrl && (
-        <ExpandBox isVideo={true} src={data.expandVideoUrl} />
-      )}
+      {(() => {
+        const fileUrl: string | null = data.expandVideoUrl || null;
+        const linkUrl: string | null = data.expandVideoLinkUrl || null;
+        const ytMatch = linkUrl?.match(/(?:youtu\.be\/|v\/|watch\?v=|embed\/)([^#&?]{11})/);
+        const ytId = ytMatch ? ytMatch[1] : null;
+        const isDirectVideoLink = linkUrl && /\.(mp4|webm|mov|ogg)(\?.*)?$/i.test(linkUrl);
+        const isExternalLink = linkUrl && !ytId && !isDirectVideoLink;
+
+        if (fileUrl) {
+          return <ExpandBox isVideo={true} src={fileUrl} />;
+        }
+        if (isDirectVideoLink) {
+          return <ExpandBox isVideo={true} src={linkUrl!} />;
+        }
+        if (ytId) {
+          return (
+            <div className="w-full aspect-video bg-black overflow-hidden">
+              <iframe
+                src={`https://www.youtube-nocookie.com/embed/${ytId}?autoplay=1&mute=1&loop=1&playlist=${ytId}&controls=0&modestbranding=1`}
+                className="w-full h-full"
+                allow="autoplay; encrypted-media"
+                allowFullScreen
+              />
+            </div>
+          );
+        }
+        if (isExternalLink) {
+          return (
+            <div className="w-full py-24 flex flex-col items-center justify-center bg-[#111] text-white text-center gap-6">
+              <p className="text-xl font-black uppercase tracking-widest">Experience It Live</p>
+              <a
+                href={linkUrl!}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-3 px-10 py-4 bg-white text-black font-black text-[12px] uppercase tracking-[0.2em] hover:bg-gray-100 transition-colors"
+              >
+                Tonton Demo
+              </a>
+            </div>
+          );
+        }
+        return null;
+      })()}
 
       {/* 9. EXPAND GAMBAR 2 */}
-      {data.expandImage2Url && (
-        <ExpandBox src={data.expandImage2Url} link={data.expandImage2Link} />
+      {data.expandImage2 && (
+        <ExpandBox image={data.expandImage2} link={data.expandImage2Link} />
       )}
 
       {/* 10. PRODUCT GRID (Hanya nampilin produk Purpose ini) */}
-      <section className="max-w-[1440px] mx-auto px-4 md:px-8 lg:px-12 py-32 bg-white">
-        <h2 className="text-4xl md:text-[56px] font-black tracking-tighter uppercase mb-12 text-center text-[#131317]">
+      <section className="max-w-[1440px] mx-auto px-4 md:px-8 lg:px-12 py-16 md:py-32 bg-white">
+        <h2 className="text-3xl md:text-[56px] font-black tracking-tighter mb-8 md:mb-12 text-center text-[#131317]">
           {data.productSectionTitle || `Max out your ${data.title}`}
         </h2>
         

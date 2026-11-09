@@ -1,46 +1,78 @@
 "use client";
 
 import { useState, useEffect } from 'react';
-import { db } from '@/lib/firebase';
-import { collection, query, where, getDocs } from 'firebase/firestore';
+
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
-import { Search, ShieldCheck, Truck, Package, CheckCircle2, AlertCircle } from 'lucide-react';
+import Link from 'next/link';
+import TrackingTimeline from '@/components/TrackingTimeline';
+import { Search, ShieldCheck, Truck, Package, CheckCircle2, AlertCircle, Store, MapPin, ArrowLeft } from 'lucide-react';
 
 export default function TrackOrderPage() {
-  const [orderIdInput, setOrderIdInput] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const [emailInput, setEmailInput] = useState('');
   const [order, setOrder] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
 
-  // Auto-track jika ada parameter ?id=... di URL
+  // Auto-fill dari URL params (?id=xxx&email=xxx)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const id = params.get('id');
-    if (id) {
-      setOrderIdInput(id);
-      handleTrack(id);
-    }
+    const resi = params.get('resi');
+    const email = params.get('email');
+    if (id) setSearchInput(id);
+    else if (resi) setSearchInput(resi);
+    if (email) setEmailInput(email);
   }, []);
 
-  const handleTrack = async (targetId?: string) => {
-    const idToSearch = targetId || orderIdInput;
-    if (!idToSearch.trim()) return;
+  // Cek status login untuk bypass email verification
+  useEffect(() => {
+    const { auth } = require('@/lib/firebase');
+    const { onAuthStateChanged } = require('firebase/auth');
+    return onAuthStateChanged(auth, (user: any) => {
+      setIsLoggedIn(!!user && !user.isAnonymous);
+    });
+  }, []);
+
+  const handleTrack = async () => {
+    const input = searchInput.trim();
+    if (!input) return;
+
+    // Guest harus memasukkan email untuk verifikasi
+    if (!isLoggedIn && !emailInput.trim()) {
+      setError('Masukkan email yang digunakan saat checkout untuk verifikasi.');
+      return;
+    }
 
     setLoading(true);
     setError('');
     setOrder(null);
 
     try {
-      const q = query(collection(db, "orders"), where("orderId", "==", idToSearch.trim()));
-      const snapshot = await getDocs(q);
+      // Coba cari by orderId dulu, fallback ke trackingNumber (resi)
+      const emailParam = !isLoggedIn ? `&email=${encodeURIComponent(emailInput.trim())}` : '';
+      let res = await fetch(`/api/orders/lookup?orderId=${encodeURIComponent(input)}${emailParam}`);
 
-      if (!snapshot.empty) {
-        setOrder(snapshot.docs[0].data());
-      } else {
-        setError('Order ID tidak ditemukan. Periksa kembali kombinasi kode Anda.');
+      // Kalau tidak ketemu by orderId, coba by resi
+      if (res.status === 404) {
+        res = await fetch(`/api/orders/lookup?resi=${encodeURIComponent(input)}${emailParam}`);
       }
+
+      if (res.status === 403) {
+        setError('Email tidak cocok dengan data pesanan. Periksa kembali email yang digunakan saat checkout.');
+        return;
+      }
+
+      if (!res.ok) {
+        setError('Order ID atau nomor resi tidak ditemukan. Periksa kembali kode Anda.');
+        return;
+      }
+
+      setOrder(await res.json());
     } catch (err) {
+      console.error(err);
       setError('Gagal memuat status pelacakan. Hubungi customer support.');
     } finally {
       setLoading(false);
@@ -53,23 +85,37 @@ export default function TrackOrderPage() {
       
       <div className="flex-grow max-w-[800px] w-full mx-auto px-4 pt-28 pb-32">
         <div className="text-center mb-12">
+          <Link href="/" className="inline-flex items-center gap-2 text-xs font-bold text-gray-400 uppercase tracking-widest hover:text-black transition-colors mb-6">
+            <ArrowLeft size={13} /> Kembali ke Beranda
+          </Link>
           <h1 className="text-3xl md:text-5xl font-black uppercase tracking-tight mb-3">Track Your Order</h1>
           <p className="text-sm text-gray-500 font-medium">Pantau status pesanan dan nomor resi kurir logistik Anda.</p>
         </div>
 
         {/* INPUT BOX SEARCH */}
-        <div className="bg-gray-50 border border-gray-200 p-6 rounded-2xl flex gap-3 mb-12 shadow-sm">
-          <input 
+        <div className="bg-gray-50 border border-gray-200 p-6 rounded-2xl flex flex-col gap-3 mb-12 shadow-sm">
+          <input
             type="text"
-            value={orderIdInput}
-            onChange={(e) => setOrderIdInput(e.target.value)}
-            placeholder="Masukkan Order ID (Contoh: PAI-ORDER-1716...)"
-            className="flex-1 bg-white border border-gray-300 px-4 py-3.5 rounded-xl outline-none focus:border-black text-sm font-bold uppercase tracking-wide"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && handleTrack()}
+            placeholder="Nomor Resi atau Order ID (Contoh: BOSE-ORDER-xxx)"
+            className="bg-white border border-gray-300 px-4 py-3.5 rounded-xl outline-none focus:border-black text-sm font-bold uppercase tracking-wide"
           />
-          <button 
+          {!isLoggedIn && (
+            <input
+              type="email"
+              value={emailInput}
+              onChange={(e) => setEmailInput(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && handleTrack()}
+              placeholder="Email yang digunakan saat checkout"
+              className="bg-white border border-gray-300 px-4 py-3.5 rounded-xl outline-none focus:border-black text-sm font-medium"
+            />
+          )}
+          <button
             onClick={() => handleTrack()}
             disabled={loading}
-            className="bg-black text-white px-8 rounded-xl font-bold uppercase tracking-widest text-xs hover:bg-gray-800 transition flex items-center gap-2"
+            className="bg-black text-white px-8 py-3.5 rounded-xl font-bold uppercase tracking-widest text-xs hover:bg-gray-800 transition flex items-center justify-center gap-2"
           >
             {loading ? 'Searching...' : <><Search size={14}/> Track</>}
           </button>
@@ -109,48 +155,122 @@ export default function TrackOrderPage() {
                 </div>
               </div>
 
-              {/* STEP 2: PAID */}
+{/* STEP 2: PAID */}
               <div className="flex gap-4 items-start relative z-10">
                 <div className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 border shadow-sm ${
-                  (order.status === 'PAID' || order.status === 'SHIPPED') ? 'bg-black text-white border-black' : 'bg-white text-gray-300 border-gray-200'
+                  ['PAID', 'SHIPPED', 'COMPLETED'].includes(order.status) ? 'bg-black text-white border-black' : 'bg-white text-gray-300 border-gray-200'
                 }`}>
                   <ShieldCheck size={16} />
                 </div>
                 <div>
-                  <h4 className={`font-bold text-sm ${(order.status === 'PAID' || order.status === 'SHIPPED') ? 'text-black' : 'text-gray-400'}`}>Pembayaran Terverifikasi</h4>
+                  <h4 className={`font-bold text-sm ${['PAID', 'SHIPPED', 'COMPLETED'].includes(order.status) ? 'text-black' : 'text-gray-400'}`}>Pembayaran Terverifikasi</h4>
                   <p className="text-xs text-gray-500 mt-0.5">Dana berhasil diverifikasi otomatis oleh sistem Midtrans.</p>
                 </div>
               </div>
 
-              {/* STEP 3: SHIPPED */}
+              {/* [+] STEP 2.5: PROCESSING / PACKING */}
+              {['PAID', 'SHIPPED', 'COMPLETED'].includes(order.status) && (
+                <div className="flex gap-4 items-start relative z-10">
+                  <div className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 border shadow-sm bg-black text-white border-black">
+                    <Package size={16} />
+                  </div>
+                  <div>
+                    <h4 className="font-bold text-sm text-black">Sedang Diproses</h4>
+                    <p className="text-xs text-gray-500 mt-0.5">Pesanan Anda sedang disiapkan dan dikemas oleh tim kami.</p>
+                  </div>
+                </div>
+              )}
+
+              {/* STEP 3: SHIPPED / READY FOR PICKUP */}
               <div className="flex gap-4 items-start relative z-10">
-                <div className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 border shadow-sm ${
-                  order.status === 'SHIPPED' ? 'bg-green-600 text-white border-green-600' : 'bg-white text-gray-300 border-gray-200'
+                <div className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 border shadow-sm transition-colors ${
+                  ['SHIPPED', 'COMPLETED'].includes(order.status) ? 'bg-green-600 text-white border-green-600' : 'bg-white text-gray-300 border-gray-200'
                 }`}>
-                  <Truck size={16} />
+                  {order.address?.street === 'AMBIL DI TOKO' ? <Store size={16} /> : <Truck size={16} />}
                 </div>
                 <div className="flex-1">
-                  <h4 className={`font-bold text-sm ${order.status === 'SHIPPED' ? 'text-green-700' : 'text-gray-400'}`}>Dalam Pengiriman Kurir</h4>
-                  {order.status === 'SHIPPED' ? (
-                    <div className="bg-green-50/50 border border-green-200 p-3 rounded-xl mt-2 text-xs text-gray-700 font-medium">
-                      <p className="font-bold text-black uppercase tracking-wide">Ekspedisi: JNE Reguler</p>
-                      <p className="mt-1">Nomor Resi Resmi: <span className="font-mono font-bold bg-white border px-1.5 py-0.5 rounded text-black shadow-sm">{order.trackingNumber}</span></p>
-                    </div>
+                  {order.address?.street === 'AMBIL DI TOKO' ? (
+                    /* JIKA KUSTOMER PILIH AMBIL DI TOKO */
+                    <>
+                      <h4 className={`font-bold text-sm ${['SHIPPED', 'COMPLETED'].includes(order.status) ? 'text-green-700' : 'text-gray-400'}`}>
+                        Siap Diambil di Toko
+                      </h4>
+                      {['SHIPPED', 'COMPLETED'].includes(order.status) ? (
+                        <div className="bg-blue-50 border border-blue-200 p-4 rounded-xl mt-2 text-xs text-blue-800 font-medium shadow-sm">
+                          <p className="font-bold uppercase tracking-wide text-[13px] mb-2">Silakan Datang ke Toko</p>
+                          <p>Lokasi Pengambilan: <strong className="text-black">{order.address?.city}</strong></p>
+                          
+                          {/* DETAIL ALAMAT TOKO */}
+                          {order.address?.storeAddress && <p className="text-[11px] text-gray-600 mt-1 mb-2 leading-relaxed">{order.address.storeAddress}</p>}
+                          
+                          {/* TOMBOL GOOGLE MAPS BESAR */}
+                          {order.address?.mapsUrl && (
+                            <a href={order.address.mapsUrl} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-2 bg-[#131317] text-white px-5 py-2.5 rounded-lg text-[10px] font-bold uppercase tracking-widest hover:bg-black transition-colors shadow-md w-max">
+                              <MapPin size={14} /> Lihat Arahan Maps
+                            </a>
+                          )}
+                           
+                           <p className="mt-4 pt-3 border-t border-blue-200 text-[11px] italic opacity-80">
+                             *Harap tunjukkan halaman ini beserta KTP Anda kepada staff toko kami.
+                           </p>
+                         </div>
+                       ) : (
+                         <p className="text-xs text-gray-400 mt-0.5">Pesanan Anda sedang disiapkan di gudang toko.</p>
+                       )}
+                     </>
                   ) : (
-                    <p className="text-xs text-gray-400 mt-0.5">Pesanan sedang disiapkan di gudang logistik kami.</p>
+                     /* JIKA KUSTOMER PILIH DIKIRIM (DELIVERY NORMAL) */
+                     <>
+                       <h4 className={`font-bold text-sm ${['SHIPPED', 'COMPLETED'].includes(order.status) ? 'text-green-700' : 'text-gray-400'}`}>
+                         {['SHIPPED', 'COMPLETED'].includes(order.status) ? 'Dikirim Oleh Kurir' : 'Dalam Pengiriman Kurir'}
+                       </h4>
+                       {['SHIPPED', 'COMPLETED'].includes(order.status) && order.trackingNumber ? (
+                         <div className="mt-2 space-y-3">
+                           <div className="bg-green-50/50 border border-green-200 p-4 rounded-xl text-xs text-gray-700 font-medium shadow-sm">
+                             <p className="font-bold text-black uppercase tracking-wide">Ekspedisi: {(order.courier || 'jne').toUpperCase()}</p>
+                             <p className="mt-2">
+                               Nomor Resi Resmi: <br className="md:hidden" />
+                               <span className="font-mono font-bold bg-white border border-gray-300 px-2 py-1 rounded text-black shadow-sm md:ml-1 mt-1 md:mt-0 inline-block">
+                                 {order.trackingNumber}
+                               </span>
+                             </p>
+                           </div>
+                           <TrackingTimeline waybill={order.trackingNumber} courier={order.courier || 'jne'} />
+                         </div>
+                       ) : (
+                         <p className="text-xs text-gray-400 mt-0.5">Pesanan sedang dikemas di gudang logistik kami.</p>
+                       )}
+                     </>
                   )}
                 </div>
               </div>
 
-              {/* SYSTEM IF CANCELLED */}
-              {order.status === 'CANCELLED' && (
+              {/* STEP 4: COMPLETED (online delivery) */}
+              {order.status === 'COMPLETED' && order.address?.street !== 'AMBIL DI TOKO' && (
+                <div className="flex gap-4 items-start relative z-10">
+                  <div className="w-9 h-9 bg-emerald-600 text-white rounded-full flex items-center justify-center shrink-0 shadow-md">
+                    <CheckCircle2 size={16} />
+                  </div>
+                  <div>
+                    <h4 className="font-bold text-sm text-emerald-700">Paket Berhasil Diterima</h4>
+                    <p className="text-xs text-gray-500 mt-0.5">Pesanan selesai. Garansi 1 tahun sudah aktif di akun kamu.</p>
+                  </div>
+                </div>
+              )}
+
+              {/* SYSTEM IF CANCELLED OR EXPIRED */}
+              {(order.status === 'CANCELLED' || order.status === 'EXPIRED') && (
                 <div className="flex gap-4 items-start relative z-10 border-t border-dashed border-red-200 pt-6 mt-2">
-                  <div className="w-9 h-9 bg-red-100 text-red-600 rounded-full flex items-center justify-center shrink-0">
+                  <div className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${order.status === 'EXPIRED' ? 'bg-gray-100 text-gray-600' : 'bg-red-100 text-red-600'}`}>
                     <AlertCircle size={16} />
                   </div>
                   <div>
-                    <h4 className="font-bold text-sm text-red-700">Pesanan Dibatalkan</h4>
-                    <p className="text-xs text-red-800 mt-1 bg-red-50 p-2 rounded border border-red-100 font-medium italic">Reason: "{order.cancelReason}"</p>
+                    <h4 className={`font-bold text-sm ${order.status === 'EXPIRED' ? 'text-gray-700' : 'text-red-700'}`}>
+                      {order.status === 'EXPIRED' ? 'Pesanan Kedaluwarsa' : 'Pesanan Dibatalkan'}
+                    </h4>
+                    <p className={`text-xs mt-1 p-2 rounded border font-medium italic ${order.status === 'EXPIRED' ? 'bg-gray-50 border-gray-200 text-gray-700' : 'bg-red-50 border-red-100 text-red-800'}`}>
+                      Reason: "{order.cancelReason || (order.status === 'EXPIRED' ? 'Batas waktu pembayaran 2 hari telah berakhir.' : 'Pesanan dibatalkan.')}"
+                    </p>
                   </div>
                 </div>
               )}

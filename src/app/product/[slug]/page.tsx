@@ -1,19 +1,77 @@
-import { createClient } from 'next-sanity';
+import { Metadata } from 'next';
 import Header from '../../../components/Header';
 import Footer from '../../../components/Footer';
 import ProductDetail from '../../../components/ProductDetail';
 import { notFound } from 'next/navigation';
+import { getSanityClient, publishedSanityClient } from '@/lib/sanityServer';
 
-const sanityClient = createClient({
-  projectId: process.env.NEXT_PUBLIC_SANITY_PROJECT_ID || '',
-  dataset: process.env.NEXT_PUBLIC_SANITY_DATASET || 'production',
-  apiVersion: '2024-01-01',
-  useCdn: false,
-});
+export const revalidate = 0;
 
-export default async function ProductPage({ params }: { params: Promise<{ slug: string }> }) {
+// [+] FUNGSI DEWA: Kasih tau Next.js semua URL produk biar di-build statis (Loading 0 Detik!)
+export async function generateStaticParams() {
+  const products = await publishedSanityClient.fetch(`*[_type == "product" && defined(slug.current)]{ "slug": slug.current }`);
+  return products.map((product: any) => ({
+    slug: product.slug,
+  }));
+}
+
+// 1. FUNGSI BARU: Generate SEO Meta Tags Dinamis
+export async function generateMetadata({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ slug: string }>;
+  searchParams?: Promise<{ preview?: string }>;
+}): Promise<Metadata> {
+  const resolvedParams = await params;
+  const resolvedSearchParams = searchParams ? await searchParams : undefined;
+  const sanityClient = await getSanityClient(resolvedSearchParams?.preview);
+  
+  // Tarik data secukupnya saja khusus untuk keperluan SEO
+  const product = await sanityClient.fetch(`
+    *[_type == "product" && slug.current == $slug][0] {
+      name,
+      tagline,
+      "imageUrl": images[0].asset->url
+    }
+  `, { slug: resolvedParams.slug });
+
+  if (!product) {
+    return { title: 'Product Not Found | PT Prima Audio Indonesia' };
+  }
+
+  return {
+    title: `${product.name} | Bose Indonesia Official`,
+    description: product.tagline || `Beli ${product.name} bergaransi resmi hanya di PT Prima Audio Indonesia.`,
+    openGraph: {
+      title: `${product.name} | Bose Indonesia`,
+      description: product.tagline || `Jelajahi fitur dan spesifikasi ${product.name}.`,
+      images: product.imageUrl ? [{ url: product.imageUrl, width: 800, height: 600, alt: product.name }] : [],
+      type: 'website',
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title: `${product.name} | Bose Indonesia`,
+      description: product.tagline,
+      images: product.imageUrl ? [product.imageUrl] : [],
+    }
+  };
+}
+
+// export default async function ProductPage({ params }: ... KODE LAMA KAMU TETAP DI SINI)
+
+
+export default async function ProductPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ slug: string }>;
+  searchParams?: Promise<{ preview?: string }>;
+}) {
   // 1. Await params untuk Next.js 15+ (Ini yang bikin error hilang!)
   const resolvedParams = await params;
+  const resolvedSearchParams = searchParams ? await searchParams : undefined;
+  const sanityClient = await getSanityClient(resolvedSearchParams?.preview);
   
   // 2. Query Data Produk
   const productData = await sanityClient.fetch(`
@@ -29,11 +87,26 @@ export default async function ProductPage({ params }: { params: Promise<{ slug: 
         ...,
         "iconUrl": icon.asset->url
       },
-      "videoUrl": overviewVideo.asset->url,
+      "videoUrl": overviewVideo,
+      "videoFileUrl": overviewVideoFile.asset->url,
       features[] {
         ...,
-        "imageUrls": images[].asset->url
+        images[] {
+          ...,
+          "url": asset->url
+        }
       },
+      promoEndDate,
+      longDescriptions[] {
+        ...,
+        "videoUrl": videoUrl,
+        "videoFileUrl": videoFile.asset->url,
+        images[] {
+          ...,
+          "url": asset->url
+        }
+      },
+      "promoBanners": promoBanners[].asset->url, // [+] TAMBAHAN FETCH PROMO BANNERS SEAMLESS
       "boxImageUrl": boxImage.asset->url,
       relatedAccessories[]-> {
         _id,
@@ -55,10 +128,10 @@ export default async function ProductPage({ params }: { params: Promise<{ slug: 
   const navData = await sanityClient.fetch(`
     *[_type == "navigation"][0] {
       ...,
-      "shopPromo": { ..., "imageUrl": shopPromo.image.asset->url },
-      "explorePromo": { ..., "imageUrl": explorePromo.image.asset->url },
-      "supportPromo": { ..., "imageUrl": supportPromo.image.asset->url },
-      "mothersDayPromo": { ..., "imageUrl": mothersDayPromo.image.asset->url },
+      "shopPromo": { ...shopPromo, "imageUrl": shopPromo.image.asset->url },
+      "explorePromo": { ...explorePromo, "imageUrl": explorePromo.image.asset->url },
+      "supportPromo": { ...supportPromo, "imageUrl": supportPromo.image.asset->url },
+      "mothersDayPromo": { ...mothersDayPromo, "imageUrl": mothersDayPromo.image.asset->url },
       shopCategories[] { ..., "imageUrl": categoryImage.asset->url }
     }
   `);

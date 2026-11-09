@@ -1,11 +1,12 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@sanity/client';
+import { dbAdmin } from '@/lib/firebaseAdmin'; // [+] Import dipindah ke paling atas!
 
 const sanityClient = createClient({
-  projectId: '5ngxi1b8', 
-  dataset: 'production',
+  projectId: process.env.NEXT_PUBLIC_SANITY_PROJECT_ID || '', 
+  dataset: process.env.NEXT_PUBLIC_SANITY_DATASET || 'production',
   apiVersion: '2024-01-01',
-  useCdn: false,
+  useCdn: true,
 });
 
 export async function POST(request: Request) {
@@ -19,8 +20,23 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'API Key tidak ditemukan' }, { status: 500 });
     }
 
-    const settings = await sanityClient.fetch(`*[_type == "siteSettings"][0]{shippingConfig}`);
-    const originId = settings?.shippingConfig?.originId || '152'; 
+    // [+] LOGIKA ENTERPRISE: TARIK TITIK ORIGIN DARI TOKO HQ SECARA DINAMIS
+    let originId = '152'; // Default fallback ke Jakarta Pusat (152) jika HQ belum diset
+    
+    try {
+      const hqStoreSnap = await dbAdmin.collection('stores').where('type', '==', 'HQ').limit(1).get();
+      if (!hqStoreSnap.empty) {
+        const hqData = hqStoreSnap.docs[0].data();
+        
+        // Mengekstrak angka ID Kota dari teks alamat (Mencari format "ID Kota RajaOngkir: 153")
+        const matchRegex = hqData.address?.match(/ID Kota RajaOngkir:\s*(\d+)/i);
+        if (matchRegex && matchRegex[1]) {
+          originId = matchRegex[1];
+        }
+      }
+    } catch (error) {
+      console.error("Gagal menarik data Toko HQ:", error);
+    }
 
     // Nembak Ongkir ke URL KOMERCE V2
     const response = await fetch('https://rajaongkir.komerce.id/api/v1/calculate/domestic-cost', {

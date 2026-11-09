@@ -1,47 +1,61 @@
-import { createClient } from 'next-sanity';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import ExploreLayout from '@/components/ExploreLayout';
 import { notFound } from 'next/navigation';
+import { NAV_QUERY } from '@/lib/navQuery';
+import { getSanityClient, publishedSanityClient } from '@/lib/sanityServer';
 
-const sanityClient = createClient({
-  projectId: process.env.NEXT_PUBLIC_SANITY_PROJECT_ID || '',
-  dataset: process.env.NEXT_PUBLIC_SANITY_DATASET || 'production',
-  apiVersion: '2024-01-01',
-  useCdn: false,
-});
+// Paksa selalu fetch data terbaru dari Sanity, jangan pakai static cache
+export const revalidate = 0;
+
+// [+] FUNGSI DEWA: Kasih tau Next.js semua URL explore biar di-build statis (Loading 0 Detik!)
+export async function generateStaticParams() {
+  const purposes = await publishedSanityClient.fetch(`*[_type == "purpose" && defined(slug.current)]{ "slug": slug.current }`);
+  return purposes.map((purpose: any) => ({
+    slug: purpose.slug,
+  }));
+}
 
 // Ingat: Next.js 15 mewajibkan params berupa Promise yang di-await
-export default async function ExplorePage({ params }: { params: Promise<{ slug: string }> }) {
+export default async function ExplorePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ slug: string }>;
+  searchParams?: Promise<{ preview?: string }>;
+}) {
   const resolvedParams = await params;
+  const resolvedSearchParams = searchParams ? await searchParams : undefined;
+  const sanityClient = await getSanityClient(resolvedSearchParams?.preview);
   const slug = resolvedParams.slug;
 
   // 1. Fetch data Purpose spesifik (UPDATE: Narik semua data Hero Text baru buat Animasi Parallax)
   const purposeData = await sanityClient.fetch(`
     *[_type == "purpose" && slug.current == $slug][0] {
       title,
-      
-      "heroImageUrl1": heroImage1.asset->url,
+
+      heroImage1,
       heroText1Top,
       heroText1Bottom,
-      
-      "heroImageUrl2": heroImage2.asset->url,
+
+      heroImage2,
       heroText2,
-      
-      "heroImageUrl3": heroImage3.asset->url,
+
+      heroImage3,
       heroText3Top,
       heroText3Bottom,
-      
-      sliderImages[] { link, "imageUrl": image.asset->url },
-      
+
+      sliderImages[] { link, image },
+
       zoomText1Top, zoomText1Bottom,
-      "expandImage1Url": expandImage1.asset->url, expandImage1Link,
-      
+      expandImage1, expandImage1Link,
+
       zoomText2Top, zoomText2Bottom,
       "expandVideoUrl": expandVideo.asset->url,
-      
-      "expandImage2Url": expandImage2.asset->url, expandImage2Link,
-      
+      "expandVideoLinkUrl": expandVideoLink,
+
+      expandImage2, expandImage2Link,
+
       productSectionTitle
     }
   `, { slug });
@@ -52,17 +66,14 @@ export default async function ExplorePage({ params }: { params: Promise<{ slug: 
   // 2. Fetch produk yang di dalam array 'purposes'-nya ada referensi ke ID purpose ini
   const products = await sanityClient.fetch(`
     *[_type == "product" && references(*[_type == "purpose" && slug.current == $slug][0]._id)] {
-      _id, name, price, originalPrice, status, "slug": slug.current, 
-      "imageUrl": images[0].asset->url, filterFeatures, filterActivity, isNewItem,
+      _id, name, price, originalPrice, status, "slug": slug.current,
+      "imageUrl": images[0].asset->url, "filterFeatures": filterFeatures[]->title, filterActivity, isNewItem,
       variants[] { colorName, colorHex, "imageUrls": images[].asset->url }
     }
   `, { slug });
 
   // 3. Fetch Navigation untuk Header
-  const navData = await sanityClient.fetch(`*[_type == "navigation"][0] {
-    ...,
-    shopCategories[] { ..., "imageUrl": categoryImage.asset->url }
-  }`);
+  const navData = await sanityClient.fetch(NAV_QUERY);
 
   return (
     <main className="min-h-screen bg-white">

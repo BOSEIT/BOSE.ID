@@ -5,25 +5,55 @@ import { useRouter } from 'next/navigation';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import Link from 'next/link';
-import { CheckCircle2, MapPin, Plus, Edit2, X, Lock, ShieldCheck, HelpCircle, Truck, Search } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { CheckCircle2, MapPin, Plus, Edit2, X, Lock, Truck, Search, Store } from 'lucide-react';
+import { useEffect, useState, useRef } from 'react';
 import { auth, db } from '@/lib/firebase';
-import { onAuthStateChanged } from 'firebase/auth';
-import { collection, getDocs, doc, addDoc, updateDoc } from 'firebase/firestore';
+import { onAuthStateChanged, signInAnonymously } from 'firebase/auth';
+import { PremiumAlert, PremiumConfirm } from '@/lib/premiumAlert';
+
+import { collection, getDocs, doc, addDoc, updateDoc, getDoc, query, where, increment } from 'firebase/firestore';
+import { createClient } from 'next-sanity';
+import { baseProductId } from '@/lib/productKey';
+
+const sanityClient = createClient({
+  projectId: process.env.NEXT_PUBLIC_SANITY_PROJECT_ID || '',
+  dataset: process.env.NEXT_PUBLIC_SANITY_DATASET || 'production',
+  apiVersion: '2024-01-01',
+  useCdn: true,
+});
+
+const NAV_QUERY = `*[_type == "navigation"][0] {
+  ...,
+  "shopPromo": { ...shopPromo, "imageUrl": shopPromo.image.asset->url },
+  "explorePromo": { ...explorePromo, "imageUrl": explorePromo.image.asset->url },
+  "supportPromo": { ...supportPromo, "imageUrl": supportPromo.image.asset->url },
+  "mothersDayPromo": { ...mothersDayPromo, "imageUrl": mothersDayPromo.image.asset->url },
+  shopCategories[] { ..., "imageUrl": categoryImage.asset->url }
+}`;
 
 export default function CheckoutPage() {
   const { cart, clearCart } = useCartStore();
   const router = useRouter();
-  
+
+  const [navData, setNavData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [user, setUser] = useState<any>(null);
   const [addresses, setAddresses] = useState<any[]>([]);
   const [selectedAddress, setSelectedAddress] = useState<any>(null);
+  const [userTier, setUserTier] = useState('BRONZE');
+  const [taxRate, setTaxRate] = useState(11); 
+
+
+  // [+] STATE SISTEM POIN LOYALTI
+  const [bosePoints, setBosePoints] = useState(0);
+  const [pointsToUse, setPointsToUse] = useState<number | ''>(''); // [+] STATE PAJAK DINAMIS
   
   // --- STATE LIVE SEARCH KOTA ---
   const [citySuggestions, setCitySuggestions] = useState<any[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
+  const searchTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const [showAddressForm, setShowAddressForm] = useState(false);
   const [editingAddressId, setEditingAddressId] = useState<string | null>(null);
@@ -39,6 +69,15 @@ export default function CheckoutPage() {
   const [shippingOptions, setShippingOptions] = useState<any[]>([]);
   const [selectedShippingCost, setSelectedShippingCost] = useState<number>(0);
   const [loadingShipping, setLoadingShipping] = useState(false);
+  const [subsidySettings, setSubsidySettings] = useState<any>(null);
+
+  // [+] STATE UNTUK FITUR CLICK & COLLECT (AMBIL DI TOKO)
+  const [deliveryMethod, setDeliveryMethod] = useState<'DELIVERY' | 'PICKUP'>('DELIVERY');
+  const [storesList, setStoresList] = useState<any[]>([]);
+  const [selectedPickupStore, setSelectedPickupStore] = useState<any>(null);
+  const [storeSearch, setStoreSearch] = useState('');
+  const [showAvailableOnly, setShowAvailableOnly] = useState(false);
+  const [cartStocks, setCartStocks] = useState<Record<string, any>>({});
 
   // --- STATE PROMO CODE ---
   const [promoInput, setPromoInput] = useState('');
@@ -48,27 +87,53 @@ export default function CheckoutPage() {
 
   const subtotal = cart.reduce((total, item) => total + (item.price * item.quantity), 0);
 
+  // --- KALKULASI SUBSIDI ONGKIR ---
+  const today = new Date().toISOString().split('T')[0];
+  const subsidyActive = subsidySettings?.subsidyEnabled === true
+    && (!subsidySettings?.subsidyStartDate || today >= subsidySettings.subsidyStartDate)
+    && (!subsidySettings?.subsidyEndDate || today <= subsidySettings.subsidyEndDate)
+    && deliveryMethod === 'DELIVERY';
+  const shippingSubsidy = subsidyActive
+    ? Math.min(selectedShippingCost, subsidySettings?.subsidyAmount || 0)
+    : 0;
+  const customerShippingCost = selectedShippingCost - shippingSubsidy;
+
   // --- LOGIKA MENGHITUNG DISKON PROMO ---
   let discountAmount = 0;
   if (appliedPromo) {
     if (appliedPromo.type === 'percentage') {
       const calc = subtotal * (appliedPromo.value / 100);
       discountAmount = appliedPromo.maxDiscount ? Math.min(calc, appliedPromo.maxDiscount) : calc;
-    } 
+    }
     else if (appliedPromo.type === 'fixed') {
       discountAmount = appliedPromo.value;
-    } 
+    }
     else if (appliedPromo.type === 'freeShipping') {
-      discountAmount = appliedPromo.maxDiscount ? Math.min(selectedShippingCost, appliedPromo.maxDiscount) : selectedShippingCost;
+      discountAmount = appliedPromo.maxDiscount ? Math.min(customerShippingCost, appliedPromo.maxDiscount) : customerShippingCost;
     }
   }
 
-  const taxDisplay = Math.round(subtotal - (subtotal / 1.11)); 
-  // Total akhir sekarang dikurangi diskon promo
-  const total = subtotal + selectedShippingCost - discountAmount;
+// [+] KALKULASI POIN (EARN & BURN)
+  const pointsDiscount = Number(pointsToUse) * 100; // 1 Poin = Rp 100
+  let multiplier = 1;
+  if (userTier === 'SILVER') multiplier = 1.5;
+  if (userTier === 'PLATINUM ELITE') multiplier = 2;
+  const pointsEarned = Math.floor((subtotal / 10000) * multiplier);
+
+  // Harga produk SUDAH termasuk PPN — taxAmount di sini cuma breakdown info
+  // (diekstrak dari dalam subtotal), bukan biaya tambahan di atas subtotal.
+  const taxAmount = Math.round(subtotal - subtotal / (1 + taxRate / 100));
+  const total = Math.max(0, subtotal + customerShippingCost - discountAmount - pointsDiscount);
 
   useEffect(() => {
-    const midtransScriptUrl = "https://app.sandbox.midtrans.com/snap/snap.js";
+    sanityClient.fetch(NAV_QUERY).then(setNavData).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const isSandbox = (process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY || '').startsWith('SB-');
+    const midtransScriptUrl = isSandbox
+      ? "https://app.sandbox.midtrans.com/snap/snap.js"
+      : "https://app.midtrans.com/snap/snap.js";
     const clientKey = process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY || "";
     let script = document.createElement('script');
     script.src = midtransScriptUrl;
@@ -85,45 +150,158 @@ export default function CheckoutPage() {
     return userAddresses;
   };
 
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
-      if (currentUser) {
-        setUser(currentUser);
-        const addrs = await fetchUserAddresses(currentUser.uid);
-        if (addrs.length > 0) handleSelectAddress(addrs[0]);
-      }
-    });
-    return () => unsubscribe();
-  }, []);
+  
 
-  const handleCitySearch = async (keyword: string) => {
-    if (keyword.length < 3) {
+    useEffect(() => {
+      // [+] FETCH DAFTAR TOKO UNTUK OPSI PICKUP
+      const fetchStores = async () => {
+        const snap = await getDocs(collection(db, "stores"));
+        setStoresList(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+      };
+      fetchStores();
+
+      getDoc(doc(db, "settings", "shipping")).then(snap => {
+        if (snap.exists()) setSubsidySettings(snap.data());
+      }).catch(() => {});
+
+
+      const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+        if (currentUser) {
+          setUser(currentUser);
+          const addrs = await fetchUserAddresses(currentUser.uid);
+          if (addrs.length > 0) handleSelectAddress(addrs[0]);
+
+          // [+] HITUNG KASTA MEMBER UNTUK VALIDASI PROMO
+          try {
+            const configSnap = await getDoc(doc(db, "settings", "global_config"));
+            const cData = configSnap.exists() ? configSnap.data() : { silverThreshold: 10000000, platinumThreshold: 30000000, taxRate: 11, isLive: false };
+            if (cData.taxRate) setTaxRate(cData.taxRate);
+            
+            // Tarik data poin pengguna
+            const userProfileSnap = await getDoc(doc(db, "users", currentUser.uid));
+            if (userProfileSnap.exists()) {
+              setBosePoints(userProfileSnap.data().bosePoints || 0);
+            }
+
+            const qOrders = query(collection(db, "orders"), where("customerEmail", "==", currentUser.email));
+            const snapOrders = await getDocs(qOrders);
+            const totalSpent = snapOrders.docs
+              .map(d => d.data())
+              .filter(o => ['PAID', 'SHIPPED', 'COMPLETED'].includes(o.status))
+              .reduce((sum, o) => sum + (o.totalAmount || 0), 0);
+
+            if (totalSpent >= cData.platinumThreshold) setUserTier('PLATINUM ELITE');
+            else if (totalSpent >= cData.silverThreshold) setUserTier('SILVER');
+            else setUserTier('BRONZE');
+          } catch (err) {
+            console.error("Gagal kalkulasi kasta di checkout", err);
+          }
+        }
+      });
+      return () => unsubscribe();
+    }, []);
+
+  // Fetch stock counts from Firestore (stocks field only — no SN registry)
+  const fetchCartStocks = async () => {
+    if (cart.length === 0) return;
+    // Stok toko diambil dari Accurate; segarkan dulu kalau sudah basi (maks 8 detik).
+    await Promise.race([
+      fetch('/api/accurate/sync-stock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'stale' }) }).catch(() => null),
+      new Promise((r) => setTimeout(r, 8000)),
+    ]);
+    const uniqueProductIds = [...new Set(cart.map(item => baseProductId(item)))];
+    const stocksMap: Record<string, any> = {};
+    await Promise.all(uniqueProductIds.map(async (productId) => {
+      try {
+        const snap = await getDoc(doc(db, 'products', productId));
+        if (snap.exists()) stocksMap[productId] = snap.data().stocks || {};
+      } catch (e) {
+        console.warn('[CartStocks] Failed to fetch', productId, e);
+      }
+    }));
+    setCartStocks(stocksMap);
+  };
+
+  const checkStoreAvailability = (storeId: string): { isAvailable: boolean; isLowStock: boolean; stockInfo: string } => {
+    for (const item of cart) {
+      const productId = baseProductId(item);
+      const colorKey = item.color || 'Standard';
+      const stock = cartStocks[productId]?.[storeId]?.[colorKey] ?? 0;
+      if (stock < item.quantity) return { isAvailable: false, isLowStock: false, stockInfo: `Stok habis` };
+      if (stock < 3) return { isAvailable: true, isLowStock: true, stockInfo: `Tersisa ${stock}` };
+    }
+    return { isAvailable: true, isLowStock: false, stockInfo: 'Tersedia' };
+  };
+
+  // Fetch stock counts when stores list loads or cart changes
+  useEffect(() => {
+    if (storesList.length > 0 && cart.length > 0) fetchCartStocks();
+  }, [storesList, cart]);
+
+  // Trigger shipping fetch when cityId changes
+  useEffect(() => {
+    if (user) return;
+    if (guestForm.cityId) {
+      handleSelectAddress({ ...guestForm, id: 'guest-address' });
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [guestForm.cityId]);
+
+  // Keep isGuestFormValid in sync with all required fields
+  useEffect(() => {
+    if (user) return;
+    const { firstName, email, street, cityId, phone } = guestForm;
+    setIsGuestFormValid(!!(firstName && email && street && cityId && phone));
+  }, [user, guestForm.firstName, guestForm.email, guestForm.street, guestForm.cityId, guestForm.phone]);
+
+  const handleCitySearch = (keyword: string) => {
+    // Bersihkan timer sebelumnya supaya tidak nembak tiap huruf
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+
+    if (!keyword || keyword.length < 5) {
       setCitySuggestions([]);
       setShowSuggestions(false);
       return;
     }
-    
-    setIsSearching(true);
-    try {
-      const res = await fetch(`/api/cities?search=${encodeURIComponent(keyword)}`);
-      const data = await res.json();
-      if (Array.isArray(data) && data.length > 0) {
-        setCitySuggestions(data);
-        setShowSuggestions(true);
-      } else {
-        setCitySuggestions([]);
+
+    // Tunggu 400ms setelah user berhenti ngetik
+    searchTimerRef.current = setTimeout(async () => {
+      // Cancel request sebelumnya yang masih jalan
+      if (abortControllerRef.current) abortControllerRef.current.abort();
+      abortControllerRef.current = new AbortController();
+
+      setIsSearching(true);
+      try {
+        const res = await fetch(`/api/cities?search=${encodeURIComponent(keyword)}`, {
+          signal: abortControllerRef.current.signal,
+        });
+        const data = await res.json();
+        if (Array.isArray(data) && data.length > 0) {
+          setCitySuggestions(data);
+          setShowSuggestions(true);
+        } else {
+          setCitySuggestions([]);
+          setShowSuggestions(false);
+        }
+      } catch (err: any) {
+        if (err.name !== 'AbortError') console.error("Gagal cari kota", err);
+      } finally {
+        setIsSearching(false);
       }
-    } catch (err) {
-      console.error("Gagal cari kota", err);
-    } finally {
-      setIsSearching(false);
-    }
+    }, 400);
   };
 
   const handleSaveAddress = async () => {
     if (!user) return;
+    
+    // [+] Validasi tambahan agar nama & jalan wajib diisi
+    if (!addressForm.firstName || !addressForm.street || !addressForm.phone) {
+      PremiumAlert.fire({ title: 'Form Belum Lengkap', text: 'Mohon isi Nama Depan, Nomor Telepon, dan Alamat Lengkap.', icon: 'warning' });
+      return;
+    }
+    
     if (!addressForm.cityId) {
-      alert("Tolong ketik dan pilih kota dari kotak saran (suggestion box).");
+      PremiumAlert.fire({ title: 'Kota Tidak Valid', text: 'Tolong ketik dan pilih kota dari kotak saran (suggestion box).', icon: 'warning' });
       return;
     }
 
@@ -149,7 +327,21 @@ export default function CheckoutPage() {
 
   const openAddForm = () => {
     setEditingAddressId(null);
-    setAddressForm({ name: '', firstName: '', lastName: '', phone: '', street: '', city: '', cityId: '', zip: '', country: 'Indonesia' });
+    // [+] Auto-fill nama dari profil Google jika tersedia
+    const userFirstName = user?.displayName ? user.displayName.split(' ')[0] : '';
+    const userLastName = user?.displayName ? user.displayName.split(' ').slice(1).join(' ') : '';
+    
+    setAddressForm({ 
+      name: '', 
+      firstName: userFirstName, 
+      lastName: userLastName, 
+      phone: '', 
+      street: '', 
+      city: '', 
+      cityId: '', 
+      zip: '', 
+      country: 'Indonesia' 
+    });
     setShowAddressForm(true);
   };
 
@@ -164,7 +356,7 @@ export default function CheckoutPage() {
       const destId = addr.cityId; 
 
       if (!destId) {
-        alert("Alamat ini tidak memiliki ID Kota yang valid. Silakan edit alamat.");
+        PremiumAlert.fire({ title: 'Alamat Tidak Lengkap', text: 'Alamat ini tidak memiliki ID Kota yang valid. Silakan edit alamat.', icon: 'warning' });
         setLoadingShipping(false);
         return;
       }
@@ -206,7 +398,8 @@ export default function CheckoutPage() {
       const res = await fetch('/api/promo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: promoInput, subtotal })
+        // [+] LEMPAR KASTA KE API
+        body: JSON.stringify({ code: promoInput, subtotal, userTier, userId: user?.uid })
       });
       const data = await res.json();
       if (res.ok) {
@@ -230,82 +423,230 @@ export default function CheckoutPage() {
 
 
   const handlePay = async () => {
-    if (!selectedAddress) {
-      alert("Please select or enter a shipping address first.");
-      return;
-    }
-    if (selectedShippingCost === 0) {
-      alert("Please select a shipping method.");
-      return;
+    // Validasi beda antara Delivery dan Pickup
+    if (deliveryMethod === 'DELIVERY') {
+      if (!selectedAddress) {
+        PremiumAlert.fire({ title: 'Missing Info', text: 'Please select or enter a shipping address first.', icon: 'warning' });
+        return;
+      }
+      if (selectedShippingCost === 0 && shippingOptions.length > 0) {
+        PremiumAlert.fire({ title: 'Missing Info', text: 'Please select a shipping method.', icon: 'warning' });
+        return;
+      }
+    } else {
+      if (!selectedPickupStore) {
+        PremiumAlert.fire({ title: 'Missing Info', text: 'Pilih toko untuk lokasi pengambilan barang.', icon: 'warning' });
+        return;
+      }
+      // Khusus guest yang milih pickup, tetep harus ngisi minimal nama & kontak
+      if (!user && !isGuestFormValid) {
+        PremiumAlert.fire({ title: 'Missing Info', text: 'Mohon isi form Guest Information (Nama, Email, No HP) agar kami bisa menghubungi Anda.', icon: 'warning' });
+        return;
+      }
     }
     
     setLoading(true);
     try {
       const customerEmail = user ? user.email : guestForm.email;
-      const customerName = user ? `${addressForm.firstName} ${addressForm.lastName}`.trim() : `${guestForm.firstName} ${guestForm.lastName}`.trim();
-      const customerPhone = user ? addressForm.phone : guestForm.phone;
+      // Untuk user login: nama/phone dari alamat terpilih, fallback ke addressForm (saat isi form baru), lalu displayName
+      const activeAddr = selectedAddress || addressForm;
+      const customerName = user
+        ? (`${activeAddr.firstName || ''} ${activeAddr.lastName || ''}`.trim() || user.displayName || '')
+        : `${guestForm.firstName} ${guestForm.lastName}`.trim();
+      const customerPhone = user ? (activeAddr.phone || addressForm.phone || '') : guestForm.phone;
+
+      
+      const payloadAddress = deliveryMethod === 'PICKUP' 
+        ? { 
+            street: 'AMBIL DI TOKO', 
+            city: selectedPickupStore.name, 
+            zip: '-', 
+            phone: customerPhone,
+            mapsUrl: selectedPickupStore.mapsLink || '' 
+          } 
+        : selectedAddress;
+
+      // GA4 begin_checkout
+      if (typeof window !== 'undefined' && (window as any).gtag) {
+        (window as any).gtag('event', 'begin_checkout', {
+          currency: 'IDR',
+          value: total,
+          items: cart.map((item, idx) => ({
+            item_id: item.id,
+            item_name: item.name,
+            item_variant: item.color || undefined,
+            price: item.price,
+            quantity: item.quantity,
+            index: idx,
+          })),
+        });
+      }
+
+      // Token cuma dikirim buat akun asli (bukan sesi anonim guest) — dipakai server
+      // buat verifikasi saldo Bose Points beneran sebelum diskon poin diterapkan.
+      const idToken = (auth.currentUser && !auth.currentUser.isAnonymous)
+        ? await auth.currentUser.getIdToken().catch(() => null)
+        : null;
 
       const response = await fetch('/api/checkout', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          cart, 
-          shippingCost: selectedShippingCost, 
-          discount: discountAmount,
-          customerName, 
+        headers: {
+          'Content-Type': 'application/json',
+          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        },
+        body: JSON.stringify({
+          cart,
+          shippingCost: customerShippingCost,
+          shippingSubsidy: shippingSubsidy,
+          taxAmount: taxAmount,
+          customerName,
           customerEmail,
           customerPhone,
-          address: selectedAddress 
-        }) 
+          address: payloadAddress,
+          // DELIVERY tidak lagi auto-pilih cabang (nearest-branch guess-nya suka meleset) —
+          // storeId dikosongkan biar order masuk pool "belum diklaim" dan semua cabang bisa
+          // lihat & ambil manual lewat Order Management.
+          storeId: deliveryMethod === 'PICKUP' ? selectedPickupStore.id : null,
+          pointsUsed: Number(pointsToUse),
+          pointsEarned: pointsEarned,
+          promoCode: appliedPromo?.code || null,
+          userTier,
+          userId: user?.uid || null,
+        })
       });
       const data = await response.json();
 
       // Cek apakah ada token Snap dari Midtrans
       if (response.ok && data.token) {
-        
-        // 1. Simpan order ke Firebase
+        // Angka yang beneran dipakai server buat nge-charge Midtrans — dipakai lagi
+        // buat nulis dokumen order & motong poin, biar catatan Firestore-nya selalu
+        // sinkron sama yang beneran dibayar (bukan angka mentah hasil hitung browser).
+        const verifiedDiscount = typeof data.verifiedDiscount === 'number' ? data.verifiedDiscount : discountAmount;
+        const verifiedPointsUsed = typeof data.verifiedPointsUsed === 'number' ? data.verifiedPointsUsed : Number(pointsToUse);
+
+// 1. Simpan order ke Firebase
+        let firebaseOrderId = "";
         try {
-          await addDoc(collection(db, "orders"), {
+          // Guest (belum login) perlu sesi anonim dulu, karena Firestore rules
+          // mensyaratkan request.auth != null untuk menulis ke collection "orders".
+          if (!auth.currentUser) {
+            await signInAnonymously(auth);
+          }
+          const docRef = await addDoc(collection(db, "orders"), {
             orderId: data.orderId,
             customerEmail: customerEmail,
             customerName: customerName,
-            address: selectedAddress,
+            userId: auth.currentUser?.uid || null,
+            address: payloadAddress,
+            // DELIVERY tidak lagi auto-pilih cabang (nearest-branch guess-nya suka meleset) —
+          // storeId dikosongkan biar order masuk pool "belum diklaim" dan semua cabang bisa
+          // lihat & ambil manual lewat Order Management.
+          storeId: deliveryMethod === 'PICKUP' ? selectedPickupStore.id : null,
             items: cart,
-            shippingCost: selectedShippingCost,
-            discount: discountAmount,
+            shippingCost: customerShippingCost,
+            shippingSubsidy: shippingSubsidy,
+            discount: verifiedDiscount,
             totalAmount: total,
+            taxRate: taxRate,
+            taxAmount: taxAmount,
+            pointsUsed: verifiedPointsUsed,
+            pointsEarned: pointsEarned,
+            promoCode: appliedPromo?.code || null,
             status: 'PENDING',
             createdAt: new Date().toISOString(),
           });
+          firebaseOrderId = docRef.id;
+          if (verifiedPointsUsed > 0 && user) {
+            await updateDoc(doc(db, "users", user.uid), { bosePoints: increment(-verifiedPointsUsed) });
+          }
         } catch (fbError) {
           console.error("Gagal simpan order ke Firebase:", fbError);
+          await PremiumAlert.fire({ title: 'Gagal Membuat Order', text: 'Tidak dapat menyimpan pesanan ke sistem. Silakan coba lagi.', icon: 'error' });
+          setLoading(false);
+          return;
         }
 
-        // 2. Panggil Popup Snap Midtrans bawaan
-// 2. Panggil Popup Snap Midtrans bawaan
         (window as any).snap.pay(data.token, {
-          onSuccess: function() { 
-            clearCart(); 
-            router.push('/success'); // <-- Arahkan ke halaman success page.tsx kamu
+          onSuccess: function(result: any) {
+            clearCart();
+            router.push(`/success?order_id=${data.orderId}&transaction_status=${result.transaction_status || 'settlement'}`);
           },
-          onPending: function() { 
-            alert("Waiting for payment..."); 
-            clearCart(); 
-            router.push('/success'); 
+          onPending: function(result: any) {
+            PremiumAlert.fire({
+              title: 'Payment Pending',
+              text: 'Menunggu konfirmasi pembayaran Anda...',
+              icon: 'info'
+            }).then(() => {
+              clearCart();
+              router.push(`/success?order_id=${data.orderId}&transaction_status=${result.transaction_status || 'pending'}`);
+            });
           },
-          onError: function() { 
-            alert("Payment Failed!"); 
+          onError: async function() { 
+            await PremiumAlert.fire({
+              title: 'Payment Failed',
+              text: 'Transaksi gagal diproses! Pesanan otomatis dibatalkan oleh sistem.',
+              icon: 'error'
+            });
+            // [+] LOGIKA AUTO-CANCEL JIKA PEMBAYARAN GAGAL
+            if (firebaseOrderId) {
+               await updateDoc(doc(db, "orders", firebaseOrderId), { 
+                 status: 'CANCELLED', 
+                 cancelReason: 'Sistem Midtrans Gagal/Error' 
+               });
+               // [+] REFUND POIN KARENA BATAL
+               if (verifiedPointsUsed > 0 && user) {
+                 await updateDoc(doc(db, "users", user.uid), { bosePoints: increment(verifiedPointsUsed) });
+               }
+            }
           },
-          onClose: function() { 
-            alert("Kamu menutup popup sebelum menyelesaikan pembayaran."); 
+          onClose: async function() { 
+            // [+] LOGIKA TANYA KUSTOMER DENGAN UI PREMIUM
+            const result = await PremiumConfirm.fire({
+              title: 'Batalkan Pesanan?',
+              html: 'Kamu menutup popup sebelum menyelesaikan pembayaran.<br><br>Apakah kamu ingin <b>MEMBATALKAN</b> pesanan ini?',
+              icon: 'warning',
+              confirmButtonText: 'Ya, Batalkan',
+              cancelButtonText: 'Simpan ke Draft'
+            });
+
+            if (result.isConfirmed && firebaseOrderId) {
+               await updateDoc(doc(db, "orders", firebaseOrderId), { 
+                 status: 'CANCELLED', 
+                 cancelReason: 'Dibatalkan Kustomer (Menutup Popup Pembayaran)' 
+               });
+               // [+] REFUND POIN KARENA BATAL
+               if (verifiedPointsUsed > 0 && user) {
+                 await updateDoc(doc(db, "users", user.uid), { bosePoints: increment(verifiedPointsUsed) });
+               }
+               PremiumAlert.fire({
+                 title: 'Order Cancelled',
+                 text: 'Pesanan kamu berhasil dibatalkan.',
+                 icon: 'success',
+                 timer: 3000
+               });
+            } else {
+               PremiumAlert.fire({
+                 title: 'Saved to Draft',
+                 text: 'Pesanan tersimpan sebagai PENDING. Silakan bayar melalui menu My Orders.',
+                 icon: 'info'
+               }).then(() => {
+                 clearCart();
+                 router.push('/account'); 
+               });
+            }
           }
         });
         
       } else {
-        alert(`Gagal memproses pembayaran!\n\nAlasan: ${data.detail || data.error || 'Terjadi kesalahan internal.'}`);
+        const isStockError = data.error === 'Stok Habis' || data.error === 'Stok Tidak Mencukupi';
+        PremiumAlert.fire({
+          title: isStockError ? 'Stok Tidak Tersedia' : 'Checkout Gagal',
+          text: data.detail || data.error || 'Terjadi kesalahan internal. Silakan coba lagi.',
+          icon: 'error'
+        });
       }
     } catch (error) {
-      alert("Terjadi kesalahan sistem saat menghubungi backend.");
+      PremiumAlert.fire({ title: 'System Error', text: 'Terjadi kesalahan sistem saat menghubungi backend.', icon: 'error' });
       console.error("Checkout error:", error);
     } finally {
       setLoading(false);
@@ -315,7 +656,7 @@ export default function CheckoutPage() {
   if (cart.length === 0) {
     return (
       <main className="min-h-screen bg-white text-[#191919] font-sans flex flex-col">
-        <Header navData={null} />
+        <Header navData={navData} />
         <div className="flex-grow flex flex-col items-center justify-center py-32 px-4">
           <h2 className="text-3xl md:text-[40px] font-black tracking-tighter uppercase mb-6">Your Cart is Empty</h2>
           <Link href="/shop" className="bg-[#131317] text-white px-12 py-5 font-bold uppercase tracking-[0.2em] text-[12px] hover:bg-black transition-all shadow-xl active:scale-95">Explore Products</Link>
@@ -327,7 +668,7 @@ export default function CheckoutPage() {
 
   return (
     <main className="min-h-screen bg-white text-[#131317] font-sans">
-      <Header navData={null} />
+      <Header navData={navData} />
 
       <div className="max-w-[1440px] mx-auto px-4 md:px-8 lg:px-12 pt-12 pb-32">
         <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-12 border-b border-gray-200 pb-8">
@@ -351,34 +692,34 @@ export default function CheckoutPage() {
                     <Link href="/login" className="text-[11px] font-bold text-gray-500 hover:text-black underline underline-offset-4 flex items-center gap-1">Already have an account? Sign In</Link>
                   </div>
                   
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-10">
-                    <div className="flex flex-col relative group">
-                      <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">First Name *</label>
-                      <input className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" value={guestForm.firstName || ''} onChange={(e) => setGuestForm({...guestForm, firstName: e.target.value})} />
-                    </div>
-                    <div className="flex flex-col relative group">
-                      <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Last Name</label>
-                      <input className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" value={guestForm.lastName || ''} onChange={(e) => setGuestForm({...guestForm, lastName: e.target.value})} />
-                    </div>
-                    <div className="md:col-span-2 flex flex-col relative group">
-                      <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Email Address *</label>
-                      <input type="email" className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" value={guestForm.email || ''} onChange={(e) => setGuestForm({...guestForm, email: e.target.value})} />
-                    </div>
-                    <div className="md:col-span-2 flex flex-col relative group">
-                      <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Street Address *</label>
-                      <input className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" value={guestForm.street || ''} onChange={(e) => setGuestForm({...guestForm, street: e.target.value})} />
-                    </div>
-                    
-                    {/* CUSTOM DROPDOWN KOTA UNTUK GUEST */}
-                    <div className="md:col-span-2 flex flex-col relative group">
-                      <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black flex justify-between">
-                        City / District * {isSearching && <span className="text-gray-400 animate-pulse normal-case font-medium">Searching...</span>}
-                      </label>
-                      <div className="relative">
-                        <input 
-                          placeholder="Type min 3 letters (e.g. Jakar...)"
-                          className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium pr-8"
-                          value={guestForm.city || ''}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-10">
+                      <div className="flex flex-col relative group">
+                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">First Name *</label>
+                        <input placeholder="Misal: Muhammad" className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" value={guestForm.firstName || ''} onChange={(e) => setGuestForm({...guestForm, firstName: e.target.value})} />
+                      </div>
+                      <div className="flex flex-col relative group">
+                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Last Name</label>
+                        <input placeholder="Misal: Rizal" className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" value={guestForm.lastName || ''} onChange={(e) => setGuestForm({...guestForm, lastName: e.target.value})} />
+                      </div>
+                      <div className="md:col-span-2 flex flex-col relative group">
+                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Email Address *</label>
+                        <input placeholder="Misal: rizal@email.com" type="email" className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" value={guestForm.email || ''} onChange={(e) => setGuestForm({...guestForm, email: e.target.value})} />
+                      </div>
+                      <div className="md:col-span-2 flex flex-col relative group">
+                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Street Address *</label>
+                        <input placeholder="Misal: Jl. Sudirman No. 10, RT 01/RW 02, Patokan: Sebelah Indomaret" className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" value={guestForm.street || ''} onChange={(e) => setGuestForm({...guestForm, street: e.target.value})} />
+                      </div>
+                      
+                      {/* CUSTOM DROPDOWN KOTA UNTUK GUEST */}
+                      <div className="md:col-span-2 flex flex-col relative group">
+                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black flex justify-between">
+                          City / District * {isSearching && <span className="text-gray-400 animate-pulse normal-case font-medium">Searching...</span>}
+                        </label>
+                        <div className="relative">
+                          <input 
+                            placeholder="Ketik nama kota/kecamatan..."
+                            className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium pr-8"
+                            value={guestForm.city || ''}
                           onChange={(e) => {
                             const val = e.target.value;
                             setGuestForm({...guestForm, city: val, cityId: ''});
@@ -414,25 +755,11 @@ export default function CheckoutPage() {
                     </div>
                   </div>
                   
-                  <button 
-                    onClick={() => {
-                      if (guestForm.firstName && guestForm.email && guestForm.street && guestForm.cityId && guestForm.phone) {
-                         handleSelectAddress({ ...guestForm, id: 'guest-address' });
-                         setIsGuestFormValid(true);
-                      } else {
-                         alert('Please fill in all fields and make sure to SELECT a city from the dropdown suggestion.');
-                      }
-                    }} 
-                    className="mt-12 bg-black text-white px-10 py-4 font-bold uppercase tracking-[0.2em] text-[11px] hover:bg-gray-900 transition-colors w-full md:w-auto shadow-md"
-                  >
-                    Confirm Address
-                  </button>
-
-                  {isGuestFormValid && (
-                    <div className="mt-6 text-green-700 bg-green-50 border border-green-200 px-4 py-3 text-[12px] font-bold flex items-center gap-3">
-                      <CheckCircle2 size={18} /> Address confirmed. Please select your shipping method below.
-                    </div>
-                  )}
+                  {/* Auto-confirmed — no button needed. Subtle status indicator. */}
+                  <div className={`mt-10 flex items-center gap-2 transition-all duration-500 ${isGuestFormValid ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-1 pointer-events-none'}`}>
+                    <CheckCircle2 size={14} className="text-green-600 shrink-0" />
+                    <span className="text-[11px] font-bold text-green-700 uppercase tracking-widest">Address confirmed — select shipping below</span>
+                  </div>
                 </div>
               ) : showAddressForm ? (
                 <div className="bg-white p-8 md:p-10 border border-gray-200 shadow-sm animate-in fade-in duration-300">
@@ -446,26 +773,26 @@ export default function CheckoutPage() {
                         <input value={addressForm.name || ''} onChange={e => setAddressForm({...addressForm, name: e.target.value})} className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" />
                     </div>
                     <div className="flex flex-col group">
-                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">First Name</label>
-                        <input value={addressForm.firstName || ''} onChange={e => setAddressForm({...addressForm, firstName: e.target.value})} className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" />
+                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">First Name *</label>
+                        <input placeholder="Misal: Muhammad" value={addressForm.firstName || ''} onChange={e => setAddressForm({...addressForm, firstName: e.target.value})} className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" />
                     </div>
                     <div className="flex flex-col group">
                         <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Last Name</label>
-                        <input value={addressForm.lastName || ''} onChange={e => setAddressForm({...addressForm, lastName: e.target.value})} className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" />
+                        <input placeholder="Misal: Rizal" value={addressForm.lastName || ''} onChange={e => setAddressForm({...addressForm, lastName: e.target.value})} className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" />
                     </div>
                     <div className="flex flex-col group">
-                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Phone Number</label>
-                        <input value={addressForm.phone || ''} onChange={e => setAddressForm({...addressForm, phone: e.target.value})} className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" />
+                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Phone Number *</label>
+                        <input placeholder="Misal: 08123456789" value={addressForm.phone || ''} onChange={e => setAddressForm({...addressForm, phone: e.target.value})} className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" />
                     </div>
 
                     {/* CUSTOM DROPDOWN KOTA UNTUK LOGGED IN USER */}
                     <div className="flex flex-col group relative">
                         <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black flex justify-between">
-                          City / District {isSearching && <span className="text-gray-400 animate-pulse normal-case font-medium">Searching...</span>}
+                          City / District * {isSearching && <span className="text-gray-400 animate-pulse normal-case font-medium">Searching...</span>}
                         </label>
                         <div className="relative">
                           <input 
-                            placeholder="Type min 3 letters (e.g. Jakar...)"
+                            placeholder="Ketik nama kota/kecamatan..."
                             className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium pr-8"
                             value={addressForm.city || ''}
                             onChange={(e) => {
@@ -498,8 +825,8 @@ export default function CheckoutPage() {
                     </div>
 
                     <div className="md:col-span-2 flex flex-col group">
-                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Street Address</label>
-                        <input value={addressForm.street || ''} onChange={e => setAddressForm({...addressForm, street: e.target.value})} className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" />
+                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Street Address *</label>
+                        <input placeholder="Misal: Jl. Sudirman No. 10, RT 01/RW 02, Patokan: Sebelah Indomaret" value={addressForm.street || ''} onChange={e => setAddressForm({...addressForm, street: e.target.value})} className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" />
                     </div>
                     <div className="flex flex-col group">
                         <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">ZIP Code</label>
@@ -542,55 +869,163 @@ export default function CheckoutPage() {
               )}
             </div>
 
-            {/* STEP 2: SHIPPING METHOD */}
-            <div className={`transition-all duration-500 ${!selectedAddress ? 'opacity-40 grayscale pointer-events-none' : 'opacity-100'}`}>
+{/* STEP 2: SHIPPING / PICKUP METHOD */}
+            <div className={`transition-all duration-500 ${deliveryMethod === 'DELIVERY' && !selectedAddress ? 'opacity-40 grayscale pointer-events-none' : 'opacity-100'}`}>
               <h2 className="text-2xl font-black uppercase tracking-widest mb-8 flex items-center gap-4">
                 <span className="bg-black text-white w-8 h-8 flex items-center justify-center rounded-full text-[13px]">2</span> 
-                Shipping Method
+                Delivery Method
               </h2>
 
-              <div className="bg-white p-6 border border-gray-200 shadow-sm flex flex-col gap-4">
-                {loadingShipping ? (
-                  <div className="flex items-center gap-3 text-sm font-bold text-gray-500 p-4">
-                    <div className="w-5 h-5 border-2 border-gray-300 border-t-black rounded-full animate-spin"></div>
-                    Calculating best rates...
-                  </div>
-                ) : shippingOptions.length === 0 ? (
-                  <p className="text-[14px] text-gray-500 font-medium p-4 text-center border border-dashed border-gray-200">Please select an address above to view available shipping options.</p>
+              {/* TOGGLE METHOD */}
+              <div className="flex gap-4 mb-6">
+                <button 
+                  onClick={() => { setDeliveryMethod('DELIVERY'); setSelectedShippingCost(shippingOptions[0]?.cost || 0); }}
+                  className={`flex-1 py-4 px-6 border-2 rounded-xl font-bold uppercase tracking-widest text-[11px] transition-all flex items-center justify-center gap-3 ${deliveryMethod === 'DELIVERY' ? 'border-black bg-gray-50' : 'border-gray-200 text-gray-400 hover:border-gray-300'}`}
+                >
+                  <Truck size={18} /> Home Delivery
+                </button>
+                <button 
+                  onClick={() => { setDeliveryMethod('PICKUP'); setSelectedShippingCost(0); }}
+                  className={`flex-1 py-4 px-6 border-2 rounded-xl font-bold uppercase tracking-widest text-[11px] transition-all flex items-center justify-center gap-3 ${deliveryMethod === 'PICKUP' ? 'border-black bg-gray-50' : 'border-gray-200 text-gray-400 hover:border-gray-300'}`}
+                >
+                  <Store size={18} /> Pick Up In-Store (Free)
+                </button>
+              </div>
+
+              <div className="bg-white p-6 border border-gray-200 shadow-sm flex flex-col gap-4 rounded-xl">
+                {deliveryMethod === 'DELIVERY' ? (
+                  // KONTEN LOGISTIK RAJAONGKIR
+                  loadingShipping ? (
+                    <div className="flex items-center gap-3 text-sm font-bold text-gray-500 p-4">
+                      <div className="w-5 h-5 border-2 border-gray-300 border-t-black rounded-full animate-spin"></div>
+                      Calculating best rates...
+                    </div>
+                  ) : shippingOptions.length === 0 ? (
+                    <p className="text-[14px] text-gray-500 font-medium p-4 text-center border border-dashed border-gray-200">Please select an address above to view available shipping options.</p>
+                  ) : (
+                    <>
+                      {shippingOptions.map((option: any, idx: number) => {
+                        const optionName = option.service || option.name || option.description || "Reguler";
+                        let optionCost = 0;
+                        if (typeof option.cost === 'number') optionCost = option.cost;
+                        else if (typeof option.value === 'number') optionCost = option.value;
+                        else if (Array.isArray(option.cost)) optionCost = option.cost[0]?.value || 0;
+
+                        let optionEtd = option.etd || option.estimation || "-";
+                        if (Array.isArray(option.cost)) optionEtd = option.cost[0]?.etd || optionEtd;
+
+                        return (
+                          <label
+                            key={idx}
+                            onClick={() => setSelectedShippingCost(optionCost)}
+                            className={`flex items-center justify-between p-5 border transition-all cursor-pointer rounded-lg ${selectedShippingCost === optionCost ? 'border-black ring-1 ring-black bg-[#fafafa]' : 'border-gray-200 hover:border-gray-300'}`}
+                          >
+                            <div className="flex items-center gap-5">
+                              <div className={`w-5 h-5 rounded-full border flex items-center justify-center ${selectedShippingCost === optionCost ? 'border-black' : 'border-gray-300'}`}>
+                                  {selectedShippingCost === optionCost && <div className="w-3 h-3 bg-black rounded-full"></div>}
+                              </div>
+                              <div>
+                                <p className="font-bold text-[15px] uppercase tracking-wide text-[#191919]">JNE {optionName}</p>
+                                <p className="text-[13px] text-gray-500 font-medium mt-0.5">Estimated Delivery: {optionEtd} Business Days</p>
+                              </div>
+                            </div>
+                            <span className="font-black text-[16px]">Rp {optionCost.toLocaleString('id-ID')}</span>
+                          </label>
+                        )
+                      })}
+                    </>
+                  )
                 ) : (
-                  shippingOptions.map((option: any, idx: number) => {
-                    const optionName = option.service || option.name || option.description || "Reguler";
-                    let optionCost = 0;
-                    if (typeof option.cost === 'number') optionCost = option.cost;
-                    else if (typeof option.value === 'number') optionCost = option.value;
-                    else if (Array.isArray(option.cost)) optionCost = option.cost[0]?.value || 0;
+                  // KONTEN CLICK & COLLECT (AMBIL DI TOKO)
+                  <div className="flex flex-col gap-4 animate-in fade-in zoom-in duration-300">
+                    <p className="text-sm font-medium text-gray-600 mb-2">Pilih lokasi toko resmi Bose untuk pengambilan barang. Anda tidak akan dikenakan biaya ongkos kirim.</p>
 
-                    let optionEtd = option.etd || option.estimation || "-";
-                    if (Array.isArray(option.cost)) optionEtd = option.cost[0]?.etd || optionEtd;
-
-                    return (
-                      <label 
-                        key={idx} 
-                        onClick={() => setSelectedShippingCost(optionCost)}
-                        className={`flex items-center justify-between p-5 border transition-all cursor-pointer ${selectedShippingCost === optionCost ? 'border-black ring-1 ring-black bg-[#fafafa]' : 'border-gray-200 hover:border-gray-300'}`}
-                      >
-                        <div className="flex items-center gap-5">
-                          <div className={`w-5 h-5 rounded-full border flex items-center justify-center ${selectedShippingCost === optionCost ? 'border-black' : 'border-gray-300'}`}>
-                              {selectedShippingCost === optionCost && <div className="w-3 h-3 bg-black rounded-full"></div>}
-                          </div>
-                          <div>
-                            <p className="font-bold text-[15px] uppercase tracking-wide text-[#191919]">JNE {optionName}</p>
-                            <p className="text-[13px] text-gray-500 font-medium mt-0.5">Estimated Delivery: {optionEtd} Business Days</p>
-                          </div>
-                        </div>
-                        <span className="font-black text-[16px]">Rp {optionCost.toLocaleString('id-ID')}</span>
+                    {/* Search & filter bar */}
+                    <div className="flex flex-col sm:flex-row gap-3 mb-1">
+                      <div className="relative flex-1">
+                        <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                        <input
+                          type="text"
+                          placeholder="Cari toko... (contoh: Jakarta, Surabaya)"
+                          value={storeSearch}
+                          onChange={e => setStoreSearch(e.target.value)}
+                          className="w-full pl-9 pr-9 py-2.5 border border-gray-200 rounded-lg text-sm font-medium focus:outline-none focus:border-black transition"
+                        />
+                        {storeSearch && (
+                          <button onClick={() => setStoreSearch('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-black transition">
+                            <X size={14}/>
+                          </button>
+                        )}
+                      </div>
+                      <label className="flex items-center gap-2 text-xs font-bold text-gray-600 cursor-pointer whitespace-nowrap select-none py-2.5">
+                        <input
+                          type="checkbox"
+                          checked={showAvailableOnly}
+                          onChange={e => setShowAvailableOnly(e.target.checked)}
+                          className="accent-black w-3.5 h-3.5"
+                        />
+                        Stok tersedia saja
                       </label>
-                    )
-                  })
+                    </div>
+
+                    {(() => {
+                      const visibleStores = storesList
+                        .filter((s: any) => `${s.name} ${s.address}`.toLowerCase().includes(storeSearch.toLowerCase()))
+                        .filter((s: any) => !showAvailableOnly || checkStoreAvailability(s.id).isAvailable);
+
+                      return (
+                        <>
+                          <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest -mt-1">
+                            {visibleStores.length} toko {showAvailableOnly ? 'dengan stok tersedia' : 'ditemukan'}
+                          </p>
+
+                          {visibleStores.length === 0 ? (
+                            <p className="text-center text-sm text-gray-400 py-6 font-medium border border-dashed border-gray-200 rounded-lg">
+                              Tidak ada toko yang cocok.{' '}
+                              <button onClick={() => { setStoreSearch(''); setShowAvailableOnly(false); }} className="underline hover:text-black transition">Reset</button>
+                            </p>
+                          ) : (
+                            visibleStores.map((store: any) => {
+                              const storeStatus = checkStoreAvailability(store.id);
+                              return (
+                                <label
+                                  key={store.id}
+                                  onClick={() => { if (storeStatus.isAvailable) setSelectedPickupStore(store); }}
+                                  className={`flex items-center justify-between p-5 border transition-all rounded-lg ${
+                                    !storeStatus.isAvailable ? 'opacity-50 cursor-not-allowed bg-gray-50 border-gray-200 grayscale' :
+                                    selectedPickupStore?.id === store.id ? 'border-black ring-1 ring-black bg-[#fafafa] cursor-pointer' :
+                                    'border-gray-200 hover:border-gray-300 cursor-pointer'
+                                  }`}
+                                >
+                                  <div className="flex items-start gap-5">
+                                    <div className={`w-5 h-5 mt-0.5 rounded-full border flex items-center justify-center shrink-0 ${selectedPickupStore?.id === store.id ? 'border-black' : 'border-gray-300'}`}>
+                                      {selectedPickupStore?.id === store.id && <div className="w-3 h-3 bg-black rounded-full"></div>}
+                                    </div>
+                                    <div>
+                                      <p className="font-bold text-[15px] uppercase tracking-wide text-[#191919] flex items-center flex-wrap gap-2">
+                                        {store.name}
+                                        {!storeStatus.isAvailable ? (
+                                          <span className="text-[9px] bg-red-100 text-red-700 px-2 py-0.5 rounded font-black tracking-widest">{storeStatus.stockInfo}</span>
+                                        ) : storeStatus.isLowStock ? (
+                                          <span className="text-[9px] bg-yellow-100 text-yellow-700 px-2 py-0.5 rounded font-black tracking-widest animate-pulse border border-yellow-200">⚠️ {storeStatus.stockInfo}</span>
+                                        ) : (
+                                          <span className="text-[9px] bg-green-100 text-green-700 px-2 py-0.5 rounded font-black tracking-widest border border-green-200">Tersedia</span>
+                                        )}
+                                      </p>
+                                      <p className="text-[13px] text-gray-500 font-medium mt-1.5 leading-relaxed max-w-sm">{store.address}</p>
+                                    </div>
+                                  </div>
+                                </label>
+                              );
+                            })
+                          )}
+                        </>
+                      );
+                    })()}
+                  </div>
                 )}
               </div>
             </div>
-
           </div>
 
           {/* KOLOM KANAN: ORDER SUMMARY */}
@@ -652,45 +1087,121 @@ export default function CheckoutPage() {
                 )}
               </div>
 
+              {/* [+] BOSE ELITE REWARDS (GLASSMORPHISM UI) — HIDDEN: program on hold */}
+              {false && user && (
+                <div className="p-8 md:p-10 relative overflow-hidden bg-gradient-to-br from-gray-50 to-gray-100 border-b border-gray-200">
+                  <div className="absolute top-0 right-0 w-32 h-32 bg-white opacity-50 rounded-full blur-2xl -mr-10 -mt-10"></div>
+                  <div className="relative z-10">
+                    <div className="flex justify-between items-center mb-4">
+                      <h3 className="text-[11px] font-black uppercase tracking-widest text-gray-800 flex items-center gap-2">
+                        <span className="w-2 h-2 rounded-full bg-black"></span> Bose Elite Rewards
+                      </h3>
+                      <span className="text-[10px] font-bold text-gray-500 uppercase tracking-widest bg-white/50 backdrop-blur-md px-2 py-1 rounded-md border border-gray-200">{userTier}</span>
+                    </div>
+                    
+                    <div className="flex justify-between items-end mb-4">
+                      <div>
+                        <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1">Available Points</p>
+                        <p className="text-2xl font-black tracking-tighter">{bosePoints.toLocaleString('id-ID')}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1">You Will Earn</p>
+                        <p className="text-sm font-black text-green-600">+{pointsEarned.toLocaleString('id-ID')} Pts</p>
+                      </div>
+                    </div>
+
+                    {bosePoints > 0 && (
+                      <div className="flex gap-3">
+                        <input 
+                          type="number" 
+                          max={bosePoints}
+                          value={pointsToUse}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            setPointsToUse(val > bosePoints ? bosePoints : val);
+                          }}
+                          placeholder="Redeem points..." 
+                          className="flex-1 bg-white/60 backdrop-blur-sm border border-gray-300 px-4 py-3 outline-none focus:border-black text-[13px] font-bold"
+                        />
+                        <button 
+                          onClick={() => setPointsToUse(bosePoints)}
+                          className="bg-black text-white px-4 font-bold uppercase tracking-widest text-[10px] hover:bg-gray-800 transition-colors shadow-sm rounded-md"
+                        >
+                          Max
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div className="p-8 md:p-10 bg-white border-b border-gray-200">
-                <div className="space-y-4 text-[14px] font-medium">
+                <div className="space-y-3 text-[14px] font-medium">
                   <div className="flex justify-between items-center">
-                    <span className="text-gray-500">Subtotal</span>
+                    <span className="text-gray-500">Subtotal ({cart.reduce((s, i) => s + i.quantity, 0)} item)</span>
                     <span className="text-black font-bold">Rp {subtotal.toLocaleString('id-ID')}</span>
                   </div>
                   <div className="flex justify-between items-center">
-                    <span className="text-gray-500">Shipping</span>
-                    <span className="text-black font-bold">{selectedShippingCost === 0 ? 'Calculated at next step' : `Rp ${selectedShippingCost.toLocaleString('id-ID')}`}</span>
+                    <span className="text-gray-500">PPN {taxRate}% (sudah termasuk harga)</span>
+                    <span className="text-black font-bold">Rp {taxAmount.toLocaleString('id-ID')}</span>
                   </div>
-                  
-                  {/* BARIS DISKON MUNCUL KALAU ADA DISKON */}
+
+                  <div className="flex justify-between items-center pt-3 border-t border-dashed border-gray-200">
+                    <span className="text-gray-500">Ongkos Kirim</span>
+                    {selectedShippingCost > 0
+                      ? <span className={`font-bold ${shippingSubsidy > 0 ? 'line-through text-gray-400 text-[12px]' : 'text-black'}`}>Rp {selectedShippingCost.toLocaleString('id-ID')}</span>
+                      : <span className="text-amber-500 font-medium text-[12px]">Pilih metode pengiriman</span>
+                    }
+                  </div>
+                  {shippingSubsidy > 0 && selectedShippingCost > 0 && (
+                    <>
+                      <div className="flex justify-between items-center text-green-600 font-bold">
+                        <span>Subsidi Ongkir</span>
+                        <span>- Rp {shippingSubsidy.toLocaleString('id-ID')}</span>
+                      </div>
+                      <div className="flex justify-between items-center">
+                        <span className="text-gray-500">Ongkos Kirim yang Anda Bayar</span>
+                        <span className="text-black font-bold">
+                          {customerShippingCost === 0 ? 'GRATIS' : `Rp ${customerShippingCost.toLocaleString('id-ID')}`}
+                        </span>
+                      </div>
+                    </>
+                  )}
+
                   {discountAmount > 0 && (
                     <div className="flex justify-between items-center text-green-600 font-bold">
-                      <span>Discount ({appliedPromo.code})</span>
+                      <span>Diskon ({appliedPromo?.code})</span>
                       <span>- Rp {discountAmount.toLocaleString('id-ID')}</span>
                     </div>
                   )}
-
-                  <div className="flex justify-between items-center pt-4 border-t border-dashed border-gray-200">
-                    <div className="flex items-center gap-2">
-                        <span className="text-gray-500">Taxes</span>
-                        <HelpCircle size={14} className="text-gray-300" />
-                    </div>
-                    <span className="text-gray-400 text-[13px]">Included (Rp {taxDisplay.toLocaleString('id-ID')})</span>
-                  </div>
                 </div>
               </div>
 
               <div className="p-8 md:p-10 bg-[#f8f8f8]">
-                <div className="flex justify-between items-end mb-8">
-                  <span className="text-xl font-bold uppercase tracking-widest text-gray-800">Total</span>
-                  <span className="text-4xl font-black tracking-tighter text-[#131317]">Rp {total.toLocaleString('id-ID')}</span>
-                </div>
+                {selectedShippingCost > 0 ? (
+                  <div className="flex justify-between items-end mb-8">
+                    <span className="text-xl font-bold uppercase tracking-widest text-gray-800">Total</span>
+                    <span className="text-4xl font-black tracking-tighter text-[#131317]">Rp {total.toLocaleString('id-ID')}</span>
+                  </div>
+                ) : (
+                  <div className="mb-8">
+                    <div className="flex justify-between items-end mb-1.5">
+                      <span className="text-sm font-bold uppercase tracking-widest text-gray-400">Estimasi Total</span>
+                      <span className="text-4xl font-black tracking-tighter text-gray-400">Rp {Math.max(0, subtotal - discountAmount - pointsDiscount).toLocaleString('id-ID')}</span>
+                    </div>
+                    <p className="text-right text-[11px] text-amber-500 font-semibold">+ ongkos kirim belum dipilih</p>
+                  </div>
+                )}
 
                 <button 
                   onClick={handlePay}
-                  disabled={loading || cart.length === 0 || !selectedAddress || selectedShippingCost === 0}
-                  className="w-full relative group overflow-hidden bg-black text-white py-5 font-black tracking-[0.2em] text-[13px] uppercase transition-all shadow-xl disabled:opacity-50 disabled:cursor-not-allowed"
+                  // [+] LOGIKA DISABLED BARU: Support Delivery & Pick Up
+                  disabled={
+                    loading || 
+                    cart.length === 0 || 
+                    (deliveryMethod === 'DELIVERY' ? (!selectedAddress || selectedShippingCost === 0) : !selectedPickupStore)
+                  }
+                  className="w-full relative group overflow-hidden bg-black text-white py-5 font-black tracking-[0.2em] text-[13px] uppercase transition-all shadow-xl disabled:opacity-50 disabled:cursor-not-allowed rounded-none"
                 >
                   <div className="absolute inset-0 w-full h-full bg-gradient-to-r from-transparent via-white/20 to-transparent -translate-x-full group-hover:animate-[shimmer_1.5s_infinite]"></div>
                   <span className="relative flex items-center justify-center gap-3">

@@ -6,7 +6,8 @@ import { collection, query, orderBy, getDocs, doc, updateDoc, getDoc, where, add
 import { onAuthStateChanged } from 'firebase/auth';
 import { useRouter } from 'next/navigation';
 import { PremiumAlert, PremiumConfirm } from '@/lib/premiumAlert';
-import { Search, Truck, CheckCircle, Clock, XCircle, PackageCheck, Filter, ChevronLeft, ChevronRight, Download, Mail, RefreshCcw, MapPin, ChevronDown } from 'lucide-react';
+import { Search, Truck, CheckCircle, Clock, XCircle, PackageCheck, Filter, ChevronLeft, ChevronRight, Download, Mail, RefreshCcw, MapPin, ChevronDown, ShieldCheck, History } from 'lucide-react';
+import { baseProductId } from '@/lib/productKey';
 
 export default function AdminOrders() {
   const [orders, setOrders] = useState<any[]>([]);
@@ -18,7 +19,13 @@ export default function AdminOrders() {
   const [trackingNumber, setTrackingNumber] = useState('');
   const [courierName, setCourierName] = useState('jne'); // Dropdown ekspedisi
   const [cancelReason, setCancelReason] = useState('');
-  
+
+  // STATE UNTUK REKONSILIASI PEMBAYARAN MANUAL (order kecancel/expired padahal lunas di Midtrans)
+  const [reconcileReason, setReconcileReason] = useState('');
+  const [reconciling, setReconciling] = useState(false);
+  const [auditLog, setAuditLog] = useState<any[]>([]);
+  const [loadingAuditLog, setLoadingAuditLog] = useState(false);
+
   // STATE BARU UNTUK PROSES SCAN SN & QC
   const [processStep, setProcessStep] = useState<'IDLE' | 'SCAN_SN' | 'QC_CHECK' | 'INPUT_RESI'>('IDLE');
   const [scannedSNs, setScannedSNs] = useState<Record<string, string[]>>({});
@@ -81,11 +88,15 @@ export default function AdminOrders() {
   const fetchOrders = async () => {
     setLoading(true);
     try {
-      const storeSnap = await getDocs(collection(db, "stores"));
-      setStoresList(storeSnap.docs.map(d => ({ id: d.id, ...d.data() })));
-
       const currentUser = auth.currentUser;
       if (!currentUser) return;
+      // Di browser yang beneran baru, query Firestore pertama abis login bisa nembak
+      // sebelum token auth fresh ke-attach penuh ke koneksinya — diam-diam gagal,
+      // halaman ini (landing page abis login buat non-superadmin) nongol kosong.
+      await currentUser.getIdToken();
+
+      const storeSnap = await getDocs(collection(db, "stores"));
+      setStoresList(storeSnap.docs.map(d => ({ id: d.id, ...d.data() })));
 
       const userDoc = await getDoc(doc(db, "users", currentUser.uid));
       const userData = userDoc.data();
@@ -110,6 +121,28 @@ export default function AdminOrders() {
         const data = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
         setOrders(data);
         setLoading(false);
+
+        // Auto-expire di background untuk pesanan PENDING yang sudah lewat 2 hari (48 jam)
+        const now = Date.now();
+        const twoDaysMs = 48 * 60 * 60 * 1000;
+        snapshot.docs.forEach(async (docSnap) => {
+          const o = docSnap.data();
+          if (o.status === 'PENDING') {
+            const createdTime = o.createdAt ? new Date(o.createdAt).getTime() : 0;
+            if (createdTime > 0 && (now - createdTime) > twoDaysMs) {
+              try {
+                await updateDoc(doc(db, "orders", docSnap.id), {
+                  status: 'EXPIRED',
+                  cancelReason: 'Kedaluwarsa otomatis (tidak menyelesaikan pembayaran dalam 2 hari)',
+                  expiredAt: new Date().toISOString(),
+                  autoExpired: true
+                });
+              } catch (err) {
+                console.error("Gagal auto-expire order:", err);
+              }
+            }
+          }
+        });
       }, (error) => {
         console.error("Gagal mengambil data pesanan:", error);
         setLoading(false);
@@ -132,7 +165,7 @@ export default function AdminOrders() {
     if (loadingHistory && !reset) return;
     setLoadingHistory(true);
     try {
-      const historyStatuses = ["COMPLETED", "CANCELLED", "RETURNED", "REFUNDED"];
+      const historyStatuses = ["COMPLETED", "CANCELLED", "RETURNED", "REFUNDED", "EXPIRED"];
       const isOrderIdSearch = historySearchTerm.trim().toUpperCase().startsWith('BOSE-') || historySearchTerm.trim().toUpperCase().startsWith('WEB-') || historySearchTerm.trim().toUpperCase().startsWith('POS-');
 
       let baseQ;
@@ -182,7 +215,18 @@ export default function AdminOrders() {
   };
 
   const filteredOrders = useMemo(() => {
+    const now = Date.now();
+    const twoDaysMs = 48 * 60 * 60 * 1000;
+
     return orders.filter(o => {
+      // Sembunyikan pesanan PENDING yang sudah lewat 2 hari (48 jam) — otomatis dianggap kedaluwarsa/tidak selesai bayar
+      if (o.status === 'PENDING') {
+        const createdTime = o.createdAt ? new Date(o.createdAt).getTime() : 0;
+        if (createdTime > 0 && (now - createdTime) > twoDaysMs) {
+          return false;
+        }
+      }
+
       const matchStatus = selectedStatuses.length === 0 || selectedStatuses.includes(o.status);
       // Checkout tidak set field type, jadi online orders type-nya undefined — normalkan ke 'ONLINE'
       const orderType = o.type || 'ONLINE';
@@ -224,8 +268,9 @@ export default function AdminOrders() {
 
   const orderStats = useMemo(() => {
     const byStatus = (s: string) => filteredOrders.filter(o => o.status === s).length;
+    // Order PENDING belum dibayar tidak dihitung sebagai unrouted
     const unrouted = filteredOrders.filter(o =>
-      o.type !== 'OFFLINE_POS' && o.address?.street !== 'AMBIL DI TOKO' && !(o.isRouted || !!o.storeId)
+      o.status !== 'PENDING' && o.type !== 'OFFLINE_POS' && o.address?.street !== 'AMBIL DI TOKO' && !(o.isRouted || !!o.storeId)
     ).length;
     return {
       total: filteredOrders.length,
@@ -275,6 +320,76 @@ export default function AdminOrders() {
     }
   }, [historySearchTerm]);
 
+  // Muat riwayat rekonsiliasi manual tiap kali detail order dibuka
+  useEffect(() => {
+    setReconcileReason('');
+    if (!selectedOrder?.orderId) {
+      setAuditLog([]);
+      return;
+    }
+    setLoadingAuditLog(true);
+    (async () => {
+      try {
+        const token = await auth.currentUser?.getIdToken();
+        const res = await fetch(`/api/admin/orders/reconcile-payment?orderId=${encodeURIComponent(selectedOrder.orderId)}`, {
+          headers: { 'Authorization': `Bearer ${token ?? ''}` }
+        });
+        const data = await res.json();
+        setAuditLog(res.ok ? (data.logs || []) : []);
+      } catch (e) {
+        console.error('Gagal memuat riwayat rekonsiliasi:', e);
+        setAuditLog([]);
+      } finally {
+        setLoadingAuditLog(false);
+      }
+    })();
+  }, [selectedOrder?.orderId]);
+
+  const handleReconcilePayment = async () => {
+    if (!selectedOrder) return;
+    if (!reconcileReason.trim()) {
+      return PremiumAlert.fire({ title: 'Alasan Kosong', text: 'Mohon isi alasan/konteks rekonsiliasi (mis. "Kartu ditolak, retry sukses via QRIS").', icon: 'warning' });
+    }
+    const confirm = await PremiumConfirm.fire({
+      title: 'Verifikasi ke Midtrans?',
+      html: `Sistem akan cek status transaksi <b>${selectedOrder.orderId}</b> langsung ke Midtrans. Kalau memang terbukti lunas, status order akan diubah otomatis (stok/poin/voucher diproses seperti pembayaran normal) dan tercatat di log.`,
+      icon: 'question',
+      confirmButtonText: 'Ya, Cek & Rekonsiliasi'
+    });
+    if (!confirm.isConfirmed) return;
+
+    setReconciling(true);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      const res = await fetch('/api/admin/orders/reconcile-payment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token ?? ''}` },
+        body: JSON.stringify({ orderId: selectedOrder.orderId, reason: reconcileReason.trim() })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        await PremiumAlert.fire({
+          title: 'Belum Bisa Direkonsiliasi',
+          text: data.error || 'Gagal memverifikasi ke Midtrans.',
+          icon: 'error'
+        });
+        return;
+      }
+      await PremiumAlert.fire({
+        title: 'Berhasil Direkonsiliasi',
+        text: `Order sekarang berstatus ${data.newStatus} (terverifikasi lunas via Midtrans: ${data.midtransTransactionStatus}).`,
+        icon: 'success',
+        timer: 3000
+      });
+      setSelectedOrder(null);
+      setReconcileReason('');
+    } catch (e) {
+      PremiumAlert.fire({ title: 'Gagal', text: 'Terjadi kesalahan saat memproses rekonsiliasi.', icon: 'error' });
+    } finally {
+      setReconciling(false);
+    }
+  };
+
   const indexOfLastItem = currentPage * itemsPerPage;
   const indexOfFirstItem = indexOfLastItem - itemsPerPage;
   const currentOrders = filteredOrders.slice(indexOfFirstItem, indexOfLastItem);
@@ -293,6 +408,10 @@ export default function AdminOrders() {
       if (newStatus === 'CANCELLED') {
         if (!cancelReason.trim()) return PremiumAlert.fire({ title: 'Alasan Kosong', text: 'Mohon isi alasan pembatalan!', icon: 'warning' });
         updateData.cancelReason = cancelReason;
+      }
+      if (newStatus === 'EXPIRED') {
+        updateData.cancelReason = cancelReason.trim() || 'Kedaluwarsa (pembayaran tidak diselesaikan dalam 2 hari)';
+        updateData.expiredAt = new Date().toISOString();
       }
 
       if (newStatus === 'SHIPPED' || newStatus === 'COMPLETED') {
@@ -313,33 +432,13 @@ export default function AdminOrders() {
 
       await updateDoc(doc(db, "orders", orderId), updateData);
 
-      // Notify Accurate when order is shipped (non-blocking)
-      if (newStatus === 'SHIPPED') {
-        try {
-          const snItems = (selectedOrder.items || []).map((item: any) => ({
-            productId: item.id?.split('-')[0],
-            productName: item.name,
-            color: item.color || 'Standard',
-            quantity: item.quantity,
-            price: item.price,
-            serialNumbers: scannedSNs[item.id]?.filter(Boolean) || [],
-          }));
-          await fetch('/api/accurate', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              event: 'ORDER_SHIPPED',
-              orderId: selectedOrder.orderId,
-              storeId: selectedOrder.storeId || 'gudang-utama',
-              customerName: selectedOrder.customerName,
-              customerEmail: selectedOrder.customerEmail,
-              soldAt: new Date().toISOString(),
-              items: snItems,
-            }),
-          });
-        } catch (e) {
-          console.warn('[Accurate Stub] Failed to notify (non-blocking):', e);
-        }
+      // Faktur Penjualan Accurate dibuat server dari data order (non-blocking; disapu ulang kalau gagal).
+      if (newStatus === 'SHIPPED' || newStatus === 'COMPLETED') {
+        fetch('/api/accurate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ orderId: selectedOrder.orderId }),
+        }).catch((e) => console.warn('[Accurate] Gagal memicu faktur (akan dicoba ulang otomatis):', e));
       }
 
       // [+] FIX: AUTO-REGISTER KE "MY DEVICES" KUSTOMER SAAT ORDER SELESAI
@@ -395,8 +494,8 @@ export default function AdminOrders() {
         const storeTarget = selectedOrder.storeId || 'gudang-utama';
 
         for (const item of selectedOrder.items) {
-          const baseProductId = item.productId || item.id.split('-')[0];
-          const productRef = doc(db, "products", baseProductId);
+          const productDocId = baseProductId(item);
+          const productRef = doc(db, "products", productDocId);
           
           if (isDent) {
             const failedSn = scannedSNs[item.id]?.[0] || 'UNKNOWN_SN';
@@ -407,7 +506,7 @@ export default function AdminOrders() {
               [`stocks.${storeTarget}.${variantKey}`]: increment(1),
             });
             await addDoc(collection(db, "stock_mutations"), {
-              productId: baseProductId,
+              productId: productDocId,
               productName: item.name,
               variant: variantKey,
               fromStore: 'CUSTOMER_UNBOXING',
@@ -424,7 +523,7 @@ export default function AdminOrders() {
               [`stocks.${storeTarget}.${variantKey}`]: increment(-1),
             });
             await addDoc(collection(db, "stock_mutations"), {
-              productId: baseProductId,
+              productId: productDocId,
               productName: item.name,
               variant: variantKey,
               fromStore: storeTarget,
@@ -453,7 +552,7 @@ export default function AdminOrders() {
             });
             
             await addDoc(collection(db, "stock_mutations"), {
-              productId: baseProductId,
+              productId: productDocId,
               productName: item.name,
               variant: item.color || 'Standard',
               fromStore: newStatus === 'RETURNED' ? 'CUSTOMER_RMA' : 'SYSTEM_CANCEL',
@@ -472,15 +571,15 @@ export default function AdminOrders() {
       // CANCELLED juga memicu restore stok/poin + email pembatalan lewat endpoint ini.
       // SHIPPED tidak lagi lewat sini — emailnya sudah dikirim oleh /api/send-notification
       // di bawah, dulu ada 2 email SHIPPED terkirim dobel karena keduanya jalan.
-      if (newStatus === 'CANCELLED') {
+      if (newStatus === 'CANCELLED' || newStatus === 'EXPIRED') {
         await fetch('/api/webhook/midtrans', {
           method: 'PUT',
           headers: {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${await auth.currentUser?.getIdToken() ?? ''}`
           },
-          body: JSON.stringify({ orderId: selectedOrder.orderId, action: newStatus, reason: cancelReason, trackingNumber: trackingNumber, courier: courierName })
-        });
+          body: JSON.stringify({ orderId: selectedOrder.orderId, action: newStatus, reason: updateData.cancelReason || cancelReason, trackingNumber: trackingNumber, courier: courierName })
+        }).catch(e => console.error('Gagal sync webhook:', e));
       }
 
       // Kirim email notifikasi ke customer saat status berubah ke status kritis
@@ -545,6 +644,10 @@ export default function AdminOrders() {
   };
 
   const handleReleaseOrder = async (orderId: string) => {
+    if (userRole !== 'SUPERADMIN') {
+      PremiumAlert.fire({ title: 'Akses Ditolak', text: 'Hanya Management Pusat yang bisa memindahkan order.', icon: 'error' });
+      return;
+    }
     const result = await PremiumConfirm.fire({
       title: 'Lepas Order?',
       html: 'Order akan dikembalikan ke pool dan bisa diklaim toko lain.',
@@ -563,6 +666,10 @@ export default function AdminOrders() {
   };
 
   const handleAssignStore = async (orderId: string, newStoreId: string, force = false) => {
+    if (userRole !== 'SUPERADMIN') {
+      PremiumAlert.fire({ title: 'Akses Ditolak', text: 'Hanya Management Pusat yang bisa mengambil/memindahkan order.', icon: 'error' });
+      return;
+    }
     if (!newStoreId) return;
     const result = await PremiumConfirm.fire({
       title: force ? 'Pindahkan ke Cabang Lain?' : 'Pindahkan Cabang?',
@@ -663,6 +770,7 @@ export default function AdminOrders() {
       case 'COMPLETED': return <span className="bg-green-100 text-green-800 px-3 py-1 rounded-full text-[11px] font-bold tracking-wider flex items-center gap-1 w-max"><PackageCheck size={12}/> DELIVERED</span>;
       case 'PENDING': return <span className="bg-yellow-100 text-yellow-800 px-3 py-1 rounded-full text-[11px] font-bold tracking-wider flex items-center gap-1 w-max"><Clock size={12}/> PENDING</span>;
       case 'CANCELLED': return <span className="bg-red-100 text-red-800 px-3 py-1 rounded-full text-[11px] font-bold tracking-wider flex items-center gap-1 w-max"><XCircle size={12}/> CANCELLED</span>;
+      case 'EXPIRED': return <span className="bg-gray-200 text-gray-700 px-3 py-1 rounded-full text-[11px] font-bold tracking-wider flex items-center gap-1 w-max"><Clock size={12}/> EXPIRED</span>;
       case 'RETURNED': return <span className="bg-orange-100 text-orange-800 px-3 py-1 rounded-full text-[11px] font-bold tracking-wider flex items-center gap-1 w-max"><RefreshCcw size={12}/> RETURNED</span>;
       case 'REFUNDED': return <span className="bg-purple-100 text-purple-800 px-3 py-1 rounded-full text-[11px] font-bold tracking-wider flex items-center gap-1 w-max"><RefreshCcw size={12}/> REFUNDED</span>;
       default: return <span className="bg-gray-100 text-gray-800 px-3 py-1 rounded-full text-[11px] font-bold tracking-wider w-max">{status}</span>;
@@ -690,7 +798,7 @@ export default function AdminOrders() {
         >
           Pesanan Aktif
           <span className={`rounded-full px-1.5 py-0.5 text-[9px] font-black ${activeTab === 'ACTIVE' ? 'bg-white/20' : 'bg-gray-300 text-gray-600'}`}>
-            {orders.length}
+            {filteredOrders.length}
           </span>
         </button>
         <button
@@ -769,6 +877,7 @@ export default function AdminOrders() {
                   { value: 'SHIPPED', label: 'Shipped' },
                   { value: 'COMPLETED', label: 'Delivered' },
                   { value: 'CANCELLED', label: 'Cancelled' },
+                  { value: 'EXPIRED', label: 'Expired' },
                   { value: 'RETURNED', label: 'Returned' },
                   { value: 'REFUNDED', label: 'Refunded' },
                 ].map(({ value, label }) => (
@@ -995,16 +1104,14 @@ export default function AdminOrders() {
                           <MapPin size={8} className="shrink-0" />
                           <span className="truncate">{storesList.find(s => s.id === order.storeId)?.name || order.storeId}</span>
                         </span>
+                      ) : order.status === 'PENDING' ? (
+                        <span className="flex items-center gap-1 bg-yellow-50 text-yellow-800 border border-yellow-200 px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-widest">
+                          <Clock size={8} className="shrink-0" /> Menunggu Bayar
+                        </span>
                       ) : (
-                        userRole === 'ADMIN' ? (
-                          <span className="flex items-center gap-1 bg-green-100 text-green-700 border border-green-300 px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-widest">
-                            <MapPin size={8} className="shrink-0" /> Tersedia
-                          </span>
-                        ) : (
-                          <span className="flex items-center gap-1 bg-orange-100 text-orange-800 border border-orange-200 px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-widest">
-                            <Clock size={8} className="shrink-0" /> Belum Diroute
-                          </span>
-                        )
+                        <span className="flex items-center gap-1 bg-orange-100 text-orange-800 border border-orange-200 px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-widest">
+                          <Clock size={8} className="shrink-0" /> Belum Diroute
+                        </span>
                       )}
                     </div>
                   </td>
@@ -1427,55 +1534,41 @@ export default function AdminOrders() {
                   </button>
                 )}
 
-                {/* 4. CLAIM ORDER (ADMIN) / ROUTE TO BRANCH (SUPERADMIN) — POS tidak perlu routing */}
-                {auth.currentUser && !['SHIPPED', 'COMPLETED', 'CANCELLED', 'REFUNDED', 'RETURNED'].includes(selectedOrder.status) && selectedOrder.type !== 'OFFLINE_POS' && selectedOrder.address?.street !== 'AMBIL DI TOKO' && (
-                  userRole === 'ADMIN' ? (
-                    !(selectedOrder.isRouted || !!selectedOrder.storeId) ? (
-                      <div className="bg-emerald-50 border border-emerald-200 p-4 rounded-2xl flex flex-col gap-2">
-                        <label className="text-[10px] font-bold uppercase tracking-widest text-emerald-700">Order Tersedia di Pool</label>
-                        <button
-                          onClick={() => handleAssignStore(selectedOrder.id, userStoreId)}
-                          className="w-full bg-emerald-600 text-white font-bold text-[11px] py-3 rounded-xl uppercase tracking-widest hover:bg-emerald-700 transition shadow-sm flex items-center justify-center gap-2"
-                        >
-                          <MapPin size={14} /> Ambil Order Ini
-                        </button>
-                        <p className="text-[9px] text-emerald-700 leading-tight font-medium">Belum diklaim toko manapun. Klik untuk menarik ke tokomu.</p>
-                      </div>
-                    ) : selectedOrder.storeId === userStoreId ? (
-                      <div className="bg-gray-50 border border-gray-200 p-4 rounded-2xl flex flex-col gap-3">
-                        <div className="flex items-center gap-2">
-                          <CheckCircle size={13} className="text-emerald-600 shrink-0" />
-                          <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-700">Order diklaim tokomu</p>
-                        </div>
-                        <div className="flex gap-2">
-                          <button
-                            onClick={() => handleReleaseOrder(selectedOrder.id)}
-                            className="flex-1 bg-white border border-gray-300 text-gray-600 font-bold text-[10px] py-2 rounded-xl uppercase tracking-widest hover:bg-gray-100 transition"
-                          >
-                            Lepas ke Pool
-                          </button>
-                          <select
-                            id="transferStoreSelector"
-                            className="flex-1 text-[11px] font-bold outline-none border border-gray-300 rounded-xl px-2 py-2 bg-white"
-                          >
-                            <option value="">Kirim ke Toko Lain...</option>
-                            {storesList.filter(s => s.id !== userStoreId).map(store => (
-                              <option key={store.id} value={store.id}>{store.name}</option>
-                            ))}
-                          </select>
-                          <button
-                            onClick={() => {
-                              const el = document.getElementById('transferStoreSelector') as HTMLSelectElement;
-                              handleAssignStore(selectedOrder.id, el.value, true);
-                            }}
-                            className="bg-[#131317] text-white font-bold text-[10px] px-3 py-2 rounded-xl uppercase tracking-widest hover:bg-black transition"
-                          >
-                            Kirim
-                          </button>
-                        </div>
-                      </div>
-                    ) : null
-                  ) : (
+                {/* [+] INFO & AKSI KHUSUS PESANAN PENDING (BELUM DIBAYAR) */}
+                {selectedOrder.status === 'PENDING' && (
+                  <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col gap-2">
+                    <div className="flex items-center gap-2">
+                      <Clock size={16} className="text-amber-700 shrink-0" />
+                      <span className="text-[11px] font-black uppercase tracking-wider text-amber-900">Menunggu Pembayaran Kustomer</span>
+                    </div>
+                    <p className="text-[12px] text-amber-800 leading-relaxed font-medium">
+                      Pesanan ini belum diselesaikan pembayarannya di Midtrans. Batas waktu pembayaran maksimal 2 hari (48 jam). Setelah 2 hari, sistem otomatis memindahkannya ke Riwayat Kedaluwarsa.
+                    </p>
+                    <div className="pt-1 flex gap-2">
+                      <button
+                        onClick={async () => {
+                          const res = await PremiumConfirm.fire({
+                            title: 'Tandai Kedaluwarsa?',
+                            text: 'Pesanan ini belum dibayar kustomer. Tandai sebagai EXPIRED dan pindahkan ke Riwayat?',
+                            icon: 'warning',
+                            confirmButtonText: 'Ya, Set Expired'
+                          });
+                          if (res.isConfirmed) {
+                            updateOrderStatus(selectedOrder.id, 'EXPIRED');
+                          }
+                        }}
+                        className="bg-amber-600 hover:bg-amber-700 text-white font-bold text-[10px] uppercase tracking-widest py-2 px-3.5 rounded-xl transition-colors flex items-center justify-center gap-1.5 shadow-sm"
+                      >
+                        <Clock size={13} /> Set Kedaluwarsa Sekarang
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* 4. ROUTE TO BRANCH — cuma Management Pusat (SUPERADMIN) yang boleh klaim/pindahkan order. */}
+                {/* Staff Retail (ADMIN) cuma bisa proses order yang sudah di-assign ke tokonya, gak bisa ambil/pindah sendiri. */}
+                {auth.currentUser && selectedOrder.status === 'PAID' && selectedOrder.type !== 'OFFLINE_POS' && selectedOrder.address?.street !== 'AMBIL DI TOKO' && (
+                  userRole === 'SUPERADMIN' ? (
                     <div className="bg-amber-50 border border-amber-200 p-4 rounded-2xl flex flex-col gap-2">
                       <label className="text-[10px] font-bold uppercase tracking-widest text-amber-800">Route to Branch</label>
                       <div className="flex gap-2">
@@ -1499,8 +1592,21 @@ export default function AdminOrders() {
                         </button>
                       </div>
                       <p className="text-[9px] text-amber-700 leading-tight font-medium">Pindahkan pesanan ke cabang yang lebih dekat dengan kustomer.</p>
+                      {selectedOrder.storeId && (
+                        <button
+                          onClick={() => handleReleaseOrder(selectedOrder.id)}
+                          className="w-full bg-white border border-gray-300 text-gray-600 font-bold text-[10px] py-2 rounded-xl uppercase tracking-widest hover:bg-gray-100 transition"
+                        >
+                          Lepas ke Pool
+                        </button>
+                      )}
                     </div>
-                  )
+                  ) : !(selectedOrder.isRouted || !!selectedOrder.storeId) ? (
+                    <div className="bg-gray-50 border border-gray-200 p-4 rounded-2xl flex items-center gap-2">
+                      <Clock size={13} className="text-gray-500 shrink-0" />
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-gray-600">Menunggu di-assign oleh Management Pusat</p>
+                    </div>
+                  ) : null
                 )}
 
                 <div className="border-t border-gray-100" />
@@ -1663,6 +1769,22 @@ export default function AdminOrders() {
                   </div>
                 )}
 
+                {/* Faktur Penjualan Accurate SIM (dibuat otomatis saat dikirim/selesai) */}
+                {selectedOrder.accurateInvoice?.number && ['CANCELLED', 'RETURNED', 'REFUNDED'].includes(selectedOrder.status) && (
+                  <div className="rounded-xl px-3.5 py-2.5 text-[12px] bg-amber-50 text-amber-800">
+                    Order ini sudah jadi faktur Accurate <span className="font-mono font-bold">{selectedOrder.accurateInvoice.number}</span>. Buat <b>Retur Penjualan</b> dari faktur itu di Accurate supaya stok &amp; penjualan di Accurate ikut kembali.
+                  </div>
+                )}
+                {(selectedOrder.accurateInvoice?.number || selectedOrder.accurateInvoiceError) && (
+                  <div className={`rounded-xl px-3.5 py-2.5 text-[12px] ${selectedOrder.accurateInvoice?.number ? 'bg-gray-50 text-gray-700' : 'bg-red-50 text-red-700'}`}>
+                    {selectedOrder.accurateInvoice?.number ? (
+                      <>Faktur Accurate: <span className="font-mono font-bold">{selectedOrder.accurateInvoice.number}</span>{selectedOrder.accurateInvoice.existing ? ' (sudah diinput manual)' : ''}</>
+                    ) : (
+                      <>Faktur Accurate belum terbuat: {selectedOrder.accurateInvoiceError} (dicoba ulang otomatis)</>
+                    )}
+                  </div>
+                )}
+
                 {/* RMA — only from ACTIVE tab, not read-only History view */}
                 {activeTab !== 'HISTORY' && (selectedOrder.status === 'COMPLETED' || selectedOrder.status === 'SHIPPED') && (
                   <div className="border-t border-gray-100 pt-4 flex flex-col gap-2">
@@ -1703,6 +1825,62 @@ export default function AdminOrders() {
                     <XCircle className="w-8 h-8 mx-auto mb-2 text-red-500" />
                     <p className="font-bold text-sm uppercase tracking-widest">Order Rejected</p>
                     <p className="text-[12px] text-red-600 mt-1 italic font-medium">"{selectedOrder.cancelReason}"</p>
+                  </div>
+                )}
+
+                {/* REKONSILIASI PEMBAYARAN MANUAL — untuk order kecancel/expired padahal
+                    ternyata lunas di Midtrans (mis. kartu ditolak duluan, retry sukses via
+                    QRIS). Selalu verifikasi langsung ke Midtrans dulu sebelum ubah status —
+                    tidak asal percaya klik admin — dan semua perubahan tercatat di audit log. */}
+                {(selectedOrder.status === 'CANCELLED' || selectedOrder.status === 'EXPIRED') && (
+                  <div className="border-t border-gray-100 pt-4 flex flex-col gap-2">
+                    <label className="text-[11px] font-bold text-blue-600 uppercase tracking-widest flex items-center gap-1.5">
+                      <ShieldCheck size={14} /> Rekonsiliasi Pembayaran
+                    </label>
+                    <p className="text-[11px] text-gray-500 leading-relaxed">
+                      Kalau customer klaim sudah bayar (mis. kartu gagal lalu retry pakai QRIS/metode lain), pakai ini. Sistem akan cek status transaksi langsung ke Midtrans — kalau memang terbukti lunas, status order baru diubah otomatis.
+                    </p>
+                    <input
+                      type="text"
+                      value={reconcileReason}
+                      onChange={(e) => setReconcileReason(e.target.value)}
+                      placeholder="Konteks: mis. kartu ditolak, retry sukses via QRIS..."
+                      className="border border-blue-200 px-3 py-2.5 rounded-xl outline-none focus:border-blue-400 text-[13px] font-medium bg-white placeholder:text-blue-200"
+                    />
+                    <button
+                      onClick={handleReconcilePayment}
+                      disabled={reconciling}
+                      className="bg-blue-600 text-white py-2.5 rounded-xl font-bold text-[11px] uppercase tracking-widest hover:bg-blue-700 disabled:opacity-50 transition-colors w-full flex items-center justify-center gap-2"
+                    >
+                      <ShieldCheck size={15} /> {reconciling ? 'Mengecek ke Midtrans...' : 'Verifikasi & Tandai Lunas'}
+                    </button>
+                  </div>
+                )}
+
+                {/* RIWAYAT REKONSILIASI — audit trail siapa/kapan/kenapa status pembayaran diubah manual */}
+                {(loadingAuditLog || auditLog.length > 0) && (
+                  <div className="border-t border-gray-100 pt-4 flex flex-col gap-2">
+                    <label className="text-[11px] font-bold text-gray-500 uppercase tracking-widest flex items-center gap-1.5">
+                      <History size={14} /> Riwayat Rekonsiliasi Manual
+                    </label>
+                    {loadingAuditLog ? (
+                      <p className="text-[12px] text-gray-400">Memuat riwayat...</p>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        {auditLog.map((log) => (
+                          <div key={log.id} className="bg-gray-50 border border-gray-100 rounded-xl p-3 text-[11px]">
+                            <p className="font-bold text-gray-700">{log.fromStatus} → {log.toStatus}</p>
+                            <p className="text-gray-500 mt-0.5">"{log.reason}"</p>
+                            <p className="text-gray-400 mt-1">
+                              Oleh {log.adminEmail || log.adminName || log.adminUid} · {log.timestamp ? new Date(log.timestamp).toLocaleString('id-ID') : ''}
+                            </p>
+                            {log.midtransTransactionStatus && (
+                              <p className="text-gray-400">Midtrans: {log.midtransTransactionStatus} ({log.midtransPaymentType || '-'})</p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
                 {selectedOrder.status === 'RETURNED' && (

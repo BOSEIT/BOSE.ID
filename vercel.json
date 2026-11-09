@@ -1,0 +1,28 @@
+{
+  "crons": [
+    {
+      "path": "/api/cron/abandoned-cart",
+      "schedule": "0 10 * * *"
+    },
+    {
+      "path": "/api/cron/low-stock",
+      "schedule": "0 8 * * *"
+    },
+    {
+      "path": "/api/cron/store-reviews",
+      "schedule": "0 6 * * *"
+    },
+    {
+      "path": "/api/cron/cancel-unpaid-orders",
+      "schedule": "0 9 * * *"
+    },
+    {
+      "path": "/api/accurate/sync-stock",
+      "schedule": "0 23 * * *"
+    },
+    {
+      "path": "/api/cron/unclaimed-units",
+      "schedule": "0 2 * * *"
+    }
+  ]
+}

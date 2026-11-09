@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useState } from 'react';
+import { normalizePhone } from '@/lib/phone';
 import { db, auth } from '@/lib/firebase';
-import { PremiumAlert, PremiumConfirm } from '@/lib/premiumAlert';
+import { PremiumAlert, PremiumConfirm, PremiumToast } from '@/lib/premiumAlert';
 import { collection, getDocs, doc, getDoc, setDoc, deleteDoc, query, where, updateDoc, writeBatch } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
 
 import { useRouter } from 'next/navigation';
-import { Store, MapPin, Users, Package, Plus, X, AlertTriangle, CheckCircle, ArrowDown, Trash2, TrendingUp, Clock, FileText, Eye, EyeOff, Printer, Wrench } from 'lucide-react';
+import { Store, MapPin, Users, Package, Plus, X, AlertTriangle, CheckCircle, ArrowDown, Trash2, TrendingUp, Clock, FileText, Eye, EyeOff, Printer, Wrench, Ban, Edit2 } from 'lucide-react';
 import { createClient } from 'next-sanity';
 import { BarChart, Bar, XAxis, Tooltip, ResponsiveContainer } from 'recharts';
 
@@ -25,7 +26,7 @@ export default function AdminStores() {
   const [loading, setLoading] = useState(true);
   
   const [showAddForm, setShowAddForm] = useState(false);
-  const [newStore, setNewStore] = useState({ name: '', type: 'BRANCH', address: '', mapsLink: '' });
+  const [newStore, setNewStore] = useState({ name: '', type: 'BRANCH', address: '', mapsLink: '', waNumber: '' });
   const [selectedStore, setSelectedStore] = useState<any>(null);
   
   // [+] STATE UNTUK BRANCH 360° DASHBOARD
@@ -131,11 +132,14 @@ export default function AdminStores() {
         type: newStore.type,
         address: newStore.address,
         mapsLink: newStore.mapsLink,
+        waNumber: newStore.waNumber.trim() ? normalizePhone(newStore.waNumber) : '',
         createdAt: new Date().toISOString(),
       });
-      PremiumAlert.fire({ title: 'Toko Ditambahkan!', text: `"${newStore.name}" berhasil didaftarkan ke sistem.`, icon: 'success', timer: 2000 });
+
+      // Stok toko baru terisi sendiri dari gudang Accurate (isi kode gudangnya di stores/{id}.accurateWarehouse).
+      PremiumAlert.fire({ title: 'Toko Ditambahkan!', text: `"${newStore.name}" berhasil didaftarkan. Stoknya akan terisi dari gudang Accurate dengan kode toko yang sama.`, icon: 'success', timer: 2500 });
       setShowAddForm(false);
-      setNewStore({ name: '', type: 'BRANCH', address: '', mapsLink: '' });
+      setNewStore({ name: '', type: 'BRANCH', address: '', mapsLink: '', waNumber: '' });
       fetchData();
     } catch {
       PremiumAlert.fire({ title: 'Gagal', text: 'Gagal menambahkan toko. Coba lagi.', icon: 'error' });
@@ -190,8 +194,34 @@ export default function AdminStores() {
     }
   };
 
+  const handleStoreSetStock = async (productId: string, variant: string, qty: number, storeId = selectedStore?.id) => {
+    if (!storeId) return;
+    try {
+      const productRef = doc(db, 'products', productId);
+      await updateDoc(productRef, {
+        [`stocks.${storeId}.${variant}`]: qty,
+      });
+
+      setProducts(prev => prev.map(p => {
+        if (p.id !== productId) return p;
+        const nextStocks = { ...(p.stocks || {}) };
+        if (!nextStocks[storeId]) nextStocks[storeId] = {};
+        nextStocks[storeId][variant] = qty;
+        return { ...p, stocks: nextStocks };
+      }));
+
+      PremiumToast.fire({
+        icon: 'success',
+        title: qty === 0 ? `${variant}: Dimatikan (Habis)` : `${variant}: ${qty} unit`,
+      });
+    } catch (e) {
+      console.error(e);
+      PremiumAlert.fire({ title: 'Gagal', text: 'Gagal mengubah stok cabang.', icon: 'error' });
+    }
+  };
+
   const getStoreInventoryStats = (storeId: string) => {
-    let empty = 0, low = 0, good = 0, overstock = 0;
+    let empty = 0, low = 0, good = 0;
     const inventoryDetails: any[] = [];
 
     products.forEach(p => {
@@ -201,14 +231,13 @@ export default function AdminStores() {
         
         if (qty === 0) { empty++; status = 'EMPTY'; }
         else if (qty < 5) { low++; status = 'LOW'; }
-        else if (qty > 50) { overstock++; status = 'OVERSTOCK'; }
         else { good++; status = 'GOOD'; }
 
-        inventoryDetails.push({ productName: p.name, color: variant, qty, status });
+        inventoryDetails.push({ productId: p.id, productName: p.name, color: variant, qty, status });
       });
     });
 
-    return { empty, low, good, overstock, details: inventoryDetails.sort((a, b) => a.qty - b.qty) };
+    return { empty, low, good, details: inventoryDetails.sort((a, b) => a.qty - b.qty) };
   };
 
   if (loading) return <div className="p-10 font-bold animate-pulse text-gray-500">Menganalisis jaringan toko...</div>;
@@ -287,6 +316,10 @@ export default function AdminStores() {
                 <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Google Maps Link</label>
                 <input value={newStore.mapsLink} onChange={e => setNewStore({...newStore, mapsLink: e.target.value})} placeholder="https://maps.app.goo.gl/..." className="w-full border-b-2 border-gray-200 py-2 outline-none focus:border-black font-medium text-sm text-blue-600" />
               </div>
+              <div>
+                <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">No. WhatsApp Toko / Sales</label>
+                <input value={newStore.waNumber} onChange={e => setNewStore({...newStore, waNumber: e.target.value.replace(/[^0-9+]/g, '')})} placeholder="0812xxxxxxxx" className="w-full border-b-2 border-gray-200 py-2 outline-none focus:border-black font-medium text-sm" />
+              </div>
             </div>
             <div className="mt-8 flex gap-3">
               <button onClick={handleAddStore} className="flex-1 bg-black text-white py-3 font-bold text-xs uppercase tracking-widest rounded hover:bg-gray-800">Save Store</button>
@@ -309,6 +342,33 @@ export default function AdminStores() {
                     Open in Maps
                   </a>
                 )}
+                {/* No. WA toko/sales — tujuan WA otomatis pengingat unit servis yang di-drop di toko ini */}
+                <button
+                  onClick={async () => {
+                    const { value, isConfirmed } = await PremiumAlert.fire({
+                      title: 'No. WhatsApp Toko / Sales',
+                      text: 'Menerima WA otomatis pengingat unit servis (yang di-drop di toko ini) yang belum diambil pelanggan.',
+                      input: 'tel',
+                      inputValue: selectedStore.waNumber || '',
+                      inputPlaceholder: '0812xxxxxxxx',
+                      showCancelButton: true,
+                      confirmButtonText: 'Simpan',
+                      cancelButtonText: 'Batal',
+                    });
+                    if (!isConfirmed) return;
+                    const waNumber = String(value || '').trim() ? normalizePhone(String(value)) : '';
+                    try {
+                      await updateDoc(doc(db, "stores", selectedStore.id), { waNumber });
+                      setSelectedStore({ ...selectedStore, waNumber });
+                      setStores(prev => prev.map(st => st.id === selectedStore.id ? { ...st, waNumber } : st));
+                    } catch {
+                      PremiumAlert.fire({ title: 'Gagal', text: 'Gagal menyimpan nomor WA toko.', icon: 'error' });
+                    }
+                  }}
+                  className="inline-block mt-2 ml-2 text-[10px] bg-green-100 text-green-700 px-2 py-1 font-bold uppercase tracking-widest rounded hover:bg-green-200"
+                >
+                  WA: {selectedStore.waNumber || 'Belum diset'}
+                </button>
               </div>
               <div className="flex items-center gap-4">
                 {/* TOMBOL SERVICE CENTER — walk-in di toko ini langsung ke antrean teknisi, skip kirim-internal */}
@@ -426,34 +486,63 @@ export default function AdminStores() {
                       </div>
 
                       <div className="md:col-span-2">
-                        <h3 className="text-[11px] font-bold uppercase tracking-widest text-gray-400 mb-4 flex items-center gap-2"><Package size={14}/> Inventory Health</h3>
+                        <div className="flex justify-between items-center mb-4">
+                          <h3 className="text-[11px] font-bold uppercase tracking-widest text-gray-400 flex items-center gap-2"><Package size={14}/> Inventory Health & Quick Stock</h3>
+                          <span className="text-[10px] text-gray-400 font-medium">Stok dari gudang Accurate SIM</span>
+                        </div>
                         {(() => {
                           const stats = getStoreInventoryStats(selectedStore.id);
                           return (
                             <>
-                              <div className="grid grid-cols-4 gap-3 mb-6">
+                              <div className="grid grid-cols-3 gap-3 mb-6">
                                 <div className="bg-red-50 border border-red-100 p-3 rounded-lg text-center"><p className="text-[10px] font-bold text-red-400 uppercase">Out of Stock</p><p className="text-xl font-black text-red-600">{stats.empty}</p></div>
                                 <div className="bg-yellow-50 border border-yellow-100 p-3 rounded-lg text-center"><p className="text-[10px] font-bold text-yellow-500 uppercase">Low Stock</p><p className="text-xl font-black text-yellow-600">{stats.low}</p></div>
                                 <div className="bg-green-50 border border-green-100 p-3 rounded-lg text-center"><p className="text-[10px] font-bold text-green-500 uppercase">Good</p><p className="text-xl font-black text-green-600">{stats.good}</p></div>
-                                <div className="bg-blue-50 border border-blue-100 p-3 rounded-lg text-center"><p className="text-[10px] font-bold text-blue-400 uppercase">Overstock</p><p className="text-xl font-black text-blue-600">{stats.overstock}</p></div>
                               </div>
-                              <div className="max-h-[300px] overflow-y-auto border border-gray-100 rounded-lg bg-white">
+                              <div className="max-h-[340px] overflow-y-auto border border-gray-100 rounded-lg bg-white">
                                 <table className="w-full text-left text-sm">
                                   <thead className="bg-gray-50 sticky top-0">
                                     <tr className="text-[10px] uppercase tracking-widest text-gray-500">
                                       <th className="p-3 font-bold">Product</th>
                                       <th className="p-3 font-bold text-blue-600 border-b-2 border-blue-600">Color Variant</th>
-                                      <th className="p-3 font-bold text-right">Qty</th>
+                                      <th className="p-3 font-bold text-center">Status</th>
+                                      <th className="p-3 font-bold text-right">Aksi</th>
                                     </tr>
                                   </thead>
                                   <tbody>
-                                    {stats.details.map((item, idx) => (
-                                      <tr key={idx} className="border-t border-gray-100 hover:bg-gray-50">
-                                        <td className="p-3 font-bold text-gray-800 truncate max-w-[200px]">{item.productName}</td>
-                                        <td className="p-3 text-blue-600 font-bold text-xs uppercase tracking-wider">{item.color}</td>
-                                        <td className="p-3 text-right font-black">{item.qty}</td>
-                                      </tr>
-                                    ))}
+                                    {stats.details.map((item, idx) => {
+                                      const isOos = item.qty === 0;
+                                      return (
+                                        <tr key={idx} className="border-t border-gray-100 hover:bg-gray-50 transition-colors">
+                                          <td className="p-3 font-bold text-gray-800 truncate max-w-[180px]">{item.productName}</td>
+                                          <td className="p-3 text-blue-600 font-bold text-xs uppercase tracking-wider">{item.color}</td>
+                                          <td className="p-3 text-center">
+                                            {isOos ? (
+                                              <span className="bg-red-100 text-red-800 border border-red-200 px-2 py-0.5 rounded text-[10px] font-black inline-flex items-center gap-1">
+                                                <Ban size={10}/> Habis
+                                              </span>
+                                            ) : (
+                                              <span className="bg-blue-100 text-blue-800 border border-blue-200 px-2 py-0.5 rounded text-[10px] font-black">
+                                                {item.qty} unit
+                                              </span>
+                                            )}
+                                          </td>
+                                          <td className="p-3 text-right">
+                                            <div className="flex items-center justify-end gap-1.5">
+                                              {!isOos && (
+                                                <button
+                                                  onClick={() => handleStoreSetStock(item.productId, item.color, 0)}
+                                                  title="Set Habis (0)"
+                                                  className="bg-gray-100 hover:bg-red-500 text-gray-600 hover:text-white px-2 py-1 rounded text-[10px] font-bold transition"
+                                                >
+                                                  Habis
+                                                </button>
+                                              )}
+                                            </div>
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
                                   </tbody>
                                 </table>
                               </div>

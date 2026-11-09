@@ -1,63 +1,116 @@
 "use client";
 
 import { useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Play } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Play, ExternalLink } from 'lucide-react';
+
+const getYouTubeId = (url: string) => {
+  const match = url.match(/(?:youtu\.be\/|v\/|watch\?v=|embed\/)([^#&?]{11})/);
+  return match ? match[1] : null;
+};
+
+const isDirectVideo = (url: string) => /\.(mp4|webm|mov|ogg)(\?.*)?$/i.test(url);
 
 function VideoCard({ video }: { video: any }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [ytPlaying, setYtPlaying] = useState(false);
 
-  const handleMouseEnter = () => {
-    if (videoRef.current) {
-      videoRef.current.play();
-      setIsPlaying(true);
-    }
-  };
+  const optimizedThumb = video.thumbnailUrl ? `${video.thumbnailUrl}?w=800&q=100&auto=format` : '';
 
-  const handleMouseLeave = () => {
-    if (videoRef.current) {
-      videoRef.current.pause();
-      videoRef.current.currentTime = 0;
-      setIsPlaying(false);
-    }
-  };
+  const fileUrl: string | null = video.videoFileUrl || null;
+  const linkUrl: string | null = video.videoLinkUrl || null;
+  const ytId = linkUrl ? getYouTubeId(linkUrl) : null;
+  const isLink = !fileUrl && linkUrl && !isDirectVideo(linkUrl) && !ytId;
 
-  return (
-    <div 
-      className="relative w-[280px] md:w-[320px] aspect-[9/16] bg-gray-200 rounded-[2rem] overflow-hidden flex-shrink-0 snap-center cursor-pointer group shadow-lg"
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={handleMouseLeave}
-      onClick={() => {
-        if (isPlaying) handleMouseLeave(); else handleMouseEnter();
-      }}
-    >
-      {video.videoUrl ? (
-        <video 
-          ref={videoRef}
-          src={video.videoUrl}
-          className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
-          muted
-          loop
-          playsInline
-          poster={video.thumbnailUrl}
-        />
-      ) : (
-        <img src={video.thumbnailUrl} alt="thumbnail" className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 group-hover:scale-105" />
-      )}
-      
-      <div className={`absolute inset-0 flex items-center justify-center transition-opacity duration-300 pointer-events-none ${isPlaying ? 'opacity-0' : 'opacity-100'}`}>
-        <div className="w-16 h-16 bg-black/40 rounded-full flex items-center justify-center backdrop-blur-md">
-          <Play className="w-6 h-6 text-white ml-1" fill="currentColor" />
-        </div>
+  const playableSrc: string | null = fileUrl || (linkUrl && isDirectVideo(linkUrl) ? linkUrl : null);
+  const ytThumb = ytId ? `https://img.youtube.com/vi/${ytId}/maxresdefault.jpg` : null;
+  const posterSrc = optimizedThumb || ytThumb || '';
+
+  const wrapperClass = "relative w-[220px] md:w-[320px] aspect-[9/16] bg-gray-200 rounded-none overflow-hidden flex-shrink-0 snap-center cursor-pointer group shadow-[0_15px_40px_rgba(0,0,0,0.15)]";
+
+  // YouTube: thumbnail → klik → inline iframe
+  if (ytId) {
+    return (
+      <div className={wrapperClass} onClick={() => setYtPlaying(true)}>
+        {ytPlaying ? (
+          <iframe
+            src={`https://www.youtube-nocookie.com/embed/${ytId}?autoplay=1&controls=1&modestbranding=1&rel=0`}
+            className="absolute inset-0 w-full h-full border-0"
+            allow="autoplay; encrypted-media; fullscreen"
+            allowFullScreen
+          />
+        ) : (
+          <>
+            <img
+              src={posterSrc}
+              alt={video.caption || 'video'}
+              className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+            />
+            <div className="absolute inset-0 flex items-center justify-center">
+              <div className="w-16 h-16 bg-black/50 rounded-full flex items-center justify-center backdrop-blur-md group-hover:scale-110 transition-transform duration-300">
+                <Play className="w-6 h-6 text-white ml-1" fill="currentColor" />
+              </div>
+            </div>
+            {video.caption && (
+              <div className="absolute bottom-0 left-0 w-full p-6 bg-gradient-to-t from-black/80 to-transparent pointer-events-none">
+                <p className="text-white font-bold text-base leading-tight drop-shadow-md">{video.caption}</p>
+              </div>
+            )}
+          </>
+        )}
       </div>
+    );
+  }
 
-      {video.caption && (
-        <div className="absolute bottom-0 left-0 w-full p-8 bg-gradient-to-t from-black/80 to-transparent pointer-events-none">
-           <p className="text-white font-bold text-lg leading-tight drop-shadow-md">{video.caption}</p>
+  // File upload / direct video link
+  if (playableSrc) {
+    return (
+      <div
+        className={wrapperClass}
+        onMouseEnter={() => { videoRef.current?.play().catch(() => {}); setIsPlaying(true); }}
+        onMouseLeave={() => { if (videoRef.current) { videoRef.current.pause(); videoRef.current.currentTime = 0; } setIsPlaying(false); }}
+        onClick={() => { if (isPlaying) { videoRef.current?.pause(); setIsPlaying(false); } else { videoRef.current?.play().catch(() => {}); setIsPlaying(true); } }}
+      >
+        <video
+          ref={videoRef}
+          src={playableSrc}
+          className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
+          muted loop playsInline poster={posterSrc}
+        />
+        <div className={`absolute inset-0 flex items-center justify-center transition-opacity duration-300 pointer-events-none ${isPlaying ? 'opacity-0' : 'opacity-100'}`}>
+          <div className="w-16 h-16 bg-black/40 rounded-full flex items-center justify-center backdrop-blur-md">
+            <Play className="w-6 h-6 text-white ml-1" fill="currentColor" />
+          </div>
         </div>
-      )}
-    </div>
-  );
+        {video.caption && (
+          <div className="absolute bottom-0 left-0 w-full p-6 bg-gradient-to-t from-black/80 to-transparent pointer-events-none">
+            <p className="text-white font-bold text-base leading-tight drop-shadow-md">{video.caption}</p>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // External link fallback
+  if (isLink && linkUrl) {
+    return (
+      <a href={linkUrl} target="_blank" rel="noopener noreferrer" className={wrapperClass}>
+        <img src={posterSrc} alt={video.caption || 'video'} className="absolute inset-0 w-full h-full object-cover" />
+        <div className="absolute inset-0 flex items-center justify-center">
+          <div className="w-16 h-16 bg-black/40 rounded-full flex items-center justify-center backdrop-blur-md">
+            <ExternalLink className="w-6 h-6 text-white" />
+          </div>
+        </div>
+        {video.caption && (
+          <div className="absolute bottom-0 left-0 w-full p-6 bg-gradient-to-t from-black/80 to-transparent pointer-events-none">
+            <p className="text-white font-bold text-base leading-tight drop-shadow-md">{video.caption}</p>
+          </div>
+        )}
+      </a>
+    );
+  }
+
+  return null;
 }
 
 export default function SoundPowerCarousel({ data }: { data: any }) {

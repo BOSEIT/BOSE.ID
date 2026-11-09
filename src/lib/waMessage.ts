@@ -3,7 +3,7 @@
 // Staff tinggal klik tombol, WA kebuka dengan pesan udah siap, tinggal ditekan
 // Send dari WA staff sendiri — bukan dikirim otomatis sama sistem, jadi nggak
 // butuh API WA berbayar sama sekali.
-import { unclaimedPolicyShort } from '@/lib/unclaimedPolicy';
+import { UNCLAIMED_DAYS, isReadyForPickup, unclaimedPolicyHandover, unclaimedPolicyShort } from '@/lib/unclaimedPolicy';
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://bose.id';
 
@@ -47,9 +47,14 @@ function costBreakdownText(t: any): string {
 // Ringkasan Inggris SINGKAT (1-2 baris, bukan terjemahan penuh) ditempel di
 // bawah tiap pesan — buat jaga-jaga customernya kebetulan orang asing, tanpa
 // bikin pesannya jadi 2x lebih panjang kalau diterjemahin utuh.
+// Label teks biasa: emoji bendera bisa rusak jadi karakter � saat lewat tautan wa.me.
 function withEnglishSummary(idBody: string, enSummary: string, footer: string): string {
-  return `${idBody}${footer}\n\n🇬🇧 ${enSummary}`;
+  return `${idBody}${footer}\n\n*English*\n${enSummary}`;
 }
+
+// Ketentuan 90 hari untuk pesan saat unit diterima — sama persis dengan surat serah terima.
+const pickupPolicyId = () => `\n\n*Batas Pengambilan Unit ${UNCLAIMED_DAYS} Hari*\n${unclaimedPolicyHandover().id}`;
+const pickupPolicyEn = () => `\n\n*${UNCLAIMED_DAYS}-Day Pickup Deadline*\n${unclaimedPolicyHandover().en}`;
 
 export function getWAWalkInCreatedMessage(name: string, brand: string, pin: string, units: { productName: string }[]): string {
   const trackUrl = brand === 'Breville'
@@ -58,9 +63,9 @@ export function getWAWalkInCreatedMessage(name: string, brand: string, pin: stri
   const unitsList = units.length > 0
     ? `\n\nUnit yang diterima:\n${units.map((u, i) => `${i + 1}. ${u.productName || 'Perangkat'}`).join('\n')}`
     : '';
-  const idBody = `Halo ${name}, terima kasih telah mempercayakan perangkat Anda ke Bose Service Center.${unitsList}\n\nPIN Tracking Anda: *${pin}*\nSimpan PIN ini baik-baik ya. Cek status perbaikan kapan saja lewat halaman tracking resmi kami:\n${trackUrl}\n\nKalau nanti ada estimasi biaya perbaikan, kami kirim juga lewat halaman itu — mohon konfirmasi SETUJU/TOLAK langsung di situ ya (bukan lewat chat), supaya tercatat resmi di sistem kami.\n\n_Ketentuan: ${unclaimedPolicyShort()}_\n\nTerima kasih!`;
-  const enSummary = `Thank you for trusting us with your device. Your tracking PIN is ${pin} — track status and confirm any repair cost at the link above.`;
-  return `${idBody}\n\n🇬🇧 ${enSummary}`;
+  const idBody = `Halo ${name}, terima kasih telah mempercayakan perangkat Anda ke ${brand === 'Breville' ? 'Breville' : 'Bose'} Service Center.${unitsList}\n\nPIN Tracking: *${pin}*\nCek status dan konfirmasi biaya perbaikan di:\n${trackUrl}${pickupPolicyId()}`;
+  const enSummary = `Your tracking PIN is ${pin}. Track status and confirm any repair cost at the link above.${pickupPolicyEn()}`;
+  return `${idBody}\n\n*English*\n${enSummary}`;
 }
 
 export function getWAReminderMessage(t: any): string {
@@ -68,6 +73,7 @@ export function getWAReminderMessage(t: any): string {
   const product = t.productName || 'perangkat kamu';
   const trackUrl = getWATrackUrl(t);
   const footer = `\n\nNo. Tiket: ${t.id}${t.trackingPin ? ` | PIN: ${t.trackingPin}` : ''}`;
+  const pickupWindowEn = `Please pick up within ${UNCLAIMED_DAYS} days (unclaimed units will be processed for recycling).`;
 
   // Teknisi sekarang bisa langsung tandai "Completed" pas lapor diagnosa (unitnya
   // udah dibenerin di tempat) — tapi kalau biayanya belum diajukan/di-ACC, JANGAN
@@ -91,10 +97,21 @@ export function getWAReminderMessage(t: any): string {
   if (t.isCancelled && ['Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store'].includes(t.status)) {
     const fee = t.cancelFeePaid ? 0 : Number(t.cancelFee) || 0;
     const feeText = fee > 0 ? ` Biaya pengecekan Rp ${fee.toLocaleString('id-ID')} dibayarkan saat serah terima unit.` : ' Tidak ada biaya yang perlu dibayar.';
-    const where = t.status === 'Ready to Ship' ? 'sedang kami siapkan untuk dikirim balik ke toko' : t.status === 'Shipped to Store' ? 'sedang dalam perjalanan ke toko' : 'sudah bisa diambil di toko kami';
+    const canPickUp = isReadyForPickup(t);
+    const where = canPickUp ? 'sudah bisa diambil di toko kami' : t.status === 'Shipped to Store' ? 'sedang dalam perjalanan ke toko' : 'sedang kami siapkan untuk dikirim balik ke toko';
+    const policy = canPickUp ? `\n\n_Ketentuan: ${unclaimedPolicyShort()}_` : '';
     return withEnglishSummary(
-      `Halo ${name}, perbaikan ${product} kamu dibatalkan dan unit ${where}.${feeText} Mohon info kapan bisa diambil ya.`,
-      `Your repair was cancelled — your device is being returned to you.${fee > 0 ? ` An inspection fee of Rp ${fee.toLocaleString('id-ID')} is payable at handover.` : ''}`,
+      `Halo ${name}, perbaikan ${product} kamu dibatalkan dan unit ${where}.${feeText} Mohon info kapan bisa diambil ya.${policy}`,
+      `Your repair was cancelled — your device is being returned to you.${fee > 0 ? ` An inspection fee of Rp ${fee.toLocaleString('id-ID')} is payable at handover.` : ''}${canPickUp ? ` ${pickupWindowEn}` : ''}`,
+      footer
+    );
+  }
+
+  // Masih Ready to Pickup tapi udah dijadwalkan kirim ke cabang — jangan dibilang siap diambil.
+  if (t.status === 'Ready to Pickup' && !isReadyForPickup(t)) {
+    return withEnglishSummary(
+      `Halo ${name}, unit ${product} sedang kami siapkan untuk dikirim ke ${t.scheduledShipStore || 'toko tujuan'}. Kami kabari begitu sudah sampai dan bisa diambil ya.`,
+      `Your device is being prepared for transfer to the store — we'll notify you once it's ready for pickup.`,
       footer
     );
   }
@@ -102,7 +119,7 @@ export function getWAReminderMessage(t: any): string {
   switch (effectiveStatus) {
     case 'Consultation':
       return withEnglishSummary(
-        `Halo ${name}, terima kasih sudah menghubungi Bose Service Center untuk konsultasi ${product}. Mohon info detail kendala unit-nya ya, tim kami bantu proses selanjutnya.`,
+        `Halo ${name}, terima kasih sudah menghubungi ${t.brand === 'Breville' ? 'Breville' : 'Bose'} Service Center untuk konsultasi ${product}. Mohon info detail kendala unit-nya ya, tim kami bantu proses selanjutnya.`,
         `Thanks for contacting us — please share more details about the issue so we can assist further.`,
         footer
       );
@@ -114,14 +131,14 @@ export function getWAReminderMessage(t: any): string {
       );
     case 'In Transit to Center':
       return withEnglishSummary(
-        `Halo ${name}, unit ${product} kamu tercatat sedang dalam perjalanan menuju service center kami. Kami akan info begitu unit sudah diterima.`,
-        `Your device is on its way to our service center — we'll notify you once it arrives.`,
+        `Halo ${name}, unit ${product} kamu tercatat sedang dalam perjalanan menuju service center kami. Kami akan info begitu unit sudah diterima.${pickupPolicyId()}`,
+        `Your device is on its way to our service center — we'll notify you once it arrives.${pickupPolicyEn()}`,
         footer
       );
     case 'In Queue':
       return withEnglishSummary(
-        `Halo ${name}, unit ${product} kamu sudah kami terima dan sedang menunggu antrean pengecekan oleh teknisi.`,
-        `We've received your device — it's now in queue for technician inspection.`,
+        `Halo ${name}, unit ${product} kamu sudah kami terima dan sedang menunggu antrean pengecekan oleh teknisi.${pickupPolicyId()}`,
+        `We've received your device — it's now in queue for technician inspection.${pickupPolicyEn()}`,
         footer
       );
     // Yang paling penting — approve/reject biaya HARUS lewat halaman tracking
@@ -155,7 +172,7 @@ export function getWAReminderMessage(t: any): string {
     case 'Ready to Pickup':
       return withEnglishSummary(
         `Halo ${name}, unit ${product} sudah siap diambil di toko kami. Ditunggu kedatangannya ya!\n\n_Ketentuan: ${unclaimedPolicyShort()}_`,
-        `Your device is ready for pickup at our store. Please pick up within 90 days (unclaimed units will be processed for recycling).`,
+        `Your device is ready for pickup at our store. ${pickupWindowEn}`,
         footer
       );
     case 'Ready to Ship':
@@ -165,10 +182,15 @@ export function getWAReminderMessage(t: any): string {
         footer
       );
     case 'Shipped to Store':
+      return withEnglishSummary(
+        `Halo ${name}, unit ${product} sedang dalam perjalanan ke toko. Kami kabari begitu sudah sampai dan bisa diambil ya.`,
+        `Your device is on its way to the store — we'll notify you once it's ready for pickup.`,
+        footer
+      );
     case 'Arrived at Store':
       return withEnglishSummary(
         `Halo ${name}, unit ${product} sudah sampai di toko dan siap diambil. Ditunggu kedatangannya ya!\n\n_Ketentuan: ${unclaimedPolicyShort()}_`,
-        `Your device has arrived at the store and is ready for pickup. Please pick up within 90 days (unclaimed units will be processed for recycling).`,
+        `Your device has arrived at the store and is ready for pickup. ${pickupWindowEn}`,
         footer
       );
     case 'Shipped to Customer':

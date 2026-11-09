@@ -3,15 +3,18 @@
 import { useState, useEffect } from 'react';
 import { db, auth } from '@/lib/firebase';
 import { collection, query, where, getDocs, doc, getDoc, updateDoc, setDoc, serverTimestamp, addDoc } from 'firebase/firestore';
-import { onAuthStateChanged, signInAnonymously, updateProfile } from 'firebase/auth';
+import { onAuthStateChanged, updateProfile } from 'firebase/auth';
+import { ensureSession } from '@/lib/ticketAccess';
 import { useRouter } from 'next/navigation';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { Headphones, ShieldCheck, ChevronRight, Lock, KeyRound, Wrench, ArrowRight, ArrowLeft, Package, Clock, CheckCircle2 } from 'lucide-react';
 import { PremiumAlert } from '@/lib/premiumAlert';
+import { normalizePhone } from '@/lib/phone';
 import { createClient } from 'next-sanity';
 import { NAV_QUERY } from '@/lib/navQuery';
 import ServiceProductAutocomplete from '@/components/ServiceProductAutocomplete';
+import { UNCLAIMED_POLICY_VERSION, unclaimedPolicyShort, unclaimedPolicyText } from '@/lib/unclaimedPolicy';
 
 const sanityClient = createClient({
   projectId: process.env.NEXT_PUBLIC_SANITY_PROJECT_ID || '',
@@ -26,15 +29,16 @@ export default function ServiceCenter() {
   const [activeTab, setActiveTab] = useState<'NEW' | 'TRACK'>('NEW');
   const [formStep, setFormStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [policyAccepted, setPolicyAccepted] = useState(false);
   
   // Data Form
   const [guestEmail, setGuestEmail] = useState('');
   const [guestName, setGuestName] = useState('');
   const [guestPhone, setGuestPhone] = useState('');
-  const [formData, setFormData] = useState({ productName: '', sn: '', issue: '', kelengkapan: '' });
+  const [formData, setFormData] = useState({ productName: '', sn: '', issue: '', kelengkapan: '', unitOrigin: 'DN' as 'DN' | 'LN' });
   // Unit yang udah "di-queue" lewat tombol "+ Tambah Unit Lain" — formData di atas
   // selalu representasiin unit yang LAGI diisi sekarang (belum masuk queue).
-  const [units, setUnits] = useState<{ productName: string; sn: string; issue: string; kelengkapan: string }[]>([]);
+  const [units, setUnits] = useState<{ productName: string; sn: string; issue: string; kelengkapan: string; unitOrigin: 'DN' | 'LN' }[]>([]);
   // Non-null begitu PIN/hasil create nunjuk ke lebih dari 1 tiket — ganti tampilan form
   // jadi grid kartu (dashboard), user pilih salah satu buat masuk ke ruang chatnya.
   const [batchTickets, setBatchTickets] = useState<any[] | null>(null);
@@ -146,13 +150,17 @@ export default function ServiceCenter() {
     }
   };
 
-  const generateTicketId = () => {
-    const today = new Date();
-    const dateString = `${String(today.getDate()).padStart(2, '0')}${String(today.getMonth() + 1).padStart(2, '0')}${today.getFullYear()}`;
-
-    // [+] FIX: Gunakan angka acak untuk nomor urut agar tidak perlu membaca seluruh tiket di database (yang diblokir rules)
-    const randomSuffix = Math.floor(1000 + Math.random() * 9000);
-    return `BOSE${dateString}-${randomSuffix}`;
+  // Nomor tiket urut per bulan (cth BS0826001), reset otomatis tiap ganti bulan.
+  // Direservasi lewat Admin SDK di server (bypass Firestore rules yang ngeblok
+  // customer baca/tulis collection lain) — lihat src/app/api/service/reserve-ticket-id/route.ts.
+  const reserveTicketIds = async (count: number): Promise<string[]> => {
+    const res = await fetch('/api/service/reserve-ticket-id', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ brand: 'Bose', count })
+    });
+    if (!res.ok) throw new Error('Gagal membuat nomor tiket');
+    const data = await res.json();
+    return data.ids as string[];
   };
 
   // Satu PIN dipakai bareng buat SEMUA unit dalam satu pengajuan (batch) — biar
@@ -164,7 +172,7 @@ export default function ServiceCenter() {
     if (!formData.productName) return PremiumAlert.fire({ title: 'Invalid', text: 'Pilih perangkat dari daftar', icon: 'warning' });
     if (!formData.issue.trim()) return PremiumAlert.fire({ title: 'Invalid', text: 'Isi keluhan/kerusakan dulu', icon: 'warning' });
     setUnits(prev => [...prev, formData]);
-    setFormData({ productName: '', sn: '', issue: '', kelengkapan: '' });
+    setFormData({ productName: '', sn: '', issue: '', kelengkapan: '', unitOrigin: 'DN' });
     setSelectedUnitMode('NEW');
     setFormStep(2);
   };
@@ -184,7 +192,7 @@ export default function ServiceCenter() {
           const res = await fetch('/api/service/lookup', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ mode: 'check_duplicate', value: guestEmail }),
+            body: JSON.stringify({ mode: 'check_duplicate', value: guestEmail, brand: 'Bose' }),
           });
           if (res.ok) {
             const data = await res.json();
@@ -202,7 +210,7 @@ export default function ServiceCenter() {
                   </div>
                 `,
                 showCancelButton: true,
-                confirmButtonText: 'BUKA TIKET LAMA',
+                confirmButtonText: 'KIRIM PIN KE EMAIL',
                 cancelButtonText: 'BUAT TIKET BARU',
                 buttonsStyling: false,
                 customClass: {
@@ -214,8 +222,11 @@ export default function ServiceCenter() {
                 },
                 reverseButtons: false,
               });
+              // Buka tiket lama butuh PIN (rules nolak tanpa itu) — kirim PIN ke email
+              // pemilik tiket, bukan langsung lompat ke ruang chat.
               if (result.isConfirmed) {
-                router.push(`/service/${data.ticketId}`);
+                await sendPinToEmail(guestEmail);
+                setActiveTab('TRACK');
                 return;
               }
             }
@@ -232,13 +243,14 @@ export default function ServiceCenter() {
       return;
     }
 
+    if (!policyAccepted) return PremiumAlert.fire({ title: 'Persetujuan Diperlukan', text: 'Mohon centang persetujuan ketentuan pengambilan unit terlebih dahulu.', icon: 'warning' });
+
     setIsSubmitting(true);
     try {
       let currentUser = user;
       // Jika Guest, SignIn Anonymously
       if (!currentUser) {
-        const userCredential = await signInAnonymously(auth);
-        currentUser = userCredential.user;
+        currentUser = await ensureSession();
         await updateProfile(currentUser, { displayName: guestName });
         setUser(currentUser);
       }
@@ -250,9 +262,11 @@ export default function ServiceCenter() {
       const pin = generatePin();
       const batchId = `BATCH-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
       const createdTickets: { id: string; productName: string }[] = [];
+      const ticketIds = await reserveTicketIds(allUnits.length);
 
-      for (const unit of allUnits) {
-        const customId = generateTicketId();
+      for (let unitIndex = 0; unitIndex < allUnits.length; unitIndex++) {
+        const unit = allUnits[unitIndex];
+        const customId = ticketIds[unitIndex];
 
         // [+] BYPASS ERROR CUSTOMER_UNITS: Gunakan try-catch agar jika rules Firestore belum ada, tiket tetap dibuat.
         try {
@@ -272,12 +286,16 @@ export default function ServiceCenter() {
           userId: currentUser.uid,
           userName: guestName || currentUser.displayName || 'Pelanggan',
           userEmail: guestEmail.toLowerCase(),
-          phone: guestPhone,
+          phone: guestPhone ? normalizePhone(guestPhone) : '',
           productName: unit.productName,
           serialNumber: unit.sn || '-',
           issueSummary: unit.issue,
           kelengkapan: unit.kelengkapan,
+          unitOrigin: unit.unitOrigin || 'DN',
           brand: 'Bose',
+          unclaimedPolicyAccepted: true,
+          unclaimedPolicyVersion: UNCLAIMED_POLICY_VERSION,
+          unclaimedPolicyAcceptedVia: 'online_form',
           trackingPin: pin,
           batchId,
           status: 'Consultation', // [+] FIX: Masuk ke tahap Konsultasi dulu (Biar bisa ngobrol sama Front Desk)
@@ -291,7 +309,7 @@ export default function ServiceCenter() {
 
         // Sistem menyapa di chat room
         await addDoc(collection(db, `tickets/${customId}/messages`), {
-          text: `✨ Halo ${guestName}! Laporan untuk perangkat ${unit.productName} Anda telah kami terima.\n\nSaat ini tiket Anda berada di tahap "Konsultasi". Silakan sampaikan keluhan Anda lebih detail di sini, dan tim ahli kami akan segera merespon.\n\nJika tim kami menyarankan Anda untuk mengirimkan unit fisik, silakan gunakan tombol "Kirim Perangkat" yang ada di layar atas.`,
+          text: `✨ Halo ${guestName}! Laporan untuk perangkat ${unit.productName} Anda telah kami terima.\n\nSaat ini tiket Anda berada di tahap "Konsultasi". Silakan sampaikan keluhan Anda lebih detail di sini, dan tim ahli kami akan segera merespon.\n\nJika tim kami menyarankan Anda untuk mengirimkan unit fisik, silakan gunakan tombol "Kirim Perangkat" yang ada di layar atas.\n\nKetentuan: ${unclaimedPolicyShort()}`,
           senderId: 'system',
           senderName: `Bose Concierge`,
           isSystem: true,
@@ -309,6 +327,13 @@ export default function ServiceCenter() {
           console.warn("Gagal update profil HP", err);
         }
       }
+
+      // Salinan tertulis buat customer — nggak di-await, gagal kirim jangan ganggu tiketnya.
+      fetch('/api/send-service-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: guestEmail, ticketId: createdTickets[0].id, action: 'TICKET_CREATED', pin }),
+      }).catch(err => console.warn('Gagal kirim email konfirmasi tiket:', err));
 
       localStorage.setItem('saved_pin_bose', pin);
       setUnits([]);
@@ -363,51 +388,22 @@ export default function ServiceCenter() {
     }
   };
 
+  // Hasil cari tiket via email nggak bisa dipakai buka ruang chat tanpa PIN — jadi
+  // PIN-nya dikirim ke email pemilik tiket (server yang kirim, respons selalu sama).
+  const sendPinToEmail = async (email: string) => {
+    await fetch('/api/service/lookup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'resend_pin', value: email, brand: 'Bose' }),
+    }).catch(() => {});
+    PremiumAlert.fire({ title: 'Cek Email Anda', text: `Jika ada tiket yang terdaftar dengan ${email}, PIN tracking-nya sudah kami kirim ke email tersebut.`, icon: 'success' });
+  };
+
   const handleTrackByEmail = async () => {
     if (!trackEmail.trim()) return PremiumAlert.fire({ title: 'Email kosong', text: 'Masukkan alamat email kamu.', icon: 'warning' });
     setIsSubmitting(true);
     try {
-      const res = await fetch('/api/service/lookup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'email', value: trackEmail }),
-      });
-      const data = await res.json();
-
-      if (!res.ok || !data.tickets || data.tickets.length === 0) {
-        PremiumAlert.fire({ title: 'Tidak Ditemukan', text: 'Tidak ada tiket yang terdaftar dengan email ini.', icon: 'error' });
-        return;
-      }
-
-      if (!res.ok || !data.tickets || data.tickets.length === 0) {
-        PremiumAlert.fire({ title: 'Tidak Ditemukan', text: 'Tidak ada tiket yang terdaftar dengan email ini.', icon: 'error' });
-        return;
-      }
-
-      if (data.tickets.length === 1) {
-        router.push(`/service/${data.tickets[0].id}`);
-        return;
-      }
-
-      const inputOptions: Record<string, string> = {};
-      data.tickets.forEach((t: { id: string; productName: string; status: string }) => {
-        inputOptions[t.id] = `${t.id} — ${t.productName} (${t.status})`;
-      });
-      const result = await PremiumAlert.fire({
-        title: `${data.tickets.length} Tiket Ditemukan`,
-        text: 'Pilih tiket yang ingin kamu akses:',
-        input: 'select',
-        inputOptions,
-        showCancelButton: true,
-        confirmButtonText: 'Buka Tiket',
-        cancelButtonText: 'Batal',
-        confirmButtonColor: '#000',
-      });
-      if (result.isConfirmed && result.value) {
-        router.push(`/service/${result.value}`);
-      }
-    } catch {
-      PremiumAlert.fire({ title: 'Gagal', text: 'Tidak dapat mencari tiket. Coba gunakan PIN.', icon: 'error' });
+      await sendPinToEmail(trackEmail.trim());
     } finally {
       setIsSubmitting(false);
     }
@@ -629,7 +625,34 @@ export default function ServiceCenter() {
                         className="w-full bg-gray-50 border border-gray-200 rounded-xl p-4 outline-none focus:border-black focus:ring-1 focus:ring-black font-medium text-sm transition-all"
                       />
                     </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-2 block">Unit Dibeli Dimana?</label>
+                      <div className="grid grid-cols-2 gap-2 bg-gray-50 border border-gray-200 rounded-xl p-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setFormData({ ...formData, unitOrigin: 'DN' })}
+                          className={`py-2.5 rounded-lg text-xs font-bold uppercase tracking-widest transition-all ${formData.unitOrigin === 'DN' ? 'bg-black text-white shadow-sm' : 'text-gray-500 hover:text-black'}`}
+                        >
+                          Dalam Negeri
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFormData({ ...formData, unitOrigin: 'LN' })}
+                          className={`py-2.5 rounded-lg text-xs font-bold uppercase tracking-widest transition-all ${formData.unitOrigin === 'LN' ? 'bg-black text-white shadow-sm' : 'text-gray-500 hover:text-black'}`}
+                        >
+                          Luar Negeri
+                        </button>
+                      </div>
+                      <p className="text-[10px] text-gray-400 font-medium mt-1.5">Unit resmi Indonesia (DN) atau dibeli/dibawa dari luar negeri (LN)?</p>
+                    </div>
                   </div>
+                )}
+
+                {formStep === 3 && (
+                  <label className="flex items-start gap-3 bg-gray-50 border border-gray-200 rounded-xl p-4 cursor-pointer select-none">
+                    <input type="checkbox" checked={policyAccepted} onChange={e => setPolicyAccepted(e.target.checked)} className="accent-black w-4 h-4 mt-0.5 shrink-0" />
+                    <span className="text-[10px] text-gray-500 font-medium leading-relaxed"><b className="text-black">Saya menyetujui ketentuan pengambilan unit:</b> {unclaimedPolicyText('Bose')}</span>
+                  </label>
                 )}
 
                 {formStep === 3 && (
@@ -689,7 +712,7 @@ export default function ServiceCenter() {
                 </div>
 
                 <div className="space-y-3">
-                  <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest text-center">Lupa PIN? Cari via Email</p>
+                  <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest text-center">Lupa PIN? Kirim ke Email</p>
                   <input
                     type="email"
                     value={trackEmail}
@@ -703,7 +726,7 @@ export default function ServiceCenter() {
                     disabled={isSubmitting || !trackEmail.trim()}
                     className="w-full bg-gray-100 text-black h-12 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-gray-200 transition-all active:scale-95 flex items-center justify-center gap-3 disabled:opacity-50"
                   >
-                    Cari Tiket via Email
+                    Kirim PIN ke Email
                   </button>
                 </div>
               </form>

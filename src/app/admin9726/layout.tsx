@@ -81,10 +81,12 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [storeName, setStoreName] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [hasUser, setHasUser] = useState(false);
-  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
-  // Di HP sidebar menutupi seluruh layar, jadi mulai tertutup dan menutup lagi tiap pindah halaman.
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  // Default buka di desktop (>= 768px), tutup di mobile agar tidak memblokir tombol halaman
   useEffect(() => {
-    if (window.innerWidth < 768) setIsSidebarOpen(false);
+    if (typeof window !== 'undefined') {
+      setIsSidebarOpen(window.innerWidth >= 768);
+    }
   }, [pathname]);
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [notifCounts, setNotifCounts] = useState<NotifCounts>({ orders: 0, stockAlerts: 0, warranty: 0, serviceChats: 0 });
@@ -447,7 +449,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       {isNotifOpen && (
         <div
           data-notif-panel
-          className="fixed top-[14px] left-[254px] z-[60] w-[320px] sm:w-[360px] bg-white rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.18)] border border-gray-100/80 overflow-hidden"
+          className="fixed top-[14px] left-[254px] max-md:top-16 max-md:left-2 max-md:right-2 z-[60] w-[320px] sm:w-[360px] max-md:w-auto max-md:max-h-[calc(100dvh-5rem)] max-md:overflow-y-auto bg-white rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.18)] border border-gray-100/80 overflow-hidden"
         >
           {/* Panel header */}
           <div className="px-4 py-3.5 border-b border-gray-100 flex items-center justify-between">
@@ -647,6 +649,18 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           />
         );
       })()}
+
+      {/* ── DESKTOP RE-OPEN BUTTON (ketika sidebar tertutup di layar desktop) ── */}
+      {!isSidebarOpen && (
+        <button
+          onClick={() => setIsSidebarOpen(true)}
+          className="hidden md:flex fixed top-4 left-4 z-40 items-center gap-2 px-3.5 py-2 bg-[#0c0c0e]/95 backdrop-blur-md hover:bg-black text-white text-xs font-bold rounded-xl shadow-xl border border-white/15 active:scale-95 transition-all group"
+          title="Buka Navigasi Admin"
+        >
+          <Menu size={16} className="text-gray-300 group-hover:text-white transition-colors" />
+          <span className="tracking-wide font-black uppercase text-[10px]">Menu Admin</span>
+        </button>
+      )}
 
       {/* ── MOBILE TOP BAR (md:hidden) — Menggantikan tombol floating Menu yang dulu bertabrakan dengan konten ── */}
       <header className="md:hidden fixed top-0 inset-x-0 h-14 z-30 bg-[#0c0c0e]/95 backdrop-blur-md border-b border-white/[0.08] px-3.5 flex items-center justify-between text-white shadow-sm">

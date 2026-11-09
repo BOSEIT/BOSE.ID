@@ -1,24 +1,91 @@
-import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import type { Metadata, Viewport } from "next"; // [+] Tambahkan Viewport
+import { Suspense } from "react";
+import localFont from "next/font/local";
 import "./globals.css";
-import CartSidebar from "@/components/CartSidebar"; // <-- IMPORT SIDEBAR DISINI
+import CloudSync from '@/components/CloudSync';
+import CookieBanner from '@/components/CookieBanner';
+import TrackingScripts from '@/components/TrackingScripts';
+import CustomerChrome from '@/components/CustomerChrome';
+import DraftModeBanner from '@/components/DraftModeBanner';
 
-const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
-const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
+// 1. Setup Font Khusus Judul (Headline)
+const boseHeadline = localFont({
+  src: [
+    { path: './fonts/Bose-HeadlineRegular.woff2', weight: '400', style: 'normal' },
+    { path: './fonts/Bose-HeadlineBlack.woff2', weight: '900', style: 'normal' }
+  ],
+  variable: "--font-bose-headline",
+  display: "swap",
+});
 
-export const metadata: Metadata = {
-  title: "Bose Indonesia | Premium Audio",
-  description: "Headphones, Earbuds, Speakers, Soundbars, & More",
+// 2. Setup Font Khusus Teks Body (Text)
+const boseText = localFont({
+  src: [
+    { path: './fonts/BoseText-Regular.woff2', weight: '400', style: 'normal' },
+    { path: './fonts/BoseText-Medium.woff2', weight: '500', style: 'normal' }
+  ],
+  variable: "--font-bose-text",
+  display: "swap",
+});
+
+// [+] OPTIMASI MOBILE FRIENDLY: Kunci layar HP agar tidak berantakan
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1, // Mencegah zoom otomatis di iPhone saat klik input
+  userScalable: false,
+  themeColor: "#131317",
 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+// [+] OPTIMASI SEO & META GRAPH
+export const metadata: Metadata = {
+  title: "Bose Indonesia | Official Store",
+  description: "Beli produk audio Bose resmi di Indonesia. Temukan headphones, earbuds, speakers, & soundbars premium dengan garansi resmi PT Prima Audio Indonesia.",
+  keywords: ["Bose Indonesia", "Headphones Bose", "Speaker Bose", "Audio Premium", "Garansi Resmi Bose", "PAI", "Prima Audio Indonesia"],
+  openGraph: {
+    title: "Bose Indonesia | Official Store",
+    description: "Produk audio premium Bose bergaransi resmi PAI.",
+    siteName: "Bose Indonesia",
+    locale: "id_ID",
+    type: "website",
+  },
+  robots: {
+    index: true,
+    follow: true,
+  },
+  icons: {
+    icon: '/bose-logo-favicon.png?v=2', 
+    shortcut: '/bose-logo-favicon.png?v=2',
+    apple: '/bose-logo-favicon.png?v=2', 
+  },
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  const gtmId = process.env.NEXT_PUBLIC_GTM_ID || 'GTM-MMKW7WQ4';
+
   return (
-    <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
-      <body className="min-h-full flex flex-col">
+    <html lang="en" className="overflow-x-clip w-full">
+      {/* [+] FIX HORIZONTAL SCROLL & STICKY BUG: Gunakan 'clip' menggantikan 'hidden' */}
+      <body className={`${boseText.variable} ${boseHeadline.variable} font-sans antialiased overflow-x-clip w-full max-w-[100vw] relative`}>
+        {/* Google Tag Manager (noscript fallback) */}
+        {gtmId && (
+          <noscript>
+            <iframe
+              src={`https://www.googletagmanager.com/ns.html?id=${gtmId}`}
+              height="0"
+              width="0"
+              style={{ display: 'none', visibility: 'hidden' }}
+            />
+          </noscript>
+        )}
+        <CloudSync />
+        <CustomerChrome />
         {children}
-        
-        {/* PASANG SIDEBAR DISINI BIAR AKTIF GLOBAL */}
-        <CartSidebar /> 
+        <Suspense fallback={null}>
+          <DraftModeBanner />
+        </Suspense>
+        <CookieBanner />
+        <TrackingScripts />
       </body>
     </html>
   );

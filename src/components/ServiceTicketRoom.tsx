@@ -7,11 +7,11 @@ import { doc, collection, addDoc, query, orderBy, onSnapshot, serverTimestamp, u
 import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 import { onAuthStateChanged } from 'firebase/auth';
 import { Send, CheckCircle2, ArrowLeft, ShieldCheck, Ban, Paperclip, X, Info, CheckCheck, Headphones, Coffee, Upload, Clock, ChevronDown, Map, Star, Wrench } from 'lucide-react';
-import { PremiumAlert } from '@/lib/premiumAlert';
+import { PremiumAlert, PremiumConfirm } from '@/lib/premiumAlert';
 import CostApprovalPopup from '@/components/CostApprovalPopup';
 import { ensureSession, grantTicketAccess } from '@/lib/ticketAccess';
 import { useChatFocusStore } from '@/store/chatFocus';
-import { READY_FOR_PICKUP_STATUSES, UNCLAIMED_DAYS, unclaimedDeadline, daysSince, formatDateID } from '@/lib/unclaimedPolicy';
+import { UNCLAIMED_DAYS, needsCustomerPolicyResponse, unclaimedPolicyHandover, unclaimedPolicyText, isReadyForPickup, pickupReadySince, unclaimedDeadline, unclaimedDaysLeft, isUnclaimedOverdue, formatDateID, formatDeadlineID } from '@/lib/unclaimedPolicy';
 
 export type ServiceBrand = 'Bose' | 'Breville';
 
@@ -34,6 +34,7 @@ const ticketPath = (ticketBrand: string | undefined, ticketId: string) =>
 
 export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
   const params = useParams();
+  const [isAnsweringPolicy, setIsAnsweringPolicy] = useState(false);
   const id = params.id as string;
   const router = useRouter();
   const { basePath, conciergeName, Icon: BrandIcon } = BRAND_CONFIG[brand];
@@ -122,9 +123,14 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
     const unsubTicket = onSnapshot(doc(db, "tickets", id), (docSnap) => {
       if (docSnap.exists()) {
         const data = docSnap.data();
-        if (data.trackingPin !== savedPin) {
+        if (data.trackingPin !== savedPin && !data.mergedPins?.includes(savedPin)) {
           localStorage.removeItem(SAVED_PIN_KEY);
           router.push(basePath);
+          return;
+        }
+        // Link / PIN tiket lama yang sudah digabung — lanjutkan ke tiket utamanya.
+        if (data.mergedIntoTicketId) {
+          router.replace(ticketPath(data.brand, data.mergedIntoTicketId));
           return;
         }
         // Link merk yang salah (mis. tiket Breville dibuka dari /service/[id] lewat
@@ -348,6 +354,35 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
   // Field costStatus/status/costDetails/totalCost, log, dan pesan sistem di chat
   // udah ditulis lewat /api/service/cost-decision — di sini tinggal kirim email
   // konfirmasi & tampilkan notifikasi sukses.
+  const handlePolicyResponse = async (accepted: boolean) => {
+    if (!accepted) {
+      const confirm = await PremiumConfirm.fire({
+        title: 'Tidak Setuju?',
+        text: 'Perbaikan unit tetap berjalan, dan tim kami akan menghubungi Anda untuk membahas ketentuan ini.',
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: 'Ya, Tidak Setuju',
+        cancelButtonText: 'Kembali',
+      });
+      if (!confirm.isConfirmed) return;
+    }
+    setIsAnsweringPolicy(true);
+    try {
+      const pin = ticket?.trackingPin || localStorage.getItem(SAVED_PIN_KEY) || '';
+      const res = await fetch('/api/service/cost-decision', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ticketId: id, pin, action: 'policy_response', accepted }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok && res.status !== 409) throw new Error(data.error || 'Gagal menyimpan jawaban.');
+    } catch (err: any) {
+      PremiumAlert.fire({ title: 'Gagal', text: err.message || 'Gagal menyimpan jawaban. Coba lagi.', icon: 'error' });
+    } finally {
+      setIsAnsweringPolicy(false);
+    }
+  };
+
   const handleCostApproved = async () => {
     if (ticket.userEmail && !ticket.userEmail.endsWith('.local')) {
       fetch('/api/send-service-email', {
@@ -384,6 +419,20 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
     !['Waiting Cancel', 'Cancelled', 'Cancel Perbaikan'].includes(ticket.status) &&
     (ticket.costStatus === 'Awaiting Approval' || ticket.status === 'Waiting Approval');
   const hasClaimedWarranty = ticket.isWarranty || ticket.warrantyStatus;
+
+  // Tiket batal ikut dihitung — unitnya tetap wajib diambil dalam batas yang sama.
+  const pickupInfo = isReadyForPickup(ticket) ? (() => {
+    const readySince = pickupReadySince(ticket);
+    const left = unclaimedDaysLeft(readySince);
+    return {
+      readySince,
+      deadline: unclaimedDeadline(readySince),
+      left,
+      leftLabel: left === 0 ? 'hari terakhir' : `${left} hari lagi`,
+      isOverdue: isUnclaimedOverdue(readySince),
+      isNearDeadline: left <= 14,
+    };
+  })() : null;
 
   // LACI INFORMASI SEBELAH KIRI (Glassmorphism & Premium Design)
   const renderTicketDetailsPanel = () => (
@@ -471,7 +520,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
               {ticket.totalCost > 0 && (
                 <div className="bg-white/5 p-4 rounded-2xl border border-white/10 flex justify-between items-center">
                   <p className="text-[10px] font-bold text-white/50 uppercase tracking-widest">Total Tagihan</p>
-                  <p className={`font-black text-lg ${ticket.isWarranty ? 'text-emerald-400' : 'text-white'}`}>{ticket.isWarranty ? 'GRATIS' : `Rp ${ticket.totalCost.toLocaleString('id-ID')}`}</p>
+                  <p className="font-black text-lg text-white">{`Rp ${ticket.totalCost.toLocaleString('id-ID')}`}</p>
                 </div>
               )}
 
@@ -523,35 +572,48 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
         <ArrowLeft size={16} className="text-gray-400 rotate-180 group-hover:translate-x-1 group-hover:text-black transition-all" />
       </button>
 
-      {/* Status Siap Diambil & Hitung Mundur Batas 90 Hari (lib/unclaimedPolicy) */}
-      {READY_FOR_PICKUP_STATUSES.includes(ticket.status) && !ticket.isCancelled && (() => {
-        const readyDate = ticket.readyAt?.toDate ? ticket.readyAt.toDate() : (ticket.updatedAt?.toDate ? ticket.updatedAt.toDate() : new Date());
-        const left = UNCLAIMED_DAYS - daysSince(readyDate);
-        const deadline = unclaimedDeadline(readyDate);
-        const isOverdue = left <= 0;
-        return (
-          <div className={`w-full p-5 rounded-[2rem] border transition-all ${isOverdue ? 'bg-red-50/90 border-red-200' : left <= 14 ? 'bg-amber-50/90 border-amber-200' : 'bg-emerald-50/90 border-emerald-200'} shadow-[0_8px_30px_rgb(0,0,0,0.04)]`}>
-            <div className="flex items-center gap-3 mb-2.5">
-              <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 shadow-sm ${isOverdue ? 'bg-red-500 text-white' : left <= 14 ? 'bg-amber-500 text-white' : 'bg-emerald-500 text-white'}`}>
-                <Clock size={18} />
-              </div>
-              <div>
-                <h4 className={`text-xs font-black uppercase tracking-wider ${isOverdue ? 'text-red-800' : left <= 14 ? 'text-amber-900' : 'text-emerald-900'}`}>
-                  {isOverdue ? 'Batas Pengambilan Lewat' : 'Unit Siap Diambil'}
-                </h4>
-                <p className={`text-[10px] font-bold uppercase tracking-widest ${isOverdue ? 'text-red-600' : left <= 14 ? 'text-amber-700' : 'text-emerald-700'}`}>
-                  {isOverdue ? 'Unit diproses daur ulang' : `Batas: ${formatDateID(deadline)} (${left} hari lagi)`}
-                </p>
-              </div>
+      {/* Status Siap Diambil & Hitung Mundur Batas Pengambilan (lib/unclaimedPolicy) */}
+      {pickupInfo && (
+        <div className={`w-full p-5 rounded-[2rem] border transition-all ${pickupInfo.isOverdue ? 'bg-red-50/90 border-red-200' : pickupInfo.isNearDeadline ? 'bg-amber-50/90 border-amber-200' : 'bg-emerald-50/90 border-emerald-200'} shadow-[0_8px_30px_rgb(0,0,0,0.04)]`}>
+          <div className="flex items-center gap-3 mb-2.5">
+            <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 shadow-sm ${pickupInfo.isOverdue ? 'bg-red-500 text-white' : pickupInfo.isNearDeadline ? 'bg-amber-500 text-white' : 'bg-emerald-500 text-white'}`}>
+              <Clock size={18} />
             </div>
-            <p className={`text-[11px] leading-relaxed font-medium ${isOverdue ? 'text-red-700' : 'text-gray-600'}`}>
-              {isOverdue
-                ? `Telah melewati batas 90 hari sejak siap diambil (${formatDateID(readyDate)}). Sesuai ketentuan, unit dapat didaur ulang/dimusnahkan.`
-                : `Mohon ambil unit sebelum ${formatDateID(deadline)}. Sesuai ketentuan servis, batas waktu pengambilan adalah 90 hari sebelum unit diproses daur ulang.`}
-            </p>
+            <div>
+              <h4 className={`text-xs font-black uppercase tracking-wider ${pickupInfo.isOverdue ? 'text-red-800' : pickupInfo.isNearDeadline ? 'text-amber-900' : 'text-emerald-900'}`}>
+                {pickupInfo.isOverdue ? 'Batas Pengambilan Lewat' : 'Unit Siap Diambil'}
+              </h4>
+              <p className={`text-[10px] font-bold uppercase tracking-widest ${pickupInfo.isOverdue ? 'text-red-600' : pickupInfo.isNearDeadline ? 'text-amber-700' : 'text-emerald-700'}`}>
+                {pickupInfo.isOverdue ? 'Segera hubungi kami' : `Batas: ${formatDateID(pickupInfo.deadline)} (${pickupInfo.leftLabel})`}
+              </p>
+            </div>
           </div>
-        );
-      })()}
+          <p className={`text-[11px] leading-relaxed font-medium ${pickupInfo.isOverdue ? 'text-red-700' : 'text-gray-600'}`}>
+            {pickupInfo.isOverdue
+              ? `Telah melewati batas ${UNCLAIMED_DAYS} hari sejak siap diambil (${formatDateID(pickupInfo.readySince)}). Sesuai ketentuan, unit dapat didaur ulang/dimusnahkan tanpa ganti rugi. Segera hubungi kami kalau unit masih ingin diambil.`
+              : `Mohon ambil unit paling lambat ${formatDeadlineID(pickupInfo.deadline)}. Sesuai ketentuan servis, batas waktu pengambilan adalah ${UNCLAIMED_DAYS} hari sebelum unit diproses daur ulang tanpa ganti rugi.`}
+          </p>
+        </div>
+      )}
+
+      {/* Ketentuan 90 hari selalu kelihatan selama tiket aktif, bukan baru pas unit siap diambil. */}
+      {!['Closed', 'Cancelled'].includes(ticket.status) && (!pickupInfo || needsCustomerPolicyResponse(ticket)) && (
+        <div className={`w-full p-5 rounded-[2rem] border bg-white/80 backdrop-blur-xl shadow-[0_8px_30px_rgb(0,0,0,0.05)] ${ticket.customerPolicyResponse?.accepted === false ? 'border-red-200' : 'border-gray-200/80'}`}>
+          <h4 className="text-xs font-black uppercase tracking-wider text-black mb-2">Batas Pengambilan Unit {UNCLAIMED_DAYS} Hari</h4>
+          <p className="text-[11px] leading-relaxed font-medium text-gray-600">{needsCustomerPolicyResponse(ticket) ? unclaimedPolicyText(brand) : unclaimedPolicyHandover().id}</p>
+          {ticket.customerPolicyResponse?.accepted === true && <p className="text-[10px] font-bold text-emerald-700 mt-2">Anda sudah menyetujui ketentuan ini.</p>}
+          {ticket.unclaimedPolicyAcceptedVia === 'online_form' && <p className="text-[10px] font-bold text-emerald-700 mt-2">Anda menyetujui ketentuan ini saat membuat tiket.</p>}
+          {ticket.customerPolicyResponse?.accepted === false && <p className="text-[10px] font-bold text-red-600 mt-2">Anda belum menyetujui. Tim kami akan menghubungi Anda, dan perbaikan unit tetap berjalan.</p>}
+          {needsCustomerPolicyResponse(ticket) && (
+            <div className="flex gap-2 mt-3">
+              <button type="button" disabled={isAnsweringPolicy} onClick={() => handlePolicyResponse(true)} className="flex-1 py-2.5 rounded-xl bg-black text-white text-[10px] font-black uppercase tracking-widest hover:bg-gray-800 transition disabled:opacity-50">Setuju</button>
+              {ticket.customerPolicyResponse?.accepted !== false && (
+                <button type="button" disabled={isAnsweringPolicy} onClick={() => handlePolicyResponse(false)} className="flex-1 py-2.5 rounded-xl bg-white border border-gray-300 text-gray-700 text-[10px] font-black uppercase tracking-widest hover:border-black transition disabled:opacity-50">Tidak Setuju</button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {storeMapsLink && ['Completed', 'Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store', 'Shipped to Customer', 'Closed'].includes(ticket.status) && (
         <a
@@ -823,6 +885,31 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
             </div>
           )}
 
+          {/* Hitung mundur dipasang di luar area scroll — chat otomatis turun ke pesan
+              terbaru, jadi kalau ditaruh di atas riwayat pesan bakal nggak kelihatan. */}
+          {pickupInfo && (
+            <div className={`shrink-0 z-20 border-b px-4 md:px-8 py-3 flex items-center gap-3 ${pickupInfo.isOverdue ? 'bg-red-50 border-red-200' : pickupInfo.isNearDeadline ? 'bg-amber-50 border-amber-200' : 'bg-emerald-50 border-emerald-200'}`}>
+              <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 text-white ${pickupInfo.isOverdue ? 'bg-red-600' : pickupInfo.isNearDeadline ? 'bg-amber-500' : 'bg-emerald-600'}`}>
+                <Clock size={16} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between flex-wrap gap-x-2 gap-y-1">
+                  <h4 className={`text-[11px] md:text-xs font-black uppercase tracking-wider ${pickupInfo.isOverdue ? 'text-red-800' : pickupInfo.isNearDeadline ? 'text-amber-900' : 'text-emerald-950'}`}>
+                    {pickupInfo.isOverdue ? 'Melewati Batas Pengambilan' : 'Unit Anda Siap Diambil'}
+                  </h4>
+                  <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full ${pickupInfo.isOverdue ? 'bg-red-200 text-red-900' : pickupInfo.isNearDeadline ? 'bg-amber-200 text-amber-900' : 'bg-emerald-200 text-emerald-900'}`}>
+                    {pickupInfo.isOverdue ? `Lewat ${UNCLAIMED_DAYS} Hari` : pickupInfo.left === 0 ? 'Hari Terakhir' : `Sisa ${pickupInfo.left} Hari`}
+                  </span>
+                </div>
+                <p className="text-[11px] md:text-xs text-gray-700 leading-snug font-medium mt-0.5">
+                  {pickupInfo.isOverdue
+                    ? <>Sesuai ketentuan, unit dapat didaur ulang/dimusnahkan <b>tanpa ganti rugi</b>. Segera hubungi kami.</>
+                    : <>Ambil paling lambat <b>{formatDeadlineID(pickupInfo.deadline)}</b>. Lewat dari itu, unit diproses daur ulang <b>tanpa ganti rugi</b>.</>}
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* AREA PESAN: Menggunakan chatContainerRef */}
           <div ref={chatContainerRef} className="flex-1 overflow-y-auto p-4 md:p-8 space-y-6 relative custom-scrollbar">
             <div className="relative z-10 flex flex-col justify-end min-h-full pb-4">
@@ -860,40 +947,6 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                   </div>
                 </div>
               )}
-
-              {/* Banner Status Siap Diambil & Batas 90 Hari (lib/unclaimedPolicy) */}
-              {READY_FOR_PICKUP_STATUSES.includes(ticket.status) && !ticket.isCancelled && (() => {
-                const readyDate = ticket.readyAt?.toDate ? ticket.readyAt.toDate() : (ticket.updatedAt?.toDate ? ticket.updatedAt.toDate() : new Date());
-                const left = UNCLAIMED_DAYS - daysSince(readyDate);
-                const deadline = unclaimedDeadline(readyDate);
-                const isOverdue = left <= 0;
-                return (
-                  <div className={`mb-8 border p-6 md:p-7 rounded-[2.5rem] rounded-bl-sm shadow-[0_15px_40px_rgba(0,0,0,0.06)] w-[95%] lg:w-[80%] relative overflow-hidden backdrop-blur-2xl ${isOverdue ? 'bg-red-50/95 border-red-200' : left <= 14 ? 'bg-amber-50/95 border-amber-200' : 'bg-emerald-50/95 border-emerald-200'}`}>
-                    <div className="flex items-start gap-4 relative z-10">
-                      <div className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 shadow-md ${isOverdue ? 'bg-red-600 text-white' : left <= 14 ? 'bg-amber-500 text-white' : 'bg-emerald-600 text-white'}`}>
-                        <Clock size={20} />
-                      </div>
-                      <div className="w-full">
-                        <div className="flex items-center justify-between flex-wrap gap-2 mb-1.5">
-                          <h4 className={`text-xs md:text-sm font-black uppercase tracking-wider ${isOverdue ? 'text-red-800' : left <= 14 ? 'text-amber-900' : 'text-emerald-950'}`}>
-                            {isOverdue ? 'Melewati Batas Pengambilan Unit' : 'Unit Anda Siap Diambil'}
-                          </h4>
-                          <span className={`text-[9px] font-black uppercase px-2.5 py-1 rounded-full ${isOverdue ? 'bg-red-200 text-red-900' : left <= 14 ? 'bg-amber-200 text-amber-900' : 'bg-emerald-200 text-emerald-900'}`}>
-                            {isOverdue ? 'Overdue 90 Hari' : `Sisa ${left} Hari`}
-                          </span>
-                        </div>
-                        <p className="text-[12px] md:text-[13px] text-gray-700 leading-relaxed font-medium">
-                          {isOverdue ? (
-                            <>Unit telah melewati batas waktu 90 hari sejak dinyatakan siap diambil ({formatDateID(readyDate)}). Sesuai ketentuan kesepakatan servis, unit dapat diproses untuk <b>daur ulang atau pemusnahan tanpa ganti rugi</b>.</>
-                          ) : (
-                            <>Perangkat Anda telah selesai diperiksa/diperbaiki dan siap diambil. Mohon diambil paling lambat <b>{formatDateID(deadline)}</b> (ketentuan batas pengambilan maksimal 90 hari sebelum unit diproses daur ulang tanpa ganti rugi).</>
-                          )}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()}
 
               {messages.length === 0 && (
                 <div className="flex justify-center mb-10 mt-20">

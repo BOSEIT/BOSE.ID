@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { Trash2, Star, Package, CheckCircle2, Heart, Diamond, Truck, PenTool, UserCog } from 'lucide-react';
 import { useWishlistStore } from '../../store/wishlist';
 import { useCartStore } from '../../store/cart';
+import { auth } from '@/lib/firebase';
+import { onAuthStateChanged } from 'firebase/auth';
 import Header from '@/components/Header'; // Sesuaikan path jika beda
 import Footer from '@/components/Footer'; // Sesuaikan path jika beda
 
@@ -23,34 +25,24 @@ export default function WishlistPage() {
   const { items, removeFromWishlist } = useWishlistStore();
   const { addToCart } = useCartStore();
   const [isMounted, setIsMounted] = useState(false);
+  const [user, setUser] = useState<any>(null);
 
   useEffect(() => {
     setIsMounted(true);
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+    });
+    return () => unsubscribe();
   }, []);
 
   // Filter data yang valid (berupa object lengkap, bukan string)
   const validItems = items.filter(item => item && typeof item === 'object' && item.name);
 
-  // Data fallback agar Header tidak error karena tidak menerima data Sanity di halaman ini
-  const fallbackNavData = {
-    shopCategories: [],
-    exploreCol1: [],
-    exploreCol2: [],
-    supportLinks: [],
-    mothersDayLinks: [],
-    shopPromo: null,
-    explorePromo: null,
-    supportPromo: null,
-    mothersDayPromo: null
-  };
-
   if (!isMounted) return <div className="min-h-screen bg-white" />;
 
   return (
     <div className="w-full min-h-screen bg-white flex flex-col">
-      
-      {/* --- GLOBAL HEADER --- */}
-      <Header navData={fallbackNavData} />
+      <Header navData={null} />
 
       <main className="flex-grow flex flex-col">
         {/* --- HEADER TITLE & CONTENT --- */}
@@ -62,9 +54,11 @@ export default function WishlistPage() {
             Please note, if you are not signed in, your lists are only available on this device and will expire at the end of this session.
           </p>
           
+          {!user && (
             <Link href="/login" className="inline-block border-2 border-[#131317] text-[#131317] px-8 py-3.5 text-[12px] font-bold tracking-widest uppercase hover:bg-[#131317] hover:text-white transition-all duration-300 mb-16 active:scale-95 shadow-sm text-center">
-            SIGN IN / JOIN MY BOSE
+              SIGN IN / JOIN MY BOSE
             </Link>
+          )}
 
           {validItems.length === 0 ? (
             <div className="text-center py-32 border-t border-gray-200 flex flex-col items-center">
