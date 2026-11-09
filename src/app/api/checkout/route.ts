@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { isCheckoutPreviewServer } from '@/lib/previewMode';
 import { createClient } from 'next-sanity';
 import { dbAdmin, verifyFirebaseToken, verifyAdminRequest } from '@/lib/firebaseAdmin';
 import { validatePromoCode, computeDiscountAmount } from '@/lib/promoValidation';
@@ -90,6 +91,10 @@ async function verifyCartPrices(cart: any[]): Promise<{ verified: VerifiedItem[]
 }
 
 export async function POST(request: Request) {
+  // Mode preview: pembayaran dikunci di sisi server (tidak pernah membuat transaksi Midtrans)
+  if (isCheckoutPreviewServer()) {
+    return NextResponse.json({ error: 'Mode preview: pembayaran dinonaktifkan.' }, { status: 403 });
+  }
   try {
     // Proteksi origin
     const origin = request.headers.get('origin') || request.headers.get('referer') || '';

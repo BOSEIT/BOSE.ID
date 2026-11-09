@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next"; // [+] Tambahkan Viewport
 import { Suspense } from "react";
 import localFont from "next/font/local";
-import { Poppins, Noto_Sans } from "next/font/google";
+import { Poppins, Noto_Sans_KR } from "next/font/google";
 import "./globals.css";
 import CloudSync from '@/components/CloudSync';
 import CookieBanner from '@/components/CookieBanner';
@@ -12,7 +12,8 @@ import DraftModeBanner from '@/components/DraftModeBanner';
 // Font tampilan storefront gaya Bose Korea (diukur dari bose.co.kr):
 // Poppins untuk menu, nama produk & judul section; Noto Sans untuk teks umum.
 const poppins = Poppins({ subsets: ["latin"], weight: ["400", "500", "600", "700"], variable: "--font-poppins", display: "swap" });
-const notoSans = Noto_Sans({ subsets: ["latin"], weight: ["400", "500", "600", "700"], variable: "--font-noto", display: "swap" });
+// Noto Sans KR = font "Noto Sans Korean" yang dipakai bose.co.kr (glyph Latin-nya berbeda dari Noto Sans biasa)
+const notoSans = Noto_Sans_KR({ subsets: ["latin"], weight: ["300", "400", "500", "700"], variable: "--font-noto", display: "swap", preload: true });
 
 // 1. Setup Font Khusus Judul (Headline)
 const boseHeadline = localFont({

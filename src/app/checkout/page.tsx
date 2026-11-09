@@ -13,6 +13,7 @@ import { PremiumAlert, PremiumConfirm } from '@/lib/premiumAlert';
 
 import { collection, getDocs, doc, addDoc, updateDoc, getDoc, query, where, increment } from 'firebase/firestore';
 import { createClient } from 'next-sanity';
+import { isCheckoutPreviewClient } from '@/lib/previewMode';
 import { baseProductId } from '@/lib/productKey';
 
 const sanityClient = createClient({
@@ -488,6 +489,11 @@ export default function CheckoutPage() {
         ? await auth.currentUser.getIdToken().catch(() => null)
         : null;
 
+      if (isCheckoutPreviewClient) {
+        setLoading(false);
+        PremiumAlert.fire({ title: 'Mode Preview', text: 'Pembayaran dikunci di versi preview. Di situs live, tombol ini membuka halaman pembayaran Midtrans.', icon: 'info' });
+        return;
+      }
       const response = await fetch('/api/checkout', {
         method: 'POST',
         headers: {

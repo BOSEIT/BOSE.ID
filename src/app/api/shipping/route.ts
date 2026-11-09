@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { isCheckoutPreviewServer, PREVIEW_SHIPPING } from '@/lib/previewMode';
 import { createClient } from '@sanity/client';
 import { dbAdmin } from '@/lib/firebaseAdmin'; // [+] Import dipindah ke paling atas!
 
@@ -16,6 +17,9 @@ export async function POST(request: Request) {
 
     const apiKey = process.env.RAJAONGKIR_API_KEY;
 
+    if (!apiKey && isCheckoutPreviewServer()) {
+      return NextResponse.json([{ costs: PREVIEW_SHIPPING }]); // Mode preview: ongkir contoh
+    }
     if (!apiKey) {
       return NextResponse.json({ error: 'API Key tidak ditemukan' }, { status: 500 });
     }

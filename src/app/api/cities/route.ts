@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { isCheckoutPreviewServer, PREVIEW_CITIES } from '@/lib/previewMode';
 export const dynamic = 'force-dynamic';
 
 // Cache in-memory — sama keyword tidak nembak Komerce 2x dalam 24 jam
@@ -18,6 +19,11 @@ export async function GET(request: Request) {
     if (cached && Date.now() - cached.ts < CACHE_TTL) {
       console.log(`[Cities API] ✅ Cache HIT: "${search}" (${cached.data.length} hasil, skip Komerce)`);
       return NextResponse.json(cached.data);
+    }
+
+    if (isCheckoutPreviewServer() && !process.env.RAJAONGKIR_API_KEY) {
+      // Mode preview: daftar kota contoh agar alur checkout bisa dicoba
+      return NextResponse.json(PREVIEW_CITIES.filter((c) => c.label.toLowerCase().includes(search)).map((c) => ({ city_id: c.id, city_name: c.label, label: c.label })));
     }
 
     const apiKey = process.env.RAJAONGKIR_API_KEY;

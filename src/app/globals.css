@@ -33,7 +33,7 @@ body {
 
 /* 1b. STOREFRONT GAYA BOSE KOREA — dipasang per halaman/komponen lewat .kr-ui */
 .kr-ui {
-  font-family: var(--font-noto), "Noto Sans", ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font-noto), "Noto Sans KR", "Noto Sans Korean", ui-sans-serif, system-ui, sans-serif;
 }
 .font-poppins {
   font-family: var(--font-poppins), "Poppins", ui-sans-serif, system-ui, sans-serif !important;

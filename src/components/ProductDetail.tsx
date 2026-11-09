@@ -4,14 +4,13 @@ import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { PremiumToast, PremiumAlert } from '@/lib/premiumAlert';
-import { ChevronRight, Plus, Minus, Heart, Check, ChevronUp, ChevronDown, ChevronLeft, Star, MapPin, X, MessageSquare, GitCompare } from 'lucide-react';
+import { ChevronRight, Heart, Check, ChevronUp, ChevronDown, ChevronLeft, Star, MapPin, X, GitCompare } from 'lucide-react';
 import { useCartStore } from '../store/cart';
 import { useWishlistStore } from '../store/wishlist';
 import { useCompareStore } from '../store/compare';
 import { useRecentlyViewedStore } from '../store/recentlyViewed';
-import { KrTag } from './ProductCard';
-import dynamic from 'next/dynamic';
-const ProductCarousel = dynamic(() => import('./ProductCarousel'), { ssr: false });
+import ProductCard, { KrTag } from './ProductCard';
+import KrRail from './home/KrRail';
 import { db, auth } from '@/lib/firebase';
 import { doc, getDoc, getDocs, collection, query, where, addDoc, orderBy, serverTimestamp } from 'firebase/firestore';
 import { onAuthStateChanged, User } from 'firebase/auth';
@@ -196,7 +195,7 @@ const LongDescriptionRenderer = ({ blocks }: { blocks: any[] }) => {
   if (!blocks || blocks.length === 0) return null;
 
   return (
-    <div className="w-full pb-32 flex flex-col gap-24 md:gap-40 pt-16 border-t border-gray-100">
+    <div className="w-full max-w-[860px] mx-auto pb-[40px] flex flex-col gap-[60px] md:gap-[80px]">
       {blocks.map((block, idx) => {
         const { layoutStyle, title, description, images } = block;
         const videoSrc = block.videoFileUrl || block.videoUrl?.asset?.url || block.videoUrl;
@@ -215,16 +214,16 @@ const LongDescriptionRenderer = ({ blocks }: { blocks: any[] }) => {
 
         if (layoutStyle === 'style1') {
           return (
-            <div key={idx} className="flex flex-col lg:flex-row items-center gap-10 lg:gap-20">
-              <div className="w-full lg:w-1/3">
-                <h3 className="text-3xl md:text-5xl font-black uppercase tracking-tighter mb-6 leading-[1.1] text-[#131317]">{title}</h3>
-                <p className="text-gray-500 font-medium text-base md:text-lg leading-relaxed">{description}</p>
+            <div key={idx} className="flex flex-col gap-6">
+              <div className="w-full text-center">
+                <h3 className="text-[22px] md:text-[26px] font-bold leading-[1.4] mb-4 text-[#181818]">{title}</h3>
+                <p className="text-[15px] md:text-[17px] leading-[1.7] text-[rgba(24,24,24,0.7)]">{description}</p>
               </div>
-              <div className="w-full lg:w-2/3">
+              <div className="w-full">
                 {videoSrc ? renderVideo(videoSrc) : images?.length > 1 ? (
                   <div className="flex overflow-x-auto snap-x hide-scrollbar gap-4 pb-4">
                     {images.map((img: any, i: number) => (
-                      <div key={i} className="min-w-full lg:min-w-[80%] snap-center relative aspect-video md:aspect-[16/10] rounded-none overflow-hidden bg-[#f4f4f5]">
+                      <div key={i} className="min-w-full snap-center relative aspect-video md:aspect-[16/10] rounded-none overflow-hidden bg-[#f4f4f5]">
                         <ResponsiveSanityImage image={img} mobileCrop={LONGDESC_CROPS.style1.mobile} desktopCrop={LONGDESC_CROPS.style1.desktop} alt={title || 'Image'} className="object-cover" />
                       </div>
                     ))}
@@ -241,12 +240,12 @@ const LongDescriptionRenderer = ({ blocks }: { blocks: any[] }) => {
 
         if (layoutStyle === 'style2') {
           return (
-            <div key={idx} className="flex flex-col lg:flex-row items-center gap-10 lg:gap-20">
-              <div className="w-full lg:w-1/3">
-                <h3 className="text-3xl md:text-5xl font-black uppercase tracking-tighter mb-6 leading-[1.1] text-[#131317]">{title}</h3>
-                <p className="text-gray-500 font-medium text-base md:text-lg leading-relaxed">{description}</p>
+            <div key={idx} className="flex flex-col gap-6">
+              <div className="w-full text-center">
+                <h3 className="text-[22px] md:text-[26px] font-bold leading-[1.4] mb-4 text-[#181818]">{title}</h3>
+                <p className="text-[15px] md:text-[17px] leading-[1.7] text-[rgba(24,24,24,0.7)]">{description}</p>
               </div>
-              <div className="w-full lg:w-2/3 flex flex-col gap-4">
+              <div className="w-full flex flex-col gap-4">
                 {videoSrc && renderVideo(videoSrc)}
                 {images && images.length >= 2 && (
                   <div className="grid grid-cols-2 gap-4 md:gap-6">
@@ -264,12 +263,12 @@ const LongDescriptionRenderer = ({ blocks }: { blocks: any[] }) => {
 
         if (layoutStyle === 'style3') {
           return (
-            <div key={idx} className="flex flex-col lg:flex-row-reverse items-center gap-10 lg:gap-20">
-              <div className="w-full lg:w-1/3">
-                <h3 className="text-3xl md:text-5xl font-black uppercase tracking-tighter mb-6 leading-[1.1] text-[#131317]">{title}</h3>
-                <p className="text-gray-500 font-medium text-base md:text-lg leading-relaxed">{description}</p>
+            <div key={idx} className="flex flex-col gap-6">
+              <div className="w-full text-center">
+                <h3 className="text-[22px] md:text-[26px] font-bold leading-[1.4] mb-4 text-[#181818]">{title}</h3>
+                <p className="text-[15px] md:text-[17px] leading-[1.7] text-[rgba(24,24,24,0.7)]">{description}</p>
               </div>
-              <div className="w-full lg:w-2/3">
+              <div className="w-full">
                 {videoSrc ? renderVideo(videoSrc) : (
                   <div className="relative w-full aspect-square md:aspect-[4/3] rounded-none overflow-hidden bg-[#f4f4f5]">
                     {images?.[0] && <ResponsiveSanityImage image={images[0]} mobileCrop={LONGDESC_CROPS.style3.mobile} desktopCrop={LONGDESC_CROPS.style3.desktop} alt={title || 'Image'} className="object-cover" />}
@@ -282,10 +281,10 @@ const LongDescriptionRenderer = ({ blocks }: { blocks: any[] }) => {
 
         if (layoutStyle === 'style4') {
           return (
-            <div key={idx} className="flex flex-col gap-10 md:gap-16">
-              <div className="w-full max-w-3xl mx-auto text-center">
-                <h3 className="text-3xl md:text-5xl font-black uppercase tracking-tighter mb-6 leading-[1.1] text-[#131317]">{title}</h3>
-                <p className="text-gray-500 font-medium text-base md:text-lg leading-relaxed">{description}</p>
+            <div key={idx} className="flex flex-col gap-6">
+              <div className="w-full text-center">
+                <h3 className="text-[22px] md:text-[26px] font-bold leading-[1.4] mb-4 text-[#181818]">{title}</h3>
+                <p className="text-[15px] md:text-[17px] leading-[1.7] text-[rgba(24,24,24,0.7)]">{description}</p>
               </div>
               
               {videoSrc && renderVideo(videoSrc)}
@@ -308,9 +307,9 @@ const LongDescriptionRenderer = ({ blocks }: { blocks: any[] }) => {
           return (
             <div key={idx} className="w-full flex flex-col -my-6">
               {(title || description) && (
-                <div className="max-w-3xl mx-auto text-center mb-10 px-4">
-                  {title && <h3 className="text-3xl md:text-5xl font-black uppercase tracking-tighter mb-4 leading-[1.1] text-[#131317]">{title}</h3>}
-                  {description && <p className="text-gray-500 font-medium text-base md:text-lg leading-relaxed whitespace-pre-line">{description}</p>}
+                <div className="text-center mb-6 px-4">
+                  {title && <h3 className="text-[22px] md:text-[26px] font-bold leading-[1.4] mb-4 text-[#181818]">{title}</h3>}
+                  {description && <p className="text-[15px] md:text-[17px] leading-[1.7] text-[rgba(24,24,24,0.7)] whitespace-pre-line">{description}</p>}
                 </div>
               )}
               {images?.map((img: any, i: number) => (
@@ -349,8 +348,8 @@ const FeatureCarousel = ({ feature }: { feature: any }) => {
       <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent pointer-events-none" />
       
       <div className="relative z-10 p-8 md:p-16 max-w-3xl">
-        <h3 className="text-3xl md:text-5xl font-black text-white tracking-tighter mb-4 uppercase drop-shadow-lg">{feature.title}</h3>
-        <p className="text-white md:text-xl font-medium leading-relaxed opacity-90 drop-shadow-md">{feature.description}</p>
+        <h3 className="text-[22px] md:text-[26px] font-bold text-white leading-[1.4] mb-2 drop-shadow">{feature.title}</h3>
+        <p className="text-white text-[14px] md:text-[16px] leading-[1.6] opacity-90 drop-shadow">{feature.description}</p>
       </div>
 
       {images.length > 1 && (
@@ -417,8 +416,6 @@ export default function ProductDetail({ product }: { product: any }) {
   const [activeImage, setActiveImage] = useState(0);
   const [activeTab, setActiveTab] = useState('overview');
   
-  {/* FIX: Set default state ke 'box' agar What's in the box langsung terbuka */}
-  const [openSection, setOpenSection] = useState<string | null>('box');
   const [openFaqItem, setOpenFaqItem] = useState<number | null>(null);
   const [showAllMini, setShowAllMini] = useState(false);
   const [isDescriptionExpanded, setIsDescriptionExpanded] = useState(false);
@@ -438,6 +435,10 @@ export default function ProductDetail({ product }: { product: any }) {
   // STATE UNTUK REVIEW
   const [reviews, setReviews] = useState<any[]>([]);
   const [newRating, setNewRating] = useState(5);
+  const [showReviewForm, setShowReviewForm] = useState(false);
+  const [reviewPhotoOnly, setReviewPhotoOnly] = useState(false);
+  const [reviewStarFilter, setReviewStarFilter] = useState(0);
+  const [reviewVisible, setReviewVisible] = useState(5);
   const [newComment, setNewComment] = useState('');
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
   const [avgRating, setAvgRating] = useState(0);
@@ -583,9 +584,7 @@ export default function ProductDetail({ product }: { product: any }) {
     }
   };
 
-  const toggleSection = (section: string) => {
-    setOpenSection(prev => prev === section ? null : section);
-  };
+
 
   const handleSubmitReview = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -599,6 +598,7 @@ export default function ProductDetail({ product }: { product: any }) {
         userId: currentUser.uid,
         userName: currentUser.displayName || 'Bose Customer',
         rating: newRating,
+        color: currentVariant?.colorName || null,
         comment: newComment.trim(),
         createdAt: serverTimestamp()
       });
@@ -695,11 +695,12 @@ export default function ProductDetail({ product }: { product: any }) {
     } catch { /* dibatalkan */ }
   };
 
+  // Bar tab sama dengan bose.co.kr: 구매평 / 상세정보 / Q&A / 반품·교환
   const pdpTabs = [
+    { id: 'reviews', label: 'Ulasan', count: reviews.length },
     { id: 'overview', label: 'Detail Produk' },
-    { id: 'details', label: 'Spesifikasi' },
-    { id: 'reviews', label: `Ulasan (${reviews.length})` },
-    ...(product.relatedAccessories?.length > 0 ? [{ id: 'accessories', label: 'Aksesori' }] : []),
+    { id: 'qna', label: 'Q&A', count: product.faqs?.length || 0 },
+    { id: 'returns', label: 'Retur & Tukar' },
   ];
 
   return (
@@ -810,6 +811,7 @@ export default function ProductDetail({ product }: { product: any }) {
             {/* Kotak info abu-abu (bose-benefit) */}
             <div className="mt-[22px] rounded-[8px] overflow-hidden bg-[#f5f5f5] divide-y divide-[#e8e8e8]">
               {[
+                { badge: 'Resmi', title: 'Kenapa beli di PAI? Produk asli, garansi & service resmi', link: '/why-buy', linkText: 'Selengkapnya' },
                 { badge: 'Garansi', title: 'Garansi resmi 1 tahun PT Prima Audio Indonesia', link: '/warranty', linkText: 'Cek garansi' },
                 { badge: 'Poin', title: 'Dapatkan Bose Points dari setiap pembelian', link: '/account', linkText: 'Lihat poin' },
                 { badge: 'Service', title: 'Service center resmi & suku cadang asli', link: '/service', linkText: 'Info service' },
@@ -926,155 +928,22 @@ export default function ProductDetail({ product }: { product: any }) {
 
         {/* ===== BAR TAB ===== */}
         <div className="sticky top-0 z-30 bg-white mt-[34px] md:mt-[40px]">
-          <div className="grid bg-[#f5f5f5]" style={{ gridTemplateColumns: `repeat(${pdpTabs.length}, minmax(0, 1fr))` }}>
+          <div className="grid grid-cols-4">
             {pdpTabs.map((t) => (
               <button key={t.id} type="button" onClick={() => handleScrollTo(t.id)}
-                className={`h-[42px] text-[13px] md:text-[15px] leading-[42px] truncate px-1 ${activeTab === t.id ? 'bg-[#181818] text-white' : 'text-[#181818] hover:bg-[#ececec]'}`}>
-                {t.label}
+                className={`h-[42px] text-[12px] md:text-[15.3px] leading-[42px] truncate px-1 ${activeTab === t.id ? 'bg-[#181818] text-white' : 'bg-[rgba(24,24,24,0.03)] text-[#181818] hover:bg-[#ececec]'}`}>
+                {t.label}{typeof t.count === 'number' && <span className={`ml-1 text-[11px] md:text-[13px] ${activeTab === t.id ? 'text-white/80' : 'text-[#757575]'}`}>{t.count}</span>}
               </button>
             ))}
           </div>
         </div>
 
-        {/* Fitur singkat (miniFeatures) */}
-        {product.miniFeatures && product.miniFeatures.length > 0 && (
-          <div id="overview" className="pt-[50px]">
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-[10px]">
-              {displayedMiniFeatures.map((feat: any, idx: number) => (
-                <div key={idx} className="flex flex-col items-center text-center p-[20px] bg-[#f5f5f5] rounded-[8px]">
-                  {feat.iconUrl && <span className="w-[48px] h-[48px] bg-white rounded-full flex items-center justify-center mb-[12px]"><Image src={feat.iconUrl} alt="" width={26} height={26} className="mix-blend-multiply" /></span>}
-                  <p className="text-[14px] font-bold text-[#181818] leading-snug">{feat.title}</p>
-                  <p className="text-[13px] text-[#757575] leading-snug mt-[4px]">{feat.subtitle}</p>
-                </div>
-              ))}
-            </div>
-            {product.miniFeatures.length > 4 && (
-              <div className="flex justify-center mt-[20px]">
-                <button type="button" onClick={() => setShowAllMini(!showAllMini)} className="h-[40px] px-6 border border-[rgba(24,24,24,0.2)] text-[14px] flex items-center gap-2 hover:border-[#181818]">
-                  {showAllMini ? 'Lebih sedikit' : 'Lihat semua fitur'} {showAllMini ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-        {!(product.miniFeatures && product.miniFeatures.length > 0) && <div id="overview" />}
       </div>
 
       <div className="max-w-[1440px] mx-auto px-4 md:px-8 lg:px-12">
 
-        {product.longDescriptions && product.longDescriptions.length > 0 && (
-          <LongDescriptionRenderer blocks={product.longDescriptions} />
-        )}
-
-        {product.promoBanners && product.promoBanners.length > 0 && (
-          <div className="w-full flex flex-col -my-6 pb-32">
-            {product.promoBanners.map((banner: any, i: number) => (
-              <CollapsibleImage key={i} img={banner} title={product.name} />
-            ))}
-          </div>
-        )}
-
-        {(() => {
-          const overviewVideoSrc = (typeof product.videoFileUrl === 'string' ? product.videoFileUrl : null) || (typeof product.videoUrl === 'string' ? product.videoUrl : null);
-          if (!overviewVideoSrc) return null;
-          const embedUrl = getYoutubeEmbedUrl(overviewVideoSrc);
-          const isDirectVid = /\.(mp4|webm|mov|ogg)(\?.*)?$/i.test(overviewVideoSrc);
-          return (
-            <div className="w-full pb-32 pt-16 border-t border-gray-100">
-              {embedUrl
-                ? <YouTubeEmbed url={overviewVideoSrc} />
-                : isDirectVid
-                  ? <div className="w-full aspect-video rounded-none overflow-hidden bg-black shadow-xl relative"><SmartVideo src={overviewVideoSrc} className="w-full h-full object-cover opacity-90" /></div>
-                  : null}
-            </div>
-          );
-        })()}
-
-        {product.features && product.features.length > 0 && (
-          <div className="mb-40">
-            {/* Judul "Lush, cinematic sound" telah dihapus di sini */}
-            <div className="space-y-12">
-              {product.features.map((feature: any, idx: number) => (
-                <FeatureCarousel key={idx} feature={feature} />
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div id="details" className="pt-24 mb-32 max-w-5xl mx-auto">
-          {/* FIX: Tambahkan font-headline dan sesuaikan ukurannya agar sama persis dengan nama produk */}
-          <h2 className="font-poppins text-[24px] md:text-[30px] font-bold text-[#181818] mb-10 text-center md:text-left">Spesifikasi Produk</h2>
-
-          {product.whatsInTheBox && product.whatsInTheBox.length > 0 && (
-            <div className="border-t border-gray-200 py-8">
-              <div className="flex justify-between items-center cursor-pointer group" onClick={() => toggleSection('box')}>
-                <h3 className="text-[18px] md:text-[20px] font-bold text-[#181818]">Isi Kemasan</h3>
-                {openSection === 'box' ? <Minus className="w-6 h-6 text-gray-400 group-hover:text-black" /> : <Plus className="w-6 h-6 text-gray-400 group-hover:text-black" />}
-              </div>
-              <div className={`overflow-hidden transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] ${openSection === 'box' ? 'max-h-[1000px] mt-10 opacity-100' : 'max-h-0 opacity-0'}`}>
-                <div className="bg-gray-50/50 backdrop-blur-sm p-8 md:p-16 flex flex-col md:flex-row gap-16 items-center rounded-3xl border border-gray-100 shadow-sm">
-                  <div className="w-full md:w-1/2 relative h-64 md:h-80">
-                    {product.boxImageUrl && <Image src={product.boxImageUrl} alt="What's in the box" fill quality={100} sizes="50vw" className="object-contain mix-blend-multiply drop-shadow-xl" />}
-                  </div>
-                  <div className="w-full md:w-1/2">
-                    <ul className="space-y-5">
-                      {product.whatsInTheBox.map((item: string, idx: number) => (
-                        <li key={idx} className="text-black font-bold text-[15px] border-b border-gray-200 pb-3 flex items-center gap-3"><Check size={16} className="text-gray-400"/> {item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {product.technicalSpecs && product.technicalSpecs.length > 0 && (
-            <div className="border-t border-gray-200 py-8">
-              <div className="flex justify-between items-center cursor-pointer group" onClick={() => toggleSection('specs')}>
-                <h3 className="text-[18px] md:text-[20px] font-bold text-[#181818]">Spesifikasi Teknis</h3>
-                {openSection === 'specs' ? <Minus className="w-6 h-6 text-gray-400 group-hover:text-black" /> : <Plus className="w-6 h-6 text-gray-400 group-hover:text-black" />}
-              </div>
-              <div className={`overflow-hidden transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] ${openSection === 'specs' ? 'max-h-[1500px] mt-10 opacity-100' : 'max-h-0 opacity-0'}`}>
-                <div className="bg-white border border-gray-200 p-8 md:p-16 rounded-3xl shadow-lg">
-                  {product.technicalSpecs.map((spec: any, idx: number) => (
-                    <div key={idx} className="flex flex-col md:flex-row py-5 border-b border-gray-100 last:border-0 group hover:bg-gray-50 transition-colors rounded-lg px-4 -mx-4">
-                      <div className="w-full md:w-1/3 font-black text-[13px] uppercase tracking-widest text-gray-500 mb-2 md:mb-0 pt-0.5">{spec.specName}</div>
-                      <div className="w-full md:w-2/3 text-[15px] font-bold text-black leading-relaxed">{spec.specValue}</div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {product.faqs && product.faqs.length > 0 && (
-            <div className="border-t border-b border-gray-200 py-8">
-               <div className="flex justify-between items-center cursor-pointer group" onClick={() => toggleSection('faqs')}>
-                <h3 className="text-[18px] md:text-[20px] font-bold text-[#181818]">Pertanyaan Umum</h3>
-                {openSection === 'faqs' ? <Minus className="w-6 h-6 text-gray-400 group-hover:text-black" /> : <Plus className="w-6 h-6 text-gray-400 group-hover:text-black" />}
-              </div>
-               <div className={`overflow-hidden transition-all duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] ${openSection === 'faqs' ? 'max-h-[2000px] mt-10 opacity-100' : 'max-h-0 opacity-0'}`}>
-                 <div className="bg-gray-50 p-8 md:p-12 rounded-3xl border border-gray-100">
-                   {product.faqs.map((faq: any, idx: number) => (
-                     <div key={idx} className="border-b border-gray-200 last:border-0">
-                       <button onClick={() => setOpenFaqItem(openFaqItem === idx ? null : idx)} className="w-full flex justify-between items-center py-6 text-left group">
-                         <span className="font-black text-[15px] group-hover:text-gray-900 pr-8 leading-snug">{faq.question}</span>
-                         {openFaqItem === idx ? <Minus className="w-5 h-5 flex-shrink-0 text-gray-400" /> : <Plus className="w-5 h-5 flex-shrink-0 text-gray-400" />}
-                       </button>
-                       <div className={`overflow-hidden transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${openFaqItem === idx ? 'max-h-[500px] pb-8 opacity-100' : 'max-h-0 opacity-0'}`}>
-                         <p className="text-[15px] font-medium text-gray-600 leading-relaxed pl-4 border-l-2 border-black">{faq.answer}</p>
-                       </div>
-                     </div>
-                    ))}
-                  </div>
-                </div>
-            </div>
-          )}
-
-        </div>
-
         {/* --- REVIEW CUSTOMERS (BAZAARVOICE PREMIUM STYLE) --- */}
-        <div id="reviews" className="kr-ui pt-[60px] mb-32 max-w-[1300px] mx-auto">
+        <div id="reviews" className="kr-ui pt-[60px] pb-[10px] max-w-[1300px] mx-auto">
           
           {/* Ringkasan ulasan — kotak abu-abu bose.co.kr (rata-rata, distribusi bintang, foto ulasan) */}
           <div className="bg-[#f5f5f5] grid grid-cols-1 md:grid-cols-[1fr_1fr_1.6fr] items-center gap-8 md:gap-10 px-6 md:px-[90px] py-10 md:py-[56px] mb-10">
@@ -1114,176 +983,224 @@ export default function ProductDetail({ product }: { product: any }) {
           <h2 className="text-[17px] font-bold text-[#181818]">Ulasan <span className="text-[13px] font-normal text-[#757575]">({reviews.length})</span></h2>
           <p className="text-[13px] text-[#757575] mt-3 mb-6">Ulasan ditulis oleh pelanggan yang sudah membeli produk ini.</p>
 
-          {/* Filters & Sorting Header */}
-          <div className="flex flex-col md:flex-row justify-between items-end mb-8 pb-4 border-b border-gray-300 gap-4">
-             <div className="w-full md:w-auto">
-               <h3 className="text-[14px] font-semibold text-[#181818] mb-2">Saring ulasan</h3>
-               <div className="relative border border-gray-300 min-w-[150px]">
-                 <select className="w-full px-4 py-2.5 text-[13px] font-medium outline-none rounded-none appearance-none bg-transparent cursor-pointer">
-                   <option>Semua rating</option>
-                   <option>5 bintang</option>
-                   <option>4 bintang</option>
-                   <option>3 bintang</option>
-                   <option>2 bintang</option>
-                   <option>1 bintang</option>
-                 </select>
-                 <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
-               </div>
-             </div>
-             
-             <div className="w-full md:w-auto flex flex-col md:flex-row justify-between md:justify-end items-start md:items-center gap-4 md:gap-6 w-full">
-                <span className="text-[13px] font-medium text-gray-600">{reviews.length} ulasan</span>
-                <div className="relative border border-gray-300 min-w-[250px]">
-                  <select className="w-full px-4 py-2.5 text-[13px] font-medium outline-none rounded-none appearance-none bg-transparent cursor-pointer">
-                    <option>Urutkan: rating tertinggi</option>
-                    <option>Urutkan: terbaru</option>
-                  </select>
-                  <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
+          {/* Tombol tulis ulasan (bose.co.kr: tombol hitam kecil, form terbuka saat diklik) */}
+          {currentUser ? (
+            <button type="button" onClick={() => setShowReviewForm((v) => !v)}
+              className="h-[39px] px-[20px] bg-[#181818] border border-[#181818] text-white text-[12px] tracking-[1px]">
+              {showReviewForm ? 'Tutup' : 'Tulis ulasan'}
+            </button>
+          ) : (
+            <Link href="/login" className="inline-flex items-center h-[39px] px-[20px] bg-[#181818] text-white text-[12px] tracking-[1px]">Tulis ulasan</Link>
+          )}
+          {currentUser && showReviewForm && (
+            <form onSubmit={handleSubmitReview} className="mt-[20px] max-w-[700px] border border-[rgba(24,24,24,0.2)] p-[20px] flex flex-col gap-[14px]">
+              <div className="flex items-center gap-3">
+                <span className="text-[14px] text-[#181818]">Rating</span>
+                <div className="flex gap-1">
+                  {[1, 2, 3, 4, 5].map(i => (
+                    <button key={i} type="button" aria-label={`${i} bintang`} onClick={() => setNewRating(i)}>
+                      <Star size={22} className={i <= newRating ? 'fill-[#ff4b2b] text-[#ff4b2b]' : 'fill-[#ddd] text-[#ddd]'} />
+                    </button>
+                  ))}
                 </div>
-             </div>
+              </div>
+              <textarea value={newComment} onChange={e => setNewComment(e.target.value)} rows={4} placeholder="Ceritakan pengalaman Anda memakai produk ini..."
+                className="w-full border border-[rgba(24,24,24,0.2)] p-3 text-[15px] outline-none focus:border-[#181818]" />
+              <button type="submit" disabled={isSubmittingReview} className="self-start h-[39px] px-[24px] bg-[#181818] text-white text-[13px] disabled:opacity-50">
+                {isSubmittingReview ? 'Mengirim...' : 'Kirim ulasan'}
+              </button>
+            </form>
+          )}
+
+          {/* Baris saring — bose.co.kr: "foto saja" kiri, pilihan rating kanan, garis hitam 2px */}
+          <div className="flex items-center justify-between mt-[30px] pb-[12px] border-b-2 border-[#181818]">
+            <button type="button" onClick={() => setReviewPhotoOnly((v) => !v)} className={`flex items-center gap-2 text-[15px] ${reviewPhotoOnly ? 'text-[#181818]' : 'text-[rgba(24,24,24,0.65)]'}`}>
+              <svg width="16" height="14" viewBox="0 0 24 20" fill="none" aria-hidden="true"><rect x="1" y="1" width="22" height="18" rx="1" stroke="currentColor" strokeWidth="1.5" /><path d="M3 16l6-6 4 4 3-3 5 5" stroke="currentColor" strokeWidth="1.5" /></svg>
+              Hanya ulasan dengan foto
+            </button>
+            <label className="relative">
+              <span className="sr-only">Saring rating</span>
+              <select value={reviewStarFilter} onChange={(e) => setReviewStarFilter(Number(e.target.value))}
+                className="appearance-none h-[40px] min-w-[150px] border border-[rgba(24,24,24,0.2)] rounded-[8px] pl-[12px] pr-[34px] text-[14px] bg-white">
+                <option value={0}>Semua rating</option>
+                {[5, 4, 3, 2, 1].map(n => <option key={n} value={n}>{n} bintang</option>)}
+              </select>
+              <ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-[#757575]" />
+            </label>
           </div>
 
-          {/* Form Write Review (Bose Native Form) */}
-          <div className="mb-12">
-            {currentUser ? (
-              <div className="bg-gray-50 p-8 border border-gray-200 max-w-3xl shadow-sm">
-                <h4 className="text-[13px] font-black uppercase tracking-widest mb-6 flex items-center gap-2"><MessageSquare size={16}/> Tulis Ulasan</h4>
-                <form onSubmit={handleSubmitReview} className="flex flex-col gap-6">
-                  <div>
-                    <span className="text-[12px] font-bold text-gray-500 uppercase tracking-widest block mb-2">Rating Anda</span>
-                    <div className="flex gap-2">
-                      {[1,2,3,4,5].map(i => (
-                        <Star key={i} onClick={() => setNewRating(i)} className={`w-8 h-8 cursor-pointer transition-colors ${i <= newRating ? 'fill-black text-black' : 'fill-gray-200 text-gray-200 hover:text-gray-400'}`} />
-                      ))}
+          {/* Daftar ulasan */}
+          {(() => {
+            const list = reviews.filter((r) => (!reviewPhotoOnly || (r.images && r.images.length)) && (!reviewStarFilter || Math.round(r.rating) === reviewStarFilter));
+            const shown = list.slice(0, reviewVisible);
+            if (list.length === 0) return <p className="py-[40px] text-[15px] text-[#757575] border-b border-[#e8e8e8]">{reviews.length === 0 ? 'Belum ada ulasan. Jadilah yang pertama mengulas produk ini.' : 'Tidak ada ulasan yang cocok dengan saringan.'}</p>;
+            return (
+              <>
+                {shown.map((rev) => (
+                  <div key={rev.id} className="flex justify-between gap-6 py-[20px] border-b border-[#e8e8e8]">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex gap-[1px]">{[1, 2, 3, 4, 5].map(i => <Star key={i} size={15} className={i <= rev.rating ? 'fill-[#ff4b2b] text-[#ff4b2b]' : 'fill-[#ddd] text-[#ddd]'} />)}</div>
+                      {rev.color && <p className="text-[14.45px] leading-[24.5px] text-[rgba(24,24,24,0.7)] mt-[6px]">[Varian] Warna: {rev.color}</p>}
+                      <p className="text-[15px] md:text-[17px] leading-[25.5px] text-[#181818] mt-[6px] whitespace-pre-line">{rev.comment}</p>
+                      {rev.images?.length > 0 && (
+                        <div className="flex gap-[6px] mt-[10px]">
+                          {rev.images.slice(0, 4).map((img: string, i: number) => (
+                            <span key={i} className="relative w-[64px] h-[64px] bg-[#f4f4f4]"><Image src={img} alt="Foto ulasan" fill sizes="64px" className="object-cover" /></span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <div className="shrink-0 w-[120px] md:w-[200px] text-[13px] md:text-[15px] leading-[26px] text-[rgba(24,24,24,0.6)]">
+                      <p className="truncate">{(rev.userName || 'Pelanggan').replace(/^(.{2}).*$/, '$1***')}</p>
+                      <p>{rev.createdAt?.toDate ? rev.createdAt.toDate().toLocaleString('id-ID', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '-'}</p>
+                      {rev.verifiedPurchase && <p className="text-[12px] text-[#1665ea]">Pembeli terverifikasi</p>}
                     </div>
                   </div>
-                  <textarea value={newComment} onChange={e => setNewComment(e.target.value)} placeholder="Ceritakan pengalaman Anda memakai produk ini..." className="w-full bg-white border border-gray-300 rounded-none p-4 text-[15px] outline-none focus:border-black resize-none min-h-[120px]" required />
-                  <button type="submit" disabled={isSubmittingReview} className="bg-[#131317] text-white py-4 px-10 font-bold text-[12px] uppercase tracking-[0.2em] hover:bg-black transition-colors disabled:opacity-50 w-max shadow-md">
-                    {isSubmittingReview ? 'Mengirim...' : 'Kirim Ulasan'}
-                  </button>
-                </form>
-              </div>
-            ) : (
-              <div className="bg-gray-50 p-10 border border-gray-200 text-center flex flex-col justify-center items-center">
-                <p className="text-[15px] font-medium text-gray-600 mb-6">Want to share your experience with this product?</p>
-                <Link href="/login" className="bg-black text-white px-10 py-4 font-black text-[12px] uppercase tracking-[0.2em] hover:bg-gray-800 transition-colors shadow-md">Masuk untuk menulis ulasan</Link>
-              </div>
-            )}
-          </div>
-
-          {/* Individual Reviews List */}
-          <div className="space-y-0">
-            {reviews.length === 0 ? (
-              <p className="text-gray-500 font-medium py-10 border-t border-gray-200">Belum ada ulasan. Jadilah yang pertama mengulas produk ini.</p>
-            ) : (
-              reviews.map((rev) => (
-                <div key={rev.id} className="py-12 border-t border-gray-200 flex flex-col md:flex-row gap-8 lg:gap-16">
-                  
-                  {/* Left Column: Review Content */}
-                  <div className="flex-1">
-                    <div className="flex gap-0.5 mb-4">
-                      {[1,2,3,4,5].map(i => <Star key={i} className={`w-4 h-4 ${i <= rev.rating ? 'fill-black text-black' : 'fill-gray-200 text-gray-200'}`} />)}
-                    </div>
-                    {/* Auto-generate title based on rating */}
-                    <h4 className="text-[17px] font-black text-[#131317] mb-2 uppercase">{rev.rating >= 4 ? 'Great product!' : 'Product Review'}</h4>
-                    <p className="font-black text-[14px] uppercase tracking-wide text-[#131317] mb-1.5">{rev.userName}</p>
-                    
-                    {rev.verifiedPurchase && (
-                      <div className="flex items-center gap-1.5 mb-2">
-                        <div className="bg-black text-white rounded-full w-[15px] h-[15px] flex items-center justify-center">
-                          <Check size={8} className="stroke-white" strokeWidth={3} />
-                        </div>
-                        <span className="text-[11px] font-bold text-gray-500 uppercase tracking-widest">Pembeli terverifikasi</span>
-                      </div>
-                    )}
-
-                    <p className="text-[12px] font-medium text-gray-400 mb-6 italic">
-                      {rev.createdAt?.toDate ? (() => {
-                         const days = Math.floor((new Date().getTime() - rev.createdAt.toDate().getTime()) / (1000 * 3600 * 24));
-                         return days === 0 ? 'Hari ini' : `${days} hari lalu`;
-                      })() : 'Just now'}
-                    </p>
-
-                    <p className="text-[15px] font-medium text-[#131317] leading-relaxed mb-6">{rev.comment}</p>
-                    
-                    <p className="text-[12px] font-black text-[#131317] uppercase tracking-wide">
-                      Length of ownership <span className="font-medium text-gray-500 ml-1 capitalize">1 month</span>
-                    </p>
-                  </div>
-
-                  {/* Right Column: Detailed Ratings Metrics */}
-                  <div className="w-full md:w-[300px] lg:w-[350px] bg-[#f8f8f8] p-6 border border-gray-100 flex flex-col gap-5 self-start">
-                     {[
-                      { label: "Sound Quality", score: rev.rating >= 4 ? 5.0 : rev.rating },
-                      { label: "Comfort", score: rev.rating >= 4 ? 5.0 : rev.rating },
-                      { label: "Durability", score: rev.rating >= 4 ? 5.0 : rev.rating },
-                      { label: "Ease of Use", score: rev.rating >= 4 ? 5.0 : rev.rating },
-                      { label: "Appearance/Design", score: rev.rating >= 4 ? 5.0 : rev.rating }
-                    ].map((metric, i) => (
-                      <div key={i} className="flex justify-between items-center w-full">
-                        <span className="text-[12px] font-medium text-[#131317] w-[120px]">{metric.label}</span>
-                        <div className="flex items-center gap-2 flex-1">
-                          <div className="flex gap-0.5 w-full">
-                            {[1,2,3,4,5].map(box => (
-                              <div key={box} className={`flex-1 h-2 ${box <= Math.round(metric.score) ? 'bg-[#131317]' : 'bg-gray-200'}`}></div>
-                            ))}
-                          </div>
-                          <span className="text-[12px] font-medium min-w-[20px] text-right">{metric.score.toFixed(1)}</span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
+                ))}
+                {list.length > reviewVisible && (
+                  <button type="button" onClick={() => setReviewVisible((v) => v + 5)} className="mt-[16px] text-[13px] font-semibold text-[rgba(24,24,24,0.6)] underline underline-offset-2">Lihat lebih banyak</button>
+                )}
+              </>
+            );
+          })()}
         </div>
 
-        {product.relatedAccessories && product.relatedAccessories.length > 0 && (
-          <div id="accessories" className="pt-24 mb-32 border-t border-gray-200">
-            <h2 className="text-4xl md:text-6xl font-black tracking-tighter mb-16 uppercase text-[#131317] text-center">Perfect Pairings</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-8">
-              {product.relatedAccessories.map((acc: any) => {
-                const accVariant = acc.variants?.[0];
-                const accImage = accVariant?.imageUrls?.[0] || acc.imageUrl;
-                const isAccWishlisted = wishlistItems.some((item) => item.id === acc._id);
-                
-                return (
-                  <div key={acc._id} className="group bg-white border border-gray-100 p-8 flex flex-col relative hover:shadow-2xl transition duration-700 rounded-3xl overflow-hidden">
-                    <button 
-                      onClick={(e) => { 
-                        e.preventDefault(); 
-                        toggleWishlist({ id: acc._id, name: acc.name, price: acc.price, originalPrice: acc.originalPrice, image: accImage, subtitle: accVariant?.colorName }); 
-                      }}
-                      className="absolute top-6 right-6 z-10 p-3 bg-gray-50/80 backdrop-blur-md rounded-full shadow-sm hover:scale-110 transition-transform"
-                    >
-                      <Heart className={`w-5 h-5 ${isAccWishlisted ? 'fill-black text-black' : 'text-gray-400 hover:text-black'}`} />
-                    </button>
-                    
-                    <Link href={`/product/${acc.slug}`} className="flex-1 flex flex-col">
-                      <div className="w-full h-56 flex items-center justify-center mb-8 relative">
-                        {accImage && <Image src={accImage} alt={acc.name} fill sizes="33vw" className="object-contain group-hover:scale-110 transition duration-700 mix-blend-multiply" />}
-                      </div>
-                      <p className="text-[10px] font-bold uppercase tracking-widest text-gray-400 mb-2">Color: {accVariant?.colorName || 'Default'}</p>
-                      <div className="flex gap-2 mb-6">
-                        {acc.variants?.map((v: any, i: number) => (
-                          <div key={i} className="w-5 h-5 rounded-full border border-gray-200 shadow-sm" style={{ backgroundColor: v.colorHex }}></div>
-                        ))}
-                      </div>
-                      <h3 className="text-xl font-black mb-2 group-hover:text-gray-900 transition-colors leading-tight">{acc.name}</h3>
-                      <p className="text-lg font-black mt-auto pt-4 border-t border-gray-100">Rp {acc.price?.toLocaleString('id-ID')}</p>
-                    </Link>
-                  </div>
-                )
-              })}
+        {/* ===== DETAIL (gambar & deskripsi 860px di tengah, seperti bose.co.kr) ===== */}
+        <div id="overview" className="kr-ui pt-[60px]">
+        {/* Fitur singkat (miniFeatures) */}
+        {product.miniFeatures && product.miniFeatures.length > 0 && (
+          <div className="max-w-[1300px] mx-auto pb-[50px]">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-[10px]">
+              {displayedMiniFeatures.map((feat: any, idx: number) => (
+                <div key={idx} className="flex flex-col items-center text-center p-[20px] bg-[#f5f5f5] rounded-[8px]">
+                  {feat.iconUrl && <span className="w-[48px] h-[48px] bg-white rounded-full flex items-center justify-center mb-[12px]"><Image src={feat.iconUrl} alt="" width={26} height={26} className="mix-blend-multiply" /></span>}
+                  <p className="text-[14px] font-bold text-[#181818] leading-snug">{feat.title}</p>
+                  <p className="text-[13px] text-[#757575] leading-snug mt-[4px]">{feat.subtitle}</p>
+                </div>
+              ))}
+            </div>
+            {product.miniFeatures.length > 4 && (
+              <div className="flex justify-center mt-[20px]">
+                <button type="button" onClick={() => setShowAllMini(!showAllMini)} className="h-[40px] px-6 border border-[rgba(24,24,24,0.2)] text-[14px] flex items-center gap-2 hover:border-[#181818]">
+                  {showAllMini ? 'Lebih sedikit' : 'Lihat semua fitur'} {showAllMini ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+        {product.longDescriptions && product.longDescriptions.length > 0 && (
+          <LongDescriptionRenderer blocks={product.longDescriptions} />
+        )}
+
+        {product.promoBanners && product.promoBanners.length > 0 && (
+          <div className="w-full max-w-[860px] mx-auto flex flex-col pb-[40px]">
+            {product.promoBanners.map((banner: any, i: number) => (
+              <CollapsibleImage key={i} img={banner} title={product.name} />
+            ))}
+          </div>
+        )}
+
+        {(() => {
+          const overviewVideoSrc = (typeof product.videoFileUrl === 'string' ? product.videoFileUrl : null) || (typeof product.videoUrl === 'string' ? product.videoUrl : null);
+          if (!overviewVideoSrc) return null;
+          const embedUrl = getYoutubeEmbedUrl(overviewVideoSrc);
+          const isDirectVid = /\.(mp4|webm|mov|ogg)(\?.*)?$/i.test(overviewVideoSrc);
+          return (
+            <div className="w-full max-w-[860px] mx-auto pb-[40px]">
+              {embedUrl
+                ? <YouTubeEmbed url={overviewVideoSrc} />
+                : isDirectVid
+                  ? <div className="w-full aspect-video rounded-none overflow-hidden bg-black shadow-xl relative"><SmartVideo src={overviewVideoSrc} className="w-full h-full object-cover opacity-90" /></div>
+                  : null}
+            </div>
+          );
+        })()}
+
+        {product.features && product.features.length > 0 && (
+          <div className="max-w-[860px] mx-auto pb-[40px]">
+            <div className="space-y-12">
+              {product.features.map((feature: any, idx: number) => (
+                <FeatureCarousel key={idx} feature={feature} />
+              ))}
             </div>
           </div>
         )}
 
+        </div>
+
+        {/* ===== INFORMASI PRODUK (tabel gaya bose.co.kr) ===== */}
+        <div id="details" className="kr-ui max-w-[1300px] mx-auto pt-[60px]">
+          <p className="text-[17px] text-[#181818] mb-[10px]">Informasi Produk</p>
+          <dl className="border-t border-[rgba(128,128,128,0.14)] text-[12px] md:text-[13px] leading-[20.4px] text-[#181818]">
+            {[
+              { k: 'Nama produk', v: product.name },
+              ...(product.technicalSpecs || []).map((sp: any) => ({ k: sp.specName, v: sp.specValue })),
+              ...(product.whatsInTheBox?.length ? [{ k: 'Isi kemasan', v: product.whatsInTheBox.join(', ') }] : []),
+              { k: 'Garansi', v: 'Garansi resmi PT Prima Audio Indonesia' },
+              { k: 'Layanan purna jual', v: 'Bose Service Center resmi — lihat halaman Service' },
+            ].map((row: any, i: number) => (
+              <div key={i} className="grid grid-cols-[110px_1fr] md:grid-cols-[260px_1fr]">
+                <dt className="bg-[rgba(128,128,128,0.05)] border-b border-x border-[rgba(128,128,128,0.14)] px-[12px] py-[7px]">{row.k}</dt>
+                <dd className="border-b border-r border-[rgba(128,128,128,0.14)] px-[12px] py-[6px] whitespace-pre-line">{row.v}</dd>
+              </div>
+            ))}
+          </dl>
+          {product.boxImageUrl && (
+            <div className="relative w-full max-w-[860px] mx-auto aspect-[16/9] mt-[30px] bg-[#f4f4f4]">
+              <Image src={product.boxImageUrl} alt="Isi kemasan" fill sizes="860px" className="object-contain mix-blend-multiply p-6" />
+            </div>
+          )}
+        </div>
+
+        {/* ===== Q&A (FAQ produk) ===== */}
+        <div id="qna" className="kr-ui max-w-[1300px] mx-auto pt-[60px]">
+          <p className="text-[16px] font-semibold text-[#181818] pb-[15px]">Q&amp;A <span className="text-[13px] font-normal text-[#757575]">({product.faqs?.length || 0})</span></p>
+          {product.faqs && product.faqs.length > 0 ? (
+            <div className="border-t border-[#181818]">
+              {product.faqs.map((faq: any, idx: number) => (
+                <div key={idx} className="border-b border-[#e8e8e8]">
+                  <button type="button" onClick={() => setOpenFaqItem(openFaqItem === idx ? null : idx)} aria-expanded={openFaqItem === idx}
+                    className="w-full flex justify-between items-center gap-4 py-[18px] text-left">
+                    <span className="text-[15px] text-[#181818]"><strong className="mr-2">Q.</strong>{faq.question}</span>
+                    <ChevronDown size={18} className={`shrink-0 text-[#999] transition-transform ${openFaqItem === idx ? 'rotate-180' : ''}`} />
+                  </button>
+                  {openFaqItem === idx && (
+                    <p className="pb-[18px] pl-[26px] text-[15px] leading-[1.7] text-[rgba(24,24,24,0.7)] whitespace-pre-line"><strong className="mr-2 text-[#181818]">A.</strong>{faq.answer}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="border-t border-[#181818] py-[30px] text-[14px] text-[#757575]">Belum ada pertanyaan untuk produk ini.</p>
+          )}
+          <p className="text-[13px] text-[#757575] mt-[14px]">Ada pertanyaan lain? <Link href="/contact-us" className="text-[#181818] underline underline-offset-2">Hubungi tim kami</Link></p>
+        </div>
+
+        {/* ===== PENGEMBALIAN / PENUKARAN ===== */}
+        <div id="returns" className="kr-ui max-w-[1300px] mx-auto pt-[60px] pb-[40px]">
+          <p className="text-[16px] font-semibold text-[#181818] pb-[15px]">Pengembalian / Penukaran</p>
+          <div className="border-t border-[#181818] pt-[20px] grid gap-[18px] md:grid-cols-3 text-[14px] leading-[1.7] text-[rgba(24,24,24,0.7)]">
+            <div><p className="font-semibold text-[#181818] mb-1">Cara mengajukan</p>Hubungi layanan pelanggan dengan nomor pesanan Anda. Tim kami akan memandu proses pengembalian atau penukaran.</div>
+            <div><p className="font-semibold text-[#181818] mb-1">Syarat produk</p>Produk dalam kondisi asli, tidak rusak, dan lengkap dengan seluruh aksesori serta kemasan.</div>
+            <div><p className="font-semibold text-[#181818] mb-1">Ketentuan lengkap</p>
+              <Link href="/why-buy" className="text-[#181818] underline underline-offset-2">Kebijakan pengembalian</Link> · <Link href="/legal?tab=sale" className="text-[#181818] underline underline-offset-2">Syarat penjualan</Link> · <Link href="/contact-us" className="text-[#181818] underline underline-offset-2">Hubungi kami</Link>
+            </div>
+          </div>
+        </div>
+
+        {product.relatedAccessories && product.relatedAccessories.length > 0 && (
+          <div id="accessories">
+            <KrRail title="Aksesori yang Cocok">
+              {product.relatedAccessories.map((acc: any) => <ProductCard key={acc._id} product={acc} />)}
+            </KrRail>
+          </div>
+        )}
+
         {recentlyViewed.filter(item => item._id !== product._id).length > 0 && (
-          <div className="pt-24 mb-32 border-t border-gray-200">
-            <h2 className="text-3xl md:text-5xl font-black tracking-tighter mb-12 uppercase text-[#131317]">Recently Viewed</h2>
-            <ProductCarousel products={recentlyViewed.filter(item => item._id !== product._id) as any} />
+          <div className="pb-[40px]">
+            <KrRail title="Terakhir Dilihat">
+              {recentlyViewed.filter(item => item._id !== product._id).slice(0, 8).map((item: any) => <ProductCard key={item._id} product={item} />)}
+            </KrRail>
           </div>
         )}
 
