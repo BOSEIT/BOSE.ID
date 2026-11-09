@@ -69,7 +69,8 @@ export default function ShopLayout({ products, categoryTitle, categorySlug, pare
     if (selectedFeatures.length > 0 && (!p.filterFeatures || !selectedFeatures.some(f => p.filterFeatures!.includes(f)))) return false;
     if (selectedActivities.length > 0 && (!p.filterActivity || !selectedActivities.some(a => p.filterActivity!.includes(a)))) return false;
     if (showNewOnly && !p.isNewItem) return false;
-    if (showSaleOnly && !(p.originalPrice && p.originalPrice > p.price)) return false;
+    // Mega Promo = harga coret aktif dan tanggal promo (jika diisi) belum lewat
+    if (showSaleOnly && !(p.originalPrice && p.originalPrice > p.price && (!p.promoEndDate || new Date(p.promoEndDate) > new Date()))) return false;
     return true;
   });
 

@@ -69,7 +69,7 @@ export default async function Home({ searchParams }: { searchParams?: Promise<{ 
   }
 
   const trendingProducts = await sanityClient.fetch(`
-    *[_type == "product" && defined(originalPrice) && originalPrice > price] | order(_updatedAt desc)[0...8] { ${CARD_FIELDS} }
+    *[_type == "product" && defined(originalPrice) && originalPrice > price && (!defined(promoEndDate) || dateTime(promoEndDate) > dateTime(now()))] | order(_updatedAt desc)[0...8] { ${CARD_FIELDS} }
   `);
 
   const bundles = await sanityClient.fetch(`
