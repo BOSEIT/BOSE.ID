@@ -290,3 +290,26 @@ body.swal2-toast-shown .swal2-container {
 body:not(:has(.admin-shell)) [class*="rounded-"]:not([class*="rounded-full"]):not(.kr-ui [class*="rounded-"]) {
   border-radius: 0 !important;
 }
+/* ─── CHECKOUT GAYA BOSE.CO.KR (.kr-checkout) ───
+   Halaman checkout lama penuh huruf kapital, tracking lebar, font-black & bayangan.
+   Di sini dinetralkan agar seirama dengan halaman 결제하기 Korea: teks normal, kartu putih
+   di atas latar abu-abu, input berbingkai tipis. Logika checkout tidak berubah. */
+.kr-checkout .uppercase { text-transform: none; }
+.kr-checkout [class*="tracking-"] { letter-spacing: normal; }
+.kr-checkout .font-black { font-weight: 700; }
+.kr-checkout [class*="shadow"] { box-shadow: none !important; }
+.kr-checkout input:not([type="checkbox"]):not([type="radio"]),
+.kr-checkout select,
+.kr-checkout textarea {
+  border: 1px solid #dcdcdc !important;
+  background: #fff;
+  padding: 8px 12px !important;
+  font-size: 14px !important;
+  font-weight: 400 !important;
+  min-height: 38px;
+}
+.kr-checkout input:focus, .kr-checkout select:focus, .kr-checkout textarea:focus {
+  border-color: #181818 !important;
+  outline: none;
+}
+.kr-checkout label { font-size: 13px; }

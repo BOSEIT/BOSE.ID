@@ -167,6 +167,9 @@ export default function CheckoutPage() {
 
 
       const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+        // Login anonim (dipasang otomatis oleh live chat) BUKAN akun pelanggan — perlakukan sebagai tamu
+        // agar form tamu (nama, email, HP) tampil dan email pemesan tidak kosong.
+        if (currentUser && currentUser.isAnonymous) { setUser(null); return; }
         if (currentUser) {
           setUser(currentUser);
           const addrs = await fetchUserAddresses(currentUser.uid);
@@ -664,8 +667,8 @@ export default function CheckoutPage() {
       <main className="min-h-screen bg-white text-[#191919] font-sans flex flex-col">
         <Header navData={navData} />
         <div className="flex-grow flex flex-col items-center justify-center py-32 px-4">
-          <h2 className="text-3xl md:text-[40px] font-black tracking-tighter uppercase mb-6">Your Cart is Empty</h2>
-          <Link href="/shop" className="bg-[#131317] text-white px-12 py-5 font-bold uppercase tracking-[0.2em] text-[12px] hover:bg-black transition-all shadow-xl active:scale-95">Explore Products</Link>
+          <h2 className="text-3xl md:text-[40px] font-black tracking-tighter uppercase mb-6">Keranjang Anda kosong</h2>
+          <Link href="/shop" className="bg-[#131317] text-white px-12 py-5 font-bold uppercase tracking-[0.2em] text-[12px] hover:bg-black transition-all shadow-xl active:scale-95">Lanjut belanja</Link>
         </div>
         <Footer />
       </main>
@@ -673,53 +676,55 @@ export default function CheckoutPage() {
   }
 
   return (
-    <main className="min-h-screen bg-white text-[#131317] font-sans">
+    <main className="kr-ui kr-checkout min-h-screen bg-[#f2f2f2] text-[#181818]">
       <Header navData={navData} />
 
-      <div className="max-w-[1440px] mx-auto px-4 md:px-8 lg:px-12 pt-12 pb-32">
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-12 border-b border-gray-200 pb-8">
-          <div>
-            <div className="flex items-center gap-2 text-green-700 font-bold uppercase tracking-widest text-[11px] mb-3"><Lock size={14} /> Secure Checkout</div>
-            <h1 className="text-4xl md:text-[56px] font-black tracking-tighter uppercase leading-none">Checkout</h1>
-          </div>
+      <div className="max-w-[1060px] mx-auto px-[15px] md:px-[20px] pt-[40px] md:pt-[60px] pb-[80px]">
+        {/* Judul tengah seperti halaman 결제하기 bose.co.kr */}
+        <div className="text-center mb-[30px] md:mb-[40px]">
+          <h1 className="text-[24px] md:text-[28px] font-normal text-[#181818]">Pembayaran</h1>
+          <p className="flex items-center justify-center gap-1.5 text-[12px] text-[#757575] mt-2"><Lock size={12} /> Pembayaran aman melalui Midtrans</p>
+          {isCheckoutPreviewClient && (
+            <p className="inline-block mt-3 px-3 py-1.5 bg-[#fff4d6] text-[#7a5a00] text-[12px]">Mode preview — pembayaran dikunci, data kota & ongkir hanya contoh.</p>
+          )}
         </div>
 
-        <div className="flex flex-col lg:flex-row gap-16">
-          <div className="flex-1 space-y-16">
+        <div className="flex flex-col lg:flex-row gap-[16px] items-start">
+          <div className="flex-1 min-w-0 w-full space-y-[16px]">
             
             {/* STEP 1: SHIPPING ADDRESS */}
-            <div>
-              <h2 className="text-2xl font-black uppercase tracking-widest mb-8 flex items-center gap-4"><span className="bg-black text-white w-8 h-8 flex items-center justify-center rounded-full text-[13px]">1</span> Shipping Address</h2>
+            <div className="bg-white p-[20px] md:p-[24px]">
+              <h2 className="text-[20px] md:text-[22px] font-bold mb-[20px] flex items-center gap-3"> Data pengiriman</h2>
               
               {!user ? (
-                <div className="bg-white border border-gray-200 p-8 md:p-10 shadow-sm">
+                <div className="bg-white">
                   <div className="flex justify-between items-center mb-8 border-b border-gray-100 pb-4">
-                    <h3 className="font-bold uppercase tracking-widest text-[13px]">Guest Information</h3>
-                    <Link href="/login" className="text-[11px] font-bold text-gray-500 hover:text-black underline underline-offset-4 flex items-center gap-1">Already have an account? Sign In</Link>
+                    <h3 className="font-bold uppercase tracking-widest text-[13px]">Data pemesan</h3>
+                    <Link href="/login" className="text-[11px] font-bold text-gray-500 hover:text-black underline underline-offset-4 flex items-center gap-1">Sudah punya akun? Masuk</Link>
                   </div>
                   
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-10">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-x-[10px] gap-y-[14px]">
                       <div className="flex flex-col relative group">
-                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">First Name *</label>
+                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Nama depan *</label>
                         <input placeholder="Misal: Muhammad" className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" value={guestForm.firstName || ''} onChange={(e) => setGuestForm({...guestForm, firstName: e.target.value})} />
                       </div>
                       <div className="flex flex-col relative group">
-                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Last Name</label>
+                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Nama belakang</label>
                         <input placeholder="Misal: Rizal" className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" value={guestForm.lastName || ''} onChange={(e) => setGuestForm({...guestForm, lastName: e.target.value})} />
                       </div>
                       <div className="md:col-span-2 flex flex-col relative group">
-                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Email Address *</label>
+                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Email *</label>
                         <input placeholder="Misal: rizal@email.com" type="email" className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" value={guestForm.email || ''} onChange={(e) => setGuestForm({...guestForm, email: e.target.value})} />
                       </div>
                       <div className="md:col-span-2 flex flex-col relative group">
-                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Street Address *</label>
+                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Alamat lengkap *</label>
                         <input placeholder="Misal: Jl. Sudirman No. 10, RT 01/RW 02, Patokan: Sebelah Indomaret" className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" value={guestForm.street || ''} onChange={(e) => setGuestForm({...guestForm, street: e.target.value})} />
                       </div>
                       
                       {/* CUSTOM DROPDOWN KOTA UNTUK GUEST */}
                       <div className="md:col-span-2 flex flex-col relative group">
                         <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black flex justify-between">
-                          City / District * {isSearching && <span className="text-gray-400 animate-pulse normal-case font-medium">Searching...</span>}
+                          Kota / kecamatan * {isSearching && <span className="text-gray-400 animate-pulse normal-case font-medium">Mencari...</span>}
                         </label>
                         <div className="relative">
                           <input 
@@ -756,45 +761,45 @@ export default function CheckoutPage() {
                     </div>
 
                     <div className="flex flex-col relative group">
-                      <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Phone Number *</label>
-                      <input className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" value={guestForm.phone || ''} onChange={(e) => setGuestForm({...guestForm, phone: e.target.value})} />
+                      <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Nomor HP *</label>
+                      <input placeholder="Misal: 08123456789" className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" value={guestForm.phone || ''} onChange={(e) => setGuestForm({...guestForm, phone: e.target.value})} />
                     </div>
                   </div>
                   
                   {/* Auto-confirmed — no button needed. Subtle status indicator. */}
                   <div className={`mt-10 flex items-center gap-2 transition-all duration-500 ${isGuestFormValid ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-1 pointer-events-none'}`}>
                     <CheckCircle2 size={14} className="text-green-600 shrink-0" />
-                    <span className="text-[11px] font-bold text-green-700 uppercase tracking-widest">Address confirmed — select shipping below</span>
+                    <span className="text-[11px] font-bold text-green-700 uppercase tracking-widest">Alamat dikonfirmasi — pilih pengiriman di bawah</span>
                   </div>
                 </div>
               ) : showAddressForm ? (
                 <div className="bg-white p-8 md:p-10 border border-gray-200 shadow-sm animate-in fade-in duration-300">
                   <div className="flex justify-between items-center mb-8 border-b border-gray-100 pb-4">
-                    <h3 className="font-bold uppercase tracking-widest text-[13px]">{editingAddressId ? 'Edit Address' : 'Add New Address'}</h3>
+                    <h3 className="font-bold uppercase tracking-widest text-[13px]">{editingAddressId ? 'Ubah alamat' : 'Tambah alamat baru'}</h3>
                     <button onClick={() => setShowAddressForm(false)} className="text-gray-400 hover:text-black transition-colors"><X size={24}/></button>
                   </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-10">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-x-[10px] gap-y-[14px]">
                     <div className="md:col-span-2 flex flex-col group">
-                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Address Label (e.g. Home / Office)</label>
+                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Label alamat (contoh: Rumah / Kantor)</label>
                         <input value={addressForm.name || ''} onChange={e => setAddressForm({...addressForm, name: e.target.value})} className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" />
                     </div>
                     <div className="flex flex-col group">
-                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">First Name *</label>
+                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Nama depan *</label>
                         <input placeholder="Misal: Muhammad" value={addressForm.firstName || ''} onChange={e => setAddressForm({...addressForm, firstName: e.target.value})} className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" />
                     </div>
                     <div className="flex flex-col group">
-                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Last Name</label>
+                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Nama belakang</label>
                         <input placeholder="Misal: Rizal" value={addressForm.lastName || ''} onChange={e => setAddressForm({...addressForm, lastName: e.target.value})} className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" />
                     </div>
                     <div className="flex flex-col group">
-                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Phone Number *</label>
+                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Nomor HP *</label>
                         <input placeholder="Misal: 08123456789" value={addressForm.phone || ''} onChange={e => setAddressForm({...addressForm, phone: e.target.value})} className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" />
                     </div>
 
                     {/* CUSTOM DROPDOWN KOTA UNTUK LOGGED IN USER */}
                     <div className="flex flex-col group relative">
                         <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black flex justify-between">
-                          City / District * {isSearching && <span className="text-gray-400 animate-pulse normal-case font-medium">Searching...</span>}
+                          Kota / kecamatan * {isSearching && <span className="text-gray-400 animate-pulse normal-case font-medium">Mencari...</span>}
                         </label>
                         <div className="relative">
                           <input 
@@ -831,17 +836,17 @@ export default function CheckoutPage() {
                     </div>
 
                     <div className="md:col-span-2 flex flex-col group">
-                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Street Address *</label>
+                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Alamat lengkap *</label>
                         <input placeholder="Misal: Jl. Sudirman No. 10, RT 01/RW 02, Patokan: Sebelah Indomaret" value={addressForm.street || ''} onChange={e => setAddressForm({...addressForm, street: e.target.value})} className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" />
                     </div>
                     <div className="flex flex-col group">
-                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">ZIP Code</label>
+                        <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1 group-focus-within:text-black">Kode pos</label>
                         <input value={addressForm.zip || ''} onChange={e => setAddressForm({...addressForm, zip: e.target.value})} className="w-full bg-transparent border-b-2 border-gray-200 py-2 outline-none focus:border-black text-[15px] font-medium" />
                     </div>
                   </div>
                   <div className="mt-12 flex gap-4">
-                    <button onClick={handleSaveAddress} className="bg-black text-white px-10 py-4 font-bold uppercase text-[11px] tracking-[0.2em] hover:bg-gray-900 transition-colors shadow-md">Save Address</button>
-                    <button onClick={() => setShowAddressForm(false)} className="border border-black text-black px-10 py-4 font-bold uppercase text-[11px] tracking-[0.2em] hover:bg-gray-50 transition-colors">Cancel</button>
+                    <button onClick={handleSaveAddress} className="bg-black text-white px-10 py-4 font-bold uppercase text-[11px] tracking-[0.2em] hover:bg-gray-900 transition-colors shadow-md">Simpan alamat</button>
+                    <button onClick={() => setShowAddressForm(false)} className="border border-black text-black px-10 py-4 font-bold uppercase text-[11px] tracking-[0.2em] hover:bg-gray-50 transition-colors">Batal</button>
                   </div>
                 </div>
               ) : (
@@ -869,17 +874,16 @@ export default function CheckoutPage() {
                     <div className="w-12 h-12 rounded-full bg-white border border-gray-200 flex items-center justify-center mb-4 group-hover:border-black transition-colors shadow-sm">
                         <Plus className="w-6 h-6 text-gray-400 group-hover:text-black transition-colors" />
                     </div>
-                    <span className="text-[12px] font-bold uppercase tracking-widest text-gray-500 group-hover:text-black">Add New Address</span>
+                    <span className="text-[12px] font-bold uppercase tracking-widest text-gray-500 group-hover:text-black">Tambah alamat baru</span>
                   </button>
                 </div>
               )}
             </div>
 
 {/* STEP 2: SHIPPING / PICKUP METHOD */}
-            <div className={`transition-all duration-500 ${deliveryMethod === 'DELIVERY' && !selectedAddress ? 'opacity-40 grayscale pointer-events-none' : 'opacity-100'}`}>
-              <h2 className="text-2xl font-black uppercase tracking-widest mb-8 flex items-center gap-4">
-                <span className="bg-black text-white w-8 h-8 flex items-center justify-center rounded-full text-[13px]">2</span> 
-                Delivery Method
+            <div className={`bg-white p-[20px] md:p-[24px] transition-all duration-500 ${deliveryMethod === 'DELIVERY' && !selectedAddress ? 'opacity-40 grayscale pointer-events-none' : 'opacity-100'}`}>
+              <h2 className="text-[20px] md:text-[22px] font-bold mb-[20px] flex items-center gap-3">
+                Metode pengiriman
               </h2>
 
               {/* TOGGLE METHOD */}
@@ -888,13 +892,13 @@ export default function CheckoutPage() {
                   onClick={() => { setDeliveryMethod('DELIVERY'); setSelectedShippingCost(shippingOptions[0]?.cost || 0); }}
                   className={`flex-1 py-4 px-6 border-2 rounded-xl font-bold uppercase tracking-widest text-[11px] transition-all flex items-center justify-center gap-3 ${deliveryMethod === 'DELIVERY' ? 'border-black bg-gray-50' : 'border-gray-200 text-gray-400 hover:border-gray-300'}`}
                 >
-                  <Truck size={18} /> Home Delivery
+                  <Truck size={18} /> Dikirim ke alamat
                 </button>
                 <button 
                   onClick={() => { setDeliveryMethod('PICKUP'); setSelectedShippingCost(0); }}
                   className={`flex-1 py-4 px-6 border-2 rounded-xl font-bold uppercase tracking-widest text-[11px] transition-all flex items-center justify-center gap-3 ${deliveryMethod === 'PICKUP' ? 'border-black bg-gray-50' : 'border-gray-200 text-gray-400 hover:border-gray-300'}`}
                 >
-                  <Store size={18} /> Pick Up In-Store (Free)
+                  <Store size={18} /> Ambil di toko (gratis)
                 </button>
               </div>
 
@@ -907,7 +911,7 @@ export default function CheckoutPage() {
                       Calculating best rates...
                     </div>
                   ) : shippingOptions.length === 0 ? (
-                    <p className="text-[14px] text-gray-500 font-medium p-4 text-center border border-dashed border-gray-200">Please select an address above to view available shipping options.</p>
+                    <p className="text-[14px] text-gray-500 font-medium p-4 text-center border border-dashed border-gray-200">Pilih alamat di atas untuk melihat pilihan pengiriman.</p>
                   ) : (
                     <>
                       {shippingOptions.map((option: any, idx: number) => {
@@ -1035,10 +1039,10 @@ export default function CheckoutPage() {
           </div>
 
           {/* KOLOM KANAN: ORDER SUMMARY */}
-          <div className="w-full lg:w-[450px]">
-            <div className="bg-[#fcfcfc] border border-gray-200 sticky top-24 shadow-2xl shadow-gray-200/50">
-              <div className="p-8 md:p-10 border-b border-gray-200">
-                <h2 className="text-[26px] font-black uppercase tracking-tighter mb-8">Order Summary</h2>
+          <div className="w-full lg:w-[360px] lg:sticky lg:top-[20px]">
+            <div className="bg-white">
+              <div className="p-[20px] md:p-[24px] border-b border-[#eee]">
+                <h2 className="text-[20px] md:text-[22px] font-bold mb-[20px]">Ringkasan pesanan</h2>
                 <div className="flex flex-col gap-6 max-h-[350px] overflow-y-auto hide-scrollbar pr-2">
                   {cart.map((item) => (
                     <div key={item.id} className="flex gap-5">
@@ -1061,12 +1065,12 @@ export default function CheckoutPage() {
               <div className="p-8 md:p-10 bg-[#fafafa] border-b border-gray-200">
                 {!appliedPromo ? (
                   <div className="flex flex-col gap-3">
-                    <label className="text-[11px] font-bold text-gray-500 uppercase tracking-widest">Gift Card or Discount Code</label>
+                    <label className="text-[11px] font-bold text-gray-500 uppercase tracking-widest">Kode promo / voucher</label>
                     <div className="flex gap-3">
                       <input 
                         value={promoInput}
                         onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
-                        placeholder="Enter code" 
+                        placeholder="Masukkan kode" 
                         className="flex-1 bg-white border border-gray-300 px-4 py-3 outline-none focus:border-black text-[13px] font-bold uppercase"
                       />
                       <button 
@@ -1074,14 +1078,14 @@ export default function CheckoutPage() {
                         disabled={loadingPromo || !promoInput}
                         className="bg-black text-white px-6 font-bold uppercase tracking-widest text-[11px] disabled:opacity-50 hover:bg-gray-800 transition-colors"
                       >
-                        {loadingPromo ? '...' : 'Apply'}
+                        {loadingPromo ? '...' : 'Pakai'}
                       </button>
                     </div>
                     {promoError && <p className="text-red-500 text-[12px] font-bold mt-1">{promoError}</p>}
                   </div>
                 ) : (
                   <div className="flex flex-col gap-3">
-                    <label className="text-[11px] font-bold text-gray-500 uppercase tracking-widest">Applied Promo</label>
+                    <label className="text-[11px] font-bold text-gray-500 uppercase tracking-widest">Promo dipakai</label>
                     <div className="flex justify-between items-center bg-green-50 border border-green-200 p-4">
                       <div className="flex items-center gap-2 text-green-700">
                         <CheckCircle2 size={16} />
@@ -1107,11 +1111,11 @@ export default function CheckoutPage() {
                     
                     <div className="flex justify-between items-end mb-4">
                       <div>
-                        <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1">Available Points</p>
+                        <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1">Poin tersedia</p>
                         <p className="text-2xl font-black tracking-tighter">{bosePoints.toLocaleString('id-ID')}</p>
                       </div>
                       <div className="text-right">
-                        <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1">You Will Earn</p>
+                        <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1">Poin yang didapat</p>
                         <p className="text-sm font-black text-green-600">+{pointsEarned.toLocaleString('id-ID')} Pts</p>
                       </div>
                     </div>
@@ -1126,7 +1130,7 @@ export default function CheckoutPage() {
                             const val = Number(e.target.value);
                             setPointsToUse(val > bosePoints ? bosePoints : val);
                           }}
-                          placeholder="Redeem points..." 
+                          placeholder="Tukar poin..." 
                           className="flex-1 bg-white/60 backdrop-blur-sm border border-gray-300 px-4 py-3 outline-none focus:border-black text-[13px] font-bold"
                         />
                         <button 
@@ -1183,17 +1187,17 @@ export default function CheckoutPage() {
                 </div>
               </div>
 
-              <div className="p-8 md:p-10 bg-[#f8f8f8]">
+              <div className="p-[20px] md:p-[24px] bg-white border-t-[8px] border-[#f2f2f2]">
                 {selectedShippingCost > 0 ? (
                   <div className="flex justify-between items-end mb-8">
-                    <span className="text-xl font-bold uppercase tracking-widest text-gray-800">Total</span>
-                    <span className="text-4xl font-black tracking-tighter text-[#131317]">Rp {total.toLocaleString('id-ID')}</span>
+                    <span className="text-[16px] font-bold">Total pembayaran</span>
+                    <span className="text-[22px] font-bold text-[#181818]">Rp {total.toLocaleString('id-ID')}</span>
                   </div>
                 ) : (
                   <div className="mb-8">
                     <div className="flex justify-between items-end mb-1.5">
-                      <span className="text-sm font-bold uppercase tracking-widest text-gray-400">Estimasi Total</span>
-                      <span className="text-4xl font-black tracking-tighter text-gray-400">Rp {Math.max(0, subtotal - discountAmount - pointsDiscount).toLocaleString('id-ID')}</span>
+                      <span className="text-[15px] font-bold text-[#757575] shrink-0">Estimasi total</span>
+                      <span className="text-[22px] font-bold text-[#181818]">Rp {Math.max(0, subtotal - discountAmount - pointsDiscount).toLocaleString('id-ID')}</span>
                     </div>
                     <p className="text-right text-[11px] text-amber-500 font-semibold">+ ongkos kirim belum dipilih</p>
                   </div>
@@ -1207,12 +1211,11 @@ export default function CheckoutPage() {
                     cart.length === 0 || 
                     (deliveryMethod === 'DELIVERY' ? (!selectedAddress || selectedShippingCost === 0) : !selectedPickupStore)
                   }
-                  className="w-full relative group overflow-hidden bg-black text-white py-5 font-black tracking-[0.2em] text-[13px] uppercase transition-all shadow-xl disabled:opacity-50 disabled:cursor-not-allowed rounded-none"
+                  className="w-full relative bg-[#181818] text-white h-[52px] text-[16px] font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  <div className="absolute inset-0 w-full h-full bg-gradient-to-r from-transparent via-white/20 to-transparent -translate-x-full group-hover:animate-[shimmer_1.5s_infinite]"></div>
-                  <span className="relative flex items-center justify-center gap-3">
+                                    <span className="relative flex items-center justify-center gap-3">
                     {loading ? <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div> : <Lock size={16} />} 
-                    {loading ? "Processing Securely..." : "Proceed to Secure Payment"}
+                    {loading ? "Memproses..." : "Bayar sekarang"}
                   </span>
                 </button>
               </div>
