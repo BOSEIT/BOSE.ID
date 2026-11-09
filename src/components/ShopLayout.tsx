@@ -16,24 +16,19 @@ interface ShopLayoutProps {
   subLinks: { title: string, slug: string }[];
   promoAd: any;
   initialFilter?: string;
+  navCategories?: string[];
 }
 
 const PAGE_SIZE = 12;
 
-export default function ShopLayout({ products, categoryTitle, categorySlug, parentCategory, subLinks, promoAd, initialFilter = '' }: ShopLayoutProps) {
+export default function ShopLayout({ products, categoryTitle, categorySlug, parentCategory, subLinks, promoAd, initialFilter = '', navCategories = [] }: ShopLayoutProps) {
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [openFilterGroups, setOpenFilterGroups] = useState<string[]>(['category', 'features', 'activity', 'new']);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
   // Daftar Kategori Utama (Bisa disesuaikan dengan CMS)
-  const mainCategories = [
-    'New & Exclusive',
-    'Headphones',
-    'Earbuds',
-    'Speakers',
-    'Home Theater',
-    'Portable PA'
-  ];
+  // Kategori utama diambil dari menu Navigation di Sanity (tidak ada lagi kategori kosong yang ditulis manual)
+  const mainCategories = navCategories.length ? Array.from(new Set(navCategories)) : ['Headphones', 'Earbuds', 'Speakers', 'Home Theater'];
 
   // State untuk Filter Nyata — pre-set dari URL param jika ada
   const [selectedFeatures, setSelectedFeatures] = useState<string[]>([]);

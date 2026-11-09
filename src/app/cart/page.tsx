@@ -1,262 +1,210 @@
 "use client";
 
+/**
+ * Keranjang — pola halaman shop_cart bose.co.kr:
+ * Desktop: judul 32px + badge jumlah, tombol hapus terpilih/stok habis, tabel (centang · info produk
+ *   dengan kotak opsi abu-abu + stepper · harga · pengiriman), kartu ringkasan kanan berbingkai r12
+ *   dengan tombol hitam "Pesan (n)".
+ * HP: pilih semua, kartu item bertumpuk, ringkasan & tombol di bawah.
+ */
+
 import { useCartStore } from '@/store/cart';
 import { useRecentlyViewedStore } from '@/store/recentlyViewed';
 import { useRouter } from 'next/navigation';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import Link from 'next/link';
-import { Trash2, Minus, Plus, ChevronRight } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Minus, Plus, X, Check } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { auth } from '@/lib/firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 import { PremiumConfirm } from '@/lib/premiumAlert';
+import KrRail from '@/components/home/KrRail';
+import ProductCard from '@/components/ProductCard';
+
+function TrashIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function Box({ checked, onChange, label }: { checked: boolean; onChange: () => void; label: string }) {
+  return (
+    <button type="button" role="checkbox" aria-checked={checked} aria-label={label} onClick={onChange}
+      className={`shrink-0 w-[20px] h-[20px] border flex items-center justify-center ${checked ? 'bg-[#181818] border-[#181818]' : 'bg-white border-[#bbb]'}`}>
+      {checked && <Check size={14} strokeWidth={3} className="text-white" />}
+    </button>
+  );
+}
 
 export default function CartPage() {
   const { cart, removeFromCart, updateQuantity } = useCartStore();
   const { items: recentlyViewed } = useRecentlyViewedStore();
   const router = useRouter();
   const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [unselected, setUnselected] = useState<Set<string>>(new Set());
 
-  useEffect(() => {
-    return onAuthStateChanged(auth, (user) => {
-      setIsLoggedIn(!!user && !user.isAnonymous);
-    });
-  }, []);
+  useEffect(() => onAuthStateChanged(auth, (user) => setIsLoggedIn(!!user && !user.isAnonymous)), []);
 
-  const subtotal = cart.reduce((total, item) => total + (item.price * item.quantity), 0);
+  const subtotal = cart.reduce((total, item) => total + item.price * item.quantity, 0);
+  const totalQty = cart.reduce((n, item) => n + item.quantity, 0);
+  const selectedIds = useMemo(() => cart.map((i) => i.id).filter((id) => !unselected.has(id)), [cart, unselected]);
+  const allSelected = cart.length > 0 && selectedIds.length === cart.length;
+
+  const toggleOne = (id: string) => setUnselected((prev) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const toggleAll = () => setUnselected(allSelected ? new Set(cart.map((i) => i.id)) : new Set());
+
+  const removeItem = async (id: string, name: string, bundleTitle?: string) => {
+    if (bundleTitle) {
+      const r = await PremiumConfirm.fire({ title: 'Hapus dari keranjang?', html: `<b>${name}</b> adalah bagian dari paket <b>${bundleTitle}</b>. Hapus item ini saja?`, icon: 'warning', confirmButtonText: 'Ya, hapus', cancelButtonText: 'Batal' });
+      if (!r.isConfirmed) return;
+    }
+    removeFromCart(id);
+  };
+  const removeSelected = async () => {
+    if (!selectedIds.length) return;
+    const r = await PremiumConfirm.fire({ title: 'Hapus item terpilih?', text: `${selectedIds.length} item akan dihapus dari keranjang.`, icon: 'warning', confirmButtonText: 'Hapus', cancelButtonText: 'Batal' });
+    if (!r.isConfirmed) return;
+    selectedIds.forEach((id) => removeFromCart(id));
+  };
+
+  const rp = (n: number) => `Rp ${n.toLocaleString('id-ID')}`;
 
   return (
-    <main className="min-h-screen bg-white text-[#191919] font-sans">
-      {/* Header Statis untuk Cart (karena Header utama butuh fetch CMS, 
-          idealnya kamu lempar prop navData dari layout atau bikin HeaderCart terpisah.
-          Disini kita asumsikan Header tetap bisa dipanggil atau diganti versi ringan) */}
+    <main className="kr-ui min-h-screen bg-white text-[#181818]">
       <Header navData={null} />
 
-      <div className="max-w-[1440px] mx-auto px-4 md:px-8 lg:px-12 pt-16 pb-32">
-        
-        {/* --- BANNER LOGIN --- hanya muncul kalau belum login */}
-        {!isLoggedIn && (
-          <div className="bg-[#f3f3f3] p-4 flex flex-col sm:flex-row justify-center items-center gap-2 mb-10 text-sm">
-            <span className="font-bold">Do you have a My Bose Account?</span>
-            <span>Enjoy member benefits and faster checkout</span>
-            <Link href="/login" className="font-bold underline underline-offset-4 ml-2">Sign-in</Link>
-          </div>
-        )}
-
-        {/* --- PERKS HEADER --- */}
-        <div className="flex flex-col md:flex-row justify-center gap-8 md:gap-16 mb-16 text-center text-sm">
-          <div className="flex flex-col items-center max-w-[250px]">
-            <svg className="w-8 h-8 mb-3 opacity-70" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-              <polyline points="9 22 9 12 15 12 15 22" />
-            </svg>
-            <p className="font-medium text-gray-600">Try it for 90 days to make sure it's right for you. <span className="underline font-bold text-black cursor-pointer">90-day return policy</span></p>
-          </div>
-          <div className="flex flex-col items-center max-w-[250px]">
-            <svg className="w-8 h-8 mb-3 opacity-70" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
-            </svg>
-            <p className="font-medium text-gray-600">Shop confidently, knowing we'll match a lower price. <span className="underline font-bold text-black cursor-pointer">Price match promise</span></p>
-          </div>
-        </div>
-
-        <h1 className="text-3xl md:text-[42px] font-black tracking-tighter uppercase mb-10 border-b border-gray-200 pb-4">
-          Products ({cart.length})
-        </h1>
-
+      <div className="max-w-[1240px] mx-auto px-[15px] md:px-[20px] pt-[24px] md:pt-[78px] pb-[80px]">
         {cart.length === 0 ? (
-          <div className="text-center py-20">
-            <h2 className="text-2xl font-bold mb-4">Your cart is empty</h2>
-            <Link href="/" className="inline-block bg-[#131317] text-white px-8 py-3 font-bold uppercase tracking-widest text-sm hover:bg-gray-800 transition">
-              Continue Shopping
-            </Link>
+          <div className="py-[100px] text-center">
+            <h1 className="text-[26px] md:text-[32px] font-bold">Keranjang</h1>
+            <p className="text-[15px] text-[#757575] mt-[16px]">Keranjang Anda masih kosong.</p>
+            <Link href="/shop" className="inline-flex items-center h-[48px] px-[40px] mt-[24px] bg-[#181818] text-white text-[15px] rounded-[8px]">Lanjut belanja</Link>
           </div>
         ) : (
-          <div className="flex flex-col lg:flex-row gap-12 lg:gap-16">
-            
-            {/* =========================================
-                KOLOM KIRI: DAFTAR PRODUK
-                ========================================= */}
-            <div className="flex-1 space-y-10">
-              {cart.map((item) => (
-                <div key={item.id} className="flex flex-col md:flex-row gap-6 border-b border-gray-200 pb-10">
-                  
-                  {/* Gambar Produk */}
-                  <div className="w-full md:w-[220px] h-[220px] bg-[#f8f8f8] rounded-2xl flex-shrink-0 p-4 relative group cursor-pointer overflow-hidden">
-                    <img src={item.image} alt={item.name} className="w-full h-full object-contain mix-blend-multiply group-hover:scale-105 transition-transform duration-500" />
-                  </div>
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,840px)_320px] gap-[24px] lg:gap-[40px] justify-between">
+            {/* ===== DAFTAR ===== */}
+            <div>
+              <div className="flex items-center justify-between gap-3">
+                <h1 className="hidden md:flex items-center gap-[10px] text-[32px] font-bold">
+                  Keranjang <span className="w-[24px] h-[24px] rounded-full bg-[#181818] text-white text-[13px] leading-[24px] text-center">{cart.length}</span>
+                </h1>
+                <label className="md:hidden flex items-center gap-[8px] text-[16px] font-bold whitespace-nowrap">
+                  <Box checked={allSelected} onChange={toggleAll} label="Pilih semua" /> Pilih semua
+                </label>
+                <div className="flex gap-[8px]">
+                  <button type="button" onClick={removeSelected} disabled={!selectedIds.length}
+                    className="h-[36px] md:h-[40px] px-[10px] md:px-[12px] border border-[rgba(24,24,24,0.2)] rounded-[4px] text-[13px] md:text-[14px] whitespace-nowrap disabled:opacity-40">Hapus terpilih</button>
+                  <button type="button" disabled className="h-[36px] md:h-[40px] px-[10px] md:px-[12px] bg-[#f4f4f4] text-[#bbb] rounded-[4px] text-[13px] md:text-[14px] whitespace-nowrap">Stok habis</button>
+                </div>
+              </div>
+              {!isLoggedIn && (
+                <p className="text-[13px] text-[#757575] mt-[12px]">
+                  Punya akun? <Link href="/login" className="text-[#181818] underline underline-offset-2">Masuk</Link> untuk mengumpulkan Bose Points dan checkout lebih cepat.
+                </p>
+              )}
 
-                  {/* Detail Produk */}
-                  <div className="flex-1 flex flex-col">
-                    <div className="flex justify-between items-start mb-2">
-                      <div>
-                        <h3 className="text-xl font-bold leading-tight">{item.name}</h3>
-                        {item.bundleTitle && (
-                          <span className="inline-block mt-1.5 px-2.5 py-0.5 bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-black uppercase tracking-widest">
-                            Bundle: {item.bundleTitle}
-                          </span>
-                        )}
+              {/* Kepala tabel (desktop) */}
+              <div className="hidden md:grid grid-cols-[44px_1fr_126px_126px] items-center h-[52px] mt-[24px] border-y border-[#e5e5e5] text-[14px] text-[#757575]">
+                <span className="pl-[14px]"><Box checked={allSelected} onChange={toggleAll} label="Pilih semua" /></span>
+                <span className="pl-[12px]">Info produk</span>
+                <span className="text-center">Harga</span>
+                <span className="text-center">Pengiriman</span>
+              </div>
+
+              <ul className="border-t border-[#e5e5e5] md:border-t-0 mt-[16px] md:mt-0">
+                {cart.map((item) => (
+                  <li key={item.id} className="md:grid md:grid-cols-[44px_1fr_126px_126px] border-b border-[#e5e5e5] py-[16px] md:py-0">
+                    <div className="flex md:block gap-[12px] md:pl-[14px] md:pt-[16px]">
+                      <Box checked={!unselected.has(item.id)} onChange={() => toggleOne(item.id)} label={`Pilih ${item.name}`} />
+                      {/* HP: info di samping kotak centang */}
+                      <div className="md:hidden flex gap-[12px] flex-1 min-w-0">
+                        <span className="shrink-0 w-[60px] h-[60px] rounded-[8px] bg-[#f4f4f4] overflow-hidden">{item.image && <img src={item.image} alt="" className="w-full h-full object-contain mix-blend-multiply p-1" />}</span>
+                        <p className="text-[16px] leading-[1.5] flex-1 min-w-0">{item.name}</p>
                       </div>
-                      <button
-                        onClick={async () => {
-                          if (item.bundleTitle) {
-                            const result = await PremiumConfirm.fire({
-                              title: 'Hapus dari Keranjang?',
-                              html: `<b>${item.name}</b> adalah bagian dari bundle <b>${item.bundleTitle}</b>. Hapus item ini saja?`,
-                              icon: 'warning',
-                              confirmButtonText: 'Ya, Hapus',
-                              cancelButtonText: 'Batal',
-                            });
-                            if (!result.isConfirmed) return;
-                          }
-                          removeFromCart(item.id);
-                        }}
-                        className="text-gray-400 hover:text-black transition shrink-0 ml-4"
-                      >
-                        <Trash2 className="w-5 h-5" />
-                      </button>
                     </div>
 
-                    <p className="text-sm text-gray-500 mb-6 font-medium">Color: {item.color || 'Standard'}</p>
-
-                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end mt-auto gap-4">
-                      
-                      {/* Kontrol Kuantitas */}
-                      <div className="flex items-center border border-gray-300 rounded-none px-2 py-1">
-                        <button onClick={() => updateQuantity(item.id, item.quantity - 1)} className="p-2 hover:bg-gray-100 transition">
-                          <Minus className="w-4 h-4" />
-                        </button>
-                        <span className="w-8 text-center font-bold text-sm">{item.quantity}</span>
-                        <button onClick={() => updateQuantity(item.id, item.quantity + 1)} className="p-2 hover:bg-gray-100 transition">
-                          <Plus className="w-4 h-4" />
-                        </button>
-                      </div>
-
-                      {/* Harga */}
-                      <div className="text-right">
-                        {/* Jika ada diskon, tampilkan harga coret disini (Statis dulu sesuai request UI) */}
-                        <div className="text-2xl font-black tracking-tighter">
-                          Rp {(item.price * item.quantity).toLocaleString('id-ID')}
+                    {/* Info produk */}
+                    <div className="md:flex gap-[12px] md:px-[12px] md:py-[12px] md:border-r md:border-[#e5e5e5]">
+                      <span className="hidden md:block shrink-0 w-[78px] h-[78px] rounded-[8px] bg-[#f4f4f4] overflow-hidden">{item.image && <img src={item.image} alt="" className="w-full h-full object-contain mix-blend-multiply p-1.5" />}</span>
+                      <div className="flex-1 min-w-0">
+                        <div className="hidden md:flex items-start justify-between gap-3">
+                          <p className="text-[16px] leading-[1.5]">{item.name}</p>
+                          <button type="button" aria-label={`Hapus ${item.name}`} onClick={() => removeItem(item.id, item.name, item.bundleTitle)} className="shrink-0 p-1 text-[#757575] hover:text-[#181818]"><TrashIcon /></button>
+                        </div>
+                        <div className="mt-[10px] bg-[#f8f8f8] rounded-[6px] p-[12px]">
+                          <div className="flex items-center gap-[8px]">
+                            <span className="shrink-0 text-[12px] text-[#757575] border border-[#ddd] bg-white rounded-[4px] px-[6px] py-[1px]">Wajib</span>
+                            <span className="flex-1 min-w-0 text-[14px] font-medium truncate">Warna: {item.color || 'Standard'}</span>
+                            <button type="button" aria-label="Hapus item" onClick={() => removeItem(item.id, item.name, item.bundleTitle)} className="shrink-0 p-0.5 text-[#757575] hover:text-[#181818]"><X size={16} /></button>
+                          </div>
+                          {item.bundleTitle && <p className="text-[12px] text-[#757575] mt-[4px]">Paket: {item.bundleTitle}</p>}
+                          <div className="flex items-center justify-between mt-[12px]">
+                            <div className="flex items-center h-[32px] border border-[#ddd] rounded-[4px] bg-white">
+                              <button type="button" aria-label="Kurangi" onClick={() => updateQuantity(item.id, item.quantity - 1)} disabled={item.quantity <= 1} className="w-[34px] h-full flex items-center justify-center text-[#999] disabled:opacity-40"><Minus size={14} /></button>
+                              <span className="w-[32px] text-center text-[14px] font-bold">{item.quantity}</span>
+                              <button type="button" aria-label="Tambah" onClick={() => updateQuantity(item.id, item.quantity + 1)} className="w-[34px] h-full flex items-center justify-center text-[#181818]"><Plus size={14} /></button>
+                            </div>
+                            <span className="text-[15px] font-bold">{rp(item.price * item.quantity)}</span>
+                          </div>
                         </div>
                       </div>
-
                     </div>
 
-
-                  </div>
-                </div>
-              ))}
+                    {/* Harga & pengiriman */}
+                    <div className="hidden md:flex flex-col items-center justify-center md:border-r md:border-[#e5e5e5] text-[16px] font-bold">{rp(item.price * item.quantity)}</div>
+                    <div className="hidden md:flex flex-col items-center justify-center text-center">
+                      <span className="text-[15px] font-bold">Dihitung</span>
+                      <span className="text-[13px] text-[#999]">di checkout</span>
+                    </div>
+                    {/* HP: ringkasan per item */}
+                    <dl className="md:hidden mt-[14px] text-[14px]">
+                      <div className="flex justify-between font-bold text-[16px] py-[6px] border-b border-[#eee]"><dt>Harga</dt><dd>{rp(item.price * item.quantity)}</dd></div>
+                      <div className="flex justify-between text-[#757575] pt-[8px]"><dt>Pengiriman</dt><dd className="text-[#181818] font-bold">Dihitung di checkout</dd></div>
+                    </dl>
+                    <div className="md:hidden flex gap-[8px] mt-[12px]">
+                      <button type="button" aria-label={`Hapus ${item.name}`} onClick={() => removeItem(item.id, item.name, item.bundleTitle)} className="w-[40px] h-[40px] border border-[#ddd] rounded-[4px] flex items-center justify-center"><TrashIcon /></button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
             </div>
 
-            {/* =========================================
-                KOLOM KANAN: ORDER SUMMARY
-                ========================================= */}
-            <div className="w-full lg:w-[380px]">
-              <div className="bg-[#f8f8f8] p-8 sticky top-32">
-                <h2 className="text-[13px] font-black uppercase tracking-[0.2em] text-gray-400 mb-6">Order Summary</h2>
-
-                {/* Item count */}
-                <div className="flex justify-between items-baseline mb-6 pb-6 border-b border-gray-200">
-                  <span className="text-[22px] font-black tracking-tighter">
-                    {cart.length} item{cart.length !== 1 ? 's' : ''}
-                  </span>
-                  <span className="text-xl font-black tracking-tighter">Rp {subtotal.toLocaleString('id-ID')}</span>
+            {/* ===== RINGKASAN ===== */}
+            <aside className="lg:sticky lg:top-[20px] h-max">
+              <div className="border-t-[8px] border-[#f4f4f4] lg:border lg:border-[#181818] lg:rounded-[12px] pt-[20px] lg:p-[20px]">
+                <p className="hidden lg:block text-[17px] font-bold">Ringkasan pesanan</p>
+                <dl className="mt-[14px] text-[14px] space-y-[12px] pb-[16px] border-b border-[#e5e5e5]">
+                  <div className="flex justify-between"><dt className="text-[#757575]">Total harga produk ({totalQty})</dt><dd className="font-bold">{rp(subtotal)}</dd></div>
+                  <div className="flex justify-between"><dt className="text-[#757575]">Ongkos kirim</dt><dd className="font-bold">Dihitung di checkout</dd></div>
+                  <div className="flex justify-between"><dt className="text-[#757575]">PPN</dt><dd className="font-bold">Sudah termasuk</dd></div>
+                </dl>
+                <div className="flex justify-between items-baseline pt-[16px]">
+                  <span className="text-[18px] lg:text-[20px] font-bold">Total pesanan</span>
+                  <span className="text-[20px] font-bold">{rp(subtotal)}</span>
                 </div>
-
-                {/* Breakdown */}
-                <div className="space-y-3 mb-6 text-sm">
-                  <div className="flex justify-between">
-                    <span className="text-gray-500 font-medium">Subtotal</span>
-                    <span className="font-bold">Rp {subtotal.toLocaleString('id-ID')}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-gray-500 font-medium">Pengiriman</span>
-                    <span className="font-medium text-gray-400 italic">Dihitung di checkout</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-gray-500 font-medium">Pajak (PPN)</span>
-                    <span className="font-medium text-gray-400 italic">Sudah termasuk harga</span>
-                  </div>
-                </div>
-
-                {/* Promo note */}
-                <div className="bg-white border border-dashed border-gray-300 rounded px-4 py-3 mb-6 flex items-center gap-3">
-                  <svg className="w-4 h-4 text-gray-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M9 14.25l6-6m4.5-3.493V21.75l-3.75-1.5-3.75 1.5-3.75-1.5-3.75 1.5V4.757c0-1.108.806-2.057 1.907-2.185a48.507 48.507 0 0111.186 0c1.1.128 1.907 1.077 1.907 2.185z" />
-                  </svg>
-                  <p className="text-[11px] text-gray-500 font-medium leading-snug">
-                    Punya kode promo? Kamu bisa memasukkannya di halaman <span className="font-bold text-gray-700">Checkout</span>.
-                  </p>
-                </div>
-
-                {/* Estimasi total */}
-                <div className="flex justify-between items-baseline mb-1">
-                  <span className="text-sm font-bold uppercase tracking-widest text-gray-500">Estimasi Total</span>
-                  <span className="text-2xl font-black tracking-tighter">Rp {subtotal.toLocaleString('id-ID')}</span>
-                </div>
-                <p className="text-[10px] text-gray-400 font-medium mb-8">Sudah termasuk PPN 11% — belum termasuk ongkos kirim</p>
-
-                <button
-                  onClick={() => router.push('/checkout')}
-                  className="w-full bg-[#131317] text-white py-4 font-bold tracking-widest text-[13px] uppercase hover:bg-black transition-all active:scale-[0.98] shadow-lg mb-4"
-                >
-                  Lanjut ke Checkout
+                <button type="button" onClick={() => router.push('/checkout')}
+                  className="w-full h-[48px] mt-[16px] bg-[#181818] text-white text-[16px] rounded-[8px] flex items-center justify-center gap-[8px]">
+                  Pesan <span className="w-[20px] h-[20px] rounded-full bg-white text-[#181818] text-[12px] leading-[20px] font-bold">{cart.length}</span>
                 </button>
-
-                {/* Security note */}
-                <div className="flex items-center justify-center gap-1.5 mb-8">
-                  <svg className="w-3.5 h-3.5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                  </svg>
-                  <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Pembayaran aman & terenkripsi</span>
-                </div>
-
-                {/* Accepted payments */}
-                <div>
-                  <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-3">Metode Pembayaran</p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {['Visa', 'Mastercard', 'QRIS', 'GoPay', 'OVO', 'BCA VA'].map((m) => (
-                      <span key={m} className="px-2 py-1 border border-gray-200 rounded text-[9px] font-black text-gray-400 uppercase tracking-wider">
-                        {m}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
+                <p className="text-[12px] text-[#757575] text-center mt-[10px] leading-[1.5]">Kode promo & Bose Points bisa dipakai di halaman checkout.<br />Pembayaran aman melalui Midtrans.</p>
               </div>
-            </div>
-
+            </aside>
           </div>
         )}
       </div>
 
-      {/* Recently Viewed */}
       {recentlyViewed.length > 0 && (
-        <div className="max-w-[1440px] mx-auto px-4 md:px-8 lg:px-12 pb-20">
-          <div className="flex items-center justify-between mb-6">
-            <h2 className="text-xl font-black uppercase tracking-tight">Recently Viewed</h2>
-            <Link href="/shop" className="flex items-center gap-1 text-xs font-bold text-gray-400 hover:text-black transition-colors uppercase tracking-widest">
-              Lihat Semua <ChevronRight size={13} />
-            </Link>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-            {recentlyViewed.slice(0, 5).map((item) => (
-              <Link key={item._id} href={`/product/${typeof item.slug === 'object' ? (item.slug as any)?.current : item.slug}`} className="group flex flex-col gap-2">
-                <div className="aspect-square bg-[#f8f8f8] rounded-lg overflow-hidden flex items-center justify-center p-3">
-                  <img
-                    src={`${item.imageUrl}?w=300&q=80`}
-                    alt={item.name}
-                    className="w-full h-full object-contain mix-blend-multiply group-hover:scale-105 transition-transform duration-300"
-                  />
-                </div>
-                <div>
-                  <p className="text-[12px] font-bold text-[#131317] line-clamp-2 leading-tight">{item.name}</p>
-                  <p className="text-[12px] font-black text-[#131317] mt-1">Rp {item.price?.toLocaleString('id-ID')}</p>
-                </div>
-              </Link>
-            ))}
-          </div>
+        <div className="pb-[60px]">
+          <KrRail title="Terakhir Dilihat">
+            {recentlyViewed.slice(0, 8).map((item: any) => <ProductCard key={item._id} product={item} />)}
+          </KrRail>
         </div>
       )}
 

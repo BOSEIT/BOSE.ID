@@ -71,7 +71,18 @@ function CartIcon({ size = 24 }: { size?: number }) {
   );
 }
 
-export default function Header({ navData }: { navData: any }) {
+export default function Header({ navData: navDataProp }: { navData: any }) {
+  // Beberapa halaman (keranjang, checkout, dll.) tidak mengirim navData — ambil sendiri agar menu sama di semua halaman
+  const [fetchedNav, setFetchedNav] = useState<any>(null);
+  useEffect(() => {
+    if (navDataProp) return;
+    let alive = true;
+    sanityClient.fetch(`*[_type == "navigation"][0]{ shopCategories[]{ title, links }, exploreCol1, exploreCol2, supportLinks }`)
+      .then((d) => { if (alive) setFetchedNav(d); }).catch(() => {});
+    return () => { alive = false; };
+  }, [navDataProp]);
+  const navData = navDataProp || fetchedNav;
+
   const { cart, toggleCart } = useCartStore();
   const { items: wishlistItems } = useWishlistStore();
   const pathname = usePathname();

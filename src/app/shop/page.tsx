@@ -110,6 +110,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
         subLinks={subLinks}
         promoAd={promoAd}
         initialFilter={filterParam || ''}
+        navCategories={(navData?.shopCategories || []).map((c: any) => c?.title).filter(Boolean)}
       />
       <Footer />
     </main>
