@@ -18,7 +18,7 @@ const BundleSection = dynamic(() => import('@/components/BundleSection'));
 import Link from 'next/link';
 import Image from 'next/image'; // <-- TAMBAHAN IMPORT INI
 import { ChevronRight, Award, ShieldCheck, Headset, ShieldAlert } from 'lucide-react';
-import { sanityImageUrl } from '@/lib/sanityImage';
+import { sanityImageUrl, getSanityImageUrl } from '@/lib/sanityImage';
 import { getSanityClient } from '@/lib/sanityServer';
 
 export const revalidate = 0;
@@ -238,7 +238,7 @@ export default async function Home({ searchParams }: { searchParams?: Promise<{ 
 
   const cmsShortcuts: Shortcut[] = (homepageData?.shortcutCircles || [])
     .filter((c: any) => c?.label)
-    .map((c: any) => ({ src: sanityImageUrl(c.image, 240, 240, 85) || undefined, eyebrow: c.eyebrow, label: c.label, link: c.link || '/shop' }));
+    .map((c: any) => { const u = getSanityImageUrl(c.image); return { src: u ? `${u}${u.includes('?') ? '&' : '?'}w=240&h=240&fit=max` : undefined, eyebrow: c.eyebrow, label: c.label, link: c.link || '/shop' }; });
   const shortcuts: Shortcut[] = cmsShortcuts.length ? cmsShortcuts : [
     { label: 'Promo', eyebrow: 'Sale', link: '/shop?filter=sale', fallbackText: 'Big Sale' },
     ...uniqueCategories.map((c) => ({ src: c.imageUrl ? `${c.imageUrl}?w=240&h=240&fit=max&auto=format` : undefined, eyebrow: c.title, label: c.title, link: `/shop?category=${slugify(c.title)}` })),
