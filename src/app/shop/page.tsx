@@ -100,11 +100,11 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
   }
 
   return (
-    <main className="min-h-screen bg-white">
+    <main className="kr-ui min-h-screen bg-white">
       <Header navData={navData} />
       <ShopLayout
         products={products}
-        categoryTitle={searchQuery ? `Search Results for "${resolvedSearchParams.q}"` : filterParam === 'new' ? 'New Arrivals' : filterParam === 'sale' ? 'On Sale' : (currentCategory?.title || 'All Products')}
+        categoryTitle={searchQuery ? `Hasil pencarian "${resolvedSearchParams.q}"` : filterParam === 'new' ? 'Produk Baru' : filterParam === 'sale' ? 'Mega Promo' : (currentCategory?.title || 'Semua Produk')}
         categorySlug={categorySlug}
         parentCategory={parentCategory}
         subLinks={subLinks}

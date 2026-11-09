@@ -2,21 +2,11 @@
 
 import { useState, useMemo } from 'react';
 import Link from 'next/link';
-import Image from 'next/image'; 
 import { ChevronDown, ChevronUp, SlidersHorizontal, X } from 'lucide-react';
 import ProductCard from './ProductCard';
 import { Product } from '../types'; // <-- IMPORT TIPE DATA PRODUCT
 import { sanityImageUrl } from '@/lib/sanityImage';
 
-// [+] FIX: Sanity hotspot x/y relatif ke area crop yang diset di Studio, bukan
-// ke file mentah — CSS object-position dari hotspot mentah salah kalau crop-nya
-// tidak nol. Minta Sanity CDN yang crop hotspot+crop-aware server-side per
-// breakpoint (sama pola dengan src/lib/sanityImage.ts di homepage). Kartu promo
-// ini tinggi di mobile (min-h-[420px], sempit) dan lebih landscape di desktop
-// (min-h-[594px], lebar 2/3 grid) makanya rasio targetnya beda jauh dari yang
-// dipakai homepage.
-const PROMO_AD_DESKTOP_CROP: [number, number] = [1200, 800];
-const PROMO_AD_MOBILE_CROP: [number, number] = [800, 1000];
 
 interface ShopLayoutProps {
   products: Product[];
@@ -83,6 +73,25 @@ export default function ShopLayout({ products, categoryTitle, categorySlug, pare
     return true;
   });
 
+  type SortKey = 'newest' | 'price-asc' | 'price-desc' | 'discount' | 'name';
+  const [sortBy, setSortBy] = useState<SortKey>('newest');
+  const pct = (p: Product) => (p.originalPrice && p.originalPrice > p.price ? (p.originalPrice - p.price) / p.originalPrice : 0);
+  const sortedProducts = useMemo(() => {
+    const list = [...filteredProducts];
+    if (sortBy === 'price-asc') list.sort((a, b) => a.price - b.price);
+    if (sortBy === 'price-desc') list.sort((a, b) => b.price - a.price);
+    if (sortBy === 'discount') list.sort((a, b) => pct(b) - pct(a));
+    if (sortBy === 'name') list.sort((a, b) => a.name.localeCompare(b.name));
+    return list; // 'newest' = urutan dari server
+  }, [filteredProducts, sortBy]);
+  const activeFilterCount = selectedFeatures.length + selectedActivities.length + (showNewOnly ? 1 : 0) + (showSaleOnly ? 1 : 0);
+
+  // Banner kategori: pakai gambar promo kategori dari Sanity bila ada
+  const heroTitle = categoryTitle.replace(/^All /, '');
+  const heroImageDesktop = promoAd?.image ? sanityImageUrl(promoAd.image, 2880, 1198, 85) : '';
+  const heroImageMobile = promoAd?.image ? sanityImageUrl(promoAd.mobileImage || promoAd.image, 780, 648, 85) : '';
+  const heroSubtitle = promoAd?.description || promoAd?.title || '';
+
   const handleFeatureCheck = toggleFeature;
   const handleActivityCheck = toggleActivity;
 
@@ -109,22 +118,22 @@ export default function ShopLayout({ products, categoryTitle, categorySlug, pare
           ========================================= */}
       
       <div 
-        className={`fixed inset-0 bg-black/40 backdrop-blur-sm z-[60] transition-all duration-500 ease-in-out ${isFilterOpen ? 'opacity-100 visible' : 'opacity-0 invisible'}`}
+        className={`fixed inset-0 bg-black/50 z-[60] transition-all duration-500 ease-in-out ${isFilterOpen ? 'opacity-100 visible' : 'opacity-0 invisible'}`}
         onClick={() => setIsFilterOpen(false)}
       />
 
       {/* [+] UPGRADE: Deep Glassmorphism & Max-width 350px */}
-      <div className={`fixed top-0 left-0 h-full w-[85vw] max-w-[350px] bg-white/80 backdrop-blur-3xl border-r border-white/40 z-[70] shadow-2xl transform transition-transform duration-500 ease-in-out flex flex-col ${isFilterOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+      <div className={`fixed top-0 left-0 h-full w-[85vw] max-w-[350px] kr-ui bg-white border-r border-[#e4e4e4] z-[70] shadow-[0_2px_12px_rgba(0,0,0,0.12)] transform transition-transform duration-500 ease-in-out flex flex-col ${isFilterOpen ? 'translate-x-0' : '-translate-x-full'}`}>
         <div className="flex justify-between items-center p-6 md:p-8 border-b border-gray-200/50 sticky top-0 bg-transparent z-10 shrink-0">
-           <span className="font-black text-2xl tracking-tighter uppercase">Filters</span>
+           <span className="font-poppins text-[20px] font-bold text-[#181818]">Filter</span>
            <button onClick={() => setIsFilterOpen(false)} className="p-2 hover:bg-gray-100 rounded-full transition-colors"><X className="w-6 h-6" /></button>
         </div>
 
         <div className="p-8">
           {/* FILTER KATEGORI (OTOMATIS MENGARAH KE "ALL" SUB-CATEGORY) */}
           <div className="border-b border-gray-200 py-6">
-            <button onClick={() => toggleGroup('category')} className="w-full flex justify-between items-center text-[12px] font-bold tracking-widest uppercase">
-              CATEGORY {openFilterGroups.includes('category') ? <ChevronUp className="w-4 h-4 text-gray-500" /> : <ChevronDown className="w-4 h-4 text-gray-500" />}
+            <button onClick={() => toggleGroup('category')} className="w-full flex justify-between items-center text-[15px] font-bold text-[#181818]">
+              Kategori {openFilterGroups.includes('category') ? <ChevronUp className="w-4 h-4 text-gray-500" /> : <ChevronDown className="w-4 h-4 text-gray-500" />}
             </button>
             <div className={`overflow-hidden transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${openFilterGroups.includes('category') ? 'mt-6 max-h-[500px] opacity-100' : 'max-h-0 opacity-0'}`}>
                {mainCategories.map(cat => {
@@ -155,8 +164,8 @@ export default function ShopLayout({ products, categoryTitle, categorySlug, pare
           {/* DINAMIS: FEATURES */}
           {dynamicFeatures.length > 0 && (
              <div className="border-b border-gray-200 py-6">
-                <button onClick={() => toggleGroup('features')} className="w-full flex justify-between items-center text-[12px] font-bold tracking-widest uppercase">
-                  FEATURES {openFilterGroups.includes('features') ? <ChevronUp className="w-4 h-4 text-gray-500" /> : <ChevronDown className="w-4 h-4 text-gray-500" />}
+                <button onClick={() => toggleGroup('features')} className="w-full flex justify-between items-center text-[15px] font-bold text-[#181818]">
+                  Fitur {openFilterGroups.includes('features') ? <ChevronUp className="w-4 h-4 text-gray-500" /> : <ChevronDown className="w-4 h-4 text-gray-500" />}
                 </button>
                 <div className={`overflow-hidden transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${openFilterGroups.includes('features') ? 'mt-6 max-h-[1000px] opacity-100' : 'max-h-0 opacity-0'}`}>
                    {dynamicFeatures.map(feat => (
@@ -180,8 +189,8 @@ export default function ShopLayout({ products, categoryTitle, categorySlug, pare
           {/* DINAMIS: ACTIVITY */}
           {dynamicActivities.length > 0 && (
              <div className="border-b border-gray-200 py-6">
-                <button onClick={() => toggleGroup('activity')} className="w-full flex justify-between items-center text-[12px] font-bold tracking-widest uppercase">
-                  ACTIVITY {openFilterGroups.includes('activity') ? <ChevronUp className="w-4 h-4 text-gray-500" /> : <ChevronDown className="w-4 h-4 text-gray-500" />}
+                <button onClick={() => toggleGroup('activity')} className="w-full flex justify-between items-center text-[15px] font-bold text-[#181818]">
+                  Aktivitas {openFilterGroups.includes('activity') ? <ChevronUp className="w-4 h-4 text-gray-500" /> : <ChevronDown className="w-4 h-4 text-gray-500" />}
                 </button>
                 <div className={`overflow-hidden transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${openFilterGroups.includes('activity') ? 'mt-6 max-h-[1000px] opacity-100' : 'max-h-0 opacity-0'}`}>
                    {dynamicActivities.map(act => (
@@ -204,8 +213,8 @@ export default function ShopLayout({ products, categoryTitle, categorySlug, pare
 
           {/* DINAMIS: NEW ITEM & ON SALE */}
           <div className="border-b border-gray-200 py-6">
-            <button onClick={() => toggleGroup('new')} className="w-full flex justify-between items-center text-[12px] font-bold tracking-widest uppercase">
-              NEW & SALE {openFilterGroups.includes('new') ? <ChevronUp className="w-4 h-4 text-gray-500" /> : <ChevronDown className="w-4 h-4 text-gray-500" />}
+            <button onClick={() => toggleGroup('new')} className="w-full flex justify-between items-center text-[15px] font-bold text-[#181818]">
+              Baru & Promo {openFilterGroups.includes('new') ? <ChevronUp className="w-4 h-4 text-gray-500" /> : <ChevronDown className="w-4 h-4 text-gray-500" />}
             </button>
             <div className={`overflow-hidden transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${openFilterGroups.includes('new') ? 'mt-6 max-h-[200px] opacity-100' : 'max-h-0 opacity-0'}`}>
               <label className="flex items-center justify-between gap-3 text-[14px] text-gray-600 mb-3 cursor-pointer hover:text-black group">
@@ -216,7 +225,7 @@ export default function ShopLayout({ products, categoryTitle, categorySlug, pare
                     onChange={toggleNew}
                     className="w-5 h-5 rounded border-gray-300 text-black focus:ring-black cursor-pointer"
                   />
-                  <span className="group-hover:font-medium transition-all">New Arrivals</span>
+                  <span className="group-hover:font-medium transition-all">Produk baru</span>
                 </div>
                 <span className="text-gray-400 text-xs">{newCount}</span>
               </label>
@@ -228,7 +237,7 @@ export default function ShopLayout({ products, categoryTitle, categorySlug, pare
                     onChange={toggleSale}
                     className="w-5 h-5 rounded border-gray-300 text-black focus:ring-black cursor-pointer"
                   />
-                  <span className="group-hover:font-medium transition-all">On Sale</span>
+                  <span className="group-hover:font-medium transition-all">Sedang promo</span>
                 </div>
                 <span className="text-gray-400 text-xs">{saleCount}</span>
               </label>
@@ -238,115 +247,87 @@ export default function ShopLayout({ products, categoryTitle, categorySlug, pare
       </div>
 
       {/* =========================================
-          2. KONTEN UTAMA (GRID PRODUK)
+          2. KONTEN UTAMA — pola halaman kategori bose.co.kr
+          Banner 1440×599 (judul Poppins 60px), tab kotak 51px, sortir kanan, grid 4×302 jarak 30.
           ========================================= */}
-      <div className="max-w-[1440px] mx-auto px-4 md:px-8 lg:px-12 pt-16">
-        
-        <h1 className="text-4xl md:text-[56px] font-black tracking-tighter mb-8 capitalize">{categoryTitle.replace('All ', '')}</h1>
-        
+      <section aria-label={heroTitle} className="relative h-[324px] md:h-[599px] bg-[#181818] overflow-hidden">
+        {heroImageDesktop && (
+          <>
+            <img src={heroImageMobile || heroImageDesktop} alt="" className="absolute inset-0 w-full h-full object-cover md:hidden" />
+            <img src={heroImageDesktop} alt="" className="absolute inset-0 w-full h-full object-cover hidden md:block" />
+          </>
+        )}
+        <div className="absolute inset-0 bg-[rgba(0,0,0,0.15)]" />
+        <div className="relative h-full flex flex-col items-center justify-end text-center text-white px-[20px] pb-[48px] md:pb-[96px]">
+          <h1 className="font-poppins text-[30px] leading-[33px] md:text-[60px] md:leading-[66px] font-bold uppercase">{heroTitle}</h1>
+          {heroSubtitle && <p className="text-[15px] leading-[18px] md:text-[18px] md:leading-[21.6px] mt-[14px] md:mt-[11px]">{heroSubtitle}</p>}
+        </div>
+      </section>
+
+      <div className="max-w-[1340px] mx-auto px-[15px] md:px-[20px] pt-[30px] md:pt-[80px]">
         {uniqueSubLinks.length > 0 && (
-          <div className="flex justify-start gap-6 md:gap-8 text-[13px] md:text-[14px] font-medium text-gray-500 mb-12 border-b border-gray-200 pb-3 overflow-x-auto hide-scrollbar">
+          <div className="grid grid-cols-3 md:[grid-template-columns:repeat(var(--tabs),minmax(0,1fr))] border-l border-t border-[#181818]" style={{ ['--tabs' as string]: Math.min(uniqueSubLinks.length, 6) }}>
             {uniqueSubLinks.map((link, index) => {
               let tabLabel = link.title;
-              if (tabLabel.toLowerCase().startsWith('all ')) {
-                tabLabel = "All";
-              }
-
-              const isActive = link.slug === categorySlug || (categorySlug === parentCategory?.slug && tabLabel === "All");
-
+              if (tabLabel.toLowerCase().startsWith('all ')) tabLabel = 'Semua';
+              const isActive = link.slug === categorySlug || (categorySlug === parentCategory?.slug && tabLabel === 'Semua');
               return (
-                <Link 
-                  href={`/shop?category=${encodeURIComponent(link.slug)}`} 
+                <Link
+                  href={`/shop?category=${encodeURIComponent(link.slug)}`}
                   key={`${link.slug}-${index}`}
-                  className={`whitespace-nowrap transition-all hover:text-black pb-3 ${isActive ? 'text-black font-bold border-b-[3px] border-black -mb-[14px]' : ''}`}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`h-[44px] md:h-[51px] flex items-center justify-center px-2 text-center border-r border-b border-[#181818] text-[13px] leading-[1.25] md:text-[17px] transition-colors ${isActive ? 'bg-[#181818] text-white' : 'bg-white text-[#181818] hover:bg-[#f4f4f4]'}`}
                 >
-                  {tabLabel}
+                  <span className="line-clamp-2">{tabLabel}</span>
                 </Link>
               );
             })}
           </div>
         )}
 
-        {/* [+] UPGRADE: Jadikan tombol sticky di mobile supaya pelanggan ga perlu scroll balik ke atas */}
-        <div className="flex justify-between items-center mb-6 md:mb-8 pb-4 border-b border-gray-100 sticky top-[60px] md:static bg-white/90 backdrop-blur-md z-20 pt-4 md:pt-0">
-          <button onClick={() => setIsFilterOpen(true)} className="flex items-center gap-2 font-black text-[11px] md:text-sm uppercase tracking-widest bg-gray-50 md:bg-transparent px-5 py-2 md:p-0 rounded-none hover:opacity-60 transition-all border border-gray-200 md:border-transparent active:scale-95 shadow-sm md:shadow-none">
-            <SlidersHorizontal className="w-4 h-4 md:w-5 md:h-5" /> Filters
+        <div className="flex justify-between items-center mt-[14px] md:mt-[30px] mb-[26px] md:mb-[22px]">
+          <button onClick={() => setIsFilterOpen(true)} className="flex items-center gap-[6px] text-[14px] md:text-[16px] text-[#181818] hover:opacity-60">
+            <SlidersHorizontal className="w-[16px] h-[16px]" strokeWidth={1.6} /> Filter
+            {activeFilterCount > 0 && <span className="ml-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#181818] text-white text-[11px] leading-[18px] text-center">{activeFilterCount}</span>}
+            <span className="ml-2 text-[#999] text-[13px]">{filteredProducts.length} produk</span>
           </button>
-          <span className="text-[10px] md:text-xs font-bold text-gray-500 uppercase tracking-widest">{filteredProducts.length} Products</span>
+          <label className="relative flex items-center">
+            <span className="sr-only">Urutkan</span>
+            <select value={sortBy} onChange={(e) => { setSortBy(e.target.value as SortKey); resetVisible(); }}
+              className="appearance-none bg-transparent text-[16px] md:text-[18px] text-[#181818] pr-[34px] md:pr-[60px] cursor-pointer outline-none">
+              <option value="newest">Terbaru</option>
+              <option value="price-asc">Harga terendah</option>
+              <option value="price-desc">Harga tertinggi</option>
+              <option value="discount">Diskon terbesar</option>
+              <option value="name">Nama A–Z</option>
+            </select>
+            <svg className="pointer-events-none absolute right-0 top-1/2 -translate-y-1/2" width="10" height="6" viewBox="0 0 10 6" aria-hidden="true"><path d="M0 0h10L5 6z" fill="#888" /></svg>
+          </label>
         </div>
 
-        {/* PERBAIKAN GRID: lg:grid-cols-3 dengan gap-0.5 untuk efek garis batas tipis yang super nempel */}
-        <div className="kr-ui grid grid-cols-2 lg:grid-cols-4 gap-x-[15px] md:gap-x-[30px] gap-y-[40px] md:gap-y-[48px] bg-white">
-          
-          {/* IKLAN HERO (MENGAMBIL 2 KOTAK / lg:col-span-2) */}
-          {promoAd && promoAd.image && (
-            // [+] FIX: min-h dikecilkan di mobile (594px terlalu tinggi & rasio jadi kepanjangan
-            // saat lebar layar menyempit ke ~375px), plus minta Sanity CDN crop hotspot+crop-aware
-            // server-side (bukan CSS object-position dari hotspot mentah) biar fokus foto benar
-            // walau editor sudah nge-crop gambarnya di Studio.
-            <div className="col-span-2 lg:col-span-2 relative bg-[#131317] flex flex-col justify-end p-8 md:p-12 overflow-hidden group min-h-[420px] md:min-h-[594px]">
-               {/* OPTIMASI NEXT/IMAGE */}
-               <Image
-                 src={sanityImageUrl(promoAd.mobileImage || promoAd.image, ...PROMO_AD_MOBILE_CROP, 90)}
-                 alt={promoAd.title || 'Promo Ad'}
-                 fill
-                 quality={100}
-                 unoptimized // [+] ULTIMATE FIX: Banner Shop super tajam
-                 sizes="100vw"
-                 className="object-cover mix-blend-screen opacity-80 transition-transform duration-1000 group-hover:scale-105 md:hidden"
-               />
-               <Image
-                 src={sanityImageUrl(promoAd.image, ...PROMO_AD_DESKTOP_CROP, 90)}
-                 alt={promoAd.title || 'Promo Ad'}
-                 fill
-                 quality={100}
-                 unoptimized // [+] ULTIMATE FIX: Banner Shop super tajam
-                 sizes="66vw"
-                 className="object-cover mix-blend-screen opacity-80 transition-transform duration-1000 group-hover:scale-105 hidden md:block"
-               />
-               <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent pointer-events-none" />
-               <div className="relative z-10 max-w-xl text-white">
-                 {promoAd.eyebrow && <p className="text-gray-300 text-[11px] font-bold tracking-[0.2em] uppercase mb-4">{promoAd.eyebrow}</p>}
-                 <h3 className="text-3xl md:text-5xl font-black uppercase tracking-tighter mb-6 leading-[0.9]">{promoAd.title}</h3>
-                 <p className="font-medium mb-10 text-sm md:text-base leading-relaxed opacity-90">{promoAd.description}</p>
-                 {promoAd.buttonLink && (
-                   <Link href={promoAd.buttonLink} className="inline-block bg-white text-black text-[12px] font-bold tracking-widest uppercase px-10 py-4 hover:bg-gray-200 transition-all shadow-xl">
-                     {promoAd.buttonText || 'BUY NOW'}
-                   </Link>
-                 )}
-               </div>
-            </div>
-          )}
-
-          {/* LIST PRODUK HASIL FILTER */}
-          {filteredProducts.slice(0, visibleCount).map((product) => (
-             <ProductCard key={product._id} product={product} />
+        <div className="kr-ui grid grid-cols-2 lg:grid-cols-4 gap-x-[15px] md:gap-x-[30px] gap-y-[44px] md:gap-y-[56px] bg-white">
+          {sortedProducts.slice(0, visibleCount).map((product) => (
+            <ProductCard key={product._id} product={product} variant="list" />
           ))}
 
-          {/* JIKA FILTER KOSONG */}
           {filteredProducts.length === 0 && (
-             <div className="col-span-full py-40 text-center flex flex-col items-center">
-                <h3 className="text-3xl font-black tracking-tighter uppercase mb-2">No matches found</h3>
-                <p className="text-gray-500 text-sm">Try adjusting your filters to find what you're looking for.</p>
-             </div>
-          )}
-
-          {/* LOAD MORE */}
-          {visibleCount < filteredProducts.length && (
-            <div className="col-span-full flex flex-col items-center py-12 gap-3">
-              <p className="text-[11px] font-bold text-gray-400 uppercase tracking-widest">
-                Menampilkan {Math.min(visibleCount, filteredProducts.length)} dari {filteredProducts.length} produk
-              </p>
-              <button
-                onClick={() => setVisibleCount(v => v + PAGE_SIZE)}
-                className="px-10 py-4 bg-[#131317] text-white font-black text-[11px] uppercase tracking-[0.2em] hover:bg-black transition-all shadow-md hover:shadow-xl hover:-translate-y-0.5"
-              >
-                Load More
-              </button>
+            <div className="col-span-full py-32 text-center">
+              <p className="text-[20px] font-bold text-[#181818]">Produk tidak ditemukan</p>
+              <p className="text-[#757575] text-[14px] mt-2">Coba ubah atau hapus filter yang dipilih.</p>
             </div>
           )}
         </div>
 
+        {visibleCount < filteredProducts.length && (
+          <div className="flex flex-col items-center pt-[60px] gap-3">
+            <button
+              onClick={() => setVisibleCount(v => v + PAGE_SIZE)}
+              className="min-w-[240px] h-[50px] border border-[#181818] text-[15px] text-[#181818] hover:bg-[#181818] hover:text-white transition-colors"
+            >
+              Lihat lebih banyak ({Math.min(visibleCount, filteredProducts.length)}/{filteredProducts.length})
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

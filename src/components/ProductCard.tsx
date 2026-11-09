@@ -18,6 +18,8 @@ import { useCartStore } from '../store/cart';
 import { useWishlistStore } from '../store/wishlist';
 import { useCompareStore } from '../store/compare';
 import { Product } from '../types';
+import { db } from '@/lib/firebase';
+import { collection, query, where, getCountFromServer } from 'firebase/firestore';
 
 function ClockIcon() {
   return (
@@ -32,6 +34,7 @@ export const KR_TAG = {
   dark: 'bg-[#1a1a1a] border-[#1a1a1a] text-white',
   blue: 'bg-[#5b9fd6] border-[#5b9fd6] text-white',
   red: 'bg-white border-[#e60012] text-[#e60012]',
+  gray: 'bg-[#9b9b9b] border-[#9b9b9b] text-white',
 };
 
 export function KrTag({ text, tone }: { text: string; tone: keyof typeof KR_TAG }) {
@@ -42,7 +45,28 @@ export function KrTag({ text, tone }: { text: string; tone: keyof typeof KR_TAG 
   );
 }
 
-export default function ProductCard({ product }: { product: Product }) {
+/** Hitung ulasan (hanya varian "list" — seperti ikon komentar + angka di halaman kategori Korea) */
+function useReviewCount(productId: string, enabled: boolean) {
+  const [count, setCount] = useState<number | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    getCountFromServer(query(collection(db, 'reviews'), where('productId', '==', productId)))
+      .then((snap) => { if (alive) setCount(snap.data().count); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [productId, enabled]);
+  return count;
+}
+
+/**
+ * variant "home": kartu di homepage (NEW PRODUCT) — nama 15px, harga 16px.
+ * variant "list": kartu di halaman kategori — merek "BOSE" 14.4px, nama Poppins 18px,
+ *   harga 20px, persen #d70902, harga coret 14px, baris ulasan + keranjang; rata kiri juga di HP.
+ */
+export default function ProductCard({ product, variant = 'home' }: { product: Product; variant?: 'home' | 'list' }) {
+  const isList = variant === 'list';
+  const reviewCount = useReviewCount(product._id, isList);
   const { addToCart } = useCartStore();
   const { items: wishlistItems, toggleWishlist } = useWishlistStore();
   const { items: compareItems, toggle: toggleCompare } = useCompareStore();
@@ -91,12 +115,14 @@ export default function ProductCard({ product }: { product: Product }) {
 
   const tags: { text: string; tone: keyof typeof KR_TAG }[] = [];
   if (product.isNewItem) tags.push({ text: 'NEW', tone: 'dark' });
+  const isSoldOut = product.status === 'out-of-stock';
   if (isFlashSale) tags.push({ text: 'TIME SALE', tone: 'red' });
   (product.cardTags || []).forEach((t) => {
     if (t === 'best') tags.push({ text: 'BEST', tone: 'blue' });
     if (t === 'pick') tags.push({ text: 'PILIHAN', tone: 'red' });
     if (t === 'hot') tags.push({ text: 'HOT', tone: 'red' });
   });
+  if (isSoldOut) tags.push({ text: 'SOLDOUT', tone: 'gray' });
 
   const handleAddToCart = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -170,6 +196,50 @@ export default function ProductCard({ product }: { product: Product }) {
       </div>
 
       {/* INFO */}
+      {isList ? (
+        <div className="text-left">
+          {product.variants && product.variants.length > 0 && (
+            <div className="flex flex-wrap gap-[5px] mt-[14px]">
+              {product.variants.slice(0, 10).map((v, idx) => (
+                <button key={idx} type="button" title={v.colorName} aria-label={`Warna ${v.colorName}`}
+                  onClick={(e) => { e.preventDefault(); setActiveVariant(idx); }}
+                  className={`w-[8px] h-[8px] border ${activeVariant === idx ? 'border-[#181818] outline outline-1 outline-offset-1 outline-[#181818]' : 'border-[#ccc]'}`}
+                  style={{ backgroundColor: v.colorHex }} />
+              ))}
+            </div>
+          )}
+          <p className="text-[14.4px] leading-[14.4px] text-[#181818] mt-[20px]">BOSE</p>
+          <Link href={href}>
+            <h3 className="font-poppins text-[16px] leading-[22.4px] md:text-[18px] md:leading-[25.2px] text-[#181818] mt-[6px] line-clamp-2 hover:underline underline-offset-2">{product.name}</h3>
+          </Link>
+          {hasDiscount && product.originalPrice && (
+            <p className="text-[14px] leading-[19.6px] text-[rgba(24,24,24,0.5)] line-through mt-[6px]">Rp {product.originalPrice.toLocaleString('id-ID')}</p>
+          )}
+          <p className={`text-[18px] md:text-[20px] leading-[26px] font-bold text-[#181818] ${hasDiscount ? '' : 'mt-[6px]'}`}>
+            {discountPercent > 0 && <span className="text-[#d70902] mr-[5px]">{discountPercent}%</span>}
+            Rp {product.price?.toLocaleString('id-ID')}
+          </p>
+          {isFlashSale && (
+            <p className="flex items-center gap-[5px] text-[14px] md:text-[17px] leading-[27px] text-[#181818] mt-[6px]"><ClockIcon /> Berakhir {countdown}</p>
+          )}
+          {tags.length > 0 && (
+            <div className="flex flex-wrap gap-[4px] mt-[10px]">
+              {tags.map((t) => <KrTag key={t.text} text={t.text} tone={t.tone} />)}
+            </div>
+          )}
+          <div className="flex items-center gap-[14px] mt-[24px] text-[#757575]">
+            <Link href={`${href}#reviews`} className="flex items-center gap-[5px] text-[13px] leading-[15px] hover:text-[#181818]" aria-label={`${reviewCount ?? 0} ulasan`}>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 21a9 9 0 1 0-8-4.9L3 21l4.9-1A9 9 0 0 0 12 21z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" /></svg>
+              {reviewCount ?? 0}
+            </Link>
+            {!isSoldOut && (
+              <button type="button" onClick={handleAddToCart} aria-label={isPreorder ? 'Pre-order' : 'Tambah ke keranjang'} className="hover:text-[#181818]">
+                <ShoppingCart size={16} strokeWidth={1.5} />
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
       <div className="text-center md:text-left">
         {product.variants && product.variants.length > 0 && (
           <div className="flex justify-center md:justify-start flex-wrap gap-[5px] mt-[14px] md:mt-[14px]">
@@ -210,6 +280,7 @@ export default function ProductCard({ product }: { product: Product }) {
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }
