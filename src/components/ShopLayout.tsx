@@ -15,13 +15,14 @@ interface ShopLayoutProps {
   parentCategory: { title: string, slug: string } | null;
   subLinks: { title: string, slug: string }[];
   promoAd: any;
+  promoBanner?: { desktop: string; mobile?: string; alt?: string } | null;
   initialFilter?: string;
   navCategories?: string[];
 }
 
 const PAGE_SIZE = 12;
 
-export default function ShopLayout({ products, categoryTitle, categorySlug, parentCategory, subLinks, promoAd, initialFilter = '', navCategories = [] }: ShopLayoutProps) {
+export default function ShopLayout({ products, categoryTitle, categorySlug, parentCategory, subLinks, promoAd, promoBanner = null, initialFilter = '', navCategories = [] }: ShopLayoutProps) {
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [openFilterGroups, setOpenFilterGroups] = useState<string[]>(['category', 'features', 'activity', 'new']);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
@@ -246,6 +247,17 @@ export default function ShopLayout({ products, categoryTitle, categorySlug, pare
           2. KONTEN UTAMA — pola halaman kategori bose.co.kr
           Banner 1440×599 (judul Poppins 60px), tab kotak 51px, sortir kanan, grid 4×302 jarak 30.
           ========================================= */}
+      {promoBanner ? (
+        /* Halaman promo bose.co.kr: banner gambar penuh 1440×450 (HP 390×457), teks sudah di dalam gambar */
+        <section aria-label={heroTitle} className="bg-[#0e0a07]">
+          <h1 className="sr-only">{heroTitle}</h1>
+          <picture>
+            {promoBanner.mobile && <source media="(max-width: 767px)" srcSet={`${promoBanner.mobile}?w=780&auto=format`} />}
+            <img src={`${promoBanner.desktop}?w=2880&auto=format`} alt={promoBanner.alt || heroTitle}
+              className="block w-full aspect-[390/457] md:aspect-[1440/450] object-cover" />
+          </picture>
+        </section>
+      ) : (
       <section aria-label={heroTitle} className="relative h-[324px] md:h-[599px] bg-[#181818] overflow-hidden">
         {heroImageDesktop && (
           <>
@@ -259,8 +271,9 @@ export default function ShopLayout({ products, categoryTitle, categorySlug, pare
           {heroSubtitle && <p className="text-[15px] leading-[18px] md:text-[18px] md:leading-[21.6px] mt-[14px] md:mt-[11px]">{heroSubtitle}</p>}
         </div>
       </section>
+      )}
 
-      <div className="max-w-[1340px] mx-auto px-[15px] md:px-[20px] pt-[30px] md:pt-[80px]">
+      <div className={`max-w-[1340px] mx-auto px-[15px] md:px-[20px] ${promoBanner ? 'pt-[28px] md:pt-[36px]' : 'pt-[30px] md:pt-[80px]'}`}>
         {uniqueSubLinks.length > 0 && (
           <div className="grid grid-cols-3 md:[grid-template-columns:repeat(var(--tabs),minmax(0,1fr))] border-l border-t border-[#181818]" style={{ ['--tabs' as string]: Math.min(uniqueSubLinks.length, 6) }}>
             {uniqueSubLinks.map((link, index) => {
@@ -281,8 +294,8 @@ export default function ShopLayout({ products, categoryTitle, categorySlug, pare
           </div>
         )}
 
-        <div className="flex justify-between items-center mt-[14px] md:mt-[30px] mb-[26px] md:mb-[22px]">
-          <button onClick={() => setIsFilterOpen(true)} className="flex items-center gap-[6px] text-[14px] md:text-[16px] text-[#181818] hover:opacity-60">
+        <div className={`flex justify-between items-center ${promoBanner ? 'mb-[29px] md:mb-[20px]' : 'mt-[14px] md:mt-[30px] mb-[26px] md:mb-[22px]'}`}>
+          <button onClick={() => setIsFilterOpen(true)} className={`${promoBanner ? 'invisible' : ''} flex items-center gap-[6px] text-[14px] md:text-[16px] text-[#181818] hover:opacity-60`}>
             <SlidersHorizontal className="w-[16px] h-[16px]" strokeWidth={1.6} /> Filter
             {activeFilterCount > 0 && <span className="ml-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#181818] text-white text-[11px] leading-[18px] text-center">{activeFilterCount}</span>}
             <span className="ml-2 text-[#999] text-[13px]">{filteredProducts.length} produk</span>

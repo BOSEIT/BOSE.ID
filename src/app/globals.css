@@ -314,8 +314,9 @@ body:not(:has(.admin-shell)) [class*="rounded-"]:not([class*="rounded-full"]):no
 }
 .kr-checkout label { font-size: 13px; }
 
-/* PDP HP: bar beli menempel di bawah (.kr-buybar) — naikkan tombol & panel live chat ke atas bar supaya tidak tertutup */
+/* PDP HP: bar beli menempel di bawah (.kr-buybar). Seperti bose.co.kr, tombol chat 44px tetap menimpa ujung kanan
+   bar (z di atas bar); panel chat dinaikkan ke atas bar supaya tidak tertutup. */
 @media (max-width: 767.98px) {
-  body:has(.kr-buybar) .livechat-fab { bottom: calc(80px + env(safe-area-inset-bottom)); right: 15px; }
-  body:has(.kr-buybar) .livechat-panel { bottom: calc(148px + env(safe-area-inset-bottom)); }
+  body:has(.kr-buybar) .livechat-fab { bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 60; }
+  body:has(.kr-buybar) .livechat-panel { bottom: calc(132px + env(safe-area-inset-bottom)); z-index: 60; }
 }

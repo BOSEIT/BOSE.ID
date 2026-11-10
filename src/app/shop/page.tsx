@@ -99,6 +99,11 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
     );
   }
 
+  // Banner halaman Mega Promo (Sanity: Pengaturan Situs → [V2] Halaman Mega Promo) — pola 메가 페스타 bose.co.kr
+  const promoBanner = filterParam === 'sale' && !searchQuery
+    ? await sanityClient.fetch(`*[_type == "siteSettings"][0].promoPage{ "desktop": bannerImage.asset->url, "mobile": bannerMobileImage.asset->url, "alt": bannerAlt }`).catch(() => null)
+    : null;
+
   return (
     <main className="kr-ui min-h-screen bg-white">
       <Header navData={navData} />
@@ -109,6 +114,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
         parentCategory={parentCategory}
         subLinks={subLinks}
         promoAd={promoAd}
+        promoBanner={promoBanner?.desktop ? promoBanner : null}
         initialFilter={filterParam || ''}
         navCategories={(navData?.shopCategories || []).map((c: any) => c?.title).filter(Boolean)}
       />

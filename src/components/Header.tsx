@@ -14,7 +14,7 @@
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
-import { Search, User, X, Heart, ChevronDown } from 'lucide-react';
+import { Search, X } from 'lucide-react';
 import { useCartStore } from '../store/cart';
 import { useWishlistStore } from '../store/wishlist';
 import { useState, useEffect, useRef } from 'react';
@@ -61,6 +61,22 @@ function HamburgerIcon({ size = 30 }: { size?: number }) {
   );
 }
 
+// Ikon HP bose.co.kr (diukur dari screenshot 390px): hamburger tebal 15×13, siluet akun 18×18
+function HamburgerBold() {
+  return (
+    <svg width="15" height="13" viewBox="0 0 15 13" fill="none" aria-hidden="true">
+      <path d="M0 1.2h15M0 6.5h15M0 11.8h15" stroke="currentColor" strokeWidth="2.3" />
+    </svg>
+  );
+}
+function UserBust() {
+  return (
+    <svg width="19" height="18" viewBox="0 0 19 18" fill="none" aria-hidden="true">
+      <path d="M9.5 1.2a4.3 4.3 0 0 1 4.3 4.3c0 1.9-1.1 3.4-2.6 4 3.5.6 6.2 3 6.6 6.6.1.6-.4 1-1 1H2.2c-.6 0-1.1-.4-1-1 .4-3.6 3.1-6 6.6-6.6-1.5-.6-2.6-2.1-2.6-4a4.3 4.3 0 0 1 4.3-4.3z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 function CartIcon({ size = 24 }: { size?: number }) {
   // Troli tipis seperti ikon keranjang Bose Korea
   return (
@@ -90,7 +106,6 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
 
   const [currentUser, setCurrentUser] = useState<FirebaseUser | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerTab, setDrawerTab] = useState<string | null>(null);
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
   const [activeHref, setActiveHref] = useState<string>('/');
 
@@ -202,23 +217,26 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
         <div className="relative h-[45px] md:h-[89px] flex items-center justify-between px-[10px] md:px-[20px]">
           {/* Kiri */}
           <div className="flex items-center gap-1 md:gap-0">
-            <button type="button" aria-label="Buka menu" onClick={() => setDrawerOpen(true)} className="p-1.5 md:p-1 text-white hover:opacity-70 transition-opacity">
-              <span className="md:hidden"><HamburgerIcon size={22} /></span>
-              <span className="hidden md:block"><HamburgerIcon size={32} /></span>
+            {/* HP: glyph hamburger di (15,16), cari di (45,11) seperti bose.co.kr */}
+            <button type="button" aria-label="Buka menu" onClick={() => setDrawerOpen(true)} className="md:hidden absolute left-[7px] top-[8px] p-[8px] text-white hover:opacity-70">
+              <HamburgerBold />
             </button>
-            <button type="button" aria-label="Cari" onClick={() => setIsSearchOpen((v) => !v)} className="md:hidden p-1.5 text-white hover:opacity-70">
-              <Search size={19} strokeWidth={1.8} />
+            <button type="button" aria-label="Cari" onClick={() => setIsSearchOpen((v) => !v)} className="md:hidden absolute left-[37px] top-[3px] p-[6px] text-white hover:opacity-70">
+              <Search size={21} strokeWidth={2.2} />
+            </button>
+            <button type="button" aria-label="Buka menu" onClick={() => setDrawerOpen(true)} className="hidden md:block p-1 text-white hover:opacity-70 transition-opacity">
+              <HamburgerIcon size={32} />
             </button>
           </div>
 
           {/* Logo tengah */}
-          <Link href="/" aria-label="Bose Indonesia — Beranda" className="absolute left-1/2 -translate-x-1/2 block w-[112px] h-[24px] md:w-[192px] md:h-[42px]">
-            <Image src="/bose-logo.png" alt="Bose" fill priority sizes="(max-width: 768px) 112px, 192px" className="object-contain brightness-0 invert" />
+          <Link href="/" aria-label="Bose Indonesia — Beranda" className="absolute left-1/2 -translate-x-1/2 block w-[135px] h-[16px] md:w-[246px] md:h-[30px]">
+            <Image src="/bose-logo.png" alt="Bose" fill priority sizes="(max-width: 768px) 135px, 246px" className="object-contain brightness-0 invert" />
           </Link>
 
           {/* Kanan */}
           <div className="flex items-center gap-1 md:gap-0">
-            <div className="hidden md:flex items-center text-[13px] leading-[22px] mr-[34px]">
+            <div className="hidden md:flex items-center text-[13px] leading-[22px] mr-[33px] relative top-[2px]">
               {currentUser ? (
                 <>
                   <Link href="/account" className="hover:opacity-70">AKUN SAYA</Link>
@@ -233,15 +251,15 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
                 </>
               )}
             </div>
-            <button type="button" aria-label="Cari" onClick={() => setIsSearchOpen((v) => !v)} className="hidden md:block p-1 mr-[22px] hover:opacity-70">
+            <button type="button" aria-label="Cari" onClick={() => setIsSearchOpen((v) => !v)} className="hidden md:block p-1 mr-[13px] relative -top-[3px] hover:opacity-70">
               <Search size={24} strokeWidth={1.6} />
             </button>
-            <Link href={currentUser ? '/account' : '/login'} aria-label="Akun" className="md:hidden p-1.5 hover:opacity-70">
-              <User size={21} strokeWidth={1.6} />
+            <Link href={currentUser ? '/account' : '/login'} aria-label="Akun" className="md:hidden absolute left-[328px] top-[9px] p-[6px] hover:opacity-70">
+              <UserBust />
             </Link>
             <button type="button" aria-label={`Keranjang (${totalItems})`} onClick={toggleCart}
-              className={`relative p-1.5 md:p-1 md:mr-[38px] transition-transform duration-300 ${isAnimating ? 'scale-125' : 'hover:opacity-70'}`}>
-              <span className="md:hidden"><CartIcon size={21} /></span>
+              className={`absolute md:relative right-[3px] top-[5px] md:right-auto md:top-[2px] p-[6px] md:p-1 md:mr-[32px] transition-transform duration-300 ${isAnimating ? 'scale-125' : 'hover:opacity-70'}`}>
+              <span className="md:hidden"><CartIcon size={26} /></span>
               <span className="hidden md:block"><CartIcon size={26} /></span>
               {cart.length > 0 && (
                 <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-white text-[#191919] text-[10px] font-bold leading-[16px] text-center">
@@ -289,7 +307,7 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
 
         {/* ===== BARIS PIL KATEGORI — HP (geser) ===== */}
         <nav aria-label="Kategori" className="md:hidden h-[40px]">
-          <ul className="h-full flex items-center gap-[18px] overflow-x-auto hide-scrollbar px-[15px]">
+          <ul className="h-full flex items-center gap-[17px] overflow-x-auto hide-scrollbar px-[21px]">
             <li className="shrink-0">
               <Link href="/" className={`block text-[11px] leading-[19px] rounded-[15px] ${isActive('/') ? 'bg-white text-[#181818] font-bold px-[10px] py-[2px]' : 'text-white/70'}`}>HOME</Link>
             </li>
@@ -347,53 +365,29 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
         )}
       </header>
 
-      {/* ===== PANEL SAMPING (HAMBURGER) — hitam 300px seperti bose.co.kr ===== */}
+      {/* ===== PANEL SAMPING (HAMBURGER) — pola bose.co.kr: hitam 300px, logo 150×40 (y50), X kanan atas,
+           menu rata tengah Poppins 18px ls 1px, putih 50% (aktif putih penuh), baris 43px mulai y106 ===== */}
       <div className={`kr-ui fixed inset-0 z-[100] ${drawerOpen ? 'visible' : 'invisible pointer-events-none'}`} aria-hidden={!drawerOpen}>
         <div className={`absolute inset-0 bg-black/50 transition-opacity duration-300 ${drawerOpen ? 'opacity-100' : 'opacity-0'}`} onClick={() => setDrawerOpen(false)} />
         <nav aria-label="Menu utama"
-          className={`absolute left-0 top-0 h-full w-[300px] max-w-[85vw] bg-[#181818] text-white shadow-[0_2px_5px_rgba(0,0,0,0.16)] flex flex-col transition-transform duration-300 ${drawerOpen ? 'translate-x-0' : '-translate-x-full'}`}>
-          <div className="flex items-center justify-between px-5 h-[60px] border-b border-white/10 shrink-0">
-            <span className="relative block w-[110px] h-[24px]">
-              <Image src="/bose-logo.png" alt="Bose" fill sizes="110px" className="object-contain object-left brightness-0 invert" />
-            </span>
-            <button type="button" aria-label="Tutup menu" onClick={() => setDrawerOpen(false)} className="p-1.5 hover:opacity-70"><X size={22} strokeWidth={1.6} /></button>
-          </div>
-          <div className="flex-1 overflow-y-auto py-3">
-            <Link href="/" onClick={() => setDrawerOpen(false)} className="font-poppins block px-5 py-3 text-[17px] hover:bg-white/5">HOME</Link>
-            {navItems.map((item) => (
-              <div key={item.label} className="border-t border-white/5">
-                {item.children ? (
-                  <>
-                    <button type="button" onClick={() => setDrawerTab(drawerTab === item.label ? null : item.label)}
-                      aria-expanded={drawerTab === item.label}
-                      className="font-poppins w-full flex items-center justify-between px-5 py-3 text-[17px] text-left hover:bg-white/5">
-                      {item.label}
-                      <ChevronDown size={18} className={`text-white/60 transition-transform ${drawerTab === item.label ? 'rotate-180' : ''}`} />
-                    </button>
-                    {drawerTab === item.label && (
-                      <ul className="pb-2">
-                        {item.children.map((c) => (
-                          <li key={c.label}>
-                            <Link href={c.href} onClick={() => setDrawerOpen(false)} className="block pl-8 pr-5 py-2 text-[14px] text-[#999] hover:text-white">{c.label}</Link>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </>
-                ) : (
-                  <Link href={item.href} onClick={() => setDrawerOpen(false)} className="font-poppins block px-5 py-3 text-[17px] hover:bg-white/5">{item.label}</Link>
-                )}
-              </div>
+          className={`absolute left-0 top-0 h-full w-[300px] max-w-[85vw] bg-[#181818] text-white overflow-y-auto pt-[40px] pb-[40px] transition-transform duration-300 ${drawerOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+          <button type="button" aria-label="Tutup menu" onClick={() => setDrawerOpen(false)}
+            className="absolute right-0 top-[8px] w-[48px] h-[47px] flex items-center justify-center text-white/50 hover:text-white">
+            <X size={24} strokeWidth={1.3} />
+          </button>
+          <Link href="/" onClick={() => setDrawerOpen(false)} aria-label="Bose — Beranda" className="relative block mx-auto mt-[10px] w-[150px] h-[40px]">
+            <Image src="/bose-logo.png" alt="Bose" fill sizes="150px" className="object-contain brightness-0 invert" />
+          </Link>
+          <ul className="mt-[16px] text-center">
+            {[{ label: 'HOME', href: '/' }, ...navItems].map((item) => (
+              <li key={item.label}>
+                <Link href={item.href} onClick={() => setDrawerOpen(false)}
+                  className={`font-poppins inline-block py-[6.5px] text-[18px] leading-[30.6px] tracking-[1px] transition-colors ${isActive(item.href) ? 'text-white' : 'text-white/50 hover:text-white'}`}>
+                  {item.label}
+                </Link>
+              </li>
             ))}
-          </div>
-          <div className="shrink-0 border-t border-white/10 p-5 flex flex-col gap-3 text-[14px]">
-            <Link href={currentUser ? '/account' : '/login'} onClick={() => setDrawerOpen(false)} className="flex items-center gap-3 hover:opacity-70">
-              <User size={18} strokeWidth={1.6} /> {currentUser ? 'Akun Saya' : 'Masuk / Daftar'}
-            </Link>
-            <Link href="/wishlist" onClick={() => setDrawerOpen(false)} className="flex items-center gap-3 hover:opacity-70">
-              <Heart size={18} strokeWidth={1.6} /> Wishlist ({wishlistItems.length})
-            </Link>
-          </div>
+          </ul>
         </nav>
       </div>
     </>

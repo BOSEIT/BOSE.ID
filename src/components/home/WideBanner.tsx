@@ -10,12 +10,13 @@ export type WideBannerData = {
  * Desktop: tinggi 257–263px; "inset" = selebar 1410px dengan margin 15px, selain itu penuh.
  *   Teks di kiri (mulai ±300px): baris 1 22px, baris 2 22px tebal, link 16px "… >>".
  * HP: tinggi 244px penuh, teks di kiri bawah.
+ * Tinggi mengikuti rasio (1440:263 / 390:244) — di layar lebih lebar banner ikut membesar seperti bose.co.kr.
  */
 export default function WideBanner({ data, inset = false }: { data: WideBannerData | null; inset?: boolean }) {
   if (!data?.src) return null;
   const light = data.textColor === 'light';
   const body = (
-    <div className="relative h-[244px] md:h-[263px] overflow-hidden" style={{ backgroundColor: data.bgColor || '#f3f3f3' }}>
+    <div className="relative aspect-[390/244] md:aspect-[1440/263] overflow-hidden" style={{ backgroundColor: data.bgColor || '#f3f3f3' }}>
       <picture>
         {data.mobileSrc && <source media="(max-width: 767px)" srcSet={data.mobileSrc} />}
         <img src={data.src} alt={data.title || ''} loading="lazy" className="absolute inset-0 w-full h-full object-cover object-[75%_50%] md:object-center" />

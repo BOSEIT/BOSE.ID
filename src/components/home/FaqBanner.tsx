@@ -8,7 +8,7 @@ export default function FaqBanner({ data }: { data: FaqBannerData | null }) {
   const bg = data.bgColor && /^#[0-9a-f]{3,8}$/i.test(data.bgColor) ? data.bgColor : '#dadada';
   return (
     <section aria-label="Bantuan" className="kr-ui">
-      <Link href={data.link || '/contact-us'} className="group block relative h-[300px] md:h-[387px] overflow-hidden" style={{ backgroundColor: bg }}>
+      <Link href={data.link || '/contact-us'} className="group block relative aspect-[390/235] md:aspect-[1440/386] overflow-hidden" style={{ backgroundColor: bg }}>
         {data.imageSrc && (
           <img src={data.imageSrc} alt="" loading="lazy"
             className="absolute right-[-12%] md:right-[9%] bottom-[-8%] h-[72%] md:h-[112%] w-auto object-contain transition-transform duration-500 group-hover:scale-[1.03]" />
