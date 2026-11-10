@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { MessageCircle, X, Send, ChevronDown, Search } from 'lucide-react';
+import { MessageCircle, X, Send, ChevronLeft, Search } from 'lucide-react';
 import { db, auth } from '@/lib/firebase';
 import {
   collection, addDoc, onSnapshot, orderBy,
@@ -72,6 +72,10 @@ export default function LiveChatWidget() {
   const [isOpen, setIsOpen] = useState(false);
   const pathname = usePathname();
   const [showGreet, setShowGreet] = useState(false);
+  const [view, setView] = useState<'home' | 'chat'>('home');
+  // Pengaturan widget (Sanity: Pengaturan Situs → [V2] Widget Live Chat). Live chat dengan staf default MATI → semua ke WhatsApp.
+  const [cfg, setCfg] = useState<{ hero?: string; title?: string; welcome?: string; greeting?: string; liveChatEnabled?: boolean }>({});
+  const liveOn = cfg.liveChatEnabled === true;
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputText, setInputText] = useState('');
@@ -92,8 +96,16 @@ export default function LiveChatWidget() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const lastReadAgentCountRef = useRef(0);
 
-  // Auth setup
   useEffect(() => {
+    if (!SANITY_PROJECT) return;
+    const q = `*[_type == "siteSettings"][0].chatWidget{ "hero": heroImage.asset->url, title, welcome, greeting, liveChatEnabled }`;
+    fetch(`https://${SANITY_PROJECT}.apicdn.sanity.io/v2024-01-01/data/query/${SANITY_DATASET}?query=${encodeURIComponent(q)}`)
+      .then((r) => r.json()).then((d) => d?.result && setCfg(d.result)).catch(() => {});
+  }, []);
+
+  // Auth setup — hanya bila live chat staf aktif (sesi anonim tidak dibuat di setiap halaman kalau chat mati)
+  useEffect(() => {
+    if (!liveOn) return;
     return onAuthStateChanged(auth, async (user) => {
       if (!user) {
         await signInAnonymously(auth).catch(() => {});
@@ -102,7 +114,7 @@ export default function LiveChatWidget() {
         setLoggedInName(name);
       }
     });
-  }, []);
+  }, [liveOn]);
 
   // Restore session + last-read count from localStorage
   useEffect(() => {
@@ -261,7 +273,7 @@ export default function LiveChatWidget() {
 
   // Kartu sapaan seperti widget chat bose.co.kr — hanya di beranda, sekali per sesi
   useEffect(() => {
-    if (pathname !== '/') { setShowGreet(false); return; }
+    if (pathname !== '/') return;
     let closed = false;
     try { closed = sessionStorage.getItem(GREET_KEY) === '1'; } catch { /* storage diblokir */ }
     if (closed) return;
@@ -282,15 +294,15 @@ export default function LiveChatWidget() {
   return (
     <div className="kr-ui">
       {/* Kartu sapaan — pola bose.co.kr (HP: x16–374, 16px dari bawah, tinggi 67, radius 20) */}
-      {showGreet && !isOpen && (
+      {showGreet && pathname === '/' && !isOpen && (
         <div className="livechat-greet fixed z-50 left-[16px] right-[16px] bottom-[16px] md:left-auto md:right-[24px] md:bottom-[96px] md:w-[358px]">
-          <button type="button" onClick={() => { closeGreet(); setIsOpen(true); }}
+          <button type="button" onClick={() => { closeGreet(); setView('home'); setIsOpen(true); }}
             className="w-full h-[67px] flex items-center gap-[11px] pl-[14px] pr-[36px] bg-white rounded-[20px] shadow-[0_4px_18px_rgba(0,0,0,0.16)] text-left">
             <span className="shrink-0 w-[42px] h-[42px] rounded-[14px] bg-[#222] flex items-center justify-center">
               <img src="/bose-logo.png" alt="" className="w-[30px] brightness-0 invert" />
             </span>
             <span className="min-w-0">
-              <span className="block text-[16px] font-bold leading-[22px] text-[#181818] truncate">Ada pertanyaan? Chat kami!</span>
+              <span className="block text-[16px] font-bold leading-[22px] text-[#181818] truncate">{cfg.greeting || 'Ada pertanyaan? Chat kami!'}</span>
               <span className="flex items-center gap-[4px] text-[14px] leading-[20px] text-[#9a9a9a]">
                 <MessageCircle size={13} fill="#b5b5b5" strokeWidth={0} /> Mulai percakapan
               </span>
@@ -304,13 +316,13 @@ export default function LiveChatWidget() {
       )}
 
       {/* Tombol peluncur — kotak-bulat hitam berlogo Bose (HP 44px, 14px dari tepi) seperti bose.co.kr */}
-      {!(showGreet && !isOpen) && (
+      {!(showGreet && pathname === '/' && !isOpen) && (
         <button
-          onClick={() => { closeGreet(); setIsOpen(o => !o); }}
-          className="livechat-fab fixed bottom-[14px] right-[14px] md:bottom-6 md:right-6 z-50 w-[44px] h-[44px] md:w-[56px] md:h-[56px] bg-[#222] text-white rounded-[14px] md:rounded-[18px] border border-white/15 shadow-[0_4px_14px_rgba(0,0,0,0.22)] flex items-center justify-center hover:scale-105 transition-transform"
+          onClick={() => { closeGreet(); if (!isOpen) setView(liveOn && sessionId && unreadCount > 0 ? 'chat' : 'home'); setIsOpen(o => !o); }}
+          className={`livechat-fab fixed bottom-[14px] right-[14px] md:bottom-6 md:right-6 z-50 w-[44px] h-[44px] md:w-[56px] md:h-[56px] rounded-[14px] md:rounded-full border shadow-[0_4px_14px_rgba(0,0,0,0.22)] flex items-center justify-center hover:scale-105 transition-transform ${isOpen ? 'bg-white text-[#222] border-black/5' : 'bg-[#222] text-white border-white/15'}`}
           aria-label={isOpen ? 'Tutup live chat' : 'Buka live chat'}
         >
-          {isOpen ? <ChevronDown size={22} /> : <img src="/bose-logo.png" alt="" className="w-[36px] md:w-[44px] brightness-0 invert" />}
+          {isOpen ? <X size={24} strokeWidth={2.2} /> : <img src="/bose-logo.png" alt="" className="w-[36px] md:w-[44px] brightness-0 invert" />}
           {!isOpen && unreadCount > 0 && (
             <span className="absolute -top-1.5 -right-1.5 w-5 h-5 bg-red-500 text-white text-[10px] font-black rounded-full flex items-center justify-center">
               {unreadCount > 9 ? '9+' : unreadCount}
@@ -321,12 +333,59 @@ export default function LiveChatWidget() {
 
       {/* Chat panel */}
       {isOpen && (
-        <div className="livechat-panel fixed bottom-[70px] right-[14px] md:bottom-24 md:right-6 z-50 w-[calc(100vw-28px)] max-w-[340px] max-h-[520px] flex flex-col bg-white border border-gray-200 rounded-2xl shadow-2xl overflow-hidden">
+        <div className="livechat-panel fixed z-50 left-[16px] right-[16px] top-[72px] bottom-[70px] md:left-auto md:top-auto md:right-[24px] md:bottom-[91px] md:w-[430px] md:h-[min(729px,calc(100vh-120px))] flex flex-col bg-[#f6f6f8] rounded-[24px] md:rounded-[28px] shadow-[0_8px_40px_rgba(0,0,0,0.2)] overflow-hidden">
+          {view === 'home' ? (
+            /* Tab Beranda — pola panel chat bose.co.kr: foto header memudar, judul, kartu sambutan + tombol biru */
+            <div className="flex-1 overflow-y-auto">
+              <div className="relative h-[200px] md:h-[230px]">
+                {cfg.hero
+                  ? <img src={`${cfg.hero}?w=900&h=520&fit=crop&auto=format`} alt="" className="absolute inset-0 w-full h-full object-cover" />
+                  : <div className="absolute inset-0 bg-[#2a3a55]" />}
+                <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-black/10 to-[#f6f6f8]" />
+                <p className="absolute left-[26px] bottom-[44px] text-[26px] font-bold text-white drop-shadow-[0_1px_6px_rgba(0,0,0,0.35)]">{cfg.title || 'BOSE'}</p>
+              </div>
+              <div className="relative mx-[16px] -mt-[28px] bg-white rounded-[20px] p-[14px] shadow-[0_2px_10px_rgba(0,0,0,0.06)]">
+                <div className="flex gap-[10px]">
+                  <span className="shrink-0 w-[40px] h-[40px] rounded-full bg-[#181818] flex items-center justify-center">
+                    <img src="/bose-logo.png" alt="" className="w-[28px] brightness-0 invert" />
+                  </span>
+                  <div className="min-w-0 pt-[2px]">
+                    <p className="text-[13px] font-bold leading-[18px] text-[#181818]">BOSE</p>
+                    <p className="text-[15px] md:text-[16px] leading-[1.45] text-[#181818] whitespace-pre-line">
+                      {cfg.welcome || 'Selamat datang di Bose Indonesia 😊\nAda yang bisa kami bantu?'}
+                    </p>
+                  </div>
+                </div>
+                {liveOn ? (
+                  <>
+                    <button type="button" onClick={() => setView('chat')}
+                      className="mt-[16px] w-full h-[52px] rounded-[26px] bg-gradient-to-r from-[#7fd6f8] to-[#8fb8f8] text-[16px] font-semibold text-[#181818] flex items-center justify-center gap-[8px]">
+                      Tanya sekarang <Send size={16} className="-rotate-12" />
+                    </button>
+                    <a href={waHref()} target="_blank" rel="noopener noreferrer"
+                      className="mt-[8px] w-full h-[46px] rounded-[23px] border border-[#e3e3e8] text-[14px] font-semibold text-[#181818] flex items-center justify-center gap-[8px]">
+                      <WaIcon size={16} className="text-[#25D366]" /> Chat via WhatsApp
+                    </a>
+                  </>
+                ) : (
+                  <a href={waHref()} target="_blank" rel="noopener noreferrer"
+                    className="mt-[16px] w-full h-[52px] rounded-[26px] bg-gradient-to-r from-[#7fd6f8] to-[#8fb8f8] text-[16px] font-semibold text-[#181818] flex items-center justify-center gap-[8px]">
+                    <WaIcon size={18} /> Chat via WhatsApp
+                  </a>
+                )}
+              </div>
+              <p className="mt-[14px] mb-[18px] text-center text-[12px] text-[#9a9aa3]">Dilayani melalui WhatsApp resmi Bose Indonesia</p>
+            </div>
+          ) : (
+          <>
           {/* Header */}
           <div className="bg-[#131317] text-white px-5 py-4 flex items-center justify-between shrink-0">
-            <div>
+            <div className="flex items-center gap-3">
+              <button type="button" onClick={() => setView('home')} aria-label="Kembali" className="text-gray-400 hover:text-white -ml-1"><ChevronLeft size={20} /></button>
+              <div>
               <p className="font-black text-sm uppercase tracking-widest">Live Chat</p>
               <p className="text-[10px] text-gray-400 mt-0.5">Bose Indonesia — Sales Team</p>
+              </div>
             </div>
             <div className="flex items-center gap-3">
               <a href={waHref()} target="_blank" rel="noopener noreferrer" aria-label="Tanya via WhatsApp" title="Tanya via WhatsApp"
@@ -458,6 +517,8 @@ export default function LiveChatWidget() {
                 </div>
               )}
             </>
+          )}
+          </>
           )}
         </div>
       )}

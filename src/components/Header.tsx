@@ -14,7 +14,7 @@
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
-import { Search, X } from 'lucide-react';
+import { Search, X, ChevronDown } from 'lucide-react';
 import { useCartStore } from '../store/cart';
 import { useWishlistStore } from '../store/wishlist';
 import { useState, useEffect, useRef } from 'react';
@@ -106,6 +106,7 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
 
   const [currentUser, setCurrentUser] = useState<FirebaseUser | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<string | null>(null);
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
   const [activeHref, setActiveHref] = useState<string>('/');
 
@@ -365,29 +366,79 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
         )}
       </header>
 
-      {/* ===== PANEL SAMPING (HAMBURGER) — pola bose.co.kr: hitam 300px, logo 150×40 (y50), X kanan atas,
-           menu rata tengah Poppins 18px ls 1px, putih 50% (aktif putih penuh), baris 43px mulai y106 ===== */}
+      {/* ===== PANEL SAMPING (HAMBURGER) — dua versi persis bose.co.kr =====
+           Desktop (pc_slide_menu): hitam 300px, logo 150×40 (y50), menu rata tengah Poppins 18px ls 1px, putih 50%/aktif putih.
+           HP (mobile_slide_menu): hitam 300px, baris login 69px, menu rata kiri 14px tinggi 33px, aktif latar #ddd, panah submenu,
+           tombol X 32px di luar panel (x310, y17). */}
       <div className={`kr-ui fixed inset-0 z-[100] ${drawerOpen ? 'visible' : 'invisible pointer-events-none'}`} aria-hidden={!drawerOpen}>
-        <div className={`absolute inset-0 bg-black/50 transition-opacity duration-300 ${drawerOpen ? 'opacity-100' : 'opacity-0'}`} onClick={() => setDrawerOpen(false)} />
+        <div className={`absolute inset-0 bg-black/60 transition-opacity duration-300 ${drawerOpen ? 'opacity-100' : 'opacity-0'}`} onClick={() => setDrawerOpen(false)} />
+        <button type="button" aria-label="Tutup menu" onClick={() => setDrawerOpen(false)}
+          className={`md:hidden absolute left-[310px] top-[17px] w-[32px] h-[32px] flex items-center justify-center text-white transition-opacity duration-300 ${drawerOpen ? 'opacity-100' : 'opacity-0'}`}>
+          <X size={24} strokeWidth={1.4} />
+        </button>
         <nav aria-label="Menu utama"
-          className={`absolute left-0 top-0 h-full w-[300px] max-w-[85vw] bg-[#181818] text-white overflow-y-auto pt-[40px] pb-[40px] transition-transform duration-300 ${drawerOpen ? 'translate-x-0' : '-translate-x-full'}`}>
-          <button type="button" aria-label="Tutup menu" onClick={() => setDrawerOpen(false)}
-            className="absolute right-0 top-[8px] w-[48px] h-[47px] flex items-center justify-center text-white/50 hover:text-white">
-            <X size={24} strokeWidth={1.3} />
-          </button>
-          <Link href="/" onClick={() => setDrawerOpen(false)} aria-label="Bose — Beranda" className="relative block mx-auto mt-[10px] w-[150px] h-[40px]">
-            <Image src="/bose-logo.png" alt="Bose" fill sizes="150px" className="object-contain brightness-0 invert" />
-          </Link>
-          <ul className="mt-[16px] text-center">
-            {[{ label: 'HOME', href: '/' }, ...navItems].map((item) => (
-              <li key={item.label}>
-                <Link href={item.href} onClick={() => setDrawerOpen(false)}
-                  className={`font-poppins inline-block py-[6.5px] text-[18px] leading-[30.6px] tracking-[1px] transition-colors ${isActive(item.href) ? 'text-white' : 'text-white/50 hover:text-white'}`}>
-                  {item.label}
-                </Link>
-              </li>
-            ))}
-          </ul>
+          className={`absolute left-0 top-0 h-full w-[300px] max-w-[85vw] bg-[#181818] text-white overflow-y-auto transition-transform duration-300 ${drawerOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+          {/* --- versi HP --- */}
+          <div className="md:hidden">
+            <div className="h-[69px] px-[20px] flex items-center justify-between">
+              <span className="text-[14px] leading-[19px] text-white">{currentUser ? `Halo, ${(currentUser.displayName || currentUser.email || 'Pelanggan').split(' ')[0]}` : 'Silakan masuk dulu.'}</span>
+              <Link href={currentUser ? '/account' : '/login'} onClick={() => setDrawerOpen(false)}
+                className="h-[24px] px-[12px] flex items-center text-[12px] leading-[12px] text-white">
+                {currentUser ? 'Akun saya' : 'Masuk'}
+              </Link>
+            </div>
+            <ul className="mt-[10px]">
+              {[{ label: 'HOME', href: '/' } as { label: string; href: string; children?: { label: string; href: string }[] }, ...navItems].map((item) => {
+                const active = isActive(item.href);
+                const open = drawerTab === item.label;
+                return (
+                  <li key={item.label}>
+                    <div className={`relative flex items-center ${active ? 'bg-[#dddddd] text-[#181818]' : 'text-white'}`}>
+                      <Link href={item.href} onClick={() => setDrawerOpen(false)} className="flex-1 block pt-[9px] pb-[10px] px-[20px] text-[14px] leading-[14px]">
+                        {item.label}
+                      </Link>
+                      {item.children && item.children.length > 0 && (
+                        <button type="button" aria-label={`Sub menu ${item.label}`} aria-expanded={open} onClick={() => setDrawerTab(open ? null : item.label)}
+                          className="absolute right-[12px] top-0 h-full w-[36px] flex items-center justify-center">
+                          <ChevronDown size={18} strokeWidth={1.3} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
+                        </button>
+                      )}
+                    </div>
+                    {open && item.children && (
+                      <ul className="bg-[#222] py-[4px]">
+                        {item.children.map((c) => (
+                          <li key={c.label}>
+                            <Link href={c.href} onClick={() => setDrawerOpen(false)} className="block py-[8px] pl-[32px] pr-[20px] text-[13px] leading-[17px] text-[#aaa] hover:text-white">{c.label}</Link>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+
+          {/* --- versi desktop --- */}
+          <div className="hidden md:block pt-[40px] pb-[40px]">
+            <button type="button" aria-label="Tutup menu" onClick={() => setDrawerOpen(false)}
+              className="absolute right-0 top-[8px] w-[48px] h-[47px] flex items-center justify-center text-white/50 hover:text-white">
+              <X size={24} strokeWidth={1.3} />
+            </button>
+            <Link href="/" onClick={() => setDrawerOpen(false)} aria-label="Bose — Beranda" className="relative block mx-auto mt-[10px] w-[150px] h-[40px]">
+              <Image src="/bose-logo.png" alt="Bose" fill sizes="150px" className="object-contain brightness-0 invert" />
+            </Link>
+            <ul className="mt-[16px] text-center">
+              {[{ label: 'HOME', href: '/' }, ...navItems].map((item) => (
+                <li key={item.label}>
+                  <Link href={item.href} onClick={() => setDrawerOpen(false)}
+                    className={`font-poppins inline-block py-[6.5px] text-[18px] leading-[30.6px] tracking-[1px] transition-colors ${isActive(item.href) ? 'text-white' : 'text-white/50 hover:text-white'}`}>
+                    {item.label}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
         </nav>
       </div>
     </>
