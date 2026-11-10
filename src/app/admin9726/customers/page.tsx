@@ -7,7 +7,7 @@
   import { onAuthStateChanged, sendPasswordResetEmail, } from 'firebase/auth';
   import { useRouter } from 'next/navigation';
   import { normalizePhone } from '@/lib/phone';
-  import { Users, Search, User, Mail, Phone, KeyRound, UserMinus, RefreshCw, Shield, Store, X, Check, Wrench, Package, ShoppingCart, LayoutDashboard, PenTool, Ticket, Star, PhoneCall, BarChart2, Gauge, ClipboardCheck, Eye, PackageCheck, PackagePlus } from 'lucide-react';
+  import { Users, Search, User, Mail, Phone, KeyRound, UserMinus, RefreshCw, Shield, Store, X, Check, Wrench, Package, ShoppingCart, LayoutDashboard, PenTool, Ticket, Star, PhoneCall, BarChart2, Gauge, ClipboardCheck, Eye, EyeOff, PackageCheck, PackagePlus } from 'lucide-react';
   import { PremiumAlert, PremiumConfirm } from '@/lib/premiumAlert';
 
   const ROLES = [
@@ -79,6 +79,18 @@
     const [c360Units, setC360Units] = useState<any[]>([]);
     const [c360Tickets, setC360Tickets] = useState<any[]>([]);
     const [c360Loading, setC360Loading] = useState(false);
+
+    // [+] FITUR BARU: BULK SELECTION & RESET PASSWORD
+    const [selectedUids, setSelectedUids] = useState<string[]>([]);
+    const [resetModal, setResetModal] = useState<{
+      open: boolean;
+      uids: string[];
+      users: { id: string; name: string; email: string }[];
+      mode: 'DIRECT' | 'EMAIL';
+    } | null>(null);
+    const [newPasswordInput, setNewPasswordInput] = useState('boseindo26');
+    const [showPasswordText, setShowPasswordText] = useState(false);
+    const [isResetting, setIsResetting] = useState(false);
 
     const router = useRouter();
 
@@ -207,28 +219,126 @@
     };
 
     // ==========================================
-    // HANDLER ACTION: RESET PWD & DELETE
+    // HANDLER ACTION: BULK SELECTION & RESET PWD
     // ==========================================
-    const handleResetPassword = async (email: string, userId: string) => {
-      if (email === 'Email Not Synced') return PremiumAlert.fire({ title: 'Error', text: 'Email tidak valid atau belum tersinkronisasi.', icon: 'error' });
-      
-      const result = await PremiumConfirm.fire({
-        title: 'Reset Password?',
-        text: `Kirim tautan reset password ke email: ${email}?`,
-        icon: 'question',
-        confirmButtonText: 'Ya, Kirim Email'
-      });
+    const toggleSelectUid = (uid: string) => {
+      setSelectedUids(prev => prev.includes(uid) ? prev.filter(x => x !== uid) : [...prev, uid]);
+    };
 
-      if (result.isConfirmed) {
-        setActionLoadingId(userId);
-        try {
-          await sendPasswordResetEmail(auth, email);
-          PremiumAlert.fire({ title: 'Terkirim', text: 'Sukses! Email instruksi pembuatan password baru telah dikirim.', icon: 'success' });
-        } catch (error: any) {
-          PremiumAlert.fire({ title: 'Gagal', text: `Gagal mengirim email reset: ${error.message}`, icon: 'error' });
-        } finally {
-          setActionLoadingId(null);
+    const toggleSelectAll = () => {
+      if (selectedUids.length === filteredUsers.length) {
+        setSelectedUids([]);
+      } else {
+        setSelectedUids(filteredUsers.map(u => u.id));
+      }
+    };
+
+    const openResetPasswordSingle = (user: any) => {
+      setResetModal({
+        open: true,
+        uids: [user.id],
+        users: [{ id: user.id, name: user.fullName || `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email, email: user.email }],
+        mode: 'DIRECT'
+      });
+      setNewPasswordInput('boseindo26');
+      setShowPasswordText(false);
+    };
+
+    const openResetPasswordBulk = () => {
+      if (selectedUids.length === 0) {
+        return PremiumAlert.fire({ title: 'Pilih Akun Terlebih Dahulu', text: 'Centang setidaknya satu akun untuk direset password-nya.', icon: 'info' });
+      }
+      const targetUsers = filteredUsers
+        .filter(u => selectedUids.includes(u.id))
+        .map(u => ({ id: u.id, name: u.fullName || `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email, email: u.email }));
+
+      setResetModal({
+        open: true,
+        uids: selectedUids,
+        users: targetUsers,
+        mode: 'DIRECT'
+      });
+      setNewPasswordInput('boseindo26');
+      setShowPasswordText(false);
+    };
+
+    const handleExecuteReset = async () => {
+      if (!resetModal || resetModal.uids.length === 0) return;
+
+      if (resetModal.mode === 'DIRECT') {
+        const pass = newPasswordInput.trim();
+        if (!pass || pass.length < 6) {
+          return PremiumAlert.fire({ title: 'Password Terlalu Pendek', text: 'Password baru minimal 6 karakter.', icon: 'warning' });
         }
+
+        setIsResetting(true);
+        try {
+          const idToken = await auth.currentUser?.getIdToken();
+          const res = await fetch('/api/admin/users', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${idToken}`
+            },
+            body: JSON.stringify({
+              action: 'bulk-reset-password',
+              uids: resetModal.uids,
+              newPassword: pass
+            })
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            throw new Error(data.error || 'Gagal reset password');
+          }
+
+          await PremiumAlert.fire({
+            title: 'Reset Password Berhasil!',
+            html: `Berhasil mereset password untuk <b>${data.successCount} akun</b>.<br><br>Password baru: <span class="font-mono font-black text-lg bg-gray-100 px-3 py-1 rounded border border-gray-200 mt-2 inline-block">${pass}</span>`,
+            icon: 'success'
+          });
+          setResetModal(null);
+          setSelectedUids([]);
+        } catch (err: any) {
+          PremiumAlert.fire({ title: 'Gagal', text: err.message, icon: 'error' });
+        } finally {
+          setIsResetting(false);
+        }
+      } else {
+        // Mode EMAIL LINK
+        setIsResetting(true);
+        try {
+          let sentCount = 0;
+          for (const u of resetModal.users) {
+            if (u.email && u.email !== 'Email Not Synced') {
+              try {
+                await sendPasswordResetEmail(auth, u.email);
+                sentCount++;
+              } catch (e) {
+                console.warn(`Gagal kirim email ke ${u.email}:`, e);
+              }
+            }
+          }
+          await PremiumAlert.fire({
+            title: 'Email Terkirim!',
+            text: `Tautan reset password berhasil dikirim ke ${sentCount} email akun.`,
+            icon: 'success'
+          });
+          setResetModal(null);
+          setSelectedUids([]);
+        } catch (err: any) {
+          PremiumAlert.fire({ title: 'Gagal', text: err.message, icon: 'error' });
+        } finally {
+          setIsResetting(false);
+        }
+      }
+    };
+
+    const handleResetPassword = async (email: string, userId: string) => {
+      const user = users.find(u => u.id === userId);
+      if (user) {
+        openResetPasswordSingle(user);
+      } else {
+        openResetPasswordSingle({ id: userId, email, fullName: email });
       }
     };
 
@@ -330,13 +440,13 @@
         {/* [+] PREMIUM iOS EFFECT: Glass Toggle Tabs */}
         <div className="flex bg-black/5 backdrop-blur-md p-1.5 rounded-2xl w-max mb-8 border border-white/20 shadow-inner">
           <button 
-            onClick={() => setDirectoryTab('STAFF')} 
+            onClick={() => { setDirectoryTab('STAFF'); setSelectedUids([]); }} 
             className={`px-8 py-3 rounded-xl text-xs font-black uppercase tracking-widest transition-all ${directoryTab === 'STAFF' ? 'bg-white shadow-sm text-black' : 'text-gray-500 hover:text-black'}`}
           >
             Internal Staff
           </button>
           <button 
-            onClick={() => setDirectoryTab('CUSTOMERS')} 
+            onClick={() => { setDirectoryTab('CUSTOMERS'); setSelectedUids([]); }} 
             className={`px-8 py-3 rounded-xl text-xs font-black uppercase tracking-widest transition-all ${directoryTab === 'CUSTOMERS' ? 'bg-white shadow-sm text-black' : 'text-gray-500 hover:text-black'}`}
           >
             Customers
@@ -345,14 +455,57 @@
 
         {/* [+] PREMIUM iOS EFFECT: Rounded Table */}
         <div className="bg-white/80 backdrop-blur-xl border border-white/50 rounded-[24px] shadow-[0_8px_30px_rgb(0,0,0,0.04)] overflow-hidden">
-          <div className="flex items-center gap-2 p-6 bg-white/50 border-b border-gray-100 text-sm font-bold text-gray-700">
-            <Users size={18} /> Total {directoryTab === 'STAFF' ? 'Staff' : 'Customers'}: {filteredUsers.length}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-6 bg-white/50 border-b border-gray-100 text-sm font-bold text-gray-700">
+            <div className="flex items-center gap-3">
+              <Users size={18} />
+              <span>Total {directoryTab === 'STAFF' ? 'Staff' : 'Customers'}: {filteredUsers.length}</span>
+              {selectedUids.length > 0 && (
+                <span className="bg-blue-100 text-blue-800 text-xs px-2.5 py-0.5 rounded-full font-black">
+                  {selectedUids.length} dipilih
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              {selectedUids.length > 0 ? (
+                <>
+                  <button
+                    onClick={openResetPasswordBulk}
+                    className="bg-black hover:bg-gray-800 text-white px-4 py-2 rounded-xl text-xs font-black uppercase tracking-widest flex items-center gap-2 shadow-sm transition"
+                  >
+                    <KeyRound size={14} /> Bulk Reset Password ({selectedUids.length})
+                  </button>
+                  <button
+                    onClick={() => setSelectedUids([])}
+                    className="border border-gray-300 hover:bg-gray-100 text-gray-700 px-3 py-2 rounded-xl text-xs font-bold uppercase tracking-widest transition"
+                  >
+                    Batal
+                  </button>
+                </>
+              ) : (
+                <button
+                  onClick={toggleSelectAll}
+                  className="border border-gray-200 hover:border-black text-gray-600 hover:text-black px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5"
+                >
+                  Pilih Semua ({filteredUsers.length})
+                </button>
+              )}
+            </div>
           </div>
           
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-gray-50 border-b border-gray-200 text-[11px] uppercase tracking-widest text-gray-500">
+                  <th className="p-4 font-bold w-12 text-center">
+                    <input
+                      type="checkbox"
+                      checked={filteredUsers.length > 0 && selectedUids.length === filteredUsers.length}
+                      onChange={toggleSelectAll}
+                      className="h-4 w-4 rounded accent-black cursor-pointer"
+                      title={selectedUids.length === filteredUsers.length ? "Batal Pilih Semua" : "Pilih Semua"}
+                    />
+                  </th>
                   <th className="p-4 font-bold w-12 text-center">User</th>
                   <th className="p-4 font-bold">Profile Info</th>
                   <th className="p-4 font-bold">System Role</th>
@@ -362,14 +515,25 @@
               <tbody className="text-sm">
                 {filteredUsers.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="p-10 text-center text-gray-400 font-medium">
+                    <td colSpan={5} className="p-10 text-center text-gray-400 font-medium">
                       Tidak ada pelanggan yang cocok dengan pencarian "{searchTerm}".
                     </td>
                   </tr>
                 ) : (
-                  filteredUsers.map((user) => (
-                    <tr key={user.id} className={`border-b border-gray-100 transition-colors ${user.isApproved === false ? 'bg-yellow-50/50' : 'hover:bg-gray-50'}`}>
+                  filteredUsers.map((user) => {
+                    const isSelected = selectedUids.includes(user.id);
+                    return (
+                    <tr key={user.id} className={`border-b border-gray-100 transition-colors ${isSelected ? 'bg-blue-50/40' : user.isApproved === false ? 'bg-yellow-50/50' : 'hover:bg-gray-50'}`}>
                       
+                      <td className="p-4 text-center">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleSelectUid(user.id)}
+                          className="h-4 w-4 rounded accent-black cursor-pointer"
+                        />
+                      </td>
+
                       <td className="p-4">
                         <div className="w-10 h-10 bg-gray-100 border border-gray-200 rounded-full flex items-center justify-center text-sm font-black text-gray-500 uppercase mx-auto">
                           {user.fullName ? user.fullName.charAt(0) : user.firstName ? user.firstName.charAt(0) : <User size={16}/>}
@@ -450,11 +614,12 @@
                             </button>
                             
                             <button
-                              onClick={() => handleResetPassword(user.email, user.id)}
+                              onClick={() => openResetPasswordSingle(user)}
                               disabled={actionLoadingId === user.id}
                               className="flex items-center gap-1 bg-white border border-gray-300 text-gray-700 px-3 py-1.5 rounded text-xs font-bold hover:border-black transition disabled:opacity-50"
+                              title="Reset Password Akun"
                             >
-                              {actionLoadingId === user.id ? <RefreshCw className="w-3 h-3 animate-spin" /> : <KeyRound size={13} />} Pwd
+                              <KeyRound size={13} /> Pwd
                             </button>
                             
                             <button
@@ -469,8 +634,9 @@
                       </td>
 
                     </tr>
-                  ))
-                )}
+                  );
+                })
+              )}
               </tbody>
             </table>
           </div>
@@ -688,6 +854,143 @@
               <div className="p-5 border-t border-gray-100 shrink-0">
                 <button onClick={handleSaveAuthority} disabled={savingAuth} className="w-full bg-black text-white py-3 rounded-xl font-bold text-[11px] uppercase tracking-widest hover:bg-gray-800 transition disabled:opacity-50">
                   {savingAuth ? 'Menyimpan...' : 'Update Otoritas & Permission'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* [+] MODAL RESET PASSWORD (SINGLE & BULK) */}
+        {resetModal && (
+          <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[110] p-4 backdrop-blur-sm animate-in fade-in duration-200">
+            <div className="bg-white w-full max-w-lg rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+              <div className="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50/70 shrink-0">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center">
+                    <KeyRound size={20} />
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-black uppercase tracking-tight text-[#131317]">
+                      {resetModal.uids.length > 1 ? `Bulk Reset Password (${resetModal.uids.length} Akun)` : 'Reset Password Akun'}
+                    </h2>
+                    <p className="text-xs text-gray-500 font-medium">
+                      {resetModal.uids.length === 1 ? resetModal.users[0]?.name : `${resetModal.uids.length} akun terpilih`}
+                    </p>
+                  </div>
+                </div>
+                <button onClick={() => setResetModal(null)} className="text-gray-400 hover:text-black p-2 rounded-full hover:bg-gray-100 transition">
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="p-6 overflow-y-auto space-y-5 flex-1">
+                {/* LIST AKUN TERPILIH */}
+                <div>
+                  <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest block mb-2">
+                    Target Akun ({resetModal.users.length})
+                  </label>
+                  <div className="max-h-28 overflow-y-auto border border-gray-100 rounded-xl p-2 bg-gray-50/50 space-y-1">
+                    {resetModal.users.map((u, idx) => (
+                      <div key={idx} className="flex justify-between items-center text-xs px-2.5 py-1.5 bg-white rounded-lg border border-gray-100">
+                        <span className="font-bold text-gray-800 truncate max-w-[200px]">{u.name}</span>
+                        <span className="text-gray-400 text-[11px] font-mono truncate">{u.email}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* METODE RESET */}
+                <div>
+                  <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest block mb-2">
+                    Metode Reset
+                  </label>
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setResetModal({ ...resetModal, mode: 'DIRECT' })}
+                      className={`p-3.5 rounded-xl border text-left transition flex flex-col justify-between ${resetModal.mode === 'DIRECT' ? 'border-black bg-gray-50 shadow-sm' : 'border-gray-200 hover:border-gray-300'}`}
+                    >
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-xs font-black uppercase tracking-wider text-black">Set Langsung</span>
+                        {resetModal.mode === 'DIRECT' && <span className="w-2 h-2 rounded-full bg-blue-600"></span>}
+                      </div>
+                      <p className="text-[10px] text-gray-500 leading-tight">Password langsung berubah di sistem (disarankan untuk staf toko).</p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setResetModal({ ...resetModal, mode: 'EMAIL' })}
+                      className={`p-3.5 rounded-xl border text-left transition flex flex-col justify-between ${resetModal.mode === 'EMAIL' ? 'border-black bg-gray-50 shadow-sm' : 'border-gray-200 hover:border-gray-300'}`}
+                    >
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-xs font-black uppercase tracking-wider text-black">Link Email</span>
+                        {resetModal.mode === 'EMAIL' && <span className="w-2 h-2 rounded-full bg-blue-600"></span>}
+                      </div>
+                      <p className="text-[10px] text-gray-500 leading-tight">Kirim email instruksi ganti password ke masing-masing pengguna.</p>
+                    </button>
+                  </div>
+                </div>
+
+                {/* INPUT PASSWORD JIKA DIRECT */}
+                {resetModal.mode === 'DIRECT' && (
+                  <div className="space-y-2">
+                    <div className="flex justify-between items-center">
+                      <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest">
+                        Password Baru <span className="text-red-500">*</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setNewPasswordInput('boseindo26')}
+                        className="text-[10px] font-bold text-blue-600 hover:text-blue-800 underline uppercase tracking-wider"
+                      >
+                        Gunakan "boseindo26"
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <input
+                        type={showPasswordText ? "text" : "password"}
+                        value={newPasswordInput}
+                        onChange={e => setNewPasswordInput(e.target.value)}
+                        placeholder="Minimal 6 karakter"
+                        className="w-full border-2 border-gray-200 pr-10 pl-3.5 py-2.5 rounded-xl font-bold text-sm outline-none focus:border-black transition"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPasswordText(!showPasswordText)}
+                        className="absolute right-3 top-3 text-gray-400 hover:text-black transition"
+                        title={showPasswordText ? "Sembunyikan" : "Tampilkan"}
+                      >
+                        {showPasswordText ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
+                    <p className="text-[10px] text-gray-400">Semua akun terpilih akan direset password-nya menjadi password ini.</p>
+                  </div>
+                )}
+              </div>
+
+              <div className="p-6 border-t border-gray-100 bg-gray-50 flex gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setResetModal(null)}
+                  className="flex-1 border border-gray-300 text-gray-700 py-3 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-gray-100 transition"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExecuteReset}
+                  disabled={isResetting}
+                  className="flex-1 bg-black text-white py-3 rounded-xl font-bold text-xs uppercase tracking-widest hover:bg-gray-800 transition disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  {isResetting ? (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Memproses...
+                    </>
+                  ) : (
+                    <>
+                      <KeyRound size={14} /> Terapkan Reset
+                    </>
+                  )}
                 </button>
               </div>
             </div>

@@ -2,6 +2,67 @@ import { NextResponse } from 'next/server';
 import { dbAdmin } from '@/lib/firebaseAdmin';
 import * as admin from 'firebase-admin';
 
+export async function POST(request: Request) {
+  try {
+    const authHeader = request.headers.get('Authorization');
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return NextResponse.json({ error: 'Akses Ditolak! Token autentikasi tidak ditemukan.' }, { status: 401 });
+    }
+    const idToken = authHeader.split('Bearer ')[1];
+
+    let decodedToken;
+    try {
+      decodedToken = await admin.auth().verifyIdToken(idToken);
+    } catch {
+      return NextResponse.json({ error: 'Token tidak valid atau sudah kedaluwarsa. Silakan login ulang.' }, { status: 403 });
+    }
+
+    const executorDoc = await dbAdmin.collection('users').doc(decodedToken.uid).get();
+    const executorData = executorDoc.data();
+    if (executorData?.role !== 'SUPERADMIN') {
+      return NextResponse.json({ error: 'Akses Ditolak! Hanya Superadmin pusat yang memiliki otoritas untuk mereset password akun.' }, { status: 403 });
+    }
+
+    const body = await request.json();
+    const { action, uids, newPassword } = body;
+
+    if (action === 'reset-password' || action === 'bulk-reset-password') {
+      if (!Array.isArray(uids) || uids.length === 0) {
+        return NextResponse.json({ error: 'Daftar UID wajib disertakan.' }, { status: 400 });
+      }
+
+      const passwordToSet = (newPassword && typeof newPassword === 'string' && newPassword.trim().length >= 6)
+        ? newPassword.trim()
+        : 'boseindo26';
+
+      let successCount = 0;
+      const failures: { uid: string; error: string }[] = [];
+
+      for (const uid of uids) {
+        try {
+          await admin.auth().updateUser(uid, { password: passwordToSet });
+          successCount++;
+        } catch (e: any) {
+          failures.push({ uid, error: e.message || 'Gagal reset password' });
+        }
+      }
+
+      return NextResponse.json({
+        message: `Berhasil mereset password untuk ${successCount} akun.`,
+        successCount,
+        failureCount: failures.length,
+        failures: failures.length > 0 ? failures : undefined,
+        appliedPassword: passwordToSet,
+      }, { status: 200 });
+    }
+
+    return NextResponse.json({ error: 'Action tidak dikenal' }, { status: 400 });
+  } catch (error: any) {
+    console.error("❌ [API USERS POST ERROR]:", error);
+    return NextResponse.json({ error: error.message || 'Gagal memproses permintaan.' }, { status: 500 });
+  }
+}
+
 export async function DELETE(request: Request) {
   try {
     // 1. TANGKAP KTP DIGITAL (TOKEN) DARI HEADER

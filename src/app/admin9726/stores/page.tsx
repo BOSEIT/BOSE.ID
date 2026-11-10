@@ -26,8 +26,23 @@ export default function AdminStores() {
   const [loading, setLoading] = useState(true);
   
   const [showAddForm, setShowAddForm] = useState(false);
-  const [newStore, setNewStore] = useState({ name: '', type: 'BRANCH', address: '', mapsLink: '', waNumber: '' });
+  const [newStore, setNewStore] = useState({ name: '', code: '', type: 'BRANCH', floor: '', address: '', mapsLink: '', waNumber: '', accurateWarehouse: '' });
   const [selectedStore, setSelectedStore] = useState<any>(null);
+
+  // [+] STATE EDIT STORE
+  const [editStore, setEditStore] = useState<{
+    id: string;
+    name: string;
+    code: string;
+    type: string;
+    floor: string;
+    address: string;
+    mapsLink: string;
+    waNumber: string;
+    accurateWarehouse: string;
+    isServiceCenter: boolean;
+  } | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
   
   // [+] STATE UNTUK BRANCH 360° DASHBOARD
   const [storeTab, setStoreTab] = useState<'INVENTORY' | 'ANALYTICS' | 'SHIFTS'>('INVENTORY');
@@ -129,20 +144,94 @@ export default function AdminStores() {
     try {
       await setDoc(doc(db, "stores", storeId), {
         name: newStore.name.trim(),
+        code: newStore.code.trim().toUpperCase(),
         type: newStore.type,
-        address: newStore.address,
-        mapsLink: newStore.mapsLink,
+        floor: newStore.floor.trim(),
+        address: newStore.address.trim(),
+        mapsLink: newStore.mapsLink.trim(),
         waNumber: newStore.waNumber.trim() ? normalizePhone(newStore.waNumber) : '',
+        accurateWarehouse: newStore.accurateWarehouse.trim(),
         createdAt: new Date().toISOString(),
       });
 
       // Stok toko baru terisi sendiri dari gudang Accurate (isi kode gudangnya di stores/{id}.accurateWarehouse).
       PremiumAlert.fire({ title: 'Toko Ditambahkan!', text: `"${newStore.name}" berhasil didaftarkan. Stoknya akan terisi dari gudang Accurate dengan kode toko yang sama.`, icon: 'success', timer: 2500 });
       setShowAddForm(false);
-      setNewStore({ name: '', type: 'BRANCH', address: '', mapsLink: '', waNumber: '' });
+      setNewStore({ name: '', code: '', type: 'BRANCH', floor: '', address: '', mapsLink: '', waNumber: '', accurateWarehouse: '' });
       fetchData();
     } catch {
       PremiumAlert.fire({ title: 'Gagal', text: 'Gagal menambahkan toko. Coba lagi.', icon: 'error' });
+    }
+  };
+
+  const openEditModal = (store: any) => {
+    setEditStore({
+      id: store.id,
+      name: store.name || '',
+      code: store.code || '',
+      type: store.type || 'BRANCH',
+      floor: store.floor || '',
+      address: store.address || '',
+      mapsLink: store.mapsLink || '',
+      waNumber: store.waNumber || '',
+      accurateWarehouse: store.accurateWarehouse || '',
+      isServiceCenter: Boolean(store.isServiceCenter),
+    });
+  };
+
+  const handleSaveEditStore = async () => {
+    if (!editStore || !editStore.name.trim()) {
+      PremiumAlert.fire({ title: 'Nama Wajib Diisi', text: 'Masukkan nama toko terlebih dahulu.', icon: 'warning' });
+      return;
+    }
+    setIsSaving(true);
+    try {
+      const storeRef = doc(db, "stores", editStore.id);
+      const updatedData: any = {
+        name: editStore.name.trim(),
+        code: editStore.code.trim().toUpperCase(),
+        type: editStore.type,
+        floor: editStore.floor.trim(),
+        address: editStore.address.trim(),
+        mapsLink: editStore.mapsLink.trim(),
+        waNumber: editStore.waNumber.trim() ? normalizePhone(editStore.waNumber) : '',
+        accurateWarehouse: editStore.accurateWarehouse.trim(),
+        isServiceCenter: Boolean(editStore.isServiceCenter),
+        updatedAt: new Date().toISOString(),
+      };
+
+      const batch = writeBatch(db);
+      if (updatedData.isServiceCenter) {
+        stores.filter(s => s.isServiceCenter && s.id !== editStore.id).forEach(s => {
+          batch.update(doc(db, "stores", s.id), { isServiceCenter: false });
+        });
+      }
+      batch.update(storeRef, updatedData);
+      await batch.commit();
+
+      PremiumAlert.fire({
+        title: 'Toko Berhasil Diupdate!',
+        text: `Data "${updatedData.name}" berhasil disimpan.`,
+        icon: 'success',
+        timer: 2000,
+      });
+
+      setStores(prev => prev.map(s => {
+        if (s.id === editStore.id) return { ...s, ...updatedData };
+        if (updatedData.isServiceCenter && s.isServiceCenter) return { ...s, isServiceCenter: false };
+        return s;
+      }));
+
+      if (selectedStore && selectedStore.id === editStore.id) {
+        setSelectedStore((prev: any) => ({ ...prev, ...updatedData }));
+      }
+
+      setEditStore(null);
+    } catch (err) {
+      console.error("Gagal memperbarui toko:", err);
+      PremiumAlert.fire({ title: 'Gagal', text: 'Gagal memperbarui data toko. Coba lagi.', icon: 'error' });
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -260,20 +349,49 @@ export default function AdminStores() {
         {stores.map(store => {
           const storeStaff = staffList.filter(s => s.storeId === store.id);
           return (
-            <div key={store.id} onClick={() => { setSelectedStore(store); setStoreTab('INVENTORY'); fetchStoreAnalytics(store.id); }} className="bg-white border border-gray-200 p-6 rounded-xl shadow-sm hover:shadow-md transition cursor-pointer group">
-              <div className="flex justify-between items-start mb-4">
-                <h2 className="font-black text-lg uppercase tracking-tight group-hover:text-blue-600 transition">{store.name}</h2>
-                <div className="flex flex-col items-end gap-1.5 shrink-0">
-                  <span className={`text-[9px] font-black tracking-widest uppercase px-2 py-1 rounded ${store.type === 'MAIN' ? 'bg-black text-white' : 'bg-gray-100 text-gray-500'}`}>{store.type}</span>
-                  {store.isServiceCenter && (
-                    <span className="text-[9px] font-black tracking-widest uppercase px-2 py-1 rounded bg-indigo-100 text-indigo-700 flex items-center gap-1"><Wrench size={10}/> Service Center</span>
-                  )}
+            <div key={store.id} onClick={() => { setSelectedStore(store); setStoreTab('INVENTORY'); fetchStoreAnalytics(store.id); }} className="bg-white border border-gray-200 p-6 rounded-xl shadow-sm hover:shadow-md transition cursor-pointer group flex flex-col justify-between">
+              <div>
+                <div className="flex justify-between items-start mb-2 gap-2">
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h2 className="font-black text-lg uppercase tracking-tight group-hover:text-blue-600 transition truncate">{store.name}</h2>
+                      {store.code && (
+                        <span className="text-[10px] font-mono font-bold bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded shrink-0">
+                          {store.code}
+                        </span>
+                      )}
+                    </div>
+                    {store.floor && store.floor !== '-' && (
+                      <p className="text-[11px] font-bold text-blue-600 uppercase tracking-wider truncate mt-0.5">{store.floor}</p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openEditModal(store);
+                      }}
+                      className="p-1.5 hover:bg-gray-100 text-gray-400 hover:text-black rounded-lg transition"
+                      title="Edit Data Toko"
+                    >
+                      <Edit2 size={14} />
+                    </button>
+                    <span className={`text-[9px] font-black tracking-widest uppercase px-2 py-1 rounded ${store.type === 'MAIN' ? 'bg-black text-white' : 'bg-gray-100 text-gray-500'}`}>{store.type}</span>
+                  </div>
+                </div>
+
+                {store.isServiceCenter && (
+                  <div className="mb-2">
+                    <span className="text-[9px] font-black tracking-widest uppercase px-2 py-0.5 rounded bg-indigo-100 text-indigo-700 inline-flex items-center gap-1"><Wrench size={10}/> Service Center</span>
+                  </div>
+                )}
+
+                <div className="flex items-start gap-2 text-gray-500 text-xs font-medium mb-4">
+                  <MapPin size={14} className="shrink-0 mt-0.5" />
+                  <p className="line-clamp-2">{store.address || 'Belum ada alamat'}</p>
                 </div>
               </div>
-              <div className="flex items-start gap-2 text-gray-500 text-xs font-medium mb-4">
-                <MapPin size={14} className="shrink-0 mt-0.5" />
-                <p className="line-clamp-2">{store.address || 'Belum ada alamat'}</p>
-              </div>
+
               <div className="pt-4 border-t border-gray-100 flex justify-between items-center text-sm font-bold">
                 <div className="flex items-center gap-2 text-indigo-600"><Users size={16} /> {storeStaff.length} Staff</div>
                 <div className="text-gray-400 text-[10px] uppercase tracking-widest flex items-center gap-1 group-hover:text-black transition">Manage <ArrowDown size={12} className="-rotate-90"/></div>
@@ -285,45 +403,60 @@ export default function AdminStores() {
 
       {showAddForm && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 backdrop-blur-sm p-4">
-          <div className="bg-white w-full max-w-md p-8 rounded-xl shadow-2xl">
-            <h2 className="text-xl font-black uppercase tracking-tighter mb-6">Create New Branch</h2>
-            <div className="space-y-4">
+          <div className="bg-white w-full max-w-lg max-h-[90vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+            <div className="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50">
+              <h2 className="text-xl font-black uppercase tracking-tight flex items-center gap-2">
+                <Store size={20} /> Create New Branch
+              </h2>
+              <button onClick={() => setShowAddForm(false)} className="p-2 hover:bg-gray-200 rounded-full transition text-gray-400 hover:text-black">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="p-6 overflow-y-auto space-y-4 flex-1">
               <div>
-                <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Store Name</label>
-                <input value={newStore.name} onChange={e => setNewStore({...newStore, name: e.target.value})} placeholder="Misal: Toko Senayan" className="w-full border-b-2 border-gray-200 py-2 outline-none focus:border-black font-bold text-sm" />
+                <label className="text-[10px] font-bold text-gray-500 uppercase tracking-widest block mb-1">Store Name <span className="text-red-500">*</span></label>
+                <input value={newStore.name} onChange={e => setNewStore({...newStore, name: e.target.value})} placeholder="Misal: Bose Plaza Indonesia" className="w-full border border-gray-200 rounded-lg px-3.5 py-2.5 outline-none focus:border-black font-bold text-sm bg-white" />
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="text-[10px] font-bold text-gray-500 uppercase tracking-widest block mb-1">Kode Cabang</label>
+                  <input value={newStore.code} onChange={e => setNewStore({...newStore, code: e.target.value.toUpperCase()})} placeholder="Misal: PI, PIM" maxLength={10} className="w-full border border-gray-200 rounded-lg px-3.5 py-2.5 outline-none focus:border-black font-mono font-bold text-sm bg-white" />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-gray-500 uppercase tracking-widest block mb-1">Tipe Lokasi</label>
+                  <select value={newStore.type} onChange={e => setNewStore({...newStore, type: e.target.value})} className="w-full border border-gray-200 rounded-lg px-3.5 py-2.5 outline-none focus:border-black font-bold text-sm bg-white cursor-pointer">
+                    <option value="BRANCH">Toko Cabang (Retail POS & Pick-Up)</option>
+                    <option value="HQ">Toko Utama (HQ & Origin RajaOngkir)</option>
+                    <option value="MAIN">Gudang Utama (Pusat Suplai & Delivery)</option>
+                  </select>
+                </div>
               </div>
               <div>
-                <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Tipe Lokasi Operasional</label>
-                <select value={newStore.type} onChange={e => setNewStore({...newStore, type: e.target.value})} className="w-full border-b-2 border-gray-200 py-2 outline-none focus:border-black font-bold text-sm bg-white cursor-pointer">
-                  <option value="HQ">Toko Utama (HQ & Origin RajaOngkir)</option>
-                  <option value="BRANCH">Toko Cabang (Retail POS & Pick-Up)</option>
-                  <option value="MAIN">Gudang Utama (Pusat Suplai & Home Delivery)</option>
-                </select>
-                <p className="text-[9px] text-gray-400 mt-1.5 font-medium leading-tight">
-                  {newStore.type === 'HQ'
-                    ? '*Toko Utama bertindak sebagai pusat patokan (Origin) perhitungan ongkir RajaOngkir Website.'
-                    : newStore.type === 'MAIN' 
-                    ? '*Gudang utama disembunyikan dari pilihan Pick-Up In-Store kustomer.' 
-                    : '*Toko cabang akan muncul di website sebagai lokasi Pick-Up.'}
-                </p>
+                <label className="text-[10px] font-bold text-gray-500 uppercase tracking-widest block mb-1">Lantai / Unit Mall</label>
+                <input value={newStore.floor} onChange={e => setNewStore({...newStore, floor: e.target.value})} placeholder="Misal: Level 3 Unit 12A" className="w-full border border-gray-200 rounded-lg px-3.5 py-2.5 outline-none focus:border-black font-medium text-sm bg-white" />
               </div>
               <div>
-                <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Full Address</label>
-                <textarea value={newStore.address} onChange={e => setNewStore({...newStore, address: e.target.value})} className="w-full border-b-2 border-gray-200 py-2 outline-none focus:border-black font-medium text-sm resize-none" rows={3}></textarea>
-              </div>
-              {/* TAMBAHAN: Input Maps Link */}
-              <div>
-                <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Google Maps Link</label>
-                <input value={newStore.mapsLink} onChange={e => setNewStore({...newStore, mapsLink: e.target.value})} placeholder="https://maps.app.goo.gl/..." className="w-full border-b-2 border-gray-200 py-2 outline-none focus:border-black font-medium text-sm text-blue-600" />
+                <label className="text-[10px] font-bold text-gray-500 uppercase tracking-widest block mb-1">Full Address</label>
+                <textarea value={newStore.address} onChange={e => setNewStore({...newStore, address: e.target.value})} placeholder="Alamat lengkap toko..." className="w-full border border-gray-200 rounded-lg px-3.5 py-2.5 outline-none focus:border-black font-medium text-sm bg-white resize-none" rows={3}></textarea>
               </div>
               <div>
-                <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">No. WhatsApp Toko / Sales</label>
-                <input value={newStore.waNumber} onChange={e => setNewStore({...newStore, waNumber: e.target.value.replace(/[^0-9+]/g, '')})} placeholder="0812xxxxxxxx" className="w-full border-b-2 border-gray-200 py-2 outline-none focus:border-black font-medium text-sm" />
+                <label className="text-[10px] font-bold text-gray-500 uppercase tracking-widest block mb-1">Google Maps Link</label>
+                <input value={newStore.mapsLink} onChange={e => setNewStore({...newStore, mapsLink: e.target.value})} placeholder="https://maps.app.goo.gl/..." className="w-full border border-gray-200 rounded-lg px-3.5 py-2.5 outline-none focus:border-black font-medium text-sm text-blue-600 bg-white" />
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="text-[10px] font-bold text-gray-500 uppercase tracking-widest block mb-1">No. WhatsApp Toko / Sales</label>
+                  <input value={newStore.waNumber} onChange={e => setNewStore({...newStore, waNumber: e.target.value.replace(/[^0-9+]/g, '')})} placeholder="0812xxxxxxxx" className="w-full border border-gray-200 rounded-lg px-3.5 py-2.5 outline-none focus:border-black font-medium text-sm bg-white" />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-gray-500 uppercase tracking-widest block mb-1">Kode Gudang Accurate</label>
+                  <input value={newStore.accurateWarehouse} onChange={e => setNewStore({...newStore, accurateWarehouse: e.target.value})} placeholder="Misal: SIM - PIM" className="w-full border border-gray-200 rounded-lg px-3.5 py-2.5 outline-none focus:border-black font-medium text-sm bg-white" />
+                </div>
               </div>
             </div>
-            <div className="mt-8 flex gap-3">
-              <button onClick={handleAddStore} className="flex-1 bg-black text-white py-3 font-bold text-xs uppercase tracking-widest rounded hover:bg-gray-800">Save Store</button>
-              <button onClick={() => setShowAddForm(false)} className="flex-1 border border-black text-black py-3 font-bold text-xs uppercase tracking-widest rounded hover:bg-gray-50">Cancel</button>
+            <div className="p-6 border-t border-gray-100 bg-gray-50 flex gap-3">
+              <button onClick={() => setShowAddForm(false)} className="flex-1 border border-gray-300 text-gray-700 py-3 font-bold text-xs uppercase tracking-widest rounded-lg hover:bg-gray-100 transition">Cancel</button>
+              <button onClick={handleAddStore} className="flex-1 bg-black text-white py-3 font-bold text-xs uppercase tracking-widest rounded-lg hover:bg-gray-800 transition">Save Store</button>
             </div>
           </div>
         </div>
@@ -332,52 +465,59 @@ export default function AdminStores() {
       {selectedStore && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 backdrop-blur-sm p-4">
           <div className="bg-white w-full max-w-4xl max-h-[90vh] rounded-xl shadow-2xl flex flex-col overflow-hidden">
-            <div className="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50">
-              <div>
-                <h2 className="text-2xl font-black uppercase tracking-tighter">{selectedStore.name}</h2>
-                <p className="text-xs text-gray-500 font-medium mt-1"><MapPin size={12} className="inline mr-1"/> {selectedStore.address}</p>
-                {/* TAMBAHAN: Tombol Cek Maps di Admin */}
-                {selectedStore.mapsLink && (
-                  <a href={selectedStore.mapsLink} target="_blank" rel="noopener noreferrer" className="inline-block mt-2 text-[10px] bg-blue-100 text-blue-600 px-2 py-1 font-bold uppercase tracking-widest rounded hover:bg-blue-200">
-                    Open in Maps
-                  </a>
+            <div className="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50 gap-4 flex-wrap">
+              <div className="flex-1 min-w-[240px]">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-2xl font-black uppercase tracking-tighter">{selectedStore.name}</h2>
+                  {selectedStore.code && (
+                    <span className="text-xs font-mono font-black tracking-wider bg-gray-200 text-gray-700 px-2 py-0.5 rounded">
+                      {selectedStore.code}
+                    </span>
+                  )}
+                  <span className={`text-[9px] font-black tracking-widest uppercase px-2 py-0.5 rounded ${selectedStore.type === 'MAIN' ? 'bg-black text-white' : 'bg-gray-200 text-gray-600'}`}>
+                    {selectedStore.type}
+                  </span>
+                </div>
+                {selectedStore.floor && selectedStore.floor !== '-' && (
+                  <p className="text-xs text-blue-600 font-bold uppercase tracking-wider mt-0.5">{selectedStore.floor}</p>
                 )}
-                {/* No. WA toko/sales — tujuan WA otomatis pengingat unit servis yang di-drop di toko ini */}
-                <button
-                  onClick={async () => {
-                    const { value, isConfirmed } = await PremiumAlert.fire({
-                      title: 'No. WhatsApp Toko / Sales',
-                      text: 'Menerima WA otomatis pengingat unit servis (yang di-drop di toko ini) yang belum diambil pelanggan.',
-                      input: 'tel',
-                      inputValue: selectedStore.waNumber || '',
-                      inputPlaceholder: '0812xxxxxxxx',
-                      showCancelButton: true,
-                      confirmButtonText: 'Simpan',
-                      cancelButtonText: 'Batal',
-                    });
-                    if (!isConfirmed) return;
-                    const waNumber = String(value || '').trim() ? normalizePhone(String(value)) : '';
-                    try {
-                      await updateDoc(doc(db, "stores", selectedStore.id), { waNumber });
-                      setSelectedStore({ ...selectedStore, waNumber });
-                      setStores(prev => prev.map(st => st.id === selectedStore.id ? { ...st, waNumber } : st));
-                    } catch {
-                      PremiumAlert.fire({ title: 'Gagal', text: 'Gagal menyimpan nomor WA toko.', icon: 'error' });
-                    }
-                  }}
-                  className="inline-block mt-2 ml-2 text-[10px] bg-green-100 text-green-700 px-2 py-1 font-bold uppercase tracking-widest rounded hover:bg-green-200"
-                >
-                  WA: {selectedStore.waNumber || 'Belum diset'}
-                </button>
+                <p className="text-xs text-gray-500 font-medium mt-1"><MapPin size={12} className="inline mr-1"/> {selectedStore.address || 'Belum ada alamat'}</p>
+                
+                <div className="flex flex-wrap items-center gap-2 mt-2">
+                  {selectedStore.mapsLink && (
+                    <a href={selectedStore.mapsLink} target="_blank" rel="noopener noreferrer" className="text-[10px] bg-blue-100 text-blue-600 px-2.5 py-1 font-bold uppercase tracking-widest rounded hover:bg-blue-200">
+                      Open in Maps
+                    </a>
+                  )}
+                  <button
+                    onClick={() => openEditModal(selectedStore)}
+                    className="text-[10px] bg-green-100 text-green-700 px-2.5 py-1 font-bold uppercase tracking-widest rounded hover:bg-green-200"
+                    title="Klik untuk ubah data toko termasuk no WA"
+                  >
+                    WA: {selectedStore.waNumber || 'Belum diset'}
+                  </button>
+                  {selectedStore.accurateWarehouse && (
+                    <span className="text-[10px] bg-purple-100 text-purple-700 px-2.5 py-1 font-bold uppercase tracking-widest rounded">
+                      Gudang Accurate: {selectedStore.accurateWarehouse}
+                    </span>
+                  )}
+                </div>
               </div>
-              <div className="flex items-center gap-4">
-                {/* TOMBOL SERVICE CENTER — walk-in di toko ini langsung ke antrean teknisi, skip kirim-internal */}
+              <div className="flex items-center gap-2 flex-wrap">
+                {/* TOMBOL EDIT TOKO */}
+                <button
+                  onClick={() => openEditModal(selectedStore)}
+                  className="bg-black hover:bg-gray-800 text-white px-3 py-1.5 rounded text-[10px] font-bold uppercase tracking-widest transition flex items-center gap-1.5 shadow-sm"
+                >
+                  <Edit2 size={12}/> Edit Data Toko
+                </button>
+                {/* TOMBOL SERVICE CENTER */}
                 <button onClick={() => handleToggleServiceCenter(selectedStore)} className={`px-3 py-1.5 rounded text-[10px] font-bold uppercase tracking-widest transition flex items-center gap-1 border ${selectedStore.isServiceCenter ? 'bg-indigo-600 border-indigo-600 text-white hover:bg-indigo-700' : 'text-indigo-600 border-indigo-500 hover:bg-indigo-500 hover:text-white'}`}>
-                  <Wrench size={12}/> {selectedStore.isServiceCenter ? 'Service Center Aktif' : 'Set sebagai Service Center'}
+                  <Wrench size={12}/> {selectedStore.isServiceCenter ? 'Service Center Aktif' : 'Set Service Center'}
                 </button>
                 {/* TOMBOL HAPUS TOKO */}
                 <button onClick={() => handleDeleteStore(selectedStore.id, selectedStore.type)} className="text-red-500 hover:text-white hover:bg-red-500 border border-red-500 px-3 py-1.5 rounded text-[10px] font-bold uppercase tracking-widest transition flex items-center gap-1">
-                  <Trash2 size={12}/> Delete Store
+                  <Trash2 size={12}/> Hapus
                 </button>
                 <button onClick={() => setSelectedStore(null)} className="p-2 hover:bg-gray-200 rounded-full transition"><X size={20}/></button>
               </div>
@@ -672,6 +812,180 @@ export default function AdminStores() {
 
                 </>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {editStore && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[70] backdrop-blur-sm p-4">
+          <div className="bg-white w-full max-w-lg max-h-[90vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+            <div className="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50/80">
+              <div>
+                <h2 className="text-xl font-black uppercase tracking-tight flex items-center gap-2">
+                  <Edit2 size={18} /> Edit Data Toko
+                </h2>
+                <p className="text-[11px] text-gray-500 font-medium mt-0.5">
+                  ID Sistem: <span className="font-mono font-bold text-gray-700 bg-gray-200/70 px-1.5 py-0.5 rounded">{editStore.id}</span>
+                </p>
+              </div>
+              <button 
+                onClick={() => setEditStore(null)} 
+                className="p-2 hover:bg-gray-200 rounded-full transition text-gray-400 hover:text-black"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-4 flex-1">
+              <div>
+                <label className="text-[10px] font-bold text-gray-500 uppercase tracking-widest block mb-1">
+                  Nama Toko / Branch Name <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={editStore.name}
+                  onChange={e => setEditStore({ ...editStore, name: e.target.value })}
+                  placeholder="Misal: Bose Pondok Indah Mall"
+                  className="w-full border border-gray-200 rounded-lg px-3.5 py-2.5 outline-none focus:border-black font-bold text-sm bg-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="text-[10px] font-bold text-gray-500 uppercase tracking-widest block mb-1">
+                    Kode Singkatan
+                  </label>
+                  <input
+                    type="text"
+                    value={editStore.code}
+                    onChange={e => setEditStore({ ...editStore, code: e.target.value.toUpperCase() })}
+                    placeholder="Misal: PIM, PLG"
+                    maxLength={10}
+                    className="w-full border border-gray-200 rounded-lg px-3.5 py-2.5 outline-none focus:border-black font-mono font-bold text-sm bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-gray-500 uppercase tracking-widest block mb-1">
+                    Tipe Lokasi
+                  </label>
+                  <select
+                    value={editStore.type}
+                    onChange={e => setEditStore({ ...editStore, type: e.target.value })}
+                    className="w-full border border-gray-200 rounded-lg px-3.5 py-2.5 outline-none focus:border-black font-bold text-sm bg-white cursor-pointer"
+                  >
+                    <option value="BRANCH">Toko Cabang (Retail POS & Pick-Up)</option>
+                    <option value="HQ">Toko Utama (HQ & Origin Ongkir)</option>
+                    <option value="MAIN">Gudang Utama (Pusat Suplai & Delivery)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="text-[10px] font-bold text-gray-500 uppercase tracking-widest block mb-1">
+                  Lantai / Unit Lokasi Mall
+                </label>
+                <input
+                  type="text"
+                  value={editStore.floor}
+                  onChange={e => setEditStore({ ...editStore, floor: e.target.value })}
+                  placeholder="Misal: LT 1, South Skywalk No. S 114"
+                  className="w-full border border-gray-200 rounded-lg px-3.5 py-2.5 outline-none focus:border-black font-medium text-sm bg-white"
+                />
+              </div>
+
+              <div>
+                <label className="text-[10px] font-bold text-gray-500 uppercase tracking-widest block mb-1">
+                  Alamat Lengkap
+                </label>
+                <textarea
+                  value={editStore.address}
+                  onChange={e => setEditStore({ ...editStore, address: e.target.value })}
+                  placeholder="Alamat lengkap lokasi cabang..."
+                  rows={3}
+                  className="w-full border border-gray-200 rounded-lg px-3.5 py-2.5 outline-none focus:border-black font-medium text-sm bg-white resize-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-[10px] font-bold text-gray-500 uppercase tracking-widest block mb-1">
+                  Link Google Maps
+                </label>
+                <input
+                  type="url"
+                  value={editStore.mapsLink}
+                  onChange={e => setEditStore({ ...editStore, mapsLink: e.target.value })}
+                  placeholder="https://maps.app.goo.gl/..."
+                  className="w-full border border-gray-200 rounded-lg px-3.5 py-2.5 outline-none focus:border-black font-medium text-sm text-blue-600 bg-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="text-[10px] font-bold text-gray-500 uppercase tracking-widest block mb-1">
+                    No. WhatsApp Toko / Sales
+                  </label>
+                  <input
+                    type="tel"
+                    value={editStore.waNumber}
+                    onChange={e => setEditStore({ ...editStore, waNumber: e.target.value.replace(/[^0-9+]/g, '') })}
+                    placeholder="0812xxxxxxxx"
+                    className="w-full border border-gray-200 rounded-lg px-3.5 py-2.5 outline-none focus:border-black font-medium text-sm bg-white"
+                  />
+                  <p className="text-[9px] text-gray-400 mt-1">Untuk notifikasi WA otomatis</p>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-500 uppercase tracking-widest block mb-1">
+                    Kode Gudang Accurate
+                  </label>
+                  <input
+                    type="text"
+                    value={editStore.accurateWarehouse}
+                    onChange={e => setEditStore({ ...editStore, accurateWarehouse: e.target.value })}
+                    placeholder="Misal: SIM - PIM"
+                    className="w-full border border-gray-200 rounded-lg px-3.5 py-2.5 outline-none focus:border-black font-medium text-sm bg-white"
+                  />
+                  <p className="text-[9px] text-gray-400 mt-1">Sinkronisasi stok Accurate</p>
+                </div>
+              </div>
+
+              {/* Checkbox Service Center */}
+              <div className="p-3.5 bg-indigo-50/60 border border-indigo-100 rounded-xl flex items-start gap-3">
+                <input
+                  type="checkbox"
+                  id="editIsServiceCenter"
+                  checked={editStore.isServiceCenter}
+                  onChange={e => setEditStore({ ...editStore, isServiceCenter: e.target.checked })}
+                  className="mt-1 h-4 w-4 rounded text-indigo-600 focus:ring-indigo-500 border-gray-300 cursor-pointer"
+                />
+                <label htmlFor="editIsServiceCenter" className="cursor-pointer text-xs">
+                  <span className="font-bold text-indigo-900 block flex items-center gap-1.5">
+                    <Wrench size={12} className="text-indigo-600" /> Jadikan sebagai Service Center Resmi
+                  </span>
+                  <span className="text-[10px] text-indigo-700/80 block mt-0.5 leading-relaxed">
+                    Walk-in ticket di cabang ini akan langsung masuk antrean teknisi (bengkel fisik ada di toko ini).
+                  </span>
+                </label>
+              </div>
+            </div>
+
+            <div className="p-6 border-t border-gray-100 bg-gray-50 flex gap-3">
+              <button
+                type="button"
+                onClick={() => setEditStore(null)}
+                className="flex-1 border border-gray-300 text-gray-700 py-3 font-bold text-xs uppercase tracking-widest rounded-lg hover:bg-gray-100 transition"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveEditStore}
+                disabled={isSaving}
+                className="flex-1 bg-black text-white py-3 font-bold text-xs uppercase tracking-widest rounded-lg hover:bg-gray-800 transition disabled:opacity-50"
+              >
+                {isSaving ? 'Menyimpan...' : 'Simpan Perubahan'}
+              </button>
             </div>
           </div>
         </div>
