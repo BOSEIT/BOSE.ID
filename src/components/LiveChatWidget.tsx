@@ -252,7 +252,7 @@ export default function LiveChatWidget() {
       {/* Floating button */}
       <button
         onClick={() => setIsOpen(o => !o)}
-        className="fixed bottom-6 right-6 z-50 w-14 h-14 bg-[#131317] text-white rounded-full shadow-2xl flex items-center justify-center hover:scale-110 transition-transform"
+        className="livechat-fab fixed bottom-6 right-6 z-50 w-14 h-14 bg-[#131317] text-white rounded-full shadow-2xl flex items-center justify-center hover:scale-110 transition-transform"
         aria-label="Live Chat"
       >
         {isOpen ? <ChevronDown size={22} /> : <MessageCircle size={22} />}
@@ -265,7 +265,7 @@ export default function LiveChatWidget() {
 
       {/* Chat panel */}
       {isOpen && (
-        <div className="fixed bottom-24 right-6 z-50 w-[calc(100vw-2.5rem)] max-w-[340px] max-h-[520px] flex flex-col bg-white border border-gray-200 rounded-2xl shadow-2xl overflow-hidden">
+        <div className="livechat-panel fixed bottom-24 right-6 z-50 w-[calc(100vw-2.5rem)] max-w-[340px] max-h-[520px] flex flex-col bg-white border border-gray-200 rounded-2xl shadow-2xl overflow-hidden">
           {/* Header */}
           <div className="bg-[#131317] text-white px-5 py-4 flex items-center justify-between shrink-0">
             <div>

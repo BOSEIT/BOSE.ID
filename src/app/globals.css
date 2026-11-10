@@ -313,3 +313,9 @@ body:not(:has(.admin-shell)) [class*="rounded-"]:not([class*="rounded-full"]):no
   outline: none;
 }
 .kr-checkout label { font-size: 13px; }
+
+/* PDP HP: bar beli menempel di bawah (.kr-buybar) — naikkan tombol & panel live chat ke atas bar supaya tidak tertutup */
+@media (max-width: 767.98px) {
+  body:has(.kr-buybar) .livechat-fab { bottom: calc(80px + env(safe-area-inset-bottom)); right: 15px; }
+  body:has(.kr-buybar) .livechat-panel { bottom: calc(148px + env(safe-area-inset-bottom)); }
+}

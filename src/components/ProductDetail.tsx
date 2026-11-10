@@ -1214,7 +1214,7 @@ export default function ProductDetail({ product }: { product: any }) {
 
       {/* Bar beli menempel di bawah — khusus HP, seperti bose.co.kr (ikon keranjang + tombol beli hitam) */}
       {!isSoldOutLive && (
-        <div className="kr-ui md:hidden fixed bottom-0 inset-x-0 z-50 bg-white border-t border-[#e8e8e8] px-[15px] pt-[10px] pb-[calc(10px+env(safe-area-inset-bottom))] flex gap-[8px]">
+        <div className="kr-ui kr-buybar md:hidden fixed bottom-0 inset-x-0 z-50 bg-white border-t border-[#e8e8e8] px-[15px] pt-[10px] pb-[calc(10px+env(safe-area-inset-bottom))] flex gap-[8px]">
           <button type="button" onClick={() => doAddToCart()} aria-label="Tambah ke keranjang"
             className="shrink-0 w-[48px] h-[48px] border border-[rgba(24,24,24,0.2)] flex items-center justify-center text-[#181818]">
             <ShoppingCartIcon />
