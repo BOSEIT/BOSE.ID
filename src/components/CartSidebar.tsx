@@ -6,6 +6,7 @@ import Image from 'next/image'; // <-- TAMBAHAN IMPORT INI
 import { X, Trash2, Plus, Minus, Lock, ShoppingBag, } from 'lucide-react';
 import { PremiumConfirm } from '@/lib/premiumAlert';
 import { useRouter, usePathname, } from 'next/navigation';
+import { checkoutHref } from '@/lib/authNav';
 
 export default function CartSidebar() {
   const { cart, isOpen, toggleCart, removeFromCart, updateQuantity } = useCartStore();
@@ -25,9 +26,9 @@ export default function CartSidebar() {
   // Hitung total harga
   const totalPrice = validCart.reduce((total, item) => total + (item.price * item.quantity), 0);
 
-  const handleCheckout = () => {
+  const handleCheckout = async () => {
     toggleCart(); // Tutup pop-up
-    router.push('/checkout'); // Lanjut ke halaman checkout
+    router.push(await checkoutHref()); // Belum masuk → halaman masuk versi pesanan (ada "Beli tanpa akun")
   };
 
   return (

@@ -229,7 +229,7 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
                 <>
                   <Link href="/login" className="hover:opacity-70">MASUK</Link>
                   <span className="mx-[18px] h-[11px] w-px bg-white/50" aria-hidden="true" />
-                  <Link href="/login" className="hover:opacity-70">DAFTAR</Link>
+                  <Link href="/join" className="hover:opacity-70">DAFTAR</Link>
                 </>
               )}
             </div>

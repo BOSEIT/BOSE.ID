@@ -15,6 +15,7 @@ export default function TrackOrderPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [autoRun, setAutoRun] = useState(false);
 
   // Auto-fill dari URL params (?id=xxx&email=xxx)
   useEffect(() => {
@@ -25,6 +26,8 @@ export default function TrackOrderPage() {
     if (id) setSearchInput(id);
     else if (resi) setSearchInput(resi);
     if (email) setEmailInput(email);
+    // Datang dari tab "Lacak pesanan tamu" di halaman masuk → langsung cari.
+    if (params.get('auto') === '1' && (id || resi) && email) setAutoRun(true);
   }, []);
 
   // Cek status login untuk bypass email verification
@@ -78,6 +81,13 @@ export default function TrackOrderPage() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (!autoRun || !searchInput || !emailInput) return;
+    setAutoRun(false);
+    handleTrack();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoRun, searchInput, emailInput]);
 
   return (
     <main className="min-h-screen bg-white text-[#131317] font-sans flex flex-col">

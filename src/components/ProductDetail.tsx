@@ -15,6 +15,7 @@ import { db, auth } from '@/lib/firebase';
 import { doc, getDoc, getDocs, collection, query, where, addDoc, orderBy, serverTimestamp } from 'firebase/firestore';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { sanityImageUrl, getSanityImageUrl, type SanityImageRef } from '@/lib/sanityImage';
+import { checkoutHref } from '@/lib/authNav';
 
 
 // Feature flags — flip to true when the feature is ready to launch
@@ -877,7 +878,7 @@ export default function ProductDetail({ product }: { product: any }) {
               </div>
             ) : (
               <div className="mt-[34px] grid grid-cols-3 gap-[8px]">
-                <button type="button" onClick={() => { doAddToCart(true); window.location.href = '/checkout'; }}
+                <button type="button" onClick={() => { doAddToCart(true); checkoutHref().then((h) => { window.location.href = h; }); }}
                   className="h-[46px] bg-[#181818] border border-[#181818] text-white text-[14px] hover:bg-black">
                   {isPreorder ? 'Pre-order' : 'Beli Sekarang'}
                 </button>
@@ -1219,7 +1220,7 @@ export default function ProductDetail({ product }: { product: any }) {
             className="shrink-0 w-[48px] h-[48px] border border-[rgba(24,24,24,0.2)] flex items-center justify-center text-[#181818]">
             <ShoppingCartIcon />
           </button>
-          <button type="button" onClick={() => { doAddToCart(true); window.location.href = '/checkout'; }}
+          <button type="button" onClick={() => { doAddToCart(true); checkoutHref().then((h) => { window.location.href = h; }); }}
             className="flex-1 h-[48px] bg-[#181818] text-white text-[16px]">
             {isPreorder ? 'Pre-order' : 'Beli Sekarang'}
           </button>

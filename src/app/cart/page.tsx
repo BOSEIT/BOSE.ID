@@ -19,6 +19,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { auth } from '@/lib/firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 import { PremiumConfirm } from '@/lib/premiumAlert';
+import { checkoutHref, ORDER_LOGIN_HREF } from '@/lib/authNav';
 import KrRail from '@/components/home/KrRail';
 import ProductCard from '@/components/ProductCard';
 
@@ -106,7 +107,7 @@ export default function CartPage() {
               </div>
               {!isLoggedIn && (
                 <p className="text-[13px] text-[#757575] mt-[12px]">
-                  Punya akun? <Link href="/login" className="text-[#181818] underline underline-offset-2">Masuk</Link> untuk mengumpulkan Bose Points dan checkout lebih cepat.
+                  Punya akun? <Link href={ORDER_LOGIN_HREF} className="text-[#181818] underline underline-offset-2">Masuk</Link> untuk mengumpulkan Bose Points dan checkout lebih cepat.
                 </p>
               )}
 
@@ -189,7 +190,7 @@ export default function CartPage() {
                   <span className="text-[18px] lg:text-[20px] font-bold">Total pesanan</span>
                   <span className="text-[20px] font-bold">{rp(subtotal)}</span>
                 </div>
-                <button type="button" onClick={() => router.push('/checkout')}
+                <button type="button" onClick={async () => router.push(await checkoutHref())}
                   className="w-full h-[48px] mt-[16px] bg-[#181818] text-white text-[16px] rounded-[8px] flex items-center justify-center gap-[8px]">
                   Pesan <span className="w-[20px] h-[20px] rounded-full bg-white text-[#181818] text-[12px] leading-[20px] font-bold">{cart.length}</span>
                 </button>

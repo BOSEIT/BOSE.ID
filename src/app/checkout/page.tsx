@@ -14,6 +14,7 @@ import { PremiumAlert, PremiumConfirm } from '@/lib/premiumAlert';
 import { collection, getDocs, doc, addDoc, updateDoc, getDoc, query, where, increment } from 'firebase/firestore';
 import { createClient } from 'next-sanity';
 import { isCheckoutPreviewClient } from '@/lib/previewMode';
+import { ORDER_LOGIN_HREF } from '@/lib/authNav';
 import { baseProductId } from '@/lib/productKey';
 
 const sanityClient = createClient({
@@ -700,7 +701,7 @@ export default function CheckoutPage() {
                 <div className="bg-white">
                   <div className="flex justify-between items-center mb-8 border-b border-gray-100 pb-4">
                     <h3 className="font-bold uppercase tracking-widest text-[13px]">Data pemesan</h3>
-                    <Link href="/login" className="text-[11px] font-bold text-gray-500 hover:text-black underline underline-offset-4 flex items-center gap-1">Sudah punya akun? Masuk</Link>
+                    <Link href={ORDER_LOGIN_HREF} className="text-[11px] font-bold text-gray-500 hover:text-black underline underline-offset-4 flex items-center gap-1">Sudah punya akun? Masuk</Link>
                   </div>
                   
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-x-[10px] gap-y-[14px]">
