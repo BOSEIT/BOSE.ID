@@ -10,6 +10,11 @@ import {
 import { signInAnonymously, onAuthStateChanged } from 'firebase/auth';
 import { useChatFocusStore } from '@/store/chatFocus';
 import { usePathname } from 'next/navigation';
+import { DEFAULT_QUICK, type BotReply } from '@/lib/bot/engine';
+
+type BotMsg = { from: 'bot' | 'user'; text: string; reply?: BotReply };
+const BOT_KEY = 'bose_bot_msgs';
+const BOT_HELLO: BotMsg = { from: 'bot', text: 'Halo! 👋 Saya Asisten Bose. Tanyakan harga, warna, stok, promo, garansi, atau pengiriman — atau pilih topik di bawah.', reply: { text: '', quick: DEFAULT_QUICK } };
 
 const WA_NUMBER = '628111000888'; // WhatsApp resmi (sama dengan footer & halaman layanan)
 const GREET_KEY = 'bose_chat_greet_closed';
@@ -72,7 +77,11 @@ export default function LiveChatWidget() {
   const [isOpen, setIsOpen] = useState(false);
   const pathname = usePathname();
   const [showGreet, setShowGreet] = useState(false);
-  const [view, setView] = useState<'home' | 'chat'>('home');
+  const [view, setView] = useState<'home' | 'chat' | 'bot'>('home');
+  const [botMsgs, setBotMsgs] = useState<BotMsg[]>([BOT_HELLO]);
+  const [botInput, setBotInput] = useState('');
+  const [botBusy, setBotBusy] = useState(false);
+  const botEndRef = useRef<HTMLDivElement>(null);
   // Pengaturan widget (Sanity: Pengaturan Situs → [V2] Widget Live Chat). Live chat dengan staf default MATI → semua ke WhatsApp.
   const [cfg, setCfg] = useState<{ hero?: string; title?: string; welcome?: string; greeting?: string; liveChatEnabled?: boolean }>({});
   const liveOn = cfg.liveChatEnabled === true;
@@ -271,6 +280,32 @@ export default function LiveChatWidget() {
     return ts.toDate().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
   };
 
+  // Riwayat Asisten Bose per sesi browser
+  useEffect(() => {
+    try { const raw = sessionStorage.getItem(BOT_KEY); if (raw) setBotMsgs(JSON.parse(raw)); } catch { /* abaikan */ }
+  }, []);
+  useEffect(() => {
+    try { sessionStorage.setItem(BOT_KEY, JSON.stringify(botMsgs.slice(-40))); } catch { /* abaikan */ }
+    botEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [botMsgs, view]);
+  const askBot = async (q: string) => {
+    const text = q.trim();
+    if (!text || botBusy) return;
+    if (/^chat dengan tim kami$/i.test(text)) { window.open(waHref(), '_blank', 'noopener'); return; }
+    setBotInput('');
+    setBotMsgs((m) => [...m, { from: 'user', text }]);
+    setBotBusy(true);
+    try {
+      const r = await fetch('/api/bot', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: text }) });
+      const reply: BotReply = await r.json();
+      setBotMsgs((m) => [...m, { from: 'bot', text: reply.text, reply }]);
+    } catch {
+      setBotMsgs((m) => [...m, { from: 'bot', text: 'Maaf, koneksi bermasalah. Coba lagi, atau hubungi tim kami via WhatsApp.', reply: { text: '', wa: true } }]);
+    } finally {
+      setBotBusy(false);
+    }
+  };
+
   // Kartu sapaan seperti widget chat bose.co.kr — hanya di beranda, sekali per sesi
   useEffect(() => {
     if (pathname !== '/') return;
@@ -356,26 +391,89 @@ export default function LiveChatWidget() {
                     </p>
                   </div>
                 </div>
-                {liveOn ? (
-                  <>
-                    <button type="button" onClick={() => setView('chat')}
-                      className="mt-[16px] w-full h-[52px] rounded-[26px] bg-gradient-to-r from-[#7fd6f8] to-[#8fb8f8] text-[16px] font-semibold text-[#181818] flex items-center justify-center gap-[8px]">
-                      Tanya sekarang <Send size={16} className="-rotate-12" />
-                    </button>
-                    <a href={waHref()} target="_blank" rel="noopener noreferrer"
-                      className="mt-[8px] w-full h-[46px] rounded-[23px] border border-[#e3e3e8] text-[14px] font-semibold text-[#181818] flex items-center justify-center gap-[8px]">
-                      <WaIcon size={16} className="text-[#25D366]" /> Chat via WhatsApp
-                    </a>
-                  </>
-                ) : (
-                  <a href={waHref()} target="_blank" rel="noopener noreferrer"
-                    className="mt-[16px] w-full h-[52px] rounded-[26px] bg-gradient-to-r from-[#7fd6f8] to-[#8fb8f8] text-[16px] font-semibold text-[#181818] flex items-center justify-center gap-[8px]">
-                    <WaIcon size={18} /> Chat via WhatsApp
-                  </a>
+                <button type="button" onClick={() => setView('bot')}
+                  className="mt-[16px] w-full h-[52px] rounded-[26px] bg-gradient-to-r from-[#7fd6f8] to-[#8fb8f8] text-[16px] font-semibold text-[#181818] flex items-center justify-center gap-[8px]">
+                  Tanya Asisten Bose <Send size={16} className="-rotate-12" />
+                </button>
+                {liveOn && (
+                  <button type="button" onClick={() => setView('chat')}
+                    className="mt-[8px] w-full h-[46px] rounded-[23px] border border-[#e3e3e8] text-[14px] font-semibold text-[#181818] flex items-center justify-center gap-[8px]">
+                    <MessageCircle size={16} /> Chat dengan staf
+                  </button>
                 )}
+                <a href={waHref()} target="_blank" rel="noopener noreferrer"
+                  className="mt-[8px] w-full h-[46px] rounded-[23px] border border-[#e3e3e8] text-[14px] font-semibold text-[#181818] flex items-center justify-center gap-[8px]">
+                  <WaIcon size={16} className="text-[#25D366]" /> Chat via WhatsApp
+                </a>
               </div>
-              <p className="mt-[14px] mb-[18px] text-center text-[12px] text-[#9a9aa3]">Dilayani melalui WhatsApp resmi Bose Indonesia</p>
+              <p className="mt-[14px] mb-[18px] px-[20px] text-center text-[12px] text-[#9a9aa3]">Asisten Bose menjawab otomatis dari data toko. Untuk bantuan langsung, hubungi kami lewat WhatsApp resmi.</p>
             </div>
+          ) : view === 'bot' ? (
+            /* Asisten Bose — jawaban dari data Sanity (harga, warna, stok, promo) + tanya-jawab kebijakan */
+            <>
+              <div className="shrink-0 h-[60px] px-[14px] flex items-center gap-[10px] bg-white border-b border-[#ececf0]">
+                <button type="button" onClick={() => setView('home')} aria-label="Kembali" className="w-[30px] h-[30px] flex items-center justify-center text-[#555]"><ChevronLeft size={22} /></button>
+                <span className="w-[34px] h-[34px] rounded-full bg-[#181818] flex items-center justify-center"><img src="/bose-logo.png" alt="" className="w-[24px] brightness-0 invert" /></span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[15px] font-bold leading-[18px] text-[#181818]">Asisten Bose</p>
+                  <p className="text-[11px] leading-[15px] text-[#9a9aa3]">Jawaban otomatis · data toko terbaru</p>
+                </div>
+                <a href={waHref()} target="_blank" rel="noopener noreferrer" aria-label="Chat via WhatsApp" className="w-[34px] h-[34px] rounded-full bg-[#25D366] text-white flex items-center justify-center"><WaIcon size={18} /></a>
+              </div>
+              <div className="flex-1 overflow-y-auto px-[14px] py-[14px] flex flex-col gap-[10px]">
+                {botMsgs.map((m, i) => (
+                  <div key={i} className={`flex flex-col ${m.from === 'user' ? 'items-end' : 'items-start'}`}>
+                    {m.text && (
+                      <div className={`max-w-[85%] px-[14px] py-[10px] text-[14px] leading-[1.45] whitespace-pre-line ${m.from === 'user' ? 'bg-[#181818] text-white rounded-[18px] rounded-br-[4px]' : 'bg-white text-[#181818] rounded-[18px] rounded-bl-[4px] shadow-[0_1px_3px_rgba(0,0,0,0.06)]'}`}>
+                        {m.text}
+                      </div>
+                    )}
+                    {m.reply?.cards && m.reply.cards.length > 0 && (
+                      <div className="mt-[6px] w-full flex flex-col gap-[6px]">
+                        {m.reply.cards.map((c) => (
+                          <a key={c.slug} href={`/product/${c.slug}`} className="flex items-center gap-[10px] bg-white rounded-[14px] p-[8px] pr-[12px] shadow-[0_1px_3px_rgba(0,0,0,0.06)] hover:shadow-md transition-shadow">
+                            <span className="shrink-0 w-[56px] h-[56px] rounded-[10px] bg-[#f4f4f4] flex items-center justify-center overflow-hidden">
+                              {c.image && <img src={`${c.image}?w=120&auto=format`} alt="" className="w-full h-full object-contain mix-blend-multiply" />}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-[13px] font-semibold leading-[17px] text-[#181818] line-clamp-2">{c.name}</span>
+                              <span className="block mt-[2px] text-[13px] leading-[17px]">
+                                {c.pct ? <><span className="font-bold text-[#d70902]">{c.pct}%</span> </> : null}
+                                <span className="font-bold text-[#181818]">Rp {c.price.toLocaleString('id-ID')}</span>
+                                {c.originalPrice ? <span className="ml-[4px] text-[11px] text-[#999] line-through">Rp {c.originalPrice.toLocaleString('id-ID')}</span> : null}
+                              </span>
+                              {c.colors && c.colors.length > 1 && <span className="block text-[11px] text-[#888] truncate">{c.colors.length} warna</span>}
+                            </span>
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                    {(m.reply?.links?.length || m.reply?.wa) ? (
+                      <div className="mt-[6px] flex flex-wrap gap-[6px]">
+                        {m.reply?.links?.map((l) => (
+                          <a key={l.href} href={l.href} className="h-[32px] px-[12px] rounded-[16px] bg-white border border-[#e3e3e8] text-[12px] font-semibold text-[#181818] flex items-center">{l.label} ›</a>
+                        ))}
+                        {m.reply?.wa && (
+                          <a href={waHref()} target="_blank" rel="noopener noreferrer" className="h-[32px] px-[12px] rounded-[16px] bg-[#25D366] text-[12px] font-semibold text-white flex items-center gap-[6px]"><WaIcon size={14} /> Chat via WhatsApp</a>
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
+                ))}
+                {botBusy && <div className="self-start px-[14px] py-[10px] bg-white rounded-[18px] text-[14px] text-[#999] animate-pulse">Mengetik…</div>}
+                <div ref={botEndRef} />
+              </div>
+              {(() => { const last = [...botMsgs].reverse().find((m) => m.from === 'bot'); const q = last?.reply?.quick; return q && q.length ? (
+                <div className="shrink-0 px-[14px] pb-[8px] flex gap-[6px] overflow-x-auto hide-scrollbar">
+                  {q.map((x) => <button key={x} type="button" onClick={() => askBot(x)} className="shrink-0 h-[32px] px-[12px] rounded-[16px] bg-white border border-[#d9d9e0] text-[12px] text-[#181818]">{x}</button>)}
+                </div>) : null; })()}
+              <form onSubmit={(e) => { e.preventDefault(); askBot(botInput); }} className="shrink-0 px-[12px] pb-[12px] pt-[4px] flex gap-[8px]">
+                <input value={botInput} onChange={(e) => setBotInput(e.target.value)} maxLength={300} placeholder="Tulis pertanyaan…"
+                  className="flex-1 h-[44px] rounded-[22px] bg-white border border-[#e3e3e8] px-[16px] text-[16px] md:text-[14px] outline-none focus:border-[#181818]" />
+                <button type="submit" disabled={!botInput.trim() || botBusy} aria-label="Kirim"
+                  className="w-[44px] h-[44px] rounded-full bg-[#181818] text-white flex items-center justify-center disabled:opacity-40"><Send size={16} /></button>
+              </form>
+            </>
           ) : (
           <>
           {/* Header */}

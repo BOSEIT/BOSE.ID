@@ -61,9 +61,9 @@ export const metadata: Metadata = {
     follow: true,
   },
   icons: {
-    icon: '/bose-favicon.png?v=3', 
-    shortcut: '/bose-favicon.png?v=3',
-    apple: '/bose-apple-icon.png?v=3', 
+    icon: '/bose-favicon.png?v=4', 
+    shortcut: '/bose-favicon.png?v=4',
+    apple: '/bose-apple-icon.png?v=4', 
   },
 };
 
