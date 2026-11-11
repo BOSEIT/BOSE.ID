@@ -3,6 +3,7 @@
 import { useEffect, useState, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Header from '../../components/Header';
+import Footer from '../../components/Footer';
 import Link from 'next/link';
 import { CheckCircle, Clock, XCircle, Printer, Copy, Check, Package, UserPlus, MapPin } from 'lucide-react';
 import { db, auth } from '@/lib/firebase';
@@ -91,45 +92,46 @@ function SuccessContent() {
   const isPending = transaction_status === 'pending';
   const isFailed  = transaction_status === 'cancel' || transaction_status === 'deny' || transaction_status === 'failure' || transaction_status === 'expire';
 
+  // Gaya tombol/kotak mengikuti storefront gaya bose.co.kr (kotak siku, tombol 46px, tanpa huruf kapital).
+  const btnDark = 'h-[46px] px-[28px] inline-flex items-center justify-center gap-[8px] bg-[#181818] text-white text-[14px] font-semibold hover:bg-black transition-colors';
+  const btnLight = 'h-[46px] px-[28px] inline-flex items-center justify-center gap-[8px] border border-[#181818] text-[#181818] text-[14px] font-semibold hover:bg-[#f5f5f5] transition-colors';
+  const wrap = 'flex-1 flex flex-col items-center px-[15px] pt-[56px] md:pt-[90px] pb-[70px] md:pb-[110px]';
+  const h1 = 'text-[24px] leading-[1.3] md:text-[30px] font-bold text-[#181818] text-center';
+  const lead = 'mt-[12px] text-[14px] md:text-[15px] leading-[1.8] text-[#6c737c] text-center max-w-[520px]';
+
   // ORDER ID BOX — dipakai di semua state
   const orderIdBox = order_id && (
-    <div className="bg-gray-50 border border-gray-200 rounded-2xl p-5 w-full max-w-md mb-6">
-      <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-2">Order ID</p>
-      <div className="flex items-center gap-3">
-        <span className="font-mono font-black text-base text-[#131317] tracking-wider flex-1 break-all">{order_id}</span>
-        <button onClick={handleCopyOrderId} title="Salin Order ID" className="shrink-0 p-2 rounded-lg border border-gray-300 hover:bg-gray-100 transition-colors text-gray-600 hover:text-black">
+    <div className="mt-[28px] bg-[#f5f5f5] p-[20px] w-full max-w-[460px]">
+      <p className="text-[12px] font-semibold text-[#6c737c]">Nomor pesanan</p>
+      <div className="mt-[6px] flex items-center gap-[12px]">
+        <span className="font-mono font-bold text-[15px] text-[#181818] flex-1 break-all">{order_id}</span>
+        <button onClick={handleCopyOrderId} title="Salin nomor pesanan" aria-label="Salin nomor pesanan" className="shrink-0 p-[8px] border border-[#d0d0d0] text-[#555] hover:text-black hover:border-[#181818] transition-colors">
           {copied ? <Check size={15} className="text-green-600" /> : <Copy size={15} />}
         </button>
       </div>
-      <p className="text-[11px] text-gray-500 mt-2">Simpan kode ini untuk melacak pesanan kapan saja.</p>
+      <p className="mt-[8px] text-[12px] text-[#6c737c]">Simpan nomor ini untuk melacak pesanan kapan saja.</p>
     </div>
   );
 
   // ── PENDING — popup ditutup / belum bayar ──────────────────────────────────
   if (isPending) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center px-4 pt-[120px] pb-20 animate-in fade-in duration-500">
-        <Clock size={80} className="text-amber-500 mb-8" />
-        <h1 className="text-4xl md:text-5xl font-black tracking-tight mb-4 text-center">Pembayaran Belum Selesai</h1>
-        <p className="text-lg text-gray-600 mb-8 text-center max-w-lg">
-          Kamu menutup halaman pembayaran sebelum menyelesaikan transaksi. Pesananmu belum dikonfirmasi.
-        </p>
+      <div className={wrap}>
+        <Clock size={56} strokeWidth={1.4} className="text-amber-500 mb-[20px]" />
+        <h1 className={h1}>Pembayaran Belum Selesai</h1>
+        <p className={lead}>Kamu menutup halaman pembayaran sebelum menyelesaikan transaksi. Pesananmu belum dikonfirmasi.</p>
         {orderIdBox}
-        <div className="bg-amber-50 border border-amber-200 p-6 rounded-2xl w-full max-w-md mb-10">
-          <h2 className="text-base font-bold mb-3 text-amber-800">Apa yang bisa kamu lakukan?</h2>
-          <ul className="text-amber-700 space-y-2 text-[14px]">
-            <li className="flex gap-2"><span>•</span>Kembali ke keranjang dan coba bayar ulang</li>
-            <li className="flex gap-2"><span>•</span>Jika sudah transfer tapi belum terkonfirmasi, tunggu beberapa menit</li>
-            <li className="flex gap-2"><span>•</span>Hubungi kami jika butuh bantuan</li>
+        <div className="mt-[20px] border border-[#e8e8e8] p-[20px] w-full max-w-[460px]">
+          <h2 className="text-[15px] font-semibold text-[#181818]">Apa yang bisa kamu lakukan?</h2>
+          <ul className="mt-[10px] text-[14px] leading-[1.8] text-[#555] space-y-[4px]">
+            <li className="flex gap-[8px]"><span>•</span>Kembali ke keranjang dan coba bayar ulang</li>
+            <li className="flex gap-[8px]"><span>•</span>Jika sudah transfer tapi belum terkonfirmasi, tunggu beberapa menit</li>
+            <li className="flex gap-[8px]"><span>•</span><span>Hubungi kami jika butuh bantuan (<Link href="/contact-us" className="underline">Hubungi Kami</Link>)</span></li>
           </ul>
         </div>
-        <div className="flex flex-col sm:flex-row gap-4 justify-center w-full max-w-xl">
-          <Link href="/cart" className="bg-[#191919] text-white py-4 px-8 rounded-none font-bold hover:bg-black transition-all text-sm uppercase tracking-widest text-center">
-            Kembali ke Keranjang
-          </Link>
-          <Link href="/" className="bg-white border border-gray-300 text-black py-4 px-8 rounded-none font-bold hover:bg-gray-50 transition-all text-sm uppercase tracking-widest text-center">
-            Ke Beranda
-          </Link>
+        <div className="mt-[32px] flex flex-col sm:flex-row gap-[10px] justify-center w-full max-w-[460px]">
+          <Link href="/cart" className={btnDark}>Kembali ke Keranjang</Link>
+          <Link href="/" className={btnLight}>Ke Beranda</Link>
         </div>
       </div>
     );
@@ -138,20 +140,14 @@ function SuccessContent() {
   // ── FAILED / CANCELLED ────────────────────────────────────────────────────
   if (isFailed) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center px-4 pt-[120px] pb-20 animate-in fade-in duration-500">
-        <XCircle size={80} className="text-red-500 mb-8" />
-        <h1 className="text-4xl md:text-5xl font-black tracking-tight mb-4 text-center">Pembayaran Gagal</h1>
-        <p className="text-lg text-gray-600 mb-8 text-center max-w-lg">
-          Transaksi dibatalkan atau ditolak. Tidak ada yang dikenakan biaya.
-        </p>
+      <div className={wrap}>
+        <XCircle size={56} strokeWidth={1.4} className="text-[#d30230] mb-[20px]" />
+        <h1 className={h1}>Pembayaran Gagal</h1>
+        <p className={lead}>Transaksi dibatalkan atau ditolak. Tidak ada yang dikenakan biaya.</p>
         {orderIdBox}
-        <div className="flex flex-col sm:flex-row gap-4 justify-center w-full max-w-xl">
-          <Link href="/cart" className="bg-[#191919] text-white py-4 px-8 rounded-none font-bold hover:bg-black transition-all text-sm uppercase tracking-widest text-center">
-            Coba Lagi
-          </Link>
-          <Link href="/" className="bg-white border border-gray-300 text-black py-4 px-8 rounded-none font-bold hover:bg-gray-50 transition-all text-sm uppercase tracking-widest text-center">
-            Ke Beranda
-          </Link>
+        <div className="mt-[32px] flex flex-col sm:flex-row gap-[10px] justify-center w-full max-w-[460px]">
+          <Link href="/cart" className={btnDark}>Coba Lagi</Link>
+          <Link href="/" className={btnLight}>Ke Beranda</Link>
         </div>
       </div>
     );
@@ -159,50 +155,42 @@ function SuccessContent() {
 
   // ── SUCCESS (settlement / capture) ────────────────────────────────────────
   return (
-    <div className="flex-1 flex flex-col items-center justify-center px-4 pt-[120px] pb-20 animate-in fade-in duration-500">
-      <CheckCircle size={80} className="text-green-600 mb-8" />
-      <h1 className="text-4xl md:text-5xl font-black tracking-tight mb-4 text-center">Pesanan Berhasil!</h1>
-      <p className="text-lg text-gray-600 mb-8 text-center max-w-lg">
-        {isUpdating ? "Sedang memverifikasi status pembayaran..." : "Pembayaran berhasil dikonfirmasi. Terima kasih sudah berbelanja di Bose Indonesia."}
+    <div className={wrap}>
+      <CheckCircle size={56} strokeWidth={1.4} className="text-[#181818] mb-[20px]" />
+      <h1 className={h1}>Pesanan Berhasil!</h1>
+      <p className={lead}>
+        {isUpdating ? 'Sedang memverifikasi status pembayaran...' : 'Pembayaran berhasil dikonfirmasi. Terima kasih sudah berbelanja di Bose Indonesia.'}
       </p>
       {orderIdBox}
-      <div className="bg-[#f3f3f3] p-8 rounded-2xl w-full max-w-md mb-10">
-        <h2 className="text-xl font-bold mb-4">Selanjutnya?</h2>
-        <ul className="text-gray-700 space-y-3 text-[15px]">
-          <li className="flex gap-3"><span className="font-bold">•</span>Lacak status pesananmu dari halaman Track Order menggunakan Order ID di atas.</li>
-          <li className="flex gap-3"><span className="font-bold">•</span>Pengiriman standar biasanya 3–5 hari kerja.</li>
-          <li className="flex gap-3"><span className="font-bold">•</span>Struk & invoice dikirim ke email kamu.</li>
+      <div className="mt-[20px] border border-[#e8e8e8] p-[20px] w-full max-w-[460px]">
+        <h2 className="text-[15px] font-semibold text-[#181818]">Selanjutnya?</h2>
+        <ul className="mt-[10px] text-[14px] leading-[1.8] text-[#555] space-y-[4px]">
+          <li className="flex gap-[8px]"><span>•</span>Lacak status pesananmu dari halaman Lacak Pesanan menggunakan nomor pesanan di atas.</li>
+          <li className="flex gap-[8px]"><span>•</span>Pengiriman standar biasanya 3–5 hari kerja.</li>
+          <li className="flex gap-[8px]"><span>•</span>Struk & invoice dikirim ke email kamu.</li>
         </ul>
       </div>
-      <div className="flex flex-col sm:flex-row gap-4 justify-center w-full max-w-3xl">
+      <div className="mt-[32px] flex flex-col sm:flex-row flex-wrap gap-[10px] justify-center w-full max-w-[640px]">
         {order_id && (
-          <button onClick={() => window.open(`/invoice/${order_id}`, '_blank')} className="bg-white border border-gray-300 text-black py-4 px-8 rounded-none font-bold hover:bg-gray-50 transition-all text-sm uppercase tracking-widest flex items-center justify-center gap-2">
-            <Printer size={18} /> Print Invoice
+          <button onClick={() => window.open(`/invoice/${order_id}`, '_blank')} className={btnLight}>
+            <Printer size={16} /> Cetak Invoice
           </button>
         )}
         {source === 'pos' ? (
-          <Link href="/admin/pos" className="bg-[#191919] text-white py-4 px-8 rounded-none font-bold hover:bg-black transition-all text-sm uppercase tracking-widest text-center">
-            Kembali ke Kasir (POS)
-          </Link>
+          <Link href="/admin9726/pos" className={btnDark}>Kembali ke Kasir (POS)</Link>
         ) : (
           <>
             {order_id && (
-              <Link href={`/track?id=${order_id}`} className="bg-[#191919] text-white py-4 px-8 rounded-none font-bold hover:bg-black transition-all text-sm uppercase tracking-widest text-center flex items-center justify-center gap-2">
+              <Link href={`/track?id=${order_id}`} className={btnDark}>
                 <MapPin size={16} /> Lacak Pesanan
               </Link>
             )}
             {isLoggedIn === true ? (
-              <Link href="/account" className="bg-white border border-gray-300 text-black py-4 px-8 rounded-none font-bold hover:bg-gray-50 transition-all text-sm uppercase tracking-widest text-center flex items-center justify-center gap-2">
-                <Package size={16} /> Lihat Pesanan Saya
-              </Link>
+              <Link href="/account" className={btnLight}><Package size={16} /> Lihat Pesanan Saya</Link>
             ) : isLoggedIn === false ? (
-              <Link href="/login?redirect=/account" className="bg-white border border-gray-300 text-black py-4 px-8 rounded-none font-bold hover:bg-gray-50 transition-all text-sm uppercase tracking-widest text-center flex items-center justify-center gap-2">
-                <UserPlus size={16} /> Buat Akun untuk Riwayat Pesanan
-              </Link>
+              <Link href="/login?redirect=/account" className={btnLight}><UserPlus size={16} /> Buat Akun untuk Riwayat Pesanan</Link>
             ) : null}
-            <Link href="/" className="bg-white border border-gray-300 text-black py-4 px-8 rounded-none font-bold hover:bg-gray-50 transition-all text-sm uppercase tracking-widest text-center">
-              Lanjut Belanja
-            </Link>
+            <Link href="/" className={btnLight}>Lanjut Belanja</Link>
           </>
         )}
       </div>
@@ -213,11 +201,12 @@ function SuccessContent() {
 // WAJIB: Di Next.js App Router, komponen yang pakai useSearchParams harus dibungkus Suspense
 export default function SuccessPage() {
   return (
-    <main className="min-h-screen bg-white text-[#191919] font-sans flex flex-col">
+    <main className="kr-ui min-h-screen bg-white text-[#181818] flex flex-col">
       <Header navData={null} />
-      <Suspense fallback={<div className="flex-1 flex items-center justify-center font-bold">Loading payment verification...</div>}>
+      <Suspense fallback={<div className="flex-1 flex items-center justify-center text-[14px] text-[#6c737c]">Memuat verifikasi pembayaran…</div>}>
         <SuccessContent />
       </Suspense>
+      <Footer />
     </main>
   );
 }

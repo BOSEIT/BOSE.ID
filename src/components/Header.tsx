@@ -103,6 +103,8 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
   const { cart } = useCartStore();
   const { items: wishlistItems } = useWishlistStore();
   const pathname = usePathname();
+  // bose.co.kr menyembunyikan baris pil kategori di HP pada keranjang & pencarian (halaman lain tetap menampilkannya).
+  const hideMobilePills = pathname === '/cart' || pathname.startsWith('/search');
   const router = useRouter();
 
   const [currentUser, setCurrentUser] = useState<FirebaseUser | null>(null);
@@ -327,7 +329,7 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
         </nav>
 
         {/* ===== BARIS PIL KATEGORI — HP (geser) ===== */}
-        <nav aria-label="Kategori" className="md:hidden h-[40px]">
+        <nav aria-label="Kategori" className={`md:hidden h-[40px] ${hideMobilePills ? 'hidden' : ''}`}>
           <ul className="h-full flex items-center gap-[17px] overflow-x-auto hide-scrollbar px-[21px]">
             <li className="shrink-0">
               <Link href="/" className={`block text-[11px] leading-[19px] rounded-[15px] ${isActive('/') ? 'bg-white text-[#181818] font-bold px-[10px] py-[2px]' : 'text-white/70'}`}>HOME</Link>
