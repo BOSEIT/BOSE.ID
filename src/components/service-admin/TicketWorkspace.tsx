@@ -26,6 +26,7 @@ import { isFrontlinerAgent, isTechnicianAgent } from '@/lib/serviceRoles';
 import { UNCLAIMED_DAYS, unclaimedPolicyShort, isReadyForPickup, readyAtOf, unclaimedDeadline, unclaimedDaysLeft, formatDateID, formatDeadlineID } from '@/lib/unclaimedPolicy';
 import TicketStageTimes from './TicketStageTimes';
 import { TicketActionIcon, useTicketActions } from './useTicketActions';
+import { processMediaForUpload, isVideoUrl } from '@/lib/mediaCompressor';
 
 const sanityClient = createClient({
   projectId: process.env.NEXT_PUBLIC_SANITY_PROJECT_ID || '',
@@ -334,29 +335,36 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const rawFile = e.target.files?.[0];
+    if (!rawFile || !selectedTicket) return;
 
-    if (file.size > 5 * 1024 * 1024) return toast.error("Maksimal ukuran file 5MB");
+    // Reset nilai input agar dapat memilih file yang sama jika dibutuhkan
+    e.target.value = '';
 
-    const toastId = toast.loading("Mengunggah file...");
+    const toastId = toast.loading("Memeriksa file...");
     setIsUploading(true);
 
     try {
-      const storageRef = ref(storage, `chat_files/${selectedTicket.id}/${Date.now()}_${file.name}`);
-      const uploadTask = uploadBytesResumable(storageRef, file);
+      const processed = await processMediaForUpload(rawFile, (statusText) => {
+        toast.loading(statusText, { id: toastId });
+      });
+
+      toast.loading("Mengunggah file...", { id: toastId });
+      const cleanFileName = `${Date.now()}_${processed.file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+      const storageRef = ref(storage, `chat_files/${selectedTicket.id}/${cleanFileName}`);
+      const uploadTask = uploadBytesResumable(storageRef, processed.file);
 
       uploadTask.on('state_changed', null, (error) => {
         toast.error("Gagal mengunggah file", { id: toastId });
         setIsUploading(false);
       }, async () => {
         const downloadURL = await getDownloadURL(uploadTask.snapshot.ref);
-        await handleSendMessage(null, downloadURL, file.type, file.name);
+        await handleSendMessage(null, downloadURL, processed.file.type || rawFile.type, processed.file.name);
         toast.success("File terkirim!", { id: toastId });
         setIsUploading(false);
       });
-    } catch (error) {
-      toast.error("Terjadi kesalahan", { id: toastId });
+    } catch (error: any) {
+      toast.error(error?.message || "Terjadi kesalahan saat memproses file.", { id: toastId });
       setIsUploading(false);
     }
   };
@@ -1950,15 +1958,42 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
                                     {msg.deleted ? 'Pesan ini telah dihapus' : (msg.fileUrl || msg.imageUrl || msg.image) ? (
                                       <div className="flex flex-col gap-2">
                                         {msg.text && <span className="mb-1">{msg.text}</span>}
-                                        <div className="flex items-center gap-2 bg-black/10 p-3 rounded-xl">
-                                          <Paperclip size={16} className="opacity-70"/>
-                                          <a href={msg.fileUrl || msg.imageUrl || msg.image} target="_blank" rel="noopener noreferrer" className="font-bold text-xs hover:underline line-clamp-1">
-                                            {msg.fileName || 'Lampiran File/Gambar'}
-                                          </a>
-                                        </div>
-                                        {(msg.fileType?.startsWith('image/') || msg.imageUrl || msg.image || String(msg.fileUrl || '').match(/\.(jpeg|jpg|gif|png|webp)($|\?)/i)) && (
-                                          <img src={msg.fileUrl || msg.imageUrl || msg.image} alt="attachment" className="max-w-[200px] max-h-[200px] object-cover rounded-xl mt-2 border border-white/20" />
-                                        )}
+                                        {(() => {
+                                          const mediaUrl = msg.fileUrl || msg.imageUrl || msg.image;
+                                          const isVideo = msg.fileType?.startsWith('video/') || isVideoUrl(mediaUrl, msg.fileType);
+                                          const isImage = msg.fileType?.startsWith('image/') || (!isVideo && (msg.imageUrl || msg.image || /\.(jpeg|jpg|gif|png|webp)($|\?)/i.test(mediaUrl)));
+
+                                          if (isVideo) {
+                                            return (
+                                              <div className="mt-1 rounded-xl overflow-hidden border border-white/20 bg-black">
+                                                <video
+                                                  src={mediaUrl}
+                                                  controls
+                                                  playsInline
+                                                  preload="metadata"
+                                                  className="max-w-[280px] max-h-[220px] rounded-xl bg-black"
+                                                />
+                                              </div>
+                                            );
+                                          }
+
+                                          if (isImage) {
+                                            return (
+                                              <a href={mediaUrl} target="_blank" rel="noopener noreferrer">
+                                                <img src={mediaUrl} alt="attachment" className="max-w-[220px] max-h-[200px] object-cover rounded-xl mt-1 border border-white/20 hover:opacity-95 transition" />
+                                              </a>
+                                            );
+                                          }
+
+                                          return (
+                                            <div className="flex items-center gap-2 bg-black/10 p-3 rounded-xl">
+                                              <Paperclip size={16} className="opacity-70 shrink-0"/>
+                                              <a href={mediaUrl} target="_blank" rel="noopener noreferrer" className="font-bold text-xs hover:underline line-clamp-1">
+                                                {msg.fileName || 'Lampiran File/Dokumen'}
+                                              </a>
+                                            </div>
+                                          );
+                                        })()}
                                       </div>
                                     ) : (msg.text)}
                                  </div>
@@ -1997,8 +2032,8 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
                       <div className="text-center py-4 bg-gray-50 rounded-2xl border border-gray-100"><p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Logs sistem tidak dapat dibalas</p></div>
                     ) : (
                       <div className="flex items-end gap-3 max-md:gap-2 relative">
-                        <button type="button" onClick={() => fileInputRef.current?.click()} className="w-12 h-12 rounded-full bg-gray-50 border border-gray-200 flex items-center justify-center text-gray-500 hover:bg-gray-100 hover:text-black transition shrink-0"><Paperclip size={18} /></button>
-                        <input type="file" ref={fileInputRef} onChange={handleFileUpload} className="hidden" accept="image/*,.pdf,.doc,.docx" />
+                        <button type="button" onClick={() => fileInputRef.current?.click()} className="w-12 h-12 rounded-full bg-gray-50 border border-gray-200 flex items-center justify-center text-gray-500 hover:bg-gray-100 hover:text-black transition shrink-0" title="Lampirkan File, Gambar, atau Video"><Paperclip size={18} /></button>
+                        <input type="file" ref={fileInputRef} onChange={handleFileUpload} className="hidden" accept="image/*,video/*,.pdf,.doc,.docx" />
 
                         {/* [+] Dropdown pilihan template chat — muncul begitu diketik "/" (belum
                             ada spasi), klik salah satu langsung ngisi ke textarea. */}

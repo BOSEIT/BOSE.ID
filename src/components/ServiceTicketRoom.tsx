@@ -12,6 +12,7 @@ import CostApprovalPopup from '@/components/CostApprovalPopup';
 import { ensureSession, grantTicketAccess } from '@/lib/ticketAccess';
 import { useChatFocusStore } from '@/store/chatFocus';
 import { UNCLAIMED_DAYS, needsCustomerPolicyResponse, unclaimedPolicyHandover, unclaimedPolicyText, isReadyForPickup, pickupReadySince, unclaimedDeadline, unclaimedDaysLeft, isUnclaimedOverdue, formatDateID, formatDeadlineID } from '@/lib/unclaimedPolicy';
+import { processMediaForUpload, isVideoUrl } from '@/lib/mediaCompressor';
 
 export type ServiceBrand = 'Bose' | 'Breville';
 
@@ -47,6 +48,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
   const [messages, setMessages] = useState<any[]>([]);
   const [newMessage, setNewMessage] = useState('');
   const [isUploading, setIsUploading] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState<string>('');
   const [user, setUser] = useState<any>(null);
   // ID tiket yang sesi ini udah didaftarkan aksesnya (via PIN) — listener tiket & chat
   // baru dipasang setelahnya, kalau nggak firestore.rules nolak (tiket bukan publik lagi).
@@ -211,9 +213,16 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
     }
   }, [messages, ticket?.costStatus, ticket?.status]);
 
-  const sendMessage = async (e: React.FormEvent | null, imageUrl: string | null = null, isSystemAuto = false, systemText = '') => {
+  const sendMessage = async (
+    e: React.FormEvent | null, 
+    fileUrl: string | null = null, 
+    isSystemAuto = false, 
+    systemText = '',
+    fileType: string | null = null,
+    fileName: string | null = null
+  ) => {
     if (e) e.preventDefault();
-    if (!isSystemAuto && !newMessage.trim() && !imageUrl) return;
+    if (!isSystemAuto && !newMessage.trim() && !fileUrl) return;
     
     let finalSenderId = isSystemAuto ? 'system' : (user?.uid || 'guest');
     let finalSenderName = isSystemAuto ? 'System' : (user?.displayName || ticket?.userName || 'Pelanggan');
@@ -221,7 +230,10 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
 
     await addDoc(collection(db, `tickets/${id}/messages`), {
       text: finalMessage,
-      imageUrl: imageUrl, 
+      imageUrl: fileUrl, // Tetap sediakan imageUrl agar kompatibel ke belakang
+      fileUrl: fileUrl,
+      fileType: fileType,
+      fileName: fileName,
       senderId: finalSenderId,
       senderName: finalSenderName,
       createdAt: serverTimestamp(),
@@ -231,6 +243,10 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
 
     if (!isSystemAuto) {
       const pin = ticket?.trackingPin || localStorage.getItem(SAVED_PIN_KEY) || '';
+      const isVideo = fileType?.startsWith('video/') || isVideoUrl(fileUrl, fileType);
+      const isDoc = fileType?.includes('pdf') || fileType?.includes('document');
+      const mediaLabel = isVideo ? 'Mengirim Video' : isDoc ? 'Mengirim Dokumen' : 'Mengirim Gambar';
+
       await fetch('/api/service/cost-decision', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -238,7 +254,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
           ticketId: id,
           pin,
           action: 'message_meta',
-          lastMessage: imageUrl ? 'Mengirim Gambar' : finalMessage,
+          lastMessage: fileUrl ? mediaLabel : finalMessage,
         }),
       }).catch(() => {});
 
@@ -264,19 +280,43 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const rawFile = e.target.files?.[0];
+    if (!rawFile) return;
+
+    // Reset input agar bisa re-upload file yang sama jika diinginkan
+    e.target.value = '';
 
     setIsUploading(true);
+    setUploadStatus('Memeriksa file...');
+
     try {
-      const storageRef = ref(storage, `tickets/${id}/${Date.now()}_${file.name}`);
-      const uploadTask = await uploadBytesResumable(storageRef, file);
+      const processed = await processMediaForUpload(rawFile, (statusText) => {
+        setUploadStatus(statusText);
+      });
+
+      setUploadStatus('Mengunggah file...');
+      const cleanFileName = `${Date.now()}_${processed.file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+      const storageRef = ref(storage, `tickets/${id}/${cleanFileName}`);
+      const uploadTask = await uploadBytesResumable(storageRef, processed.file);
       const downloadURL = await getDownloadURL(uploadTask.ref);
-      await sendMessage(null, downloadURL); 
-    } catch (error) {
-      PremiumAlert.fire({ title: 'Gagal', text: 'Gagal mengunggah gambar', icon: 'error' });
+
+      await sendMessage(
+        null, 
+        downloadURL, 
+        false, 
+        '', 
+        processed.file.type || rawFile.type, 
+        processed.file.name
+      );
+    } catch (error: any) {
+      PremiumAlert.fire({ 
+        title: 'Gagal Mengunggah', 
+        text: error?.message || 'Terjadi kesalahan saat memproses file.', 
+        icon: 'error' 
+      });
     } finally {
       setIsUploading(false);
+      setUploadStatus('');
     }
   };
 
@@ -987,11 +1027,41 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                     </span>
                     
                     <div className={`relative max-w-[90%] md:max-w-[75%] px-8 py-6 text-[15px] md:text-[16px] leading-loose font-medium min-w-[150px] transition-transform duration-300 hover:scale-[1.01] ${bubbleStyle}`}>
-                      {msg.imageUrl && (
-                        <a href={msg.imageUrl} target="_blank" rel="noreferrer" className="block mb-5 rounded-2xl overflow-hidden border border-gray-200 shadow-lg bg-gray-50">
-                          <img src={msg.imageUrl} alt="attachment" className="w-full max-h-72 object-contain hover:scale-105 transition duration-500"/>
-                        </a>
-                      )}
+                      {(() => {
+                        const mediaUrl = msg.fileUrl || msg.imageUrl;
+                        if (!mediaUrl) return null;
+                        const isVideo = msg.fileType?.startsWith('video/') || isVideoUrl(mediaUrl, msg.fileType);
+                        const isImage = msg.fileType?.startsWith('image/') || (!isVideo && (msg.imageUrl || /\.(jpe?g|png|webp|gif|bmp)($|\?)/i.test(mediaUrl)));
+
+                        if (isVideo) {
+                          return (
+                            <div className="mb-4 rounded-2xl overflow-hidden border border-white/20 bg-black shadow-lg">
+                              <video
+                                src={mediaUrl}
+                                controls
+                                playsInline
+                                preload="metadata"
+                                className="w-full max-h-80 rounded-2xl bg-black"
+                              />
+                            </div>
+                          );
+                        }
+
+                        if (isImage) {
+                          return (
+                            <a href={mediaUrl} target="_blank" rel="noreferrer" className="block mb-5 rounded-2xl overflow-hidden border border-gray-200 shadow-lg bg-gray-50">
+                              <img src={mediaUrl} alt="attachment" className="w-full max-h-72 object-contain hover:scale-105 transition duration-500"/>
+                            </a>
+                          );
+                        }
+
+                        return (
+                          <a href={mediaUrl} target="_blank" rel="noopener noreferrer" className={`flex items-center gap-3 p-3.5 mb-4 rounded-2xl transition border ${mine ? 'bg-white/10 hover:bg-white/20 border-white/20 text-white' : 'bg-black/5 hover:bg-black/10 border-black/10 text-gray-900'}`}>
+                            <Paperclip size={18} className="shrink-0 opacity-70" />
+                            <span className="font-bold text-xs truncate max-w-[220px]">{msg.fileName || 'Lampiran Dokumen'}</span>
+                          </a>
+                        );
+                      })()}
                       {/* [+] FIX: Tambahkan break-words agar teks yang terlalu panjang otomatis turun ke bawah */}
                       <p className="whitespace-pre-wrap break-words">{msg.text}</p>
                     </div>
@@ -1012,10 +1082,16 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
           <div className="shrink-0 p-4 md:p-6 lg:p-8 w-full relative z-20 bg-gradient-to-t from-white via-white/80 to-transparent">
             
             <form onSubmit={(e) => sendMessage(e, null)} className="flex items-end gap-3 relative w-full max-w-5xl mx-auto bg-white/90 backdrop-blur-3xl border border-gray-200 p-3 rounded-[2.5rem] shadow-[0_20px_60px_rgba(0,0,0,0.08)] ring-1 ring-black/5">
-              <input type="file" accept="image/*" onChange={handleFileUpload} ref={fileInputRef} className="hidden" />
+              {isUploading && (
+                <div className="absolute -top-11 left-6 bg-black text-white text-[11px] font-medium px-4 py-2 rounded-full shadow-xl flex items-center gap-2.5 z-30">
+                  <div className="w-2.5 h-2.5 border-2 border-white border-t-transparent rounded-full animate-spin shrink-0" />
+                  <span>{uploadStatus || 'Sedang memproses file...'}</span>
+                </div>
+              )}
+              <input type="file" accept="image/*,video/*,.pdf,.doc,.docx" onChange={handleFileUpload} ref={fileInputRef} className="hidden" />
               
               <div className="flex gap-2 shrink-0 pb-1 pl-1">
-                <button type="button" onClick={() => fileInputRef.current?.click()} disabled={ticket.status === 'Closed' || ticket.status === 'Cancelled' || isUploading} className="w-12 h-12 bg-white border border-gray-200 rounded-full flex items-center justify-center text-gray-500 hover:text-black hover:bg-gray-50 shadow-sm transition-all disabled:opacity-50" title="Lampirkan Gambar">
+                <button type="button" onClick={() => fileInputRef.current?.click()} disabled={ticket.status === 'Closed' || ticket.status === 'Cancelled' || isUploading} className="w-12 h-12 bg-white border border-gray-200 rounded-full flex items-center justify-center text-gray-500 hover:text-black hover:bg-gray-50 shadow-sm transition-all disabled:opacity-50" title="Lampirkan Foto, Video, atau Dokumen">
                   <Paperclip size={18} />
                 </button>
 
