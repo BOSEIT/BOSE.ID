@@ -16,7 +16,7 @@ const DEFAULT_HOURS = '09.00 – 17.00 WIB';
 const rowsFor = (hours: string, sc?: { name?: string; address?: string } | null) => [
   { k: 'WhatsApp', v: <a href="https://wa.me/628118009910" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">0811-8009-910</a> },
   { k: 'Jam layanan', v: hours },
-  { k: 'Email', v: <a href="mailto:support@primaaudio.co.id" className="underline underline-offset-2">support@primaaudio.co.id</a> },
+  { k: 'Email', v: <a href="mailto:cs@bettersound.co.id" className="underline underline-offset-2">cs@bettersound.co.id</a> },
   { k: 'Perusahaan', v: 'PT Prima Audio Indonesia — distributor resmi Bose di Indonesia' },
   { k: 'Lokasi', v: 'Jakarta, Indonesia' },
   ...(sc?.address ? [{ k: 'Service Center', v: <>{sc.name ? <>{sc.name}<br /></> : null}{sc.address}</> }] : []),
@@ -59,7 +59,7 @@ export default async function ContactUsPage() {
 
         <div className="mt-[36px] flex flex-wrap items-center justify-center gap-[10px]">
           <a href="https://wa.me/628118009910" target="_blank" rel="noopener noreferrer" className="h-[46px] leading-[46px] px-[36px] bg-[#181818] text-white text-[14px] hover:bg-black/80">Chat WhatsApp</a>
-          <a href="mailto:support@primaaudio.co.id" className="h-[46px] leading-[44px] px-[36px] border border-[#181818] text-[14px] hover:bg-[#181818] hover:text-white transition-colors">Kirim email</a>
+          <a href="mailto:cs@bettersound.co.id" className="h-[46px] leading-[44px] px-[36px] border border-[#181818] text-[14px] hover:bg-[#181818] hover:text-white transition-colors">Kirim email</a>
           <Link href="/stores" className="h-[46px] leading-[44px] px-[36px] border border-[#181818] text-[14px] hover:bg-[#181818] hover:text-white transition-colors">Cari toko</Link>
         </div>
       </main>

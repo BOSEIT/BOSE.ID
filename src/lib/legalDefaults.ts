@@ -53,6 +53,6 @@ Produk yang dibeli langsung dari PT Prima Audio Indonesia dilindungi garansi res
 Distributor resmi Bose di Indonesia.
 
 Layanan pelanggan: WhatsApp 0811-8009-910
-Email: support@primaaudio.co.id`,
+Email: cs@bettersound.co.id`,
   },
 };
