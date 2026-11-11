@@ -42,7 +42,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
       : Promise.resolve([]),
     kw.length
       ? client.fetch(
-          `*[_type == "newsPost" && defined(slug.current) && (title match $kw || excerpt match $kw)] | order(publishedAt desc)[0...30]{
+          `*[_type == "newsPost" && defined(slug.current) && hidden != true && (title match $kw || excerpt match $kw)] | order(publishedAt desc)[0...30]{
             title, "slug": slug.current, "img": image.asset->url
           }`, { kw }).catch(() => [])
       : Promise.resolve([]),

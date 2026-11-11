@@ -8,7 +8,7 @@ import Footer from '@/components/Footer';
 import OurStoryTabs from '@/components/OurStoryTabs';
 import { getSanityClient } from '@/lib/sanityServer';
 
-const POST = `*[_type == "newsPost" && slug.current == $slug][0]{ title, excerpt, publishedAt, category, sourceName, sourceUrl, body, "img": image.asset->url, "alt": image.alt }`;
+const POST = `*[_type == "newsPost" && slug.current == $slug && hidden != true][0]{ title, excerpt, publishedAt, category, sourceName, sourceUrl, body, "img": image.asset->url, "alt": image.alt }`;
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
@@ -29,7 +29,7 @@ export default async function NewsDetail({ params }: { params: Promise<{ slug: s
     client.fetch(NAV_QUERY),
     client.fetch(`*[_type == "siteSettings"][0].newsPage{ "hero": heroImage.asset->url, title, subtitle }`).catch(() => null),
     client.fetch(POST, { slug }),
-    client.fetch(`*[_type == "newsPost" && defined(slug.current)] | order(pinned desc, publishedAt desc){ title, "slug": slug.current }`),
+    client.fetch(`*[_type == "newsPost" && defined(slug.current) && hidden != true] | order(pinned desc, publishedAt desc){ title, "slug": slug.current }`),
   ]);
   if (!post) notFound();
   const idx = siblings.findIndex((s: any) => s.slug === slug);

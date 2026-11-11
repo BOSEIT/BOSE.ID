@@ -25,9 +25,9 @@ export default async function NewsPage({ searchParams }: { searchParams?: Promis
   const [navData, settings, total, posts] = await Promise.all([
     client.fetch(NAV_QUERY),
     client.fetch(`*[_type == "siteSettings"][0].newsPage{ title, subtitle, notice, "hero": heroImage.asset->url }`).catch(() => null),
-    client.fetch(`count(*[_type == "newsPost" && defined(slug.current)${filter}])`, { kw }),
+    client.fetch(`count(*[_type == "newsPost" && defined(slug.current) && hidden != true${filter}])`, { kw }),
     client.fetch(
-      `*[_type == "newsPost" && defined(slug.current)${filter}] | order(pinned desc, publishedAt desc)[$from...$to]{ title, excerpt, publishedAt, category, "slug": slug.current, "img": image.asset->url, "alt": image.alt }`,
+      `*[_type == "newsPost" && defined(slug.current) && hidden != true${filter}] | order(pinned desc, publishedAt desc)[$from...$to]{ title, excerpt, publishedAt, category, "slug": slug.current, "img": image.asset->url, "alt": image.alt }`,
       { kw, from: (page - 1) * PER_PAGE, to: page * PER_PAGE }
     ),
   ]);

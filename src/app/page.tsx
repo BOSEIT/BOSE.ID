@@ -191,7 +191,7 @@ export default async function Home({ searchParams }: { searchParams?: Promise<{ 
   // ---- Kabar terbaru ----
   // 3 berita terbaru dari "Berita Bose" (Sanity); bila belum ada, pakai kartu manual di Homepage.
   const latestNews: any[] = await sanityClient.fetch(
-    `*[_type == "newsPost" && defined(slug.current) && defined(image.asset)] | order(pinned desc, publishedAt desc)[0...3]{ title, "slug": slug.current, "imageUrl": image.asset->url }`
+    `*[_type == "newsPost" && defined(slug.current) && hidden != true && defined(image.asset)] | order(pinned desc, publishedAt desc)[0...3]{ title, "slug": slug.current, "imageUrl": image.asset->url }`
   ).catch(() => []);
   const news: NewsItem[] = latestNews.length
     ? latestNews.map((n: any) => ({ src: withParams(n.imageUrl, 'w=786&h=490&fit=crop&q=85&auto=format'), title: n.title, link: `/news/${n.slug}` }))

@@ -207,7 +207,7 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
       if (hasAmp && /home.?theater/i.test(c.title)) kids.push({ label: 'Amplifier', href: '/shop?category=amplifiers' });
       return { label: c.title, href, children: kids.length ? [{ label: 'Semua', href }, ...kids] : undefined };
     }),
-    { label: 'Professional', href: 'https://pro.bettersound.id' },
+    { label: 'Professional', href: 'https://probettersound.id' },
     { label: 'Our Story', href: '/news', children: [
       { label: 'Berita', href: '/news' },
       { label: 'Tentang PAI', href: '/about' },
