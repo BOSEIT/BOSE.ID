@@ -59,15 +59,10 @@ export default async function Home({ searchParams }: { searchParams?: Promise<{ 
       "images": images[0...2].asset->url,
       variants[] { colorName, colorHex, "imageUrls": images[].asset->url }`;
 
-  // Produk Baru: isNewItem / preorder, terbaru dulu; dilengkapi produk terbaru agar 8 kartu (2 baris).
-  let newArrivals = await sanityClient.fetch(`
+  // Produk Baru: HANYA produk bertag Baru (isNewItem) / preorder, terbaru dulu. Produk lama tidak dipakai sebagai pengisi.
+  const newArrivals = await sanityClient.fetch(`
     *[_type == "product" && (isNewItem == true || status == "preorder")] | order(_createdAt desc)[0...8] { ${CARD_FIELDS} }
   `);
-  if (newArrivals.length < 8) {
-    const latest = await sanityClient.fetch(`*[_type == "product"] | order(_createdAt desc)[0...12] { ${CARD_FIELDS} }`);
-    const ids = new Set(newArrivals.map((p: any) => p._id));
-    newArrivals = [...newArrivals, ...latest.filter((p: any) => !ids.has(p._id))].slice(0, 8);
-  }
 
   const trendingProducts = await sanityClient.fetch(`
     *[_type == "product" && defined(originalPrice) && originalPrice > price && (!defined(promoEndDate) || dateTime(promoEndDate) > dateTime(now()))] | order(_updatedAt desc)[0...8] { ${CARD_FIELDS} }

@@ -55,7 +55,7 @@ export default function Footer() {
   const [columns, setColumns] = useState<FooterCol[]>(COLUMNS);
   const [csLabel, setCsLabel] = useState('WhatsApp 0811-8009-910');
   const [csUrl, setCsUrl] = useState('https://wa.me/628118009910');
-  const [hours, setHours] = useState('09.00 – 22.00 WIB');
+  const [hours, setHours] = useState('09.00 – 17.00 WIB');
   const [companyLine, setCompanyLine] = useState('PT Prima Audio Indonesia — Distributor resmi Bose di Indonesia');
 
   // Teks dari Sanity (Pengaturan Situs → Footer & Info Produk); bila kosong tetap pakai teks bawaan di atas.

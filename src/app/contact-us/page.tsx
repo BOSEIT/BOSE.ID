@@ -11,7 +11,7 @@ export const metadata: Metadata = {
   description: 'Hubungi tim Customer Service PT Prima Audio Indonesia lewat WhatsApp atau email.',
 };
 
-const DEFAULT_HOURS = '09.00 – 22.00 WIB';
+const DEFAULT_HOURS = '09.00 – 17.00 WIB';
 
 const rowsFor = (hours: string, sc?: { name?: string; address?: string } | null) => [
   { k: 'WhatsApp', v: <a href="https://wa.me/628118009910" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">0811-8009-910</a> },
