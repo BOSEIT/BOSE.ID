@@ -42,7 +42,7 @@ const nextConfig: NextConfig = {
                    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
                    "font-src 'self' https://fonts.gstatic.com; " +
                    "img-src 'self' data: https: blob:; " +
-                   "media-src 'self' https://cdn.sanity.io blob:; " +
+                   "media-src 'self' https://cdn.sanity.io https://firebasestorage.googleapis.com blob: data:; " +
                    "connect-src 'self' " +
                      "https://api.sandbox.midtrans.com https://api.midtrans.com " +
                      "https://snap-assets.sandbox.midtrans.com https://snap-assets.midtrans.com " +
