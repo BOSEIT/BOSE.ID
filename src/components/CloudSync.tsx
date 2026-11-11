@@ -6,6 +6,7 @@ import { doc, getDoc, updateDoc } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
 import { useCartStore } from '@/store/cart';
 import { useWishlistStore } from '@/store/wishlist';
+import { LOYALTY_ENABLED } from '@/lib/features';
 
 export default function CloudSync() {
   const { setCart } = useCartStore();
@@ -26,7 +27,7 @@ export default function CloudSync() {
 
           // Kupon selamat datang untuk akun baru (sekali per sesi; server yang menentukan layak/tidaknya).
           try {
-            if (!sessionStorage.getItem('couponClaimed')) {
+            if (LOYALTY_ENABLED && !sessionStorage.getItem('couponClaimed')) {
               const t = await user.getIdToken();
               await fetch('/api/coupons', { method: 'POST', headers: { Authorization: `Bearer ${t}` } });
               sessionStorage.setItem('couponClaimed', '1');

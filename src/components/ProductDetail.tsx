@@ -16,6 +16,7 @@ import { doc, getDoc, getDocs, collection, query, where, addDoc, orderBy, server
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { sanityImageUrl, getSanityImageUrl, type SanityImageRef } from '@/lib/sanityImage';
 import { checkoutHref } from '@/lib/authNav';
+import { LOYALTY_ENABLED, cleanHighlight } from '@/lib/features';
 
 
 // Feature flags — flip to true when the feature is ready to launch
@@ -746,15 +747,15 @@ export default function ProductDetail({ product, content }: { product: any; cont
                 <div className="absolute inset-0 flex items-center justify-center text-[13px] text-[#999]">Foto belum tersedia</div>
               )}
               {currentImages.length > 1 && (
-                <span className={`md:hidden absolute left-[12px] ${product.cardHighlight ? 'bottom-[48px]' : 'bottom-[12px]'} bg-[rgba(0,0,0,0.45)] text-white text-[12px] leading-[20px] px-[10px] rounded-[10px]`}>
+                <span className={`md:hidden absolute left-[12px] ${cleanHighlight(product.cardHighlight) ? 'bottom-[48px]' : 'bottom-[12px]'} bg-[rgba(0,0,0,0.45)] text-white text-[12px] leading-[20px] px-[10px] rounded-[10px]`}>
                   {activeImage + 1} / {currentImages.length}
                 </span>
               )}
               {cornerBadge && (
                 <span className="absolute top-[4px] left-[4px] bg-[#ff0000] text-white text-[13px] leading-[22px] p-[6px] rounded-[3px]">{cornerBadge}</span>
               )}
-              {product.cardHighlight && (
-                <div className="absolute inset-x-0 bottom-0 h-[40px] bg-[rgba(33,33,33,0.64)] text-white text-[14px] leading-[24px] p-[8px] text-center truncate">{product.cardHighlight}</div>
+              {cleanHighlight(product.cardHighlight) && (
+                <div className="absolute inset-x-0 bottom-0 h-[40px] bg-[rgba(33,33,33,0.64)] text-white text-[14px] leading-[24px] p-[8px] text-center truncate">{cleanHighlight(product.cardHighlight)}</div>
               )}
               {currentImages.length > 1 && (
                 <>
@@ -817,11 +818,10 @@ export default function ProductDetail({ product, content }: { product: any; cont
 
             {/* Kotak info abu-abu (bose-benefit) */}
             <div className="mt-[22px] rounded-[8px] overflow-hidden bg-[#f5f5f5] divide-y divide-[#e8e8e8]">
-              {(content?.pdpBenefits?.filter((b) => b?.badge && b?.title && b?.link).length ? content!.pdpBenefits!.filter((b) => b?.badge && b?.title && b?.link) : [
+              {(content?.pdpBenefits?.filter((b) => b?.badge && b?.title && b?.link && (LOYALTY_ENABLED || !/poin|points/i.test(`${b.badge} ${b.title}`))).length ? content!.pdpBenefits!.filter((b) => b?.badge && b?.title && b?.link && (LOYALTY_ENABLED || !/poin|points/i.test(`${b.badge} ${b.title}`))) : [
                 { badge: 'Resmi', title: 'Kenapa beli di PAI? Produk asli, garansi & service resmi', link: '/about#kenapa-beli', linkText: 'Selengkapnya' },
                 { badge: 'Garansi', title: 'Garansi resmi 1 tahun PT Prima Audio Indonesia', link: '/warranty', linkText: 'Cek garansi' },
-                { badge: 'Poin', title: 'Dapatkan Bose Points dari setiap pembelian', link: '/account', linkText: 'Lihat poin' },
-                { badge: 'Service', title: 'Service center resmi & suku cadang asli', link: '/service', linkText: 'Info service' },
+                                { badge: 'Service', title: 'Service center resmi & suku cadang asli', link: '/service', linkText: 'Info service' },
               ]).map((r) => (
                 <Link key={r.badge} href={r.link} className="flex items-center gap-[10px] min-h-[47px] p-[10px] hover:bg-[#efefef]">
                   <span className="shrink-0 bg-[#181818] text-white text-[11px] leading-[18.7px] px-[10px] py-[4px] rounded-[12px]">{r.badge}</span>
@@ -846,7 +846,7 @@ export default function ProductDetail({ product, content }: { product: any; cont
             <dl className="mt-[24px] border-t border-[#e8e8e8]">
               {[
                 { k: 'Produk', v: <><strong className="font-semibold">Original Bose</strong> · distributor resmi PT Prima Audio Indonesia</> },
-                { k: 'Poin', v: <>Bose Points <strong className="font-semibold">akan didapat</strong> setelah pesanan selesai</> },
+                ...(LOYALTY_ENABLED ? [{ k: 'Poin', v: <>Bose Points <strong className="font-semibold">akan didapat</strong> setelah pesanan selesai</> }] : []),
                 { k: 'Pengiriman', v: <>{timeLeft.hrs > 0 || timeLeft.mins > 0 ? <>Pesan dalam <strong className="font-semibold">{timeLeft.hrs} jam {timeLeft.mins} menit</strong> untuk diproses hari ini</> : 'Pesanan diproses pada hari kerja berikutnya'}</> },
                 ...(isLiveMode ? [{ k: 'Stok', v: <>
                   {totalLiveStock > 0 ? (totalLiveStock < 10 ? <strong className="font-semibold text-[#d70902]">Sisa {totalLiveStock} unit</strong> : <strong className="font-semibold">Tersedia</strong>)

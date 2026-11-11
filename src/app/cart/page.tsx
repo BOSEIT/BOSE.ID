@@ -106,7 +106,7 @@ export default function CartPage() {
               </div>
               {!isLoggedIn && (
                 <p className="text-[13px] text-[#757575] mt-[12px]">
-                  Punya akun? <Link href={ORDER_LOGIN_HREF} className="text-[#181818] underline underline-offset-2">Masuk</Link> untuk mengumpulkan Bose Points dan checkout lebih cepat.
+                  Punya akun? <Link href={ORDER_LOGIN_HREF} className="text-[#181818] underline underline-offset-2">Masuk</Link> untuk checkout lebih cepat.
                 </p>
               )}
 
@@ -193,7 +193,7 @@ export default function CartPage() {
                   className="w-full h-[48px] mt-[16px] bg-[#181818] text-white text-[16px] rounded-[8px] flex items-center justify-center gap-[8px]">
                   Pesan <span className="w-[20px] h-[20px] rounded-full bg-white text-[#181818] text-[12px] leading-[20px] font-bold">{cart.length}</span>
                 </button>
-                <p className="text-[12px] text-[#757575] text-center mt-[10px] leading-[1.5]">Kode promo & Bose Points bisa dipakai di halaman checkout.<br />Pembayaran aman melalui Midtrans.</p>
+                <p className="text-[12px] text-[#757575] text-center mt-[10px] leading-[1.5]">Kode promo bisa dipakai di halaman checkout.<br />Pembayaran aman melalui Midtrans.</p>
               </div>
             </aside>
           </div>

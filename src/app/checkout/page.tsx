@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import Link from 'next/link';
+import { LOYALTY_ENABLED } from '@/lib/features';
 import { couponTitle, type CouponInfo } from '@/lib/couponLabel';
 import { CheckCircle2, MapPin, Plus, Edit2, X, Lock, Truck, Search, Store } from 'lucide-react';
 import { useEffect, useState, useRef } from 'react';
@@ -89,7 +90,7 @@ export default function CheckoutPage() {
   const [loadingPromo, setLoadingPromo] = useState(false);
   const [myCoupons, setMyCoupons] = useState<CouponInfo[]>([]);
   useEffect(() => {
-    if (!user || user.isAnonymous) { setMyCoupons([]); return; }
+    if (!LOYALTY_ENABLED || !user || user.isAnonymous) { setMyCoupons([]); return; }
     (async () => {
       try {
         const token = await user.getIdToken();

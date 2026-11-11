@@ -9,6 +9,7 @@ import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { PremiumAlert, PremiumConfirm, PremiumToast } from '@/lib/premiumAlert'; // [+] Tambah PremiumToast
 import { doc, getDoc, setDoc, collection, addDoc, getDocs, updateDoc, deleteDoc, query, where } from 'firebase/firestore';
 import { useWishlistStore } from '../../store/wishlist';
+import { LOYALTY_ENABLED } from '@/lib/features';
 import { couponTitle, couponCondition, type CouponInfo } from '@/lib/couponLabel';
 import { useCartStore } from '../../store/cart';
 import Header from '@/components/Header';
@@ -37,7 +38,7 @@ export default function AccountPage() {
   const [activeView, setActiveView] = useState('DASHBOARD');
   const [coupons, setCoupons] = useState<CouponInfo[] | null>(null);
   useEffect(() => {
-    if (activeView !== 'COUPONS' || !auth.currentUser) return;
+    if (!LOYALTY_ENABLED || activeView !== 'COUPONS' || !auth.currentUser) return;
     (async () => {
       try {
         const token = await auth.currentUser!.getIdToken();
@@ -429,7 +430,7 @@ export default function AccountPage() {
           <div className="-mt-10 mx-5 bg-white rounded-2xl shadow-[0_10px_30px_rgba(0,0,0,0.08)] p-5 relative z-20 flex justify-between items-center border border-gray-100">
             <div>
               <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest flex items-center gap-1.5 mb-1"><WalletCards size={12}/> {membership.tier} TIER</p>
-              <p className="text-2xl font-black tracking-tighter text-[#131317]">{extendedData.bosePoints?.toLocaleString('id-ID') || 0} <span className="text-sm text-gray-400 font-bold">Pts</span></p>
+              {LOYALTY_ENABLED && (<p className="text-2xl font-black tracking-tighter text-[#131317]">{extendedData.bosePoints?.toLocaleString('id-ID') || 0} <span className="text-sm text-gray-400 font-bold">Pts</span></p>)}
             </div>
             <div className={`w-12 h-12 rounded-full ${membership.color} flex items-center justify-center shadow-inner`}>
               <ShieldCheck size={20} className={membership.text} />
@@ -505,6 +506,7 @@ export default function AccountPage() {
               </div>
               <ChevronRight size={16} className="text-gray-300" />
             </button>
+            {LOYALTY_ENABLED && (
             <button onClick={() => changeView('COUPONS')} className="w-full flex items-center justify-between p-4 border-b border-gray-50 hover:bg-gray-50 transition-colors active:bg-gray-100">
               <div className="flex items-center gap-3">
                 <div className="w-8 h-8 bg-gray-100 rounded-full flex items-center justify-center text-gray-600"><Ticket size={14}/></div>
@@ -512,6 +514,7 @@ export default function AccountPage() {
               </div>
               <ChevronRight size={16} className="text-gray-300" />
             </button>
+            )}
             <button onClick={() => changeView('PAYMENT')} className="w-full flex items-center justify-between p-4 border-b border-gray-50 hover:bg-gray-50 transition-colors active:bg-gray-100">
               <div className="flex items-center gap-3">
                 <div className="w-8 h-8 bg-gray-100 rounded-full flex items-center justify-center text-gray-600"><CreditCard size={14}/></div>
@@ -571,7 +574,7 @@ export default function AccountPage() {
               { id: 'ORDERS', icon: Package, label: 'Order History' },
               { id: 'MY_PRODUCTS', icon: Headphones, label: 'My Devices' }, // [+] TAB BARU
               { id: 'WISHLIST', icon: Heart, label: `My Wishlist (${wishlistItems.length})` },
-              { id: 'COUPONS', icon: Ticket, label: 'My Coupons' },
+              ...(LOYALTY_ENABLED ? [{ id: 'COUPONS', icon: Ticket, label: 'My Coupons' }] : []),
               { id: 'DETAILS', icon: User, label: 'Personal Details' },
               { id: 'ADDRESSES', icon: MapPin, label: 'Saved Addresses' },
               { id: 'PAYMENT', icon: CreditCard, label: 'Payment Methods' }
@@ -750,8 +753,10 @@ export default function AccountPage() {
                       <p className="font-black text-xl mb-3">Rp {totalSpent.toLocaleString('id-ID')}</p>
                       
                       {/* [+] POIN 12: VISIBILITAS POIN LOYALTI DI DESKTOP */}
+                      {LOYALTY_ENABLED && (<>
                       <p className="text-[10px] font-bold uppercase tracking-widest opacity-80 mb-1 flex items-center gap-1.5"><WalletCards size={12}/> Bose Points (Active)</p>
                       <p className="font-black text-2xl">{extendedData.bosePoints?.toLocaleString('id-ID') || 0} <span className="text-sm font-bold opacity-80 tracking-widest">Pts</span></p>
+                      </>)}
                     </div>
                     {membership.next > 0 && (
                       <div className="text-right">
@@ -1154,7 +1159,7 @@ export default function AccountPage() {
             )}
 
             {/* VIEW: KUPON SAYA */}
-            {activeView === 'COUPONS' && (
+            {LOYALTY_ENABLED && activeView === 'COUPONS' && (
               <div className="animate-in fade-in duration-500 p-4 md:p-0">
                 <h2 className="hidden md:block text-3xl font-black tracking-tighter uppercase mb-8 pb-4 border-b border-gray-100">My Coupons</h2>
                 {coupons === null ? (

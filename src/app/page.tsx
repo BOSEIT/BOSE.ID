@@ -11,6 +11,7 @@ import FeatureVideo from '@/components/home/FeatureVideo';
 import NewsSection, { type NewsItem } from '@/components/home/NewsSection';
 import FaqBanner from '@/components/home/FaqBanner';
 import WelcomePopup from '@/components/home/WelcomePopup';
+import { LOYALTY_ENABLED } from '@/lib/features';
 import BundleSection from '@/components/BundleSection';
 import { sanityImageUrl, getSanityImageUrl } from '@/lib/sanityImage';
 import { getSanityClient } from '@/lib/sanityServer';
@@ -161,12 +162,12 @@ export default async function Home({ searchParams }: { searchParams?: Promise<{ 
   ];
 
   // ---- Kartu keunggulan ----
-  const cmsBenefits: Benefit[] = (hp.benefitCards || []).filter((b: any) => b?.title)
+  const cmsBenefits: Benefit[] = (hp.benefitCards || []).filter((b: any) => b?.title && (LOYALTY_ENABLED || !/poin|points|kupon|coupon/i.test(`${b.title} ${b.linkText || ''}`)))
     .map((b: any) => ({ title: b.title, linkText: b.linkText, link: b.link, iconSrc: withParams(b.iconUrl, 'w=200') }));
   const icon = (node: React.ReactNode, bg: string) => <span className={`w-[78px] h-[78px] rounded-[18px] ${bg} text-white flex items-center justify-center rotate-[-8deg] shadow-lg`}>{node}</span>;
   const benefits: Benefit[] = cmsBenefits.length ? cmsBenefits : [
     { title: 'Produk Resmi Bose Indonesia\nGaransi Resmi 1 Tahun', linkText: 'Cek ketentuan garansi', link: '/warranty', iconNode: icon(<ShieldCheck size={40} />, 'bg-[#e4002b]') },
-    { title: 'Kumpulkan Bose Points\nsetiap belanja', linkText: 'Lihat poin saya', link: '/account', iconNode: icon(<Coins size={40} />, 'bg-[#f5b301]') },
+    ...(LOYALTY_ENABLED ? [{ title: 'Kumpulkan Bose Points\nsetiap belanja', linkText: 'Lihat poin saya', link: '/account', iconNode: icon(<Coins size={40} />, 'bg-[#f5b301]') }] : []),
     { title: 'Service Center Resmi\n& Suku Cadang Asli', linkText: 'Ajukan servis', link: '/service', iconNode: icon(<Wrench size={36} />, 'bg-[#2f6fde]') },
   ];
 
@@ -220,7 +221,7 @@ export default async function Home({ searchParams }: { searchParams?: Promise<{ 
       <Footer />
 
       <Suspense fallback={null}>
-        <WelcomePopup data={hp.welcomePopup || null} />
+        {LOYALTY_ENABLED && <WelcomePopup data={hp.welcomePopup || null} />}
       </Suspense>
     </main>
   );

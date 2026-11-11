@@ -20,6 +20,7 @@ import { useCompareStore } from '../store/compare';
 import { Product } from '../types';
 import { db } from '@/lib/firebase';
 import { collection, query, where, getCountFromServer } from 'firebase/firestore';
+import { cleanHighlight } from '@/lib/features';
 
 function ClockIcon() {
   return (
@@ -111,6 +112,7 @@ export default function ProductCard({ product, variant = 'home' }: { product: Pr
   const isFlashSale = countdown !== '';
 
   // Label pojok merah: hanya dari data asli produk
+  const highlightText = cleanHighlight(product.cardHighlight);
   const cornerBadge = isPreorder ? 'PRE-ORDER' : product.isNewItem ? 'BARU' : null;
 
   const tags: { text: string; tone: keyof typeof KR_TAG }[] = [];
@@ -174,9 +176,9 @@ export default function ProductCard({ product, variant = 'home' }: { product: Pr
           </span>
         )}
 
-        {product.cardHighlight && (
+        {highlightText && (
           <div className="absolute inset-x-0 bottom-0 z-10 h-[28px] md:h-[33px] bg-[rgba(33,33,33,0.64)] text-white text-[12px] leading-[20px] md:leading-[20.6px] p-[4px] md:p-[6px] text-center truncate pointer-events-none transition-opacity duration-300 md:group-hover:opacity-0">
-            {product.cardHighlight}
+            {highlightText}
           </div>
         )}
 
