@@ -4,9 +4,9 @@ import { useState, useEffect } from 'react';
 
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
-import Link from 'next/link';
+import { SupportHero, SupportTabs } from '@/components/SupportChrome';
 import TrackingTimeline from '@/components/TrackingTimeline';
-import { Search, ShieldCheck, Truck, Package, CheckCircle2, AlertCircle, Store, MapPin, ArrowLeft } from 'lucide-react';
+import { Search, ShieldCheck, Truck, Package, CheckCircle2, AlertCircle, Store, MapPin } from 'lucide-react';
 
 export default function TrackOrderPage() {
   const [searchInput, setSearchInput] = useState('');
@@ -92,25 +92,25 @@ export default function TrackOrderPage() {
   return (
     <main className="min-h-screen bg-white text-[#131317] font-sans flex flex-col">
       <Header navData={null} />
+      <SupportHero subtitle="Lacak pesanan Anda." />
+      <div className="w-full max-w-[1440px] mx-auto px-[20px] md:px-[70px] pt-[28px] md:pt-[67px]"><SupportTabs active="/track" /></div>
+
       
-      <div className="flex-grow max-w-[800px] w-full mx-auto px-4 pt-28 pb-32">
-        <div className="text-center mb-12">
-          <Link href="/" className="inline-flex items-center gap-2 text-xs font-bold text-gray-400 uppercase tracking-widest hover:text-black transition-colors mb-6">
-            <ArrowLeft size={13} /> Kembali ke Beranda
-          </Link>
-          <h1 className="text-3xl md:text-5xl font-black uppercase tracking-tight mb-3">Track Your Order</h1>
-          <p className="text-sm text-gray-500 font-medium">Pantau status pesanan dan nomor resi kurir logistik Anda.</p>
+      <div className="flex-grow max-w-[800px] w-full mx-auto px-4 pt-10 md:pt-14 pb-32">
+        <div className="text-center mb-10">
+          <h1 className="text-[26px] md:text-[36px] leading-[1.3] font-bold">Lacak Pesanan</h1>
+          <p className="mt-[16px] text-[14px] md:text-[15px] leading-[1.8] text-[rgba(24,24,24,0.65)]">Pantau status pesanan dan nomor resi kurir logistik Anda.</p>
         </div>
 
         {/* INPUT BOX SEARCH */}
-        <div className="bg-gray-50 border border-gray-200 p-6 rounded-2xl flex flex-col gap-3 mb-12 shadow-sm">
+        <div className="border-t border-b border-[#181818] py-[24px] flex flex-col gap-[12px] mb-12">
           <input
             type="text"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && handleTrack()}
             placeholder="Nomor Resi atau Order ID (Contoh: BOSE-ORDER-xxx)"
-            className="bg-white border border-gray-300 px-4 py-3.5 rounded-xl outline-none focus:border-black text-sm font-bold uppercase tracking-wide"
+            className="h-[48px] bg-white border border-[#ccc] px-4 outline-none focus:border-[#181818] text-[14px] tracking-wide"
           />
           {!isLoggedIn && (
             <input
@@ -119,15 +119,15 @@ export default function TrackOrderPage() {
               onChange={(e) => setEmailInput(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleTrack()}
               placeholder="Email yang digunakan saat checkout"
-              className="bg-white border border-gray-300 px-4 py-3.5 rounded-xl outline-none focus:border-black text-sm font-medium"
+              className="h-[48px] bg-white border border-[#ccc] px-4 outline-none focus:border-[#181818] text-[14px]"
             />
           )}
           <button
             onClick={() => handleTrack()}
             disabled={loading}
-            className="bg-black text-white px-8 py-3.5 rounded-xl font-bold uppercase tracking-widest text-xs hover:bg-gray-800 transition flex items-center justify-center gap-2"
+            className="h-[48px] bg-[#181818] text-white text-[14px] hover:bg-black/80 transition flex items-center justify-center gap-2"
           >
-            {loading ? 'Searching...' : <><Search size={14}/> Track</>}
+            {loading ? 'Mencari...' : <><Search size={14}/> Lacak</>}
           </button>
         </div>
 
@@ -146,7 +146,7 @@ export default function TrackOrderPage() {
                 <h2 className="text-xl font-black">{order.orderId}</h2>
               </div>
               <div>
-                <p className="text-xs font-bold text-gray-400 uppercase tracking-widest sm:text-right">Customer Name</p>
+                <p className="text-xs font-bold text-gray-400 uppercase tracking-widest sm:text-right">Nama Pelanggan</p>
                 <p className="font-bold sm:text-right">{order.customerName}</p>
               </div>
             </div>

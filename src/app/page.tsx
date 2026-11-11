@@ -187,8 +187,14 @@ export default async function Home({ searchParams }: { searchParams?: Promise<{ 
     : { youtubeUrl: hp.soundVideo?.url, fileUrl: hp.soundVideo?.fileUrl, posterUrl: hp.soundVideo?.poster };
 
   // ---- Kabar terbaru ----
-  const news: NewsItem[] = (hp.newsItems || []).filter((n: any) => n?.image && n?.title)
-    .map((n: any) => ({ src: sanityImageUrl(n.image, 786, 490, 85), title: n.title, link: n.link }));
+  // 3 berita terbaru dari "Berita Bose" (Sanity); bila belum ada, pakai kartu manual di Homepage.
+  const latestNews: any[] = await sanityClient.fetch(
+    `*[_type == "newsPost" && defined(slug.current) && defined(image.asset)] | order(pinned desc, publishedAt desc)[0...3]{ title, "slug": slug.current, "imageUrl": image.asset->url }`
+  ).catch(() => []);
+  const news: NewsItem[] = latestNews.length
+    ? latestNews.map((n: any) => ({ src: withParams(n.imageUrl, 'w=786&h=490&fit=crop&q=85&auto=format'), title: n.title, link: `/news/${n.slug}` }))
+    : (hp.newsItems || []).filter((n: any) => n?.image && n?.title)
+        .map((n: any) => ({ src: sanityImageUrl(n.image, 786, 490, 85), title: n.title, link: n.link }));
 
   // ---- Banner bantuan ----
   const faq = hp.faqBanner?.title

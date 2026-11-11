@@ -1,92 +1,65 @@
+import type { Metadata } from 'next';
+import Link from 'next/link';
 import { NAV_QUERY } from '@/lib/navQuery';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
+import { SupportHero, SupportTabs } from '@/components/SupportChrome';
 import { getSanityClient } from '@/lib/sanityServer';
-import { MessageCircle, Phone, Mail, MapPin } from 'lucide-react';
+
+export const metadata: Metadata = {
+  title: 'Hubungi Kami | Bose Indonesia',
+  description: 'Hubungi tim Customer Service PT Prima Audio Indonesia lewat WhatsApp atau email.',
+};
+
+const DEFAULT_HOURS = '09.00 – 22.00 WIB';
+
+const rowsFor = (hours: string) => [
+  { k: 'WhatsApp', v: <a href="https://wa.me/628118009910" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">0811-8009-910</a> },
+  { k: 'Jam layanan', v: hours },
+  { k: 'Email', v: <a href="mailto:support@primaaudio.co.id" className="underline underline-offset-2">support@primaaudio.co.id</a> },
+  { k: 'Perusahaan', v: 'PT Prima Audio Indonesia — distributor resmi Bose di Indonesia' },
+  { k: 'Lokasi', v: 'Jakarta, Indonesia' },
+];
 
 export default async function ContactUsPage() {
-  const sanityClient = await getSanityClient();
-  // Fetch data langsung di server
-  const navData = await sanityClient.fetch(NAV_QUERY);
+  const client = await getSanityClient();
+  const [navData, hours] = await Promise.all([
+    client.fetch(NAV_QUERY),
+    client.fetch(`*[_type == "siteSettings"][0].supportPage.openingHours`).catch(() => null),
+  ]);
+  const ROWS = rowsFor(hours || DEFAULT_HOURS);
 
   return (
-    <div className="w-full min-h-screen bg-white flex flex-col font-sans text-[#131317]">
+    <div className="kr-ui min-h-screen bg-white flex flex-col text-[#181818]">
       <Header navData={navData || { shopCategories: [] }} />
+      <SupportHero subtitle="Kami siap membantu Anda." />
 
-      <main className="flex-grow flex flex-col pb-32">
-        {/* Header */}
-        <div className="w-full bg-[#131317] text-white py-32 text-center px-4">
-          <h1 className="text-4xl md:text-[60px] font-black tracking-tighter uppercase leading-[1.1] mb-6">
-            Here to Help.
-          </h1>
-          <p className="text-gray-400 font-medium md:text-lg max-w-2xl mx-auto">
-            Our audio specialists and support teams at PT Prima Audio Indonesia are ready to assist you with any questions regarding your Bose products.
+      <main className="w-full max-w-[1440px] mx-auto px-[20px] md:px-[70px] pt-[28px] md:pt-[67px] pb-[70px] md:pb-[110px] flex-grow">
+        <SupportTabs active="/contact-us" />
+
+        <section className="mt-[50px] md:mt-[80px] text-center">
+          <h2 className="text-[26px] md:text-[36px] leading-[1.3] font-bold">Hubungi Kami</h2>
+          <p className="mt-[20px] mx-auto max-w-[760px] text-[14px] md:text-[15px] leading-[1.9] text-[rgba(24,24,24,0.65)]">
+            Tim audio specialist dan customer service PT Prima Audio Indonesia siap membantu pertanyaan seputar produk Bose Anda.
+            Untuk jawaban cepat, lihat <Link href="/faq" className="underline underline-offset-2">FAQ</Link> terlebih dahulu.
           </p>
-        </div>
+        </section>
 
-        <div className="max-w-[1440px] mx-auto px-4 md:px-8 lg:px-12 w-full mt-16 md:mt-24 grid grid-cols-1 md:grid-cols-3 gap-8">
-          
-          {/* WhatsApp Support */}
-          <div className="bg-[#fcfcfc] border border-gray-200 rounded-[24px] p-10 flex flex-col items-center text-center hover:shadow-lg transition-shadow">
-            <div className="w-16 h-16 bg-[#25D366]/10 text-[#25D366] rounded-full flex items-center justify-center mb-6">
-              <MessageCircle size={28} />
-            </div>
-            <h3 className="text-xl font-black uppercase tracking-tighter mb-4">WhatsApp Support</h3>
-            <p className="text-gray-500 font-medium text-sm mb-8 flex-1">
-              Chat instantly with our technical support team for fast troubleshooting and inquiries.
-            </p>
-            <a href="https://wa.me/628111000888" target="_blank" rel="noopener noreferrer" className="w-full bg-[#25D366] text-white py-3 font-bold uppercase tracking-widest text-[12px] rounded-lg hover:bg-[#1EBE5D] transition-colors">
-              Start Chat
-            </a>
-          </div>
-
-          {/* Phone Call */}
-          <div className="bg-[#fcfcfc] border border-gray-200 rounded-[24px] p-10 flex flex-col items-center text-center hover:shadow-lg transition-shadow">
-            <div className="w-16 h-16 bg-gray-100 text-black rounded-full flex items-center justify-center mb-6">
-              <Phone size={28} />
-            </div>
-            <h3 className="text-xl font-black uppercase tracking-tighter mb-4">Call Center</h3>
-            <p className="text-gray-500 font-medium text-sm mb-8 flex-1">
-              Available Monday to Friday, <br/> 09:00 AM - 05:00 PM (WIB).
-            </p>
-            <a href="tel:+62211234567" className="w-full border-2 border-black text-black py-3 font-bold uppercase tracking-widest text-[12px] rounded-lg hover:bg-black hover:text-white transition-colors">
-              Call Now
-            </a>
-          </div>
-
-          {/* Email Support */}
-          <div className="bg-[#fcfcfc] border border-gray-200 rounded-[24px] p-10 flex flex-col items-center text-center hover:shadow-lg transition-shadow">
-            <div className="w-16 h-16 bg-gray-100 text-black rounded-full flex items-center justify-center mb-6">
-              <Mail size={28} />
-            </div>
-            <h3 className="text-xl font-black uppercase tracking-tighter mb-4">Email Us</h3>
-            <p className="text-gray-500 font-medium text-sm mb-8 flex-1">
-              For business inquiries, partnerships, or detailed technical assistance.
-            </p>
-            <a href="mailto:support@primaaudio.co.id" className="w-full border-2 border-black text-black py-3 font-bold uppercase tracking-widest text-[12px] rounded-lg hover:bg-black hover:text-white transition-colors">
-              Send Email
-            </a>
-          </div>
-
-        </div>
-
-        {/* Office Location */}
-        <div className="max-w-[1440px] mx-auto px-4 md:px-8 lg:px-12 w-full mt-16 md:mt-24">
-          <div className="bg-black text-white rounded-[24px] p-12 md:p-20 flex flex-col md:flex-row items-center justify-between gap-12">
-            <div>
-              <div className="flex items-center gap-3 mb-6">
-                <MapPin size={24} className="text-gray-400" />
-                <h3 className="text-2xl md:text-3xl font-black uppercase tracking-tighter">Headquarters</h3>
+        <section className="mt-[40px] md:mt-[64px] mx-auto w-full max-w-[860px] border-t border-b border-[#181818] py-[10px]">
+          <dl>
+            {ROWS.map((r) => (
+              <div key={r.k} className="flex gap-[20px] py-[16px] md:py-[18px] border-b border-[#e5e5e5] last:border-b-0 text-[14px] md:text-[16px]">
+                <dt className="w-[110px] md:w-[160px] shrink-0 font-bold">{r.k}</dt>
+                <dd className="flex-1 text-[rgba(24,24,24,0.75)]">{r.v}</dd>
               </div>
-              <p className="text-gray-400 font-medium text-lg max-w-md leading-relaxed">
-                PT Prima Audio Indonesia<br/>
-                Jakarta, Indonesia
-              </p>
-            </div>
-            <a href="/stores" className="shrink-0 bg-white text-black px-8 py-4 font-bold uppercase tracking-widest text-[12px] rounded-lg hover:bg-gray-200 transition-colors">
-              Find Retail Stores
-            </a>
-          </div>
+            ))}
+          </dl>
+        </section>
+
+        <div className="mt-[36px] flex flex-wrap items-center justify-center gap-[10px]">
+          <a href="https://wa.me/628118009910" target="_blank" rel="noopener noreferrer" className="h-[46px] leading-[46px] px-[36px] bg-[#181818] text-white text-[14px] hover:bg-black/80">Chat WhatsApp</a>
+          <a href="mailto:support@primaaudio.co.id" className="h-[46px] leading-[44px] px-[36px] border border-[#181818] text-[14px] hover:bg-[#181818] hover:text-white transition-colors">Kirim email</a>
+          <Link href="/stores" className="h-[46px] leading-[44px] px-[36px] border border-[#181818] text-[14px] hover:bg-[#181818] hover:text-white transition-colors">Cari toko</Link>
         </div>
       </main>
       <Footer />

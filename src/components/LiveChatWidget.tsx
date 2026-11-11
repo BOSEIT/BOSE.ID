@@ -16,7 +16,7 @@ type BotMsg = { from: 'bot' | 'user'; text: string; reply?: BotReply };
 const BOT_KEY = 'bose_bot_msgs';
 const BOT_HELLO: BotMsg = { from: 'bot', text: 'Halo! 👋 Saya Asisten Bose. Tanyakan harga, warna, stok, promo, garansi, atau pengiriman — atau pilih topik di bawah.', reply: { text: '', quick: DEFAULT_QUICK } };
 
-const WA_NUMBER = '628111000888'; // WhatsApp resmi (sama dengan footer & halaman layanan)
+const WA_NUMBER = '628118009910'; // WhatsApp resmi (sama dengan footer & halaman layanan)
 const GREET_KEY = 'bose_chat_greet_closed';
 
 interface Message {

@@ -339,7 +339,7 @@ function ShoppingCartIcon() {
   );
 }
 
-export default function ProductDetail({ product }: { product: any }) {
+export default function ProductDetail({ product, content }: { product: any; content?: { pdpBenefits?: any[]; pdpReturns?: any[] } | null }) {
   const { addToCart } = useCartStore();
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
   const { items: wishlistItems, toggleWishlist } = useWishlistStore();
@@ -393,6 +393,39 @@ export default function ProductDetail({ product }: { product: any }) {
   const [reviewStarFilter, setReviewStarFilter] = useState(0);
   const [reviewVisible, setReviewVisible] = useState(5);
   const [qnaPage, setQnaPage] = useState(1);
+  // Q&A pelanggan (Firestore lewat /api/qna) digabung dengan tanya-jawab bawaan dari Sanity.
+  const productSlug: string = product.slug?.current || product.slug || '';
+  const [customerQna, setCustomerQna] = useState<any[]>([]);
+  const [qnaFormOpen, setQnaFormOpen] = useState(false);
+  const [qnaText, setQnaText] = useState('');
+  const [qnaSending, setQnaSending] = useState(false);
+  const loadCustomerQna = async () => {
+    if (!productSlug) return;
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      const r = await fetch(`/api/qna?slug=${encodeURIComponent(productSlug)}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+      const d = await r.json();
+      setCustomerQna(d.items || []);
+    } catch { /* papan Q&A bawaan tetap tampil */ }
+  };
+  useEffect(() => { loadCustomerQna(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [productSlug, currentUser?.uid]);
+  const submitQuestion = async () => {
+    if (!currentUser) return;
+    setQnaSending(true);
+    try {
+      const token = await currentUser.getIdToken();
+      const r = await fetch('/api/qna', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ slug: productSlug, productName: product.name, question: qnaText }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { PremiumAlert.fire({ title: 'Belum terkirim', text: d.error || 'Coba lagi nanti.', icon: 'warning' }); return; }
+      setQnaText(''); setQnaFormOpen(false);
+      PremiumToast.fire({ icon: 'success', title: 'Pertanyaan terkirim. Kami akan segera menjawab.' });
+      loadCustomerQna();
+    } finally { setQnaSending(false); }
+  };
+  const qnaRows: { key: string; question: string; answer: string; status: 'Dijawab' | 'Menunggu'; asker: string; date: string }[] = [
+    ...customerQna.map((q: any) => ({ key: `c-${q.id}`, question: q.question, answer: q.answer, status: (q.status === 'answered' ? 'Dijawab' : 'Menunggu') as 'Dijawab' | 'Menunggu', asker: q.mine ? 'Anda' : q.asker, date: q.createdAt ? new Date(q.createdAt).toLocaleDateString('id-ID', { year: 'numeric', month: '2-digit', day: '2-digit' }) : '-' })),
+    ...(product.faqs || []).map((f: any, i: number) => ({ key: `f-${i}`, question: f.question, answer: f.answer, status: 'Dijawab' as const, asker: 'Bose Indonesia', date: product._updatedAt ? new Date(product._updatedAt).toLocaleDateString('id-ID', { year: 'numeric', month: '2-digit', day: '2-digit' }) : '-' })),
+  ];
   const [newComment, setNewComment] = useState('');
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
   const [avgRating, setAvgRating] = useState(0);
@@ -462,7 +495,8 @@ export default function ProductDetail({ product }: { product: any }) {
           setColorStockMap(stockMap);
           setTotalLiveStock(totalReady);
           setTotalReservedStock(totalReserved);
-          setStoreStocks(storeAvailability.filter(s => s.qty > 0));
+          // Gudang pusat (Lodan/MAIN) tidak melayani ambil di toko — hanya cabang yang ditampilkan.
+          setStoreStocks(storeAvailability.filter(s => s.qty > 0 && !['MAIN', 'WAREHOUSE'].includes(String(s.type || '').toUpperCase())));
         }
       }
     };
@@ -672,7 +706,7 @@ export default function ProductDetail({ product }: { product: any }) {
   const pdpTabs = [
     { id: 'reviews', label: 'Ulasan', count: reviews.length },
     { id: 'overview', label: 'Detail Produk' },
-    { id: 'qna', label: 'Q&A', count: product.faqs?.length || 0 },
+    { id: 'qna', label: 'Q&A', count: qnaRows.length },
     { id: 'returns', label: 'Retur & Tukar' },
   ];
 
@@ -783,12 +817,12 @@ export default function ProductDetail({ product }: { product: any }) {
 
             {/* Kotak info abu-abu (bose-benefit) */}
             <div className="mt-[22px] rounded-[8px] overflow-hidden bg-[#f5f5f5] divide-y divide-[#e8e8e8]">
-              {[
-                { badge: 'Resmi', title: 'Kenapa beli di PAI? Produk asli, garansi & service resmi', link: '/why-buy', linkText: 'Selengkapnya' },
+              {(content?.pdpBenefits?.filter((b) => b?.badge && b?.title && b?.link).length ? content!.pdpBenefits!.filter((b) => b?.badge && b?.title && b?.link) : [
+                { badge: 'Resmi', title: 'Kenapa beli di PAI? Produk asli, garansi & service resmi', link: '/about#kenapa-beli', linkText: 'Selengkapnya' },
                 { badge: 'Garansi', title: 'Garansi resmi 1 tahun PT Prima Audio Indonesia', link: '/warranty', linkText: 'Cek garansi' },
                 { badge: 'Poin', title: 'Dapatkan Bose Points dari setiap pembelian', link: '/account', linkText: 'Lihat poin' },
                 { badge: 'Service', title: 'Service center resmi & suku cadang asli', link: '/service', linkText: 'Info service' },
-              ].map((r) => (
+              ]).map((r) => (
                 <Link key={r.badge} href={r.link} className="flex items-center gap-[10px] min-h-[47px] p-[10px] hover:bg-[#efefef]">
                   <span className="shrink-0 bg-[#181818] text-white text-[11px] leading-[18.7px] px-[10px] py-[4px] rounded-[12px]">{r.badge}</span>
                   <span className="flex-1 min-w-0 text-[12px] leading-[20.4px] text-[#181818]">{r.title}</span>
@@ -1129,33 +1163,47 @@ export default function ProductDetail({ product }: { product: any }) {
 
         {/* ===== Q&A — papan tanya-jawab gaya bose.co.kr (Status / Judul / Penanya / Tanggal) ===== */}
         <div id="qna" className="kr-ui max-w-[1300px] mx-auto pt-[60px]">
-          <p className="text-[16px] font-semibold text-[#181818] pb-[15px]">Q&amp;A <span className="text-[13.6px] font-normal">({product.faqs?.length || 0})</span></p>
+          <p className="text-[16px] font-semibold text-[#181818] pb-[15px]">Q&amp;A <span className="text-[13.6px] font-normal">({qnaRows.length})</span></p>
           <p className="text-[13px] text-[rgba(24,24,24,0.7)] mb-[16px]">Punya pertanyaan tentang produk ini? Tanyakan kepada kami.</p>
           <div className="flex gap-[8px]">
-            <Link href={`/contact-us?product=${encodeURIComponent(product.name)}`} className="inline-flex items-center h-[39px] px-[20px] bg-[#181818] text-white text-[12px] tracking-[1px]">Tanya produk</Link>
+            {currentUser ? (
+              <button type="button" onClick={() => setQnaFormOpen((v) => !v)} className="inline-flex items-center h-[39px] px-[20px] bg-[#181818] text-white text-[12px] tracking-[1px]">Tanya produk</button>
+            ) : (
+              <Link href={`/login?redirect=${encodeURIComponent(`/product/${productSlug}#qna`)}`} className="inline-flex items-center h-[39px] px-[20px] bg-[#181818] text-white text-[12px] tracking-[1px]">Masuk untuk bertanya</Link>
+            )}
             <Link href="/contact-us" className="inline-flex items-center h-[39px] px-[25px] border border-[rgba(24,24,24,0.2)] text-[#181818] text-[12px] tracking-[1px]">Tanya 1:1</Link>
           </div>
+          {qnaFormOpen && currentUser && (
+            <div className="mt-[16px] border border-[#e8e8e8] p-[16px]">
+              <textarea value={qnaText} onChange={(e) => setQnaText(e.target.value)} maxLength={500} rows={4} placeholder="Tulis pertanyaan Anda tentang produk ini (min. 5 karakter)"
+                className="w-full border border-[#e0e0e0] p-[12px] text-[14px] outline-none focus:border-[#181818] resize-none" />
+              <div className="mt-[10px] flex items-center justify-between">
+                <span className="text-[12px] text-[#999]">{qnaText.length}/500 · Pertanyaan tampil publik setelah dijawab tim kami.</span>
+                <button type="button" onClick={submitQuestion} disabled={qnaSending || qnaText.trim().length < 5} className="h-[39px] px-[24px] bg-[#181818] text-white text-[12px] tracking-[1px] disabled:opacity-40">{qnaSending ? 'Mengirim…' : 'Kirim'}</button>
+              </div>
+            </div>
+          )}
           <div className="mt-[24px] border-t border-[#181818]">
             <div className="hidden md:grid grid-cols-[130px_1fr_195px_195px] text-[12px] text-[#181818] text-center border-b border-[#e8e8e8]">
               <span className="py-[10px]">Status</span><span className="py-[10px]">Judul</span><span className="py-[10px]">Penanya</span><span className="py-[10px]">Tanggal</span>
             </div>
-            {product.faqs && product.faqs.length > 0 ? (
-              product.faqs.slice((qnaPage - 1) * 10, qnaPage * 10).map((faq: any, i: number) => {
+            {qnaRows.length > 0 ? (
+              qnaRows.slice((qnaPage - 1) * 10, qnaPage * 10).map((faq, i: number) => {
                 const idx = (qnaPage - 1) * 10 + i;
                 const open = openFaqItem === idx;
                 return (
-                  <div key={idx} className="border-b border-[#e8e8e8]">
+                  <div key={faq.key} className="border-b border-[#e8e8e8]">
                     <button type="button" onClick={() => setOpenFaqItem(open ? null : idx)} aria-expanded={open}
                       className="w-full grid grid-cols-[70px_1fr] md:grid-cols-[130px_1fr_195px_195px] items-center text-left md:text-center py-[10px] min-h-[43px]">
-                      <span className="text-[13px] text-[#181818] md:text-center">Dijawab</span>
+                      <span className={`text-[13px] md:text-center ${faq.status === 'Menunggu' ? 'text-[#999]' : 'text-[#181818]'}`}>{faq.status}</span>
                       <span className="text-[14px] text-[#181818] md:text-left line-clamp-2 pr-2">{faq.question}</span>
-                      <span className="hidden md:block text-[13px] text-[rgba(24,24,24,0.7)]">Bose Indonesia</span>
-                      <span className="hidden md:block text-[13px] text-[rgba(24,24,24,0.7)]">{product._updatedAt ? new Date(product._updatedAt).toLocaleDateString('id-ID', { year: 'numeric', month: '2-digit', day: '2-digit' }) : '-'}</span>
+                      <span className="hidden md:block text-[13px] text-[rgba(24,24,24,0.7)]">{faq.asker}</span>
+                      <span className="hidden md:block text-[13px] text-[rgba(24,24,24,0.7)]">{faq.date}</span>
                     </button>
                     {open && (
                       <div className="bg-[rgba(24,24,24,0.03)] px-[16px] md:pl-[200px] md:pr-[40px] py-[18px] text-[14px] leading-[1.7]">
-                        <p className="text-[#181818]"><strong className="mr-2">Q.</strong>{faq.question}</p>
-                        <p className="mt-[10px] text-[rgba(24,24,24,0.75)] whitespace-pre-line"><strong className="mr-2 text-[#181818]">A.</strong>{faq.answer}</p>
+                        <p className="text-[#181818] whitespace-pre-line"><strong className="mr-2">Q.</strong>{faq.question}</p>
+                        <p className="mt-[10px] text-[rgba(24,24,24,0.75)] whitespace-pre-line"><strong className="mr-2 text-[#181818]">A.</strong>{faq.answer || 'Pertanyaan Anda sedang menunggu jawaban dari tim kami.'}</p>
                       </div>
                     )}
                   </div>
@@ -1165,9 +1213,9 @@ export default function ProductDetail({ product }: { product: any }) {
               <p className="py-[30px] text-center text-[14px] text-[#757575] border-b border-[#e8e8e8]">Belum ada pertanyaan untuk produk ini.</p>
             )}
           </div>
-          {(product.faqs?.length || 0) > 10 && (
+          {qnaRows.length > 10 && (
             <div className="flex justify-center gap-[6px] mt-[20px]">
-              {Array.from({ length: Math.ceil(product.faqs.length / 10) }).map((_, i) => (
+              {Array.from({ length: Math.ceil(qnaRows.length / 10) }).map((_, i) => (
                 <button key={i} type="button" onClick={() => { setQnaPage(i + 1); setOpenFaqItem(null); }}
                   className={`w-[24px] h-[24px] rounded-full text-[14.45px] ${qnaPage === i + 1 ? 'font-bold text-[#181818]' : 'text-[rgba(24,24,24,0.4)]'}`}>{i + 1}</button>
               ))}
@@ -1180,12 +1228,14 @@ export default function ProductDetail({ product }: { product: any }) {
           <p className="text-[16px] font-semibold text-[#181818] pb-[15px]">Retur &amp; Tukar</p>
           <table className="w-full border-collapse text-[13px] md:text-[14px] leading-[20px] text-[#181818]">
             <tbody>
-              {[
-                { k: 'Cara pengajuan', v: <>Hubungi layanan pelanggan melalui <a href="https://wa.me/628111000888" target="_blank" rel="noopener noreferrer" className="underline">WhatsApp 0811-1000-888</a> atau <Link href="/contact-us" className="underline">halaman Hubungi Kami</Link> dengan menyertakan nomor pesanan.</> },
+              {(content?.pdpReturns?.filter((r) => r?.label && r?.text).length
+                ? content!.pdpReturns!.filter((r) => r?.label && r?.text).map((r) => ({ k: r.label, v: <>{r.text}{(r.links || []).filter((l: any) => l?.label && l?.href).map((l: any, n: number) => <span key={n}>{n === 0 ? ' ' : ' · '}<Link href={l.href} className="underline">{l.label}</Link></span>)}</> }))
+                : [
+                { k: 'Cara pengajuan', v: <>Hubungi layanan pelanggan melalui <a href="https://wa.me/628118009910" target="_blank" rel="noopener noreferrer" className="underline">WhatsApp 0811-8009-910</a> atau <Link href="/contact-us" className="underline">halaman Hubungi Kami</Link> dengan menyertakan nomor pesanan.</> },
                 { k: 'Syarat produk', v: 'Produk dalam kondisi asli, tidak rusak, lengkap dengan seluruh aksesori, kemasan, dan bukti pembelian.' },
                 { k: 'Garansi & perbaikan', v: <>Klaim kerusakan produk ditangani melalui garansi resmi. <Link href="/warranty" className="underline">Cek garansi</Link> · <Link href="/service" className="underline">Ajukan servis</Link></> },
-                { k: 'Ketentuan lengkap', v: <><Link href="/why-buy" className="underline">Kebijakan pengembalian</Link> · <Link href="/legal?tab=sale" className="underline">Syarat penjualan</Link></> },
-              ].map((r) => (
+                { k: 'Ketentuan lengkap', v: <><Link href="/about#kenapa-beli" className="underline">Kebijakan pengembalian</Link> · <Link href="/legal?tab=sale" className="underline">Syarat penjualan</Link></> },
+              ]).map((r) => (
                 <tr key={r.k}>
                   <td className="w-[110px] md:w-[210px] align-top bg-[rgba(24,24,24,0.03)] border border-[#ececec] px-[12px] md:px-[24px] py-[14px]">{r.k}</td>
                   <td className="border border-[#ececec] px-[12px] md:px-[24px] py-[14px]">{r.v}</td>

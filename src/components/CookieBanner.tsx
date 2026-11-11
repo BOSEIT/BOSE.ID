@@ -86,39 +86,15 @@ export default function CookieBanner() {
       {/* 1. SLIM WHITE BANNER (MINIMALIST & KOTAK TEGAS)  */}
       {/* ============================================== */}
       {view === 'banner' && (
-        <div className="fixed bottom-0 left-0 w-full z-[9999] print:hidden bg-white border-t border-gray-200 shadow-[0_-10px_40px_rgba(0,0,0,0.05)] animate-in slide-in-from-bottom duration-500 rounded-none">
-          <div className="max-w-[1440px] mx-auto px-4 py-5 md:px-8 md:py-6 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-5 md:gap-8">
-            
-            <div className="flex-1 pr-0 lg:pr-10">
-              <h3 className="text-[13px] md:text-[14px] font-black text-[#131317] uppercase tracking-widest mb-1.5">
-                Privacy & Cookie Policy
-              </h3>
-              <p className="text-[12px] md:text-[13px] text-gray-600 font-medium leading-relaxed">
-                Kami menggunakan cookies esensial agar situs ini dapat berfungsi, serta cookies analitik dan pemasaran untuk memberikan pengalaman terbaik bagi Anda. 
-                <button 
-                  onClick={() => setView('preferences')} 
-                  className="ml-1.5 inline-block text-[#131317] font-bold underline underline-offset-2 hover:text-gray-500 transition-colors"
-                >
-                  Kelola Preferensi
-                </button>
-              </p>
-            </div>
-
-            <div className="flex flex-row gap-3 w-full lg:w-auto shrink-0 mt-2 lg:mt-0">
-              <button
-                onClick={declineAll}
-                className="flex-1 lg:flex-none px-6 md:px-8 py-3.5 text-[11px] font-bold tracking-[0.15em] uppercase border border-gray-300 text-[#131317] rounded-none hover:border-black transition-colors duration-300 text-center"
-              >
-                Tolak
-              </button>
-              <button
-                onClick={acceptAll}
-                className="flex-1 lg:flex-none px-6 md:px-8 py-3.5 text-[11px] font-bold tracking-[0.15em] uppercase bg-[#131317] text-white border border-[#131317] rounded-none hover:bg-black transition-colors duration-300 shadow-md text-center"
-              >
-                Terima Semua
-              </button>
-            </div>
-
+        <div role="dialog" aria-label="Pengaturan cookie"
+          className="fixed z-[9999] print:hidden bg-white border border-[#e5e5e5] shadow-[0_6px_24px_rgba(0,0,0,0.12)] bottom-0 left-0 right-0 md:bottom-[20px] md:left-[20px] md:right-auto md:w-[340px] p-[16px] md:p-[18px] animate-in slide-in-from-bottom duration-500">
+          <p className="text-[12.5px] leading-[1.6] text-[#181818]">
+            Kami memakai cookies agar situs berjalan dan untuk memahami penggunaan situs.{' '}
+            <button onClick={() => setView('preferences')} className="underline underline-offset-2 text-[rgba(24,24,24,0.7)] hover:text-[#181818]">Atur</button>
+          </p>
+          <div className="mt-[12px] flex gap-[8px]">
+            <button onClick={declineAll} className="flex-1 h-[36px] text-[12px] border border-[#ccc] text-[#181818] hover:border-[#181818] transition-colors">Tolak</button>
+            <button onClick={acceptAll} className="flex-1 h-[36px] text-[12px] bg-[#181818] text-white hover:bg-black transition-colors">Terima</button>
           </div>
         </div>
       )}

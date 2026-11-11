@@ -1,111 +1,59 @@
+import type { Metadata } from 'next';
+import { Gift, Briefcase, Headphones } from 'lucide-react';
 import { NAV_QUERY } from '@/lib/navQuery';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
+import { SupportHero, SupportTabs } from '@/components/SupportChrome';
+import CorporateInquiryForm from '@/components/CorporateInquiryForm';
 import { getSanityClient } from '@/lib/sanityServer';
-import { Gift, Briefcase, Headphones } from 'lucide-react';
+
+export const metadata: Metadata = {
+  title: 'Corporate Gifting | Bose Indonesia',
+  description: 'Pembelian perusahaan dan hadiah korporat Bose dengan harga khusus untuk pembelian dalam jumlah besar.',
+};
+
+const BENEFITS = [
+  { Icon: Gift, t: 'Apresiasi yang berkelas', d: 'Berikan penghargaan lewat hadiah yang dikenal dunia karena kualitasnya.' },
+  { Icon: Briefcase, t: 'Harga khusus jumlah besar', d: 'Dapatkan penawaran khusus bertingkat untuk pesanan korporat dalam jumlah besar.' },
+  { Icon: Headphones, t: 'Pendampingan dari tim kami', d: 'Dibantu mulai dari pemilihan produk hingga pengiriman dan logistik.' },
+];
 
 export default async function CorporateGiftingPage() {
-  const sanityClient = await getSanityClient();
-  const navData = await sanityClient.fetch(NAV_QUERY);
+  const client = await getSanityClient();
+  const navData = await client.fetch(NAV_QUERY);
 
   return (
-    <div className="w-full min-h-screen bg-white flex flex-col font-sans text-[#131317]">
+    <div className="kr-ui w-full min-h-screen bg-white flex flex-col text-[#181818]">
       <Header navData={navData || { shopCategories: [] }} />
+      <SupportHero subtitle="Pembelian perusahaan dan hadiah korporat." />
 
-      <main className="flex-grow flex flex-col pb-32">
-        {/* HEADER B2B */}
-        <div className="w-full py-24 md:py-32 px-4 border-b border-gray-100 text-center">
-          <h1 className="text-4xl md:text-[60px] font-black tracking-tighter uppercase leading-[1.1] mb-6">
-            Corporate Gifting
-          </h1>
-          <p className="text-gray-500 font-medium md:text-lg max-w-2xl mx-auto">
-            Reward your top performers, thank your best clients, and elevate your brand with premium audio solutions from Bose.
+      <main className="w-full max-w-[1440px] mx-auto px-[20px] md:px-[70px] pt-[28px] md:pt-[67px] pb-[70px] md:pb-[110px] flex-grow">
+        <SupportTabs active="/corporate-gifting" />
+
+        <section className="mt-[50px] md:mt-[80px] text-center">
+          <h2 className="text-[26px] md:text-[36px] leading-[1.3] font-bold">Corporate Gifting</h2>
+          <p className="mt-[20px] mx-auto max-w-[760px] text-[14px] md:text-[15px] leading-[1.9] text-[rgba(24,24,24,0.65)]">
+            Hadiahkan lebih dari sekadar produk — hadiahkan pengalaman. Tim korporat kami siap membantu memilih produk Bose yang tepat untuk kebutuhan perusahaan Anda, dengan harga khusus untuk pembelian dalam jumlah besar.
           </p>
-        </div>
+        </section>
 
-        <div className="max-w-[1440px] mx-auto px-4 md:px-8 lg:px-12 w-full mt-24 grid grid-cols-1 lg:grid-cols-2 gap-16 lg:gap-32">
-          
-          {/* KOLOM KIRI: VALUE PROPOSITION */}
-          <div className="flex flex-col gap-12">
-            <div>
-              <h2 className="text-2xl font-black uppercase tracking-tighter mb-4">Why Choose Bose for Business?</h2>
-              <p className="text-gray-600 leading-relaxed font-medium">
-                When you give Bose, you give more than a product. You give an experience. Our corporate team is ready to help you curate the perfect selection for your enterprise needs with exclusive volume pricing.
-              </p>
-            </div>
+        <div className="mt-[40px] md:mt-[64px] grid grid-cols-1 lg:grid-cols-2 gap-[48px] lg:gap-[100px] border-t border-[#181818] pt-[36px] md:pt-[56px]">
+          <ul className="space-y-[32px]">
+            {BENEFITS.map(({ Icon, t, d }) => (
+              <li key={t} className="flex gap-[18px]">
+                <span className="w-[52px] h-[52px] shrink-0 rounded-full bg-[#f4f4f4] flex items-center justify-center"><Icon size={22} strokeWidth={1.4} /></span>
+                <div>
+                  <h3 className="text-[17px] md:text-[19px] font-bold">{t}</h3>
+                  <p className="mt-[6px] text-[14px] leading-[1.8] text-[rgba(24,24,24,0.65)]">{d}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
 
-            <div className="space-y-8">
-              <div className="flex gap-4">
-                <div className="w-12 h-12 bg-gray-50 border border-gray-100 rounded-full flex items-center justify-center shrink-0">
-                  <Gift size={20} />
-                </div>
-                <div>
-                  <h3 className="font-bold uppercase tracking-widest text-[13px] mb-2">Premium Recognition</h3>
-                  <p className="text-sm text-gray-500">Show appreciation with gifts that are globally recognized for excellence.</p>
-                </div>
-              </div>
-              <div className="flex gap-4">
-                <div className="w-12 h-12 bg-gray-50 border border-gray-100 rounded-full flex items-center justify-center shrink-0">
-                  <Briefcase size={20} />
-                </div>
-                <div>
-                  <h3 className="font-bold uppercase tracking-widest text-[13px] mb-2">Volume Pricing</h3>
-                  <p className="text-sm text-gray-500">Access exclusive tier-based discounts for bulk corporate orders.</p>
-                </div>
-              </div>
-              <div className="flex gap-4">
-                <div className="w-12 h-12 bg-gray-50 border border-gray-100 rounded-full flex items-center justify-center shrink-0">
-                  <Headphones size={20} />
-                </div>
-                <div>
-                  <h3 className="font-bold uppercase tracking-widest text-[13px] mb-2">Dedicated Account Manager</h3>
-                  <p className="text-sm text-gray-500">Get end-to-end support from selection to deployment and logistics.</p>
-                </div>
-              </div>
-            </div>
+          <div>
+            <h3 className="pb-[14px] border-b border-[#181818] text-[18px] md:text-[20px] font-bold mb-[28px]">Ajukan penawaran</h3>
+            <CorporateInquiryForm />
           </div>
-
-          {/* KOLOM KANAN: INQUIRY FORM */}
-          <div className="bg-[#fcfcfc] p-8 md:p-12 border border-gray-200 rounded-[24px]">
-            <h3 className="text-xl font-black uppercase tracking-tighter mb-8 border-b border-gray-200 pb-4">Request a Quote</h3>
-            
-            <form className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="flex flex-col gap-2">
-                  <label className="text-[10px] font-bold text-gray-400 uppercase">First Name</label>
-                  <input className="bg-transparent border-b border-gray-300 py-2 outline-none focus:border-black text-sm" placeholder="John" />
-                </div>
-                <div className="flex flex-col gap-2">
-                  <label className="text-[10px] font-bold text-gray-400 uppercase">Last Name</label>
-                  <input className="bg-transparent border-b border-gray-300 py-2 outline-none focus:border-black text-sm" placeholder="Doe" />
-                </div>
-              </div>
-
-              <div className="flex flex-col gap-2">
-                <label className="text-[10px] font-bold text-gray-400 uppercase">Company Name</label>
-                <input className="bg-transparent border-b border-gray-300 py-2 outline-none focus:border-black text-sm" placeholder="Your Enterprise Inc." />
-              </div>
-
-              <div className="flex flex-col gap-2">
-                <label className="text-[10px] font-bold text-gray-400 uppercase">Work Email</label>
-                <input type="email" className="bg-transparent border-b border-gray-300 py-2 outline-none focus:border-black text-sm" placeholder="john@company.com" />
-              </div>
-
-              <div className="flex flex-col gap-2">
-                <label className="text-[10px] font-bold text-gray-400 uppercase">Estimated Quantity</label>
-                <select className="bg-transparent border-b border-gray-300 py-2 outline-none focus:border-black text-sm">
-                  <option>10 - 49 Units</option>
-                  <option>50 - 199 Units</option>
-                  <option>200+ Units</option>
-                </select>
-              </div>
-
-              <button type="button" className="w-full mt-6 bg-[#131317] text-white py-4 font-bold tracking-[0.2em] text-[12px] uppercase hover:bg-black hover:shadow-lg transition-all">
-                Submit Inquiry
-              </button>
-            </form>
-          </div>
-
         </div>
       </main>
       <Footer />

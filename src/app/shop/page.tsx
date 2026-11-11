@@ -24,7 +24,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
     }
   `);
 
-  let currentCategory = null;
+  let currentCategory: any = null;
   let parentCategory = null;
   let subLinks: any[] = [];
   let promoAd = null;
@@ -45,7 +45,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
         parentCategory = currentCategory;
         promoAd = currentCategory.promoAd;
         
-        subLinks = categoryWithSubs.subCategories.filter((cat: any) => !cat.title.toLowerCase().startsWith('all '));
+        subLinks = categoryWithSubs.subCategories.filter((cat: any) => !cat.title.toLowerCase().startsWith('all ') && cat.title.trim().toLowerCase() !== String(currentCategory.title).trim().toLowerCase());
         subLinks.unshift({ title: `All ${currentCategory.title}`, slug: currentCategory.slug });
       } else {
         const parent = await sanityClient.fetch(`
@@ -59,7 +59,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
           parentCategory = parent;
           promoAd = parent.promoAd;
           
-          subLinks = (parent.subCategories || []).filter((cat: any) => !cat.title.toLowerCase().startsWith('all '));
+          subLinks = (parent.subCategories || []).filter((cat: any) => !cat.title.toLowerCase().startsWith('all ') && cat.title.trim().toLowerCase() !== String(parent.title).trim().toLowerCase());
           subLinks.unshift({ title: `All ${parent.title}`, slug: parent.slug });
         }
       }

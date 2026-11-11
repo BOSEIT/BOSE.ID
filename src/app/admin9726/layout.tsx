@@ -386,6 +386,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             {navItem('/admin9726/pos', <Monitor size={15} />, 'Retail POS')}
             {navItem('/admin9726/promos', <Ticket size={15} />, 'Voucher Campaign')}
             {navItem('/admin9726/reviews', <MessageCircle size={15} />, 'Reviews & Chat')}
+            {navItem('/admin9726/qna', <MessageCircle size={15} />, 'Q&A Produk')}
             {navItem('/admin9726/inventory', <Package size={15} />, 'Inventory', notifCounts.stockAlerts)}
             {canPartRequest && navItem('/admin9726/part-requests', <PackagePlus size={15} />, 'Request Sparepart')}
             {navItem('/admin9726/store-reviews', <Star size={15} />, 'Store Reviews')}

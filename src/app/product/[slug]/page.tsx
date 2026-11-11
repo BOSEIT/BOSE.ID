@@ -136,12 +136,16 @@ export default async function ProductPage({
     }
   `);
 
+  const content = await sanityClient
+    .fetch(`*[_type == "siteSettings"][0].storefrontContent{ pdpBenefits[]{ badge, title, link, linkText }, pdpReturns[]{ label, text, links[]{ label, href } } }`)
+    .catch(() => null);
+
   if (!productData) return notFound();
 
   return (
     <main className="min-h-screen bg-white text-[#191919] font-sans">
       <Header navData={navData} />
-      <ProductDetail product={productData} />
+      <ProductDetail product={productData} content={content} />
       <Footer />
     </main>
   );

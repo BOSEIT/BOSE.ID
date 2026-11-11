@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import Link from 'next/link';
+import { couponTitle, type CouponInfo } from '@/lib/couponLabel';
 import { CheckCircle2, MapPin, Plus, Edit2, X, Lock, Truck, Search, Store } from 'lucide-react';
 import { useEffect, useState, useRef } from 'react';
 import { auth, db } from '@/lib/firebase';
@@ -86,6 +87,18 @@ export default function CheckoutPage() {
   const [appliedPromo, setAppliedPromo] = useState<any>(null);
   const [promoError, setPromoError] = useState('');
   const [loadingPromo, setLoadingPromo] = useState(false);
+  const [myCoupons, setMyCoupons] = useState<CouponInfo[]>([]);
+  useEffect(() => {
+    if (!user || user.isAnonymous) { setMyCoupons([]); return; }
+    (async () => {
+      try {
+        const token = await user.getIdToken();
+        const r = await fetch('/api/coupons', { headers: { Authorization: `Bearer ${token}` } });
+        const d = await r.json();
+        setMyCoupons((d.items || []).filter((c: CouponInfo) => c.status === 'available'));
+      } catch { setMyCoupons([]); }
+    })();
+  }, [user]);
 
   const subtotal = cart.reduce((total, item) => total + (item.price * item.quantity), 0);
 
@@ -395,8 +408,9 @@ export default function CheckoutPage() {
   };
 
   // --- FUNGSI APPLY & REMOVE PROMO ---
-  const applyPromo = async () => {
-    if (!promoInput.trim()) return;
+  const applyPromo = async (codeOverride?: string) => {
+    const codeToUse = (codeOverride || promoInput).trim();
+    if (!codeToUse) return;
     setLoadingPromo(true);
     setPromoError('');
     try {
@@ -404,7 +418,7 @@ export default function CheckoutPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         // [+] LEMPAR KASTA KE API
-        body: JSON.stringify({ code: promoInput, subtotal, userTier, userId: user?.uid })
+        body: JSON.stringify({ code: codeToUse, subtotal, userTier, userId: user?.uid })
       });
       const data = await res.json();
       if (res.ok) {
@@ -1067,6 +1081,17 @@ export default function CheckoutPage() {
                 {!appliedPromo ? (
                   <div className="flex flex-col gap-3">
                     <label className="text-[11px] font-bold text-gray-500 uppercase tracking-widest">Kode promo / voucher</label>
+                    {myCoupons.length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {myCoupons.map((c) => (
+                          <button key={c.code} type="button" onClick={() => applyPromo(c.code)} disabled={loadingPromo}
+                            className="text-left border border-dashed border-gray-400 bg-white px-3 py-2 hover:border-black transition-colors disabled:opacity-50">
+                            <span className="block text-[10px] font-bold tracking-widest text-gray-400 uppercase">Kupon Anda · {c.code}</span>
+                            <span className="block text-[12px] font-black text-[#131317]">{couponTitle(c)}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     <div className="flex gap-3">
                       <input 
                         value={promoInput}
@@ -1075,7 +1100,7 @@ export default function CheckoutPage() {
                         className="flex-1 bg-white border border-gray-300 px-4 py-3 outline-none focus:border-black text-[13px] font-bold uppercase"
                       />
                       <button 
-                        onClick={applyPromo}
+                        onClick={() => applyPromo()}
                         disabled={loadingPromo || !promoInput}
                         className="bg-black text-white px-6 font-bold uppercase tracking-widest text-[11px] disabled:opacity-50 hover:bg-gray-800 transition-colors"
                       >

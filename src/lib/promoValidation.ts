@@ -37,6 +37,14 @@ export async function validatePromoCode({
       return { ok: false, error: `Anda sudah memakai voucher ini ${promo.usageLimitPerUser}x (batas per akun).` };
     }
   }
+  // Kupon selamat datang: hanya sah untuk akun yang menerimanya (user_coupons/{uid}__{KODE}) dan belum kedaluwarsa.
+  if (promo.welcomeCoupon) {
+    if (!userId) return { ok: false, error: 'Masuk ke akun Anda untuk memakai kupon ini.' };
+    const cSnap = await dbAdmin.collection('user_coupons').doc(`${userId}__${docSnap.id}`).get();
+    if (!cSnap.exists) return { ok: false, error: 'Kupon ini tidak tersedia di akun Anda.' };
+    const exp = cSnap.data()?.expiresAt?.toDate?.();
+    if (exp && exp < new Date()) return { ok: false, error: 'Kupon Anda sudah kedaluwarsa.' };
+  }
   if (!['ONLINE', 'BOTH'].includes(promo.applicableTo)) {
     return { ok: false, error: 'Voucher ini eksklusif hanya untuk pembelian Offline di Toko Fisik!' };
   }

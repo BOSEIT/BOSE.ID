@@ -18,7 +18,7 @@ if (!getApps().length) {
 
 const CRON_SECRET = process.env.CRON_SECRET || 'bose-cron-secret';
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://bose-indonesia.vercel.app';
-const WA_SUPPORT_LINK = 'https://wa.me/628111000888';
+const WA_SUPPORT_LINK = 'https://wa.me/628118009910';
 
 // Order yang PENDING (belum dibayar) dan udah kelewat 2x24 jam (48 jam) otomatis
 // "expired" — dikirim reminder dulu di jam ke-24 biar customer masih

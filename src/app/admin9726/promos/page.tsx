@@ -22,6 +22,8 @@ const EMPTY_FORM = {
   freeShipping: false,
   expiryDate: '',
   isActive: true,
+  welcomeCoupon: false,
+  welcomeValidDays: 30,
 };
 
 export default function AdminPromos() {
@@ -81,6 +83,8 @@ export default function AdminPromos() {
       freeShipping: promo.freeShipping || false,
       expiryDate: promo.expiryDate || '',
       isActive: promo.isActive,
+      welcomeCoupon: promo.welcomeCoupon || false,
+      welcomeValidDays: promo.welcomeValidDays || 30,
     });
     setShowAddModal(true);
   };
@@ -119,6 +123,8 @@ export default function AdminPromos() {
       freeShipping: form.freeShipping,
       expiryDate: form.expiryDate || null,
       isActive: form.isActive,
+      welcomeCoupon: form.welcomeCoupon,
+      welcomeValidDays: Number(form.welcomeValidDays) || 30,
     };
     try {
       if (editingId) {
@@ -204,6 +210,7 @@ export default function AdminPromos() {
                 <tr key={p.id} className={`border-b border-gray-100 transition ${!p.isActive || isExpired(p) ? 'bg-gray-50/60 opacity-60' : 'hover:bg-gray-50/50'}`}>
                   <td className="p-4">
                     <span className="font-mono font-black text-sm bg-gray-100 border px-3 py-1 rounded text-[#131317] tracking-wider">{p.code}</span>
+                    {p.welcomeCoupon && <span className="ml-2 inline-flex items-center bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded text-[9px] font-black uppercase">Kupon Welcome</span>}
                     {p.freeShipping && <span className="ml-2 inline-flex items-center gap-1 bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded text-[9px] font-black uppercase"><Truck size={9}/> Free Ongkir</span>}
                   </td>
                   <td className="p-4">
@@ -364,6 +371,20 @@ export default function AdminPromos() {
                   <option value="PLATINUM">Khusus Platinum Elite</option>
                 </select>
               </div>
+
+              {/* KUPON SELAMAT DATANG */}
+              <label className={`flex items-start gap-3 p-3 rounded-xl border-2 cursor-pointer transition ${form.welcomeCoupon ? 'border-indigo-400 bg-indigo-50' : 'border-gray-200'}`}>
+                <input type="checkbox" checked={form.welcomeCoupon} onChange={() => setForm(f => ({ ...f, welcomeCoupon: !f.welcomeCoupon }))} className="accent-indigo-600 w-4 h-4 mt-0.5"/>
+                <span className="flex-1">
+                  <span className={`block text-[11px] font-bold uppercase tracking-widest ${form.welcomeCoupon ? 'text-indigo-800' : 'text-gray-500'}`}>Kupon selamat datang</span>
+                  <span className="block text-[11px] text-gray-500 mt-1">Otomatis masuk ke akun baru (dibuat ≤14 hari terakhir) saat promo ini aktif. Hanya pemilik kupon yang bisa memakainya.</span>
+                  {form.welcomeCoupon && (
+                    <span className="flex items-center gap-2 mt-2 text-[11px] text-gray-600">Berlaku
+                      <input type="number" min={1} value={form.welcomeValidDays} onChange={(e) => setForm(f => ({ ...f, welcomeValidDays: Number(e.target.value) }))} className="w-16 border border-gray-300 rounded px-2 py-1 text-[12px]"/> hari sejak diterima
+                    </span>
+                  )}
+                </span>
+              </label>
 
               {/* EXTRAS */}
               <div className="flex gap-3">

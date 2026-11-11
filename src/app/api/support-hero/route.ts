@@ -1,0 +1,12 @@
+import { NextResponse } from 'next/server';
+import { publishedSanityClient } from '@/lib/sanityServer';
+
+// Sampul & foto toko untuk halaman Layanan Pelanggan (dibaca client component SupportChrome).
+export const revalidate = 60;
+
+export async function GET() {
+  const data = await publishedSanityClient
+    .fetch(`*[_type == "siteSettings"][0].supportPage{ title, subtitle, "hero": heroImage.asset->url, "storeImages": storeImages[].asset->url, "storePhotos": storePhotos[]{ storeId, "url": image.asset->url } }`)
+    .catch(() => null);
+  return NextResponse.json(data || {}, { headers: { 'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300' } });
+}

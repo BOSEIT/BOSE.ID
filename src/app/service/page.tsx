@@ -8,6 +8,7 @@ import { ensureSession } from '@/lib/ticketAccess';
 import { useRouter } from 'next/navigation';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
+import { SupportHero, SupportTabs } from '@/components/SupportChrome';
 import { Headphones, ShieldCheck, ChevronRight, Lock, KeyRound, Wrench, ArrowRight, ArrowLeft, Package, Clock, CheckCircle2 } from 'lucide-react';
 import { PremiumAlert } from '@/lib/premiumAlert';
 import { normalizePhone } from '@/lib/phone';
@@ -433,10 +434,36 @@ export default function ServiceCenter() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-[#f4f4f5] flex flex-col font-sans">
+    <div className="min-h-screen bg-white flex flex-col font-sans">
       <Header navData={navData} />
-      
-      <main className="flex-1 flex items-center justify-center py-12 px-4 md:px-8">
+      <SupportHero subtitle="Perbaikan resmi dengan suku cadang asli." />
+
+      {/* Info Service Center (pola 서비스 센터 bose.co.kr) */}
+      <div className="kr-ui w-full max-w-[1440px] mx-auto px-[20px] md:px-[70px] pt-[28px] md:pt-[67px] text-[#181818]">
+        <SupportTabs active="/service" />
+        <section className="mt-[50px] md:mt-[80px] text-center">
+          <h2 className="text-[26px] md:text-[36px] leading-[1.3] font-bold">Service Center</h2>
+          <p className="mt-[20px] mx-auto max-w-[760px] text-[14px] md:text-[15px] leading-[1.9] text-[rgba(24,24,24,0.65)]">
+            Bose Indonesia melayani klaim garansi dan perbaikan produk Bose lewat jaringan servis resmi.
+            Ajukan servis secara online, lalu pantau perkembangan unit Anda kapan saja dengan nomor tiket.
+          </p>
+        </section>
+        <ol className="mt-[40px] md:mt-[64px] grid grid-cols-1 md:grid-cols-3 gap-[28px] md:gap-[40px] border-t border-[#181818] pt-[32px] md:pt-[44px]">
+          {[
+            { n: '01', t: 'Ajukan servis', d: 'Isi formulir di bawah: data kontak, produk, nomor seri, dan keluhan yang dialami.' },
+            { n: '02', t: 'Serahkan unit', d: 'Ikuti arahan pengiriman atau penyerahan unit yang diberikan tim kami setelah pengajuan.' },
+            { n: '03', t: 'Pantau status', d: 'Lacak progres perbaikan lewat tab Track Status atau halaman Lacak Pesanan kapan saja.' },
+          ].map((x) => (
+            <li key={x.n}>
+              <p className="text-[13px] text-[rgba(24,24,24,0.4)]">{x.n}</p>
+              <h3 className="mt-[6px] text-[18px] md:text-[22px] font-bold">{x.t}</h3>
+              <p className="mt-[10px] text-[14px] leading-[1.8] text-[rgba(24,24,24,0.65)]">{x.d}</p>
+            </li>
+          ))}
+        </ol>
+      </div>
+
+      <main id="ajukan-servis" className="flex-1 flex items-center justify-center py-12 px-4 md:px-8 scroll-mt-[120px] bg-[#f4f4f5] mt-[50px] md:mt-[80px]">
         <div className="w-full max-w-6xl bg-white shadow-2xl rounded-[2.5rem] overflow-hidden flex flex-col md:flex-row border border-gray-100">
           
           {/* BAGIAN KIRI - INFO & BRANDING */}
@@ -446,7 +473,7 @@ export default function ServiceCenter() {
               <div className="w-14 h-14 bg-white/10 rounded-2xl flex items-center justify-center mb-8 border border-white/20">
                 <Headphones size={28} />
               </div>
-              <h1 className="text-3xl font-black uppercase tracking-tighter mb-4">Bose Concierge Service</h1>
+              <h1 className="text-3xl font-black uppercase tracking-tighter mb-4">Layanan Servis Resmi</h1>
               <p className="text-sm font-medium text-gray-400 leading-relaxed">
                 Platform perbaikan eksklusif. Klaim garansi, perbaikan, dan pelacakan unit Anda dengan mudah dalam satu pintu.
               </p>
@@ -455,11 +482,11 @@ export default function ServiceCenter() {
             <div className="relative z-10 mt-12 space-y-4">
               <div className="flex items-center gap-3">
                 <ShieldCheck size={20} className="text-green-400" />
-                <span className="text-xs font-bold uppercase tracking-widest text-gray-300">Authorized Repair</span>
+                <span className="text-xs font-bold uppercase tracking-widest text-gray-300">Perbaikan resmi</span>
               </div>
               <div className="flex items-center gap-3">
                 <Wrench size={20} className="text-blue-400" />
-                <span className="text-xs font-bold uppercase tracking-widest text-gray-300">Original Parts</span>
+                <span className="text-xs font-bold uppercase tracking-widest text-gray-300">Suku cadang asli</span>
               </div>
             </div>
           </div>
@@ -505,16 +532,16 @@ export default function ServiceCenter() {
             ) : (
             <>
             <button onClick={() => router.push('/account')} className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-gray-500 hover:text-black transition-colors mb-6 w-max mx-auto md:mx-0">
-              <ArrowLeft size={14} /> Back to Account
+              <ArrowLeft size={14} /> Kembali ke Akun
             </button>
 
             {/* [+] FIX: Tombol Toggle Kiri-Kanan Lebar Penuh agar nyaman ditekan */}
             <div className="flex bg-gray-100 p-1 rounded-xl mb-10 w-full max-w-md mx-auto md:mx-0 relative">
               <button onClick={() => setActiveTab('NEW')} className={`flex-1 py-3 rounded-lg text-[11px] font-bold uppercase tracking-widest transition-all duration-300 relative z-10 ${activeTab === 'NEW' ? 'text-black shadow-sm bg-white' : 'text-gray-500 hover:text-black'}`}>
-                Request Service
+                Ajukan Servis
               </button>
               <button onClick={() => setActiveTab('TRACK')} className={`flex-1 py-3 rounded-lg text-[11px] font-bold uppercase tracking-widest transition-all duration-300 relative z-10 ${activeTab === 'TRACK' ? 'text-black shadow-sm bg-white' : 'text-gray-500 hover:text-black'}`}>
-                Track Status
+                Lacak Status
               </button>
             </div>
 
@@ -668,7 +695,7 @@ export default function ServiceCenter() {
                     </button>
                   )}
                   <button type="submit" disabled={isSubmitting} className="flex-1 bg-black text-white h-14 font-bold text-xs uppercase tracking-widest rounded-xl hover:bg-gray-800 transition-all shadow-md active:scale-95 flex items-center justify-center gap-3 disabled:opacity-50">
-                    {isSubmitting ? 'Memproses...' : formStep < 3 ? 'Proceed' : units.length > 0 ? `Submit Semua (${units.length + 1} Unit)` : 'Submit Request'}
+                    {isSubmitting ? 'Memproses...' : formStep < 3 ? 'Lanjut' : units.length > 0 ? `Kirim Semua (${units.length + 1} Unit)` : 'Kirim Pengajuan'}
                     {!isSubmitting && formStep < 3 && <ArrowRight size={16} />}
                   </button>
                 </div>

@@ -14,6 +14,7 @@
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
+import { SUPPORT_TABS } from './SupportChrome';
 import { Search, X, ChevronDown } from 'lucide-react';
 import { useCartStore } from '../store/cart';
 import { useWishlistStore } from '../store/wishlist';
@@ -39,7 +40,7 @@ const makeUrl = (text: string) => {
   const slug = slugify(text);
   if (slug === 'repair-replacement') return '/service';
   if (slug === 'contact-us') return '/contact-us';
-  if (slug === 'why-buy-direct' || slug === 'why-buy-from-pai') return '/why-buy';
+  if (slug === 'why-buy-direct' || slug === 'why-buy-from-pai') return '/about#kenapa-beli';
   if (slug === 'order-tracking' || slug === 'track-order') return '/track';
   if (slug === 'check-warranty' || slug === 'warranty-check') return '/warranty';
   if (['home', 'work', 'on-the-go', 'fitness', 'tv-movies'].includes(slug)) return `/explore/${slug}`;
@@ -99,7 +100,7 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
   }, [navDataProp]);
   const navData = navDataProp || fetchedNav;
 
-  const { cart, toggleCart } = useCartStore();
+  const { cart } = useCartStore();
   const { items: wishlistItems } = useWishlistStore();
   const pathname = usePathname();
   const router = useRouter();
@@ -179,20 +180,39 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
   const seen = new Set<string>();
   const uniqueCats = categories.filter((c) => c?.title && !seen.has(c.title) && seen.add(c.title));
 
-  const exploreLinks: string[] = [...(navData?.exploreCol1 || []), ...(navData?.exploreCol2 || [])];
-  const supportLinks: string[] = navData?.supportLinks?.length
-    ? navData.supportLinks
-    : ['Repair & Replacement', 'Order Tracking', 'Check Warranty', 'Contact Us'];
+
+  // Rapikan submenu: buang "All …"/"Semua" ganda & nama yang sama dengan induknya.
+  const cleanKids = (parentTitle: string, parentHref: string, links: string[]) => {
+    const used = new Set<string>([parentTitle.toLowerCase()]);
+    return links.filter(Boolean).map((l) => ({ label: l, href: makeUrl(l) })).filter((k) => {
+      const key = k.label.trim().toLowerCase();
+      if (/^(all|semua)\b/.test(key) || k.href === parentHref || used.has(key)) return false;
+      used.add(key);
+      return true;
+    });
+  };
+
+  // Amplifier tidak punya menu sendiri (seperti Korea) — dilipat ke Home Theater.
+  const isAmp = (t: string) => /amplifier/i.test(t);
+  const mainCats = uniqueCats.filter((c) => !isAmp(c.title));
+  const hasAmp = uniqueCats.some((c) => isAmp(c.title));
 
   const navItems: NavItem[] = [
     { label: 'Mega Promo', href: '/shop?filter=sale' },
-    ...uniqueCats.map((c) => {
+    ...mainCats.map((c) => {
       const href = `/shop?category=${slugify(c.title)}`;
-      const kids = (c.links || []).filter(Boolean).map((l) => ({ label: l, href: makeUrl(l) }));
+      const kids = cleanKids(c.title, href, c.links || []);
+      if (hasAmp && /home.?theater/i.test(c.title)) kids.push({ label: 'Amplifier', href: '/shop?category=amplifiers' });
       return { label: c.title, href, children: kids.length ? [{ label: 'Semua', href }, ...kids] : undefined };
     }),
-    ...(exploreLinks.length ? [{ label: 'Explore', href: `/explore/${slugify(exploreLinks[0])}`, children: exploreLinks.map((l) => ({ label: l, href: makeUrl(l) })) }] : []),
-    { label: 'Layanan', href: '/service', children: supportLinks.map((l) => ({ label: l, href: makeUrl(l) })) },
+    { label: 'Professional', href: 'https://pro.bettersound.id' },
+    { label: 'Our Story', href: '/news', children: [
+      { label: 'Berita', href: '/news' },
+      { label: 'Tentang PAI', href: '/about' },
+      { label: 'Toko Kami', href: '/stores' },
+      { label: 'Bose Apps', href: '/bose-apps' },
+    ] },
+    { label: 'Layanan', href: '/faq', children: SUPPORT_TABS },
   ];
 
   const isActive = (href: string) => {
@@ -258,7 +278,7 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
             <Link href={currentUser ? '/account' : '/login'} aria-label="Akun" className="md:hidden absolute left-[328px] top-[9px] p-[6px] hover:opacity-70">
               <UserBust />
             </Link>
-            <button type="button" aria-label={`Keranjang (${totalItems})`} onClick={toggleCart}
+            <button type="button" aria-label={`Keranjang (${totalItems})`} onClick={() => router.push('/cart')}
               className={`absolute md:relative right-[3px] top-[5px] md:right-auto md:top-[2px] p-[6px] md:p-1 md:mr-[32px] transition-transform duration-300 ${isAnimating ? 'scale-125' : 'hover:opacity-70'}`}>
               <span className="md:hidden"><CartIcon size={26} /></span>
               <span className="hidden md:block"><CartIcon size={26} /></span>
@@ -280,7 +300,7 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
               </Link>
             </li>
             {navItems.map((item) => {
-              const active = isActive(item.href);
+              const active = isActive(item.href) || (item.label === 'Our Story' && !!item.children?.some((c) => isActive(c.href)));
               return (
                 <li key={item.label} className="relative"
                   onMouseEnter={() => setOpenDropdown(item.label)} onMouseLeave={() => setOpenDropdown(null)}>
@@ -389,7 +409,7 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
             </div>
             <ul className="mt-[10px]">
               {[{ label: 'HOME', href: '/' } as { label: string; href: string; children?: { label: string; href: string }[] }, ...navItems].map((item) => {
-                const active = isActive(item.href);
+                const active = isActive(item.href) || (item.label === 'Our Story' && !!item.children?.some((c) => isActive(c.href)));
                 const open = drawerTab === item.label;
                 return (
                   <li key={item.label}>

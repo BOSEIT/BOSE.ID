@@ -1,91 +1,116 @@
+import type { Metadata } from 'next';
+import Link from 'next/link';
+import { Award, ShieldCheck, Headset, ShieldAlert, ChevronDown } from 'lucide-react';
 import { NAV_QUERY } from '@/lib/navQuery';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
+import OurStoryTabs from '@/components/OurStoryTabs';
 import { getSanityClient } from '@/lib/sanityServer';
 
-// 2. Ubah fungsi menjadi async function
+export const metadata: Metadata = {
+  title: 'Tentang PAI | Bose Indonesia',
+  description: 'PT Prima Audio Indonesia — distributor resmi Bose di Indonesia. Produk original, garansi resmi, dan layanan purna jual terbaik.',
+};
+
+// Teks "Kenapa Beli di PAI" (tetap di kode); sampul & blok foto di atasnya dari Sanity (siteSettings.aboutPage).
+const BENEFITS = [
+  { title: 'Produk Resmi', content: 'Produk Bose original melalui jalur distribusi resmi Indonesia.', Icon: Award },
+  { title: 'Garansi Resmi', content: 'Perlindungan garansi yang lebih jelas sesuai ketentuan yang berlaku.', Icon: ShieldCheck },
+  { title: 'Customer Service', content: 'Bantuan sebelum dan sesudah pembelian dari tim Bose Indonesia.', Icon: Headset },
+  { title: 'Belanja Lebih Aman', content: 'Mengurangi risiko produk tidak resmi, tidak lengkap, atau tanpa support.', Icon: ShieldAlert },
+];
+
+const POLICIES = [
+  { title: 'Produk Bose original dan resmi', content: 'Setiap produk yang tersedia melalui Bose.id, Bose Official Store, dan toko resmi Bose Indonesia merupakan produk Bose original yang masuk melalui jalur distribusi resmi.\n\nDengan membeli dari jalur resmi, pelanggan mendapatkan kepastian bahwa produk yang diterima adalah produk asli, bukan barang tidak resmi, replika, refurbished tanpa keterangan, atau produk dari jalur distribusi yang tidak dapat diverifikasi.' },
+  { title: 'Garansi resmi di Indonesia', content: 'Produk Bose yang dibeli melalui jalur resmi mendapatkan garansi resmi sesuai ketentuan yang berlaku di Indonesia.\n\nGaransi resmi memberikan perlindungan yang lebih jelas apabila pelanggan mengalami kendala teknis pada produk. Pelanggan dapat menghubungi Customer Service atau Service Center resmi untuk mendapatkan arahan pemeriksaan, perbaikan, atau penanganan lebih lanjut sesuai ketentuan garansi.' },
+  { title: 'Dukungan Customer Service resmi', content: 'Pembelian melalui Bose.id dan jaringan resmi Bose Indonesia didukung oleh tim Customer Service yang dapat membantu pelanggan sebelum dan sesudah pembelian.\n\nDengan jalur resmi, pelanggan tidak hanya membeli produk, tetapi juga mendapatkan support yang jelas saat membutuhkan bantuan.' },
+  { title: 'Pengalaman belanja yang lebih aman', content: 'Bose.id dan toko resmi Bose Indonesia dirancang untuk memberikan pengalaman belanja yang lebih aman dan terpercaya.\n\nPelanggan dapat membeli dengan lebih tenang karena informasi produk, harga, promo, status pesanan, dan layanan purna jual dikelola oleh pihak resmi yang bertanggung jawab atas distribusi dan penjualan Bose di Indonesia.' },
+  { title: 'Informasi produk yang lebih akurat', content: 'Produk Bose memiliki teknologi dan fitur yang perlu dipahami dengan benar agar pelanggan dapat memilih produk yang paling sesuai.\n\nMelalui Bose.id dan jaringan resmi Bose Indonesia, pelanggan bisa mendapatkan informasi yang lebih akurat mengenai fitur utama, spesifikasi teknis, kompatibilitas, hingga cara setup dan penggunaan produk.' },
+  { title: 'Akses ke produk, promo, dan launching resmi', content: 'Dengan membeli melalui jalur resmi Bose Indonesia, pelanggan dapat menikmati akses ke produk terbaru, promo resmi, dan campaign resmi Bose yang tersedia di Indonesia.\n\nProduk baru, program bundling, seasonal promotion, dan aktivitas launching akan mengikuti ketentuan resmi dari Bose Indonesia.' },
+  { title: 'Dapat mencoba produk di toko resmi Bose', content: 'Melalui jaringan toko resmi Bose di Indonesia, pelanggan dapat merasakan langsung kualitas suara, kenyamanan penggunaan, fitur noise cancelling, performa speaker, dan pengalaman home theater sebelum membeli.\n\nIni sangat penting karena setiap pelanggan memiliki preferensi suara dan kebutuhan penggunaan yang berbeda.' },
+  { title: 'Layanan purna jual yang lebih jelas', content: 'Produk audio premium membutuhkan dukungan purna jual yang jelas. Dengan membeli melalui jalur resmi, pelanggan memiliki akses yang lebih mudah untuk mendapatkan bantuan jika terjadi kendala, mulai dari pemeriksaan teknis hingga rekomendasi service center.' },
+];
+
 export default async function AboutPage() {
-  const sanityClient = await getSanityClient();
-  // 3. Fetch data langsung di server (tanpa useState/useEffect)
-  const navData = await sanityClient.fetch(NAV_QUERY);
+  const client = await getSanityClient();
+  const [navData, about] = await Promise.all([
+    client.fetch(NAV_QUERY),
+    client.fetch(`*[_type == "siteSettings"][0].aboutPage{ title, subtitle, "hero": heroImage.asset->url, sections[]{ heading, body, imageAlt, "img": image.asset->url } }`).catch(() => null),
+  ]);
+  const sections: any[] = about?.sections || [];
 
   return (
-    <div className="w-full min-h-screen bg-white flex flex-col font-sans text-[#131317]">
+    <div className="kr-ui min-h-screen bg-white flex flex-col text-[#181818]">
       <Header navData={navData || { shopCategories: [] }} />
 
-      <main className="flex-grow flex flex-col">
-        {/* HERO SECTION */}
-        <div className="w-full h-[60vh] md:h-[80vh] bg-[#131317] text-white flex flex-col items-center justify-center text-center px-4 relative overflow-hidden">
-          <div className="max-w-4xl mx-auto z-10">
-            <p className="text-[11px] font-bold text-gray-400 mb-8 uppercase tracking-[0.4em]">PT Prima Audio Indonesia</p>
-            <h1 className="text-5xl md:text-[80px] font-black tracking-tighter uppercase leading-[0.9] mb-8">
-              The Voice of <br/> Bose in Indonesia.
-            </h1>
-          </div>
-          <div className="absolute top-0 left-0 w-full h-full overflow-hidden z-0 pointer-events-none">
-             <div className="absolute w-[600px] h-[600px] bg-white/5 rounded-full blur-[100px] -top-40 -left-20"></div>
-             <div className="absolute w-[500px] h-[500px] bg-gray-500/10 rounded-full blur-[100px] bottom-0 right-0"></div>
-          </div>
+      <section className="relative w-full h-[260px] md:h-[500px] bg-[#0b0b0f] overflow-hidden">
+        {about?.hero && <img src={`${about.hero}?w=2880&q=85&auto=format`} alt="" className="absolute inset-0 w-full h-full object-cover" />}
+        <div className="absolute inset-x-0 bottom-0 pb-[50px] md:pb-[70px] text-center text-white px-[20px]">
+          <h1 className="text-[30px] md:text-[48px] leading-[1.2] font-medium">{about?.title || 'Tentang PAI'}</h1>
+          <p className="mt-[8px] text-[14px] md:text-[16px] opacity-90">{about?.subtitle || 'Distributor resmi Bose di Indonesia'}</p>
         </div>
-        {/* SECTION 1: PHILOSOPHY & PAI HISTORY */}
-        <div className="max-w-[1440px] mx-auto px-4 md:px-8 lg:px-24 py-24 md:py-40 grid grid-cols-1 md:grid-cols-2 gap-16 md:gap-32 items-center">
-          <div>
-            <h2 className="text-3xl md:text-[50px] font-black tracking-tighter uppercase leading-[1.1] mb-8">
-              Elevating the <br/> Audio Standard.
-            </h2>
-            <p className="text-lg md:text-xl text-gray-600 font-medium leading-relaxed mb-6">
-              As the sole authorized distributor of Bose products in Indonesia, <strong className="text-black">PT Prima Audio Indonesia</strong> is dedicated to bridging the gap between world-class acoustic engineering and Indonesian audiophiles.
-            </p>
-            <p className="text-base text-gray-500 font-medium leading-relaxed">
-              From our flagship retail stores spread across major cities to our robust logistics network, we ensure that every Bose product delivered meets the highest standards of quality. We do not just sell audio equipment; we deliver an emotional, lush, and cinematic sound experience right to your ears.
-            </p>
-          </div>
-          <div className="bg-gray-100 aspect-square rounded-2xl overflow-hidden relative group">
-            {/* Foto Store / Lifestyle Bose (Placeholder Unsplash yang premium) */}
-            <img src="https://images.unsplash.com/photo-1546435770-a3e426bf472b?q=80&w=2065" className="w-full h-full object-cover grayscale group-hover:grayscale-0 transition-all duration-1000" alt="Bose Retail Experience" />
-            <div className="absolute inset-0 bg-black/10 group-hover:bg-transparent transition-colors duration-1000"></div>
-          </div>
-        </div>
+      </section>
 
-        {/* SECTION 2: COMMITMENT TO SERVICE */}
-        <div className="max-w-[1440px] mx-auto px-4 md:px-8 lg:px-24 pb-24 md:pb-40 grid grid-cols-1 md:grid-cols-2 gap-16 md:gap-32 items-center">
-          <div className="order-2 md:order-1 bg-gray-100 aspect-square rounded-2xl overflow-hidden">
-            <img src="https://images.unsplash.com/photo-1558482686-c4d320b925b3?q=80&w=2070" className="w-full h-full object-cover grayscale hover:grayscale-0 transition-all duration-1000" alt="Bose Customer Service" />
-          </div>
-          <div className="order-1 md:order-2">
-            <h2 className="text-3xl md:text-[50px] font-black tracking-tighter uppercase leading-[1.1] mb-8">
-              Uncompromising <br/> Support.
-            </h2>
-            <p className="text-lg md:text-xl text-gray-600 font-medium leading-relaxed mb-6">
-              Our commitment goes beyond the purchase. Through our dedicated service network, we guarantee genuine parts, official warranties, and expert technical support for every product.
-            </p>
-            <p className="text-base text-gray-500 font-medium leading-relaxed">
-              When you buy direct from PT Prima Audio Indonesia, you are protected by the official Bose warranty, ensuring absolute peace of mind and preserving the integrity of your sound investment for years to come.
-            </p>
-          </div>
-        </div>
+      <main className="w-full max-w-[1440px] mx-auto px-[20px] md:px-[70px] pt-[28px] md:pt-[67px] pb-[70px] md:pb-[110px] flex-grow">
+        <OurStoryTabs active="/about" />
 
-        {/* SECTION 3: STATS/IMPACT (Dark Mode) */}
-        <div className="bg-[#131317] text-white py-24 md:py-32">
-          <div className="max-w-[1440px] mx-auto px-4 md:px-8 lg:px-24 grid grid-cols-1 md:grid-cols-3 gap-16 text-center border-t border-white/10 pt-16">
-            <div>
-              <p className="text-[64px] md:text-[80px] font-black tracking-tighter leading-none mb-4">100%</p>
-              <p className="text-[12px] font-bold uppercase tracking-[0.2em] text-gray-400">Authorized & Authentic</p>
-            </div>
-            <div>
-              <p className="text-[64px] md:text-[80px] font-black tracking-tighter leading-none mb-4">#1</p>
-              <p className="text-[12px] font-bold uppercase tracking-[0.2em] text-gray-400">Sole Distributor in Indonesia</p>
-            </div>
-            <div>
-              {/* Ikon Shield / Garansi untuk menegaskan keaslian */}
-              <div className="flex justify-center mb-4">
-                 <svg width="80" height="80" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+        {/* Blok teks + foto selang-seling (pola 소개) */}
+        <div className="mt-[40px] md:mt-[64px]">
+          {sections.map((s, i) => {
+            const imageRight = i % 2 === 0;
+            const paras = String(s.body || '').split(/\n\s*\n/).filter(Boolean);
+            return (
+              <div key={i} className="grid grid-cols-1 md:grid-cols-2 items-center">
+                <div className={`${imageRight ? 'md:order-1' : 'md:order-2 md:pl-[110px]'} py-[28px] md:py-[40px] ${imageRight ? 'md:pr-[60px]' : ''}`}>
+                  <h2 className="text-[22px] md:text-[28px] leading-[1.45] font-bold">{s.heading}</h2>
+                  <div className="mt-[24px] space-y-[18px] text-[14px] md:text-[15px] leading-[1.9] text-[rgba(24,24,24,0.7)]">
+                    {paras.map((t, k) => <p key={k}>{t}</p>)}
+                  </div>
+                </div>
+                <div className={`${imageRight ? 'md:order-2' : 'md:order-1'} w-full aspect-square bg-[#f4f4f4] overflow-hidden`}>
+                  {s.img && <img src={`${s.img}?w=1200&h=1200&fit=crop&q=88&auto=format`} alt={s.imageAlt || s.heading} loading="lazy" className="w-full h-full object-cover" />}
+                </div>
               </div>
-              <p className="text-[12px] font-bold uppercase tracking-[0.2em] text-gray-400">Official Warranty & Care</p>
-            </div>
-          </div>
+            );
+          })}
         </div>
 
+        {/* Kenapa Beli di PAI (digabung dari halaman lama) */}
+        <section id="kenapa-beli" className="mt-[60px] md:mt-[100px] scroll-mt-[160px]">
+          <div className="text-center">
+            <h2 className="text-[26px] md:text-[36px] leading-[1.3] font-bold">Kenapa Beli di PAI?</h2>
+            <p className="mt-[14px] mx-auto max-w-[720px] text-[14px] md:text-[16px] leading-[1.8] text-[rgba(24,24,24,0.65)]">
+              Saat membeli produk Bose, tempat Anda membeli sama pentingnya dengan produk yang Anda pilih. Bose.id didukung penuh oleh PT Prima Audio Indonesia dan PT Solusi Inti Manunggal.
+            </p>
+          </div>
+
+          <ul className="mt-[40px] md:mt-[56px] grid grid-cols-2 md:grid-cols-4 gap-x-[20px] gap-y-[32px]">
+            {BENEFITS.map(({ title, content, Icon }) => (
+              <li key={title} className="text-center">
+                <span className="mx-auto w-[64px] h-[64px] rounded-full bg-[#f4f4f4] flex items-center justify-center"><Icon size={26} strokeWidth={1.4} /></span>
+                <h3 className="mt-[16px] text-[15px] md:text-[17px] font-bold">{title}</h3>
+                <p className="mt-[8px] text-[13px] leading-[1.7] text-[rgba(24,24,24,0.6)]">{content}</p>
+              </li>
+            ))}
+          </ul>
+
+          <div className="mt-[48px] md:mt-[72px] border-t border-[#181818]">
+            {POLICIES.map((p, i) => (
+              <details key={p.title} className="group border-b border-[#e5e5e5]">
+                <summary className="flex items-center gap-[20px] py-[20px] md:py-[24px] cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+                  <span className="w-[28px] shrink-0 text-[13px] text-[rgba(24,24,24,0.4)]">{String(i + 1).padStart(2, '0')}</span>
+                  <span className="flex-1 text-[15px] md:text-[18px]">{p.title}</span>
+                  <ChevronDown className="w-[20px] h-[20px] shrink-0 transition-transform group-open:rotate-180 text-[#181818]" strokeWidth={1.4} />
+                </summary>
+                <div className="pb-[28px] pl-[48px] pr-[20px] text-[14px] md:text-[15px] leading-[1.9] text-[rgba(24,24,24,0.7)] whitespace-pre-line">{p.content}</div>
+              </details>
+            ))}
+          </div>
+
+          <div className="mt-[48px] text-center">
+            <Link href="/shop" className="inline-block h-[48px] leading-[48px] px-[48px] bg-[#181818] text-white text-[15px] hover:bg-black/80">Belanja produk resmi</Link>
+          </div>
+        </section>
       </main>
       <Footer />
     </div>

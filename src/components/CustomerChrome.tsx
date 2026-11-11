@@ -1,7 +1,6 @@
 "use client";
 
 import { usePathname } from 'next/navigation';
-import CartSidebar from './CartSidebar';
 import CompareBar from './CompareBar';
 import LiveChatWidget from './LiveChatWidget';
 
@@ -20,7 +19,6 @@ export default function CustomerChrome() {
 
   return (
     <>
-      <CartSidebar />
       <CompareBar />
       <LiveChatWidget />
     </>

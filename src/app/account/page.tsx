@@ -3,12 +3,13 @@
 import { useState, useEffect, useRef } from 'react';
 import TrackingTimeline from '@/components/TrackingTimeline';
 import { useRouter } from 'next/navigation';
-import { Edit2, Plus, Trash2, X, Check, MapPin, ArrowRight, Package, ChevronRight, Search, LogOut, ShieldCheck, Truck, Store, CheckCircle2, ChevronLeft, Heart, Headphones, CreditCard, Clock, WalletCards, User, Diamond, Wrench, ShoppingBag } from 'lucide-react'; // [+] Tambah Wrench // [+] Tambah User & Diamond
+import { Edit2, Plus, Trash2, X, Check, MapPin, ArrowRight, Package, ChevronRight, Search, LogOut, ShieldCheck, Truck, Store, CheckCircle2, ChevronLeft, Heart, Headphones, CreditCard, Clock, WalletCards, User, Diamond, Wrench, ShoppingBag, Ticket } from 'lucide-react'; // [+] Tambah Wrench // [+] Tambah User & Diamond
 import { auth, db } from '@/lib/firebase';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { PremiumAlert, PremiumConfirm, PremiumToast } from '@/lib/premiumAlert'; // [+] Tambah PremiumToast
 import { doc, getDoc, setDoc, collection, addDoc, getDocs, updateDoc, deleteDoc, query, where } from 'firebase/firestore';
 import { useWishlistStore } from '../../store/wishlist';
+import { couponTitle, couponCondition, type CouponInfo } from '@/lib/couponLabel';
 import { useCartStore } from '../../store/cart';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
@@ -34,6 +35,18 @@ export default function AccountPage() {
   // [+] STATE UI BARU UNTUK MOBILE APP FEEL
   // activeView: 'DASHBOARD' | 'ORDERS' | 'DETAILS' | 'ADDRESSES' | 'WISHLIST' | 'PAYMENT'
   const [activeView, setActiveView] = useState('DASHBOARD');
+  const [coupons, setCoupons] = useState<CouponInfo[] | null>(null);
+  useEffect(() => {
+    if (activeView !== 'COUPONS' || !auth.currentUser) return;
+    (async () => {
+      try {
+        const token = await auth.currentUser!.getIdToken();
+        const r = await fetch('/api/coupons', { headers: { Authorization: `Bearer ${token}` } });
+        const d = await r.json();
+        setCoupons(d.items || []);
+      } catch { setCoupons([]); }
+    })();
+  }, [activeView, user]);
   // mobileView: 'MENU' (tampil dashboard app) | 'CONTENT' (tampil isi menu)
   const [mobileView, setMobileView] = useState<'MENU' | 'CONTENT'>('MENU');
   
@@ -492,6 +505,13 @@ export default function AccountPage() {
               </div>
               <ChevronRight size={16} className="text-gray-300" />
             </button>
+            <button onClick={() => changeView('COUPONS')} className="w-full flex items-center justify-between p-4 border-b border-gray-50 hover:bg-gray-50 transition-colors active:bg-gray-100">
+              <div className="flex items-center gap-3">
+                <div className="w-8 h-8 bg-gray-100 rounded-full flex items-center justify-center text-gray-600"><Ticket size={14}/></div>
+                <span className="font-bold text-[13px] text-[#131317]">My Coupons</span>
+              </div>
+              <ChevronRight size={16} className="text-gray-300" />
+            </button>
             <button onClick={() => changeView('PAYMENT')} className="w-full flex items-center justify-between p-4 border-b border-gray-50 hover:bg-gray-50 transition-colors active:bg-gray-100">
               <div className="flex items-center gap-3">
                 <div className="w-8 h-8 bg-gray-100 rounded-full flex items-center justify-center text-gray-600"><CreditCard size={14}/></div>
@@ -551,6 +571,7 @@ export default function AccountPage() {
               { id: 'ORDERS', icon: Package, label: 'Order History' },
               { id: 'MY_PRODUCTS', icon: Headphones, label: 'My Devices' }, // [+] TAB BARU
               { id: 'WISHLIST', icon: Heart, label: `My Wishlist (${wishlistItems.length})` },
+              { id: 'COUPONS', icon: Ticket, label: 'My Coupons' },
               { id: 'DETAILS', icon: User, label: 'Personal Details' },
               { id: 'ADDRESSES', icon: MapPin, label: 'Saved Addresses' },
               { id: 'PAYMENT', icon: CreditCard, label: 'Payment Methods' }
@@ -1127,6 +1148,33 @@ export default function AccountPage() {
                       </div>
                       <span className="text-[12px] font-bold uppercase tracking-widest text-gray-500 group-hover:text-black">Add New Address</span>
                     </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* VIEW: KUPON SAYA */}
+            {activeView === 'COUPONS' && (
+              <div className="animate-in fade-in duration-500 p-4 md:p-0">
+                <h2 className="hidden md:block text-3xl font-black tracking-tighter uppercase mb-8 pb-4 border-b border-gray-100">My Coupons</h2>
+                {coupons === null ? (
+                  <p className="text-center text-gray-400 text-sm py-12">Memuat kupon…</p>
+                ) : coupons.length === 0 ? (
+                  <div className="bg-[#f8f8f8] p-12 text-center border border-gray-200 rounded-2xl">
+                    <Ticket size={32} className="mx-auto text-gray-300 mb-4" />
+                    <h3 className="text-[17px] font-black uppercase tracking-widest mb-2">Belum ada kupon</h3>
+                    <p className="text-gray-500 text-[13px]">Kupon selamat datang dan promo khusus akun Anda akan muncul di sini.</p>
+                  </div>
+                ) : (
+                  <div className="grid gap-4 md:grid-cols-2">
+                    {coupons.map((c) => (
+                      <div key={c.code} className={`border rounded-2xl p-5 ${c.status === 'available' ? 'border-gray-200 bg-white' : 'border-gray-100 bg-gray-50 opacity-60'}`}>
+                        <p className="text-[11px] font-bold tracking-widest text-gray-400 uppercase">Kode {c.code}</p>
+                        <p className="mt-1 text-[18px] font-black text-[#131317]">{couponTitle(c)}</p>
+                        <p className="mt-1 text-[12px] text-gray-500">{couponCondition(c)}</p>
+                        <p className="mt-3 text-[11px] font-bold uppercase tracking-widest">{c.status === 'available' ? <span className="text-emerald-600">Bisa dipakai di checkout</span> : c.status === 'used' ? <span className="text-gray-500">Sudah dipakai</span> : <span className="text-red-500">Kedaluwarsa</span>}</p>
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>

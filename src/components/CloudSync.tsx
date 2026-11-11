@@ -24,6 +24,15 @@ export default function CloudSync() {
             if (data.wishlist && Array.isArray(data.wishlist)) setWishlist(data.wishlist);
           }
 
+          // Kupon selamat datang untuk akun baru (sekali per sesi; server yang menentukan layak/tidaknya).
+          try {
+            if (!sessionStorage.getItem('couponClaimed')) {
+              const t = await user.getIdToken();
+              await fetch('/api/coupons', { method: 'POST', headers: { Authorization: `Bearer ${t}` } });
+              sessionStorage.setItem('couponClaimed', '1');
+            }
+          } catch { /* tidak mengganggu sinkron keranjang */ }
+
           // Link guest orders ke akun jika belum pernah dilakukan (via API — Admin SDK bypass rules)
           if (user.email) {
             const userDocSnap = await getDoc(doc(db, 'users', user.uid));

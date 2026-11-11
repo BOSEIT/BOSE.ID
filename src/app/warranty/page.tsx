@@ -4,11 +4,12 @@ import { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
+import { SupportHero, SupportTabs } from '@/components/SupportChrome';
 import { db, storage } from '@/lib/firebase';
 import { collection, query, where, getDocs, addDoc, serverTimestamp } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { createClient } from 'next-sanity';
-import { ShieldCheck, Search, ArrowLeft, Upload, CheckCircle2, XCircle, AlertCircle, Clock } from 'lucide-react';
+import { ShieldCheck, Search, Upload, CheckCircle2, XCircle, AlertCircle, Clock } from 'lucide-react';
 
 const sanityClient = createClient({
   projectId: process.env.NEXT_PUBLIC_SANITY_PROJECT_ID || '',
@@ -193,45 +194,40 @@ export default function WarrantyPage() {
   return (
     <main className="min-h-screen bg-white text-[#131317] font-sans flex flex-col">
       <Header navData={null} />
+      <SupportHero subtitle="Cek status garansi produk Bose Anda." />
+      <div className="w-full max-w-[1440px] mx-auto px-[20px] md:px-[70px] pt-[28px] md:pt-[67px]"><SupportTabs active="/warranty" /></div>
 
-      <div className="flex-grow max-w-[680px] w-full mx-auto px-4 pt-28 pb-32">
+
+      <div className="flex-grow max-w-[680px] w-full mx-auto px-4 pt-10 md:pt-14 pb-32">
 
         {/* BACK + TITLE */}
-        <div className="text-center mb-12">
-          <Link href="/" className="inline-flex items-center gap-2 text-xs font-bold text-gray-400 uppercase tracking-widest hover:text-black transition-colors mb-6">
-            <ArrowLeft size={13} /> Kembali ke Beranda
-          </Link>
-          <div className="flex justify-center mb-4">
-            <div className="w-14 h-14 bg-[#131317] rounded-2xl flex items-center justify-center">
-              <ShieldCheck size={28} className="text-white" strokeWidth={1.5} />
-            </div>
-          </div>
-          <h1 className="text-3xl md:text-5xl font-black uppercase tracking-tight mb-3">Cek Garansi</h1>
-          <p className="text-sm text-gray-500 font-medium max-w-sm mx-auto">
+        <div className="text-center mb-10">
+          <h1 className="text-[26px] md:text-[36px] leading-[1.3] font-bold">Cek Garansi</h1>
+          <p className="mt-[16px] mx-auto max-w-[460px] text-[14px] md:text-[15px] leading-[1.8] text-[rgba(24,24,24,0.65)]">
             Masukkan nomor seri (S/N) produk Bose untuk memeriksa status garansi resmi Anda.
           </p>
         </div>
 
         {/* SEARCH BOX */}
-        <div className="bg-gray-50 border border-gray-200 p-5 rounded-2xl flex flex-col sm:flex-row gap-3 mb-8 shadow-sm">
+        <div className="border-t border-b border-[#181818] py-[24px] flex flex-col sm:flex-row gap-[12px] mb-8">
           <input
             type="text"
             value={snInput}
             onChange={(e) => setSnInput(e.target.value.toUpperCase())}
             onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
             placeholder="Contoh: 012345ABCDEF"
-            className="flex-1 bg-white border border-gray-300 px-4 py-3.5 rounded-xl outline-none focus:border-black text-sm font-bold uppercase tracking-widest"
+            className="flex-1 h-[48px] bg-white border border-[#ccc] px-4 outline-none focus:border-[#181818] text-[14px] tracking-widest"
           />
           <button
             onClick={handleSearch}
             disabled={loading || !snInput.trim()}
-            className="bg-black text-white px-8 py-3.5 sm:py-0 rounded-xl font-bold uppercase tracking-widest text-xs hover:bg-gray-800 transition flex items-center justify-center gap-2 disabled:opacity-40"
+            className="h-[48px] bg-[#181818] text-white px-8 text-[14px] hover:bg-black/80 transition flex items-center justify-center gap-2 disabled:opacity-40"
           >
-            {loading ? 'Checking...' : <><Search size={14} /> Cek</>}
+            {loading ? 'Memeriksa...' : <><Search size={14} /> Cek</>}
           </button>
         </div>
 
-        <p className="text-center text-[11px] text-gray-400 font-bold uppercase tracking-widest mb-10">
+        <p className="text-center text-[12px] text-[rgba(24,24,24,0.5)] mb-10">
           S/N biasanya terdapat di bagian bawah/belakang produk atau kemasan
         </p>
 
@@ -263,7 +259,7 @@ export default function WarrantyPage() {
             {/* Details */}
             <div className="px-6 py-6 space-y-4">
               <div className="flex justify-between text-sm border-b border-gray-100 pb-4">
-                <span className="text-gray-500 font-medium">Serial Number</span>
+                <span className="text-gray-500 font-medium">Nomor Seri</span>
                 <span className="font-mono font-bold">{snInput.trim().toUpperCase()}</span>
               </div>
               <div className="flex justify-between text-sm border-b border-gray-100 pb-4">
@@ -316,7 +312,7 @@ export default function WarrantyPage() {
 
             <div className="px-6 py-6 space-y-4">
               <div className="flex justify-between text-sm border-b border-gray-100 pb-4">
-                <span className="text-gray-500 font-medium">Serial Number</span>
+                <span className="text-gray-500 font-medium">Nomor Seri</span>
                 <span className="font-mono font-bold">{snInput.trim().toUpperCase()}</span>
               </div>
               {result.variant && (

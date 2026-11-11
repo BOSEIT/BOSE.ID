@@ -9,15 +9,16 @@
  */
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { db } from '@/lib/firebase';
 import { collection, addDoc, serverTimestamp, query, where, getDocs } from 'firebase/firestore';
 
-const COLUMNS: { title: string; links: { label: string; href: string; external?: boolean }[] }[] = [
+type FooterCol = { title: string; links: { label: string; href: string; external?: boolean }[] };
+const COLUMNS: FooterCol[] = [
   { title: 'Tentang Kami', links: [
     { label: 'Tentang PAI', href: '/about' },
-    { label: 'Kenapa Beli di PAI', href: '/why-buy' },
+    { label: 'Kenapa Beli di PAI', href: '/about#kenapa-beli' },
     { label: 'Toko Kami', href: '/stores' },
     { label: 'Karier', href: 'https://recruitment.intiberkatjaya.com', external: true },
   ] },
@@ -41,7 +42,8 @@ const COLUMNS: { title: string; links: { label: string; href: string; external?:
     { label: 'Bose QC Earbuds', href: '/bose-apps#bose-qce' },
   ] },
   { title: 'Layanan Pelanggan', links: [
-    { label: 'Service Center', href: 'https://service.bettersound.id', external: true },
+    { label: 'FAQ', href: '/faq' },
+    { label: 'Service Center', href: '/service' },
     { label: 'Lacak Pesanan', href: '/track' },
     { label: 'Cek Garansi', href: '/warranty' },
     { label: 'Hubungi Kami', href: '/contact-us' },
@@ -51,6 +53,22 @@ const COLUMNS: { title: string; links: { label: string; href: string; external?:
 
 export default function Footer() {
   const [open, setOpen] = useState<string | null>(null);
+  const [columns, setColumns] = useState<FooterCol[]>(COLUMNS);
+  const [csLabel, setCsLabel] = useState('WhatsApp 0811-8009-910');
+  const [csUrl, setCsUrl] = useState('https://wa.me/628118009910');
+  const [companyLine, setCompanyLine] = useState('PT Prima Audio Indonesia — Distributor resmi Bose di Indonesia');
+
+  // Teks dari Sanity (Pengaturan Situs → Footer & Info Produk); bila kosong tetap pakai teks bawaan di atas.
+  useEffect(() => {
+    fetch('/api/site-content').then((r) => r.json()).then((d) => {
+      const cols = (d?.footerColumns || []).filter((c: any) => c?.title && c?.links?.length)
+        .map((c: any) => ({ title: c.title, links: c.links.filter((l: any) => l?.label && l?.href) }));
+      if (cols.length) setColumns(cols);
+      if (d?.footerCsLabel) setCsLabel(d.footerCsLabel);
+      if (d?.footerCsUrl) setCsUrl(d.footerCsUrl);
+      if (d?.footerCompanyLine) setCompanyLine(d.footerCompanyLine);
+    }).catch(() => {});
+  }, []);
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [newsletterStatus, setNewsletterStatus] = useState<'idle' | 'loading' | 'success' | 'exists'>('idle');
 
@@ -81,7 +99,7 @@ export default function Footer() {
       <div className="bg-[#181818] text-white">
         <div className="max-w-[1340px] mx-auto px-[15px] md:px-[20px] pt-8 pb-6 md:pt-[95px] md:pb-[70px]">
           <div className="hidden md:grid grid-cols-6">
-            {COLUMNS.map((col) => (
+            {columns.map((col) => (
               <div key={col.title}>
                 <p className="font-poppins text-[16px] leading-[22.4px] text-white mb-[20px]">{col.title}</p>
                 <ul className="flex flex-col gap-[12px]">
@@ -92,7 +110,7 @@ export default function Footer() {
           </div>
           {/* HP: akordeon */}
           <div className="md:hidden divide-y divide-white/10">
-            {COLUMNS.map((col) => (
+            {columns.map((col) => (
               <div key={col.title}>
                 <button type="button" onClick={() => setOpen(open === col.title ? null : col.title)} aria-expanded={open === col.title}
                   className="font-poppins w-full flex items-center justify-between py-3.5 text-[15px] text-white text-left">
@@ -118,10 +136,10 @@ export default function Footer() {
           </div>
           <div>
             <p className="text-[15px] md:text-[16px] font-bold leading-[32px] text-[#f8f8f8]">
-              Layanan Pelanggan : <a href="https://wa.me/628111000888" target="_blank" rel="noopener noreferrer" className="hover:underline">WhatsApp 0811-1000-888</a>
+              Layanan Pelanggan : <a href={csUrl} target="_blank" rel="noopener noreferrer" className="hover:underline">{csLabel}</a>
             </p>
             <p className="text-[13px] leading-[26px] text-[#999] mt-1.5">
-              PT Prima Audio Indonesia — Distributor resmi Bose di Indonesia
+              {companyLine}
             </p>
             <p className="text-[12px] font-bold leading-[20.4px] text-[#999] mt-4 flex flex-wrap gap-x-3">
               <Link href="/legal?tab=terms" className="hover:text-white">Syarat Penggunaan</Link><span aria-hidden="true">I</span>

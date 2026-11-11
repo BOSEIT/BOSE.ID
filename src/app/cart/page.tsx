@@ -102,7 +102,6 @@ export default function CartPage() {
                 <div className="flex gap-[8px]">
                   <button type="button" onClick={removeSelected} disabled={!selectedIds.length}
                     className="h-[36px] md:h-[40px] px-[10px] md:px-[12px] border border-[rgba(24,24,24,0.2)] rounded-[4px] text-[13px] md:text-[14px] whitespace-nowrap disabled:opacity-40">Hapus terpilih</button>
-                  <button type="button" disabled className="h-[36px] md:h-[40px] px-[10px] md:px-[12px] bg-[#f4f4f4] text-[#bbb] rounded-[4px] text-[13px] md:text-[14px] whitespace-nowrap">Stok habis</button>
                 </div>
               </div>
               {!isLoggedIn && (
