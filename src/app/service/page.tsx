@@ -8,7 +8,7 @@ import { ensureSession } from '@/lib/ticketAccess';
 import { useRouter } from 'next/navigation';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
-import { SupportHero, SupportTabs } from '@/components/SupportChrome';
+import { SupportHero, SupportTabs, useSupportSettings } from '@/components/SupportChrome';
 import { Headphones, ShieldCheck, ChevronRight, Lock, KeyRound, Wrench, ArrowRight, ArrowLeft, Package, Clock, CheckCircle2 } from 'lucide-react';
 import { PremiumAlert } from '@/lib/premiumAlert';
 import { normalizePhone } from '@/lib/phone';
@@ -25,6 +25,8 @@ const sanityClient = createClient({
 });
 
 export default function ServiceCenter() {
+  const support = useSupportSettings();
+  const sc = support?.serviceCenter;
   const router = useRouter();
   const [user, setUser] = useState<any>(null);
   const [activeTab, setActiveTab] = useState<'NEW' | 'TRACK'>('NEW');
@@ -461,6 +463,36 @@ export default function ServiceCenter() {
             </li>
           ))}
         </ol>
+
+        {(sc?.address || sc?.name) && (
+          <section className="mt-[40px] md:mt-[64px] mx-auto w-full max-w-[860px] border-t border-b border-[#181818] py-[10px]" aria-label="Lokasi Service Center">
+            <dl>
+              {sc?.name && (
+                <div className="flex gap-[20px] py-[16px] md:py-[18px] border-b border-[#e5e5e5] text-[14px] md:text-[16px]">
+                  <dt className="w-[110px] md:w-[160px] shrink-0 font-bold">Lokasi</dt>
+                  <dd className="flex-1 text-[rgba(24,24,24,0.75)]">{sc.name}</dd>
+                </div>
+              )}
+              {sc?.address && (
+                <div className="flex gap-[20px] py-[16px] md:py-[18px] border-b border-[#e5e5e5] text-[14px] md:text-[16px]">
+                  <dt className="w-[110px] md:w-[160px] shrink-0 font-bold">Alamat</dt>
+                  <dd className="flex-1 text-[rgba(24,24,24,0.75)] whitespace-pre-line">{sc.address}</dd>
+                </div>
+              )}
+              {support?.openingHours && (
+                <div className="flex gap-[20px] py-[16px] md:py-[18px] text-[14px] md:text-[16px]">
+                  <dt className="w-[110px] md:w-[160px] shrink-0 font-bold">Jam layanan</dt>
+                  <dd className="flex-1 text-[rgba(24,24,24,0.75)]">{support.openingHours}</dd>
+                </div>
+              )}
+            </dl>
+          </section>
+        )}
+        {sc?.mapsUrl && (
+          <div className="mt-[28px] flex justify-center">
+            <a href={sc.mapsUrl} target="_blank" rel="noopener noreferrer" className="h-[46px] leading-[46px] px-[36px] bg-[#181818] text-white text-[14px] hover:bg-black/80">Lihat peta</a>
+          </div>
+        )}
       </div>
 
       <main id="ajukan-servis" className="flex-1 flex items-center justify-center py-12 px-4 md:px-8 scroll-mt-[120px] bg-[#f4f4f5] mt-[50px] md:mt-[80px]">

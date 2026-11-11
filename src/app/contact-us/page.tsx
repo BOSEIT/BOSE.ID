@@ -13,21 +13,22 @@ export const metadata: Metadata = {
 
 const DEFAULT_HOURS = '09.00 – 22.00 WIB';
 
-const rowsFor = (hours: string) => [
+const rowsFor = (hours: string, sc?: { name?: string; address?: string } | null) => [
   { k: 'WhatsApp', v: <a href="https://wa.me/628118009910" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">0811-8009-910</a> },
   { k: 'Jam layanan', v: hours },
   { k: 'Email', v: <a href="mailto:support@primaaudio.co.id" className="underline underline-offset-2">support@primaaudio.co.id</a> },
   { k: 'Perusahaan', v: 'PT Prima Audio Indonesia — distributor resmi Bose di Indonesia' },
   { k: 'Lokasi', v: 'Jakarta, Indonesia' },
+  ...(sc?.address ? [{ k: 'Service Center', v: <>{sc.name ? <>{sc.name}<br /></> : null}{sc.address}</> }] : []),
 ];
 
 export default async function ContactUsPage() {
   const client = await getSanityClient();
-  const [navData, hours] = await Promise.all([
+  const [navData, sp] = await Promise.all([
     client.fetch(NAV_QUERY),
-    client.fetch(`*[_type == "siteSettings"][0].supportPage.openingHours`).catch(() => null),
+    client.fetch(`*[_type == "siteSettings"][0].supportPage{ openingHours, serviceCenter{ name, address } }`).catch(() => null),
   ]);
-  const ROWS = rowsFor(hours || DEFAULT_HOURS);
+  const ROWS = rowsFor(sp?.openingHours || DEFAULT_HOURS, sp?.serviceCenter);
 
   return (
     <div className="kr-ui min-h-screen bg-white flex flex-col text-[#181818]">

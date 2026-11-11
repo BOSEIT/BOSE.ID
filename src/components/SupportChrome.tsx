@@ -5,7 +5,7 @@ import Link from 'next/link';
 
 // Sampul + baris tab "Layanan Pelanggan" (pola 고객지원 bose.co.kr) — dipakai bersama oleh
 // FAQ, Toko, Service, Hubungi Kami, Corporate Gifting, Lacak Pesanan, dan Cek Garansi.
-type SupportSettings = { hero?: string; title?: string; subtitle?: string; storeImages?: string[]; storePhotos?: { storeId?: string; url?: string }[] };
+type SupportSettings = { hero?: string; title?: string; subtitle?: string; storeImages?: string[]; storePhotos?: { storeId?: string; url?: string }[]; openingHours?: string; serviceCenter?: { name?: string; address?: string; mapsUrl?: string } };
 let cached: SupportSettings | null = null;
 
 // Dibaca lewat API internal (/api/support-hero) agar tidak kena CORS dan ikut ter-cache.
