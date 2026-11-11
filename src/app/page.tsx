@@ -188,10 +188,11 @@ export default async function Home({ searchParams }: { searchParams?: Promise<{ 
   const latestNews: any[] = await sanityClient.fetch(
     `*[_type == "newsPost" && defined(slug.current) && hidden != true && defined(image.asset)] | order(pinned desc, publishedAt desc)[0...3]{ title, "slug": slug.current, "imageUrl": image.asset->url }`
   ).catch(() => []);
-  const news: NewsItem[] = latestNews.length
-    ? latestNews.map((n: any) => ({ src: withParams(n.imageUrl, 'w=786&h=490&fit=crop&q=85&auto=format'), title: n.title, link: `/news/${n.slug}` }))
-    : (hp.newsItems || []).filter((n: any) => n?.image && n?.title)
-        .map((n: any) => ({ src: sanityImageUrl(n.image, 786, 490, 85), title: n.title, link: n.link }));
+  // "Kabar Terbaru" hanya dari artikel yang TERBIT di "Berita Bose". Belum ada artikel terbit → seksi disembunyikan
+  // (kartu berita manual lama sengaja tidak dipakai lagi sebagai cadangan).
+  const news: NewsItem[] = latestNews
+    .map((n: any) => ({ src: withParams(n.imageUrl, 'w=786&h=490&fit=crop&q=85&auto=format') || '', title: n.title, link: `/news/${n.slug}` }))
+    .filter((n: NewsItem) => n.src);
 
   // ---- Banner bantuan ----
   const faq = hp.faqBanner?.title

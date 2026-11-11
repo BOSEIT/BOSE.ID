@@ -18,7 +18,7 @@ export async function GET(request: Request) {
     const cached = cityCache.get(search);
     if (cached && Date.now() - cached.ts < CACHE_TTL) {
       console.log(`[Cities API] ✅ Cache HIT: "${search}" (${cached.data.length} hasil, skip Komerce)`);
-      return NextResponse.json(cached.data);
+      return NextResponse.json(cached.data, { headers: { 'Cache-Control': 'public, s-maxage=86400, stale-while-revalidate=604800' } });
     }
 
     if (isCheckoutPreviewServer() && !process.env.RAJAONGKIR_API_KEY) {
@@ -82,7 +82,8 @@ export async function GET(request: Request) {
     // Simpan ke cache supaya keyword yang sama tidak hit Komerce lagi
     cityCache.set(search, { data: formattedCities, ts: Date.now() });
 
-    return NextResponse.json(formattedCities);
+    // Hasil pencarian kota hanya bergantung pada kata kunci → aman di-cache di CDN (hanya bila ada hasil).
+    return NextResponse.json(formattedCities, formattedCities.length ? { headers: { 'Cache-Control': 'public, s-maxage=86400, stale-while-revalidate=604800' } } : undefined);
 
   } catch (error: any) {
     console.error('[Cities API] ❌ Unexpected error:', error.message);

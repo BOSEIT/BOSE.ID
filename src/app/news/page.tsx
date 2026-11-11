@@ -24,7 +24,7 @@ export default async function NewsPage({ searchParams }: { searchParams?: Promis
   const kw = q ? `*${q.replace(/[^\p{L}\p{N}\s-]/gu, '')}*` : '';
   const [navData, settings, total, posts] = await Promise.all([
     client.fetch(NAV_QUERY),
-    client.fetch(`*[_type == "siteSettings"][0].newsPage{ title, subtitle, notice, "hero": heroImage.asset->url }`).catch(() => null),
+    client.fetch(`*[_type == "siteSettings"][0].newsPage{ title, subtitle, notice, emptyText, "hero": heroImage.asset->url }`).catch(() => null),
     client.fetch(`count(*[_type == "newsPost" && defined(slug.current) && hidden != true${filter}])`, { kw }),
     client.fetch(
       `*[_type == "newsPost" && defined(slug.current) && hidden != true${filter}] | order(pinned desc, publishedAt desc)[$from...$to]{ title, excerpt, publishedAt, category, "slug": slug.current, "img": image.asset->url, "alt": image.alt }`,
@@ -52,7 +52,16 @@ export default async function NewsPage({ searchParams }: { searchParams?: Promis
 
         {settings?.notice && <p className="mt-[40px] text-center text-[13px] md:text-[14px] text-[rgba(24,24,24,0.7)]">{settings.notice}</p>}
 
-        {posts.length === 0 ? (
+        {posts.length === 0 && !q && !total ? (
+          // Belum ada berita yang terbit (semua masih draft) → keterangan "segera hadir"
+          <div className="py-[80px] md:py-[120px] text-center">
+            <h2 className="text-[22px] md:text-[30px] leading-[1.3] font-bold">Segera hadir</h2>
+            <p className="mt-[16px] mx-auto max-w-[520px] text-[14px] md:text-[16px] leading-[1.9] text-[rgba(24,24,24,0.65)] whitespace-pre-line">
+              {settings?.emptyText || 'Konten berita sedang dalam tahap penyusunan.\nNantikan kabar terbaru dari Bose Indonesia.'}
+            </p>
+            <Link href="/shop" className="inline-flex items-center mt-[32px] h-[46px] px-[36px] bg-[#181818] text-white text-[14px] hover:bg-black/80">Lihat produk</Link>
+          </div>
+        ) : posts.length === 0 ? (
           <p className="py-[100px] text-center text-[15px] text-[rgba(24,24,24,0.6)]">{q ? `Tidak ada berita untuk "${q}".` : 'Belum ada berita.'}</p>
         ) : (
           <ul className="mt-[40px] md:mt-[60px] grid grid-cols-1 md:grid-cols-3 gap-x-[24px] md:gap-x-[61px] gap-y-[40px] md:gap-y-[70px]">
@@ -71,13 +80,15 @@ export default async function NewsPage({ searchParams }: { searchParams?: Promis
           </ul>
         )}
 
-        {/* Cari */}
+        {/* Cari (disembunyikan bila belum ada berita sama sekali) */}
+        {(!!total || !!q) && (
         <form action="/news" method="get" className="mt-[60px] md:mt-[90px] mx-auto w-full max-w-[240px] flex items-center border-b border-[#ccc]">
           <input name="q" defaultValue={q} placeholder="Cari" aria-label="Cari berita" className="flex-1 h-[36px] text-[13px] bg-transparent outline-none placeholder:text-[#999]" />
           <button type="submit" aria-label="Cari" className="w-[30px] h-[36px] flex items-center justify-center text-[#181818]">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" stroke="currentColor" strokeWidth="1.6" /><path d="M15.5 15.5L21 21" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
           </button>
         </form>
+        )}
 
         {/* Paginasi */}
         {pages > 1 && (

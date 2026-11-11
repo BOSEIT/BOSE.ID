@@ -1185,9 +1185,6 @@ export default function ProductDetail({ product, content }: { product: any; cont
             </div>
           )}
           <div className="mt-[24px] border-t border-[#181818]">
-            <div className="hidden md:grid grid-cols-[130px_1fr_195px_195px] text-[12px] text-[#181818] text-center border-b border-[#e8e8e8]">
-              <span className="py-[10px]">Status</span><span className="py-[10px]">Judul</span><span className="py-[10px]">Penanya</span><span className="py-[10px]">Tanggal</span>
-            </div>
             {qnaRows.length > 0 ? (
               qnaRows.slice((qnaPage - 1) * 10, qnaPage * 10).map((faq, i: number) => {
                 const idx = (qnaPage - 1) * 10 + i;
@@ -1195,14 +1192,15 @@ export default function ProductDetail({ product, content }: { product: any; cont
                 return (
                   <div key={faq.key} className="border-b border-[#e8e8e8]">
                     <button type="button" onClick={() => setOpenFaqItem(open ? null : idx)} aria-expanded={open}
-                      className="w-full grid grid-cols-[70px_1fr] md:grid-cols-[130px_1fr_195px_195px] items-center text-left md:text-center py-[10px] min-h-[43px]">
-                      <span className={`text-[13px] md:text-center ${faq.status === 'Menunggu' ? 'text-[#999]' : 'text-[#181818]'}`}>{faq.status}</span>
-                      <span className="text-[14px] text-[#181818] md:text-left line-clamp-2 pr-2">{faq.question}</span>
-                      <span className="hidden md:block text-[13px] text-[rgba(24,24,24,0.7)]">{faq.asker}</span>
-                      <span className="hidden md:block text-[13px] text-[rgba(24,24,24,0.7)]">{faq.date}</span>
+                      className="w-full flex items-center justify-between gap-[16px] text-left py-[14px] min-h-[48px]">
+                      <span className="text-[14px] md:text-[15px] text-[#181818] line-clamp-2">
+                        {faq.question}
+                        {faq.status === 'Menunggu' && <span className="ml-[8px] text-[12px] text-[#999] whitespace-nowrap">· Menunggu jawaban</span>}
+                      </span>
+                      <ChevronDown size={18} className={`shrink-0 text-[#999] transition-transform ${open ? 'rotate-180' : ''}`} />
                     </button>
                     {open && (
-                      <div className="bg-[rgba(24,24,24,0.03)] px-[16px] md:pl-[200px] md:pr-[40px] py-[18px] text-[14px] leading-[1.7]">
+                      <div className="bg-[rgba(24,24,24,0.03)] px-[16px] md:px-[16px] py-[18px] text-[14px] leading-[1.7]">
                         <p className="text-[#181818] whitespace-pre-line"><strong className="mr-2">Q.</strong>{faq.question}</p>
                         <p className="mt-[10px] text-[rgba(24,24,24,0.75)] whitespace-pre-line"><strong className="mr-2 text-[#181818]">A.</strong>{faq.answer || 'Pertanyaan Anda sedang menunggu jawaban dari tim kami.'}</p>
                       </div>

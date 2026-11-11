@@ -3,6 +3,9 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   reactCompiler: true,
   images: {
+    // Gambar diubah ukurannya oleh CDN Sanity (lib/imageLoader.ts), bukan oleh Vercel Image Optimization — menghemat tagihan.
+    loader: 'custom',
+    loaderFile: './src/lib/imageLoader.ts',
     // FIX: Daftarkan quality 100 agar Next.js tidak error
     qualities: [25, 50, 75, 90, 100],
     remotePatterns: [
