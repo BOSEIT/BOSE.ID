@@ -148,7 +148,8 @@ export default async function Home({ searchParams }: { searchParams?: Promise<{ 
     ...(hp.heroImages || []).map((img: any, i: number) => toCard(img, { title: i === 0 ? hp.heroTitle : undefined, link: hp.heroButtonLink || '/shop' })),
     ...promoBlocks.map((b: any) => toCard(b.image, { title: b.title, subtitle: b.subtitle, link: b.buttonLink || '/shop' })),
   ].filter((c) => c.src);
-  const heroCards = cmsHeroCards.length ? cmsHeroCards : dummyHeroCards;
+  // Kartu hero yang mengarah ke /account adalah promo Bose Points (teks ada di gambar) → disembunyikan selama program poin belum berjalan.
+  const heroCards = (cmsHeroCards.length ? cmsHeroCards : dummyHeroCards).filter((c) => LOYALTY_ENABLED || c.link !== '/account');
 
   // ---- Pintasan bulat ----
   const shopCategories: any[] = navData?.shopCategories || [];

@@ -225,7 +225,7 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
   const closeSearch = () => { setIsSearchOpen(false); setSearchQuery(''); setSearchSuggestions([]); };
   const goSearch = () => {
     if (!searchQuery.trim()) return;
-    router.push(`/shop?q=${encodeURIComponent(searchQuery.trim())}`);
+    router.push(`/search?keyword=${encodeURIComponent(searchQuery.trim())}`);
     closeSearch();
   };
 
@@ -343,40 +343,48 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
           </ul>
         </nav>
 
-        {/* ===== PANEL PENCARIAN ===== */}
+        {/* ===== PENCARIAN (overlay gaya bose.co.kr: layar redup, kotak cari di tengah y=200, garis bawah putih) ===== */}
         {isSearchOpen && (
-          <div className="absolute top-full inset-x-0 bg-white text-[#181818] shadow-[0_6px_12px_rgba(0,0,0,0.176)] z-50">
-            <div className="max-w-[1340px] mx-auto px-[15px] md:px-[20px] py-5 md:py-8">
-              <div className="flex items-center gap-3 border-b-2 border-[#181818] pb-3">
-                <Search size={22} className={isSearchingDb ? 'text-gray-400 animate-pulse' : ''} />
+          <div className="kr-ui fixed inset-0 z-[110] bg-black/75" role="dialog" aria-modal="true" aria-label="Pencarian"
+            onMouseDown={(e) => { if (e.target === e.currentTarget) closeSearch(); }}>
+            <button type="button" aria-label="Tutup pencarian" onClick={closeSearch}
+              className="absolute top-[8px] right-0 w-[48px] h-[47px] flex items-center justify-center text-white hover:opacity-70">
+              <X size={32} strokeWidth={1.1} />
+            </button>
+            <div className="absolute left-[15px] right-[15px] top-[200px] md:left-1/2 md:right-auto md:-translate-x-1/2 md:w-[740px]">
+              <div className="relative">
                 <input
                   ref={searchInputRef}
-                  type="search"
-                  placeholder="Cari produk Bose..."
+                  type="text"
+                  placeholder="Cari"
+                  aria-label="Cari produk Bose"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') goSearch(); if (e.key === 'Escape') closeSearch(); }}
-                  className="flex-1 bg-transparent text-[16px] md:text-[20px] outline-none placeholder:text-gray-400"
+                  className="w-full h-[40px] md:h-[67px] bg-transparent border-0 border-b border-white text-white outline-none placeholder:text-white text-[16px] md:text-[25px] pr-[35px] rounded-none"
                 />
-                <button type="button" aria-label="Tutup pencarian" onClick={closeSearch} className="p-1 hover:opacity-60"><X size={22} /></button>
+                <button type="button" aria-label="Cari" onClick={goSearch} className={`absolute right-0 top-1/2 -translate-y-1/2 text-white hover:opacity-70 ${isSearchingDb ? 'animate-pulse' : ''}`}>
+                  <Search size={24} strokeWidth={1.6} />
+                </button>
               </div>
               {searchSuggestions.length > 0 && (
-                <div className="mt-4 max-h-[60vh] overflow-y-auto">
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="mt-[18px] max-h-[48vh] overflow-y-auto">
+                  <ul>
                     {searchSuggestions.map((prod) => (
-                      <Link key={prod._id} href={`/product/${prod.slug || prod._id}`} onClick={closeSearch}
-                        className="flex items-center gap-3 p-3 border border-[#e4e4e4] hover:border-[#181818] transition-colors">
-                        <span className="w-14 h-14 bg-[#f4f4f4] shrink-0 flex items-center justify-center p-1.5">
-                          {prod.imageUrl && <img src={`${prod.imageUrl}?w=120&auto=format`} alt="" className="w-full h-full object-contain mix-blend-multiply" />}
-                        </span>
-                        <span className="min-w-0">
-                          <span className="font-poppins block text-[13px] leading-snug line-clamp-2">{prod.name}</span>
-                          <span className="block text-[13px] font-bold mt-0.5">Rp {prod.price?.toLocaleString('id-ID')}</span>
-                        </span>
-                      </Link>
+                      <li key={prod._id}>
+                        <Link href={`/product/${prod.slug || prod._id}`} onClick={closeSearch} className="flex items-center gap-[14px] py-[10px] border-b border-white/15 text-white hover:bg-white/10">
+                          <span className="w-[48px] h-[48px] bg-white/90 shrink-0 flex items-center justify-center p-[4px]">
+                            {prod.imageUrl && <img src={`${prod.imageUrl}?w=120&auto=format`} alt="" className="w-full h-full object-contain mix-blend-multiply" />}
+                          </span>
+                          <span className="min-w-0">
+                            <span className="block text-[14px] leading-[1.4] line-clamp-1">{prod.name}</span>
+                            <span className="block text-[13px] text-white/70 mt-[2px]">Rp {prod.price?.toLocaleString('id-ID')}</span>
+                          </span>
+                        </Link>
+                      </li>
                     ))}
-                  </div>
-                  <button type="button" onClick={goSearch} className="mt-4 text-[13px] underline underline-offset-4">
+                  </ul>
+                  <button type="button" onClick={goSearch} className="mt-[14px] text-[13px] text-white/80 underline underline-offset-4">
                     Lihat semua hasil untuk &quot;{searchQuery}&quot;
                   </button>
                 </div>
