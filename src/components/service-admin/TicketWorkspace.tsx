@@ -7,7 +7,7 @@ import { collection, query, onSnapshot, doc, updateDoc, serverTimestamp, orderBy
 import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 import {
   Send, Paperclip, ChevronLeft, Headphones, MessageCircle, ShieldCheck, Wrench, Activity, HelpCircle, Trash2, Ban, ShieldAlert,
-  X, FileText, Package, CheckCircle2, RotateCcw, SendToBack, Pencil, Check, Printer, ExternalLink, Eye,
+  X, FileText, Package, CheckCircle2, RotateCcw, SendToBack, Pencil, Check, Printer, ExternalLink, Eye, StickyNote,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { PremiumConfirm } from '@/lib/premiumAlert';
@@ -97,6 +97,9 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
   const [issueDraft, setIssueDraft] = useState('');
   const [editingTechNotes, setEditingTechNotes] = useState(false);
   const [techNotesDraft, setTechNotesDraft] = useState('');
+  const [editingInternalNotes, setEditingInternalNotes] = useState(false);
+  const [internalNotesDraft, setInternalNotesDraft] = useState('');
+  const [isSavingInternalNotes, setIsSavingInternalNotes] = useState(false);
   const [editingProduct, setEditingProduct] = useState(false);
   const [productDraft, setProductDraft] = useState('');
 
@@ -485,6 +488,27 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
       setEditingTechNotes(false);
     } catch {
       toast.error("Gagal menyimpan.", { id: toastId });
+    }
+  };
+
+  const handleSaveInternalNotes = async () => {
+    if (!selectedTicket) return;
+    setIsSavingInternalNotes(true);
+    const toastId = toast.loading("Menyimpan catatan mandiri...");
+    try {
+      const trimmed = internalNotesDraft.trim();
+      const editorLabel = agent?.name || (isTechnician ? 'Teknisi' : 'Admin CS');
+      await updateDoc(doc(db, "tickets", selectedTicket.id), {
+        internalNotes: trimmed,
+        internalNotesUpdatedAt: serverTimestamp(),
+        internalNotesUpdatedBy: editorLabel,
+      });
+      toast.success("Catatan mandiri disimpan.", { id: toastId });
+      setEditingInternalNotes(false);
+    } catch {
+      toast.error("Gagal menyimpan catatan.", { id: toastId });
+    } finally {
+      setIsSavingInternalNotes(false);
     }
   };
 
@@ -1159,6 +1183,89 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
           <p className="text-[11px] font-bold">Mode lihat saja · Status: {selectedTicket.status}</p>
         </div>
       )}
+
+      {/* [+] Catatan Mandiri / Notes Internal untuk Teknisi & Service Center (Penanda mandiri, tidak masuk laporan / export) */}
+      <section className="bg-amber-50/70 border border-amber-200/90 rounded-2xl p-4 relative shadow-sm">
+        <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center gap-1.5">
+            <StickyNote size={13} className="text-amber-700 shrink-0" />
+            <h3 className="text-[10px] font-black text-amber-900 uppercase tracking-widest">Catatan Mandiri</h3>
+          </div>
+          <span className="text-[8px] font-bold text-amber-800 bg-amber-100/90 px-2 py-0.5 rounded-full border border-amber-200/60">
+            Internal · Tidak Masuk Laporan
+          </span>
+        </div>
+
+        {editingInternalNotes ? (
+          <div className="space-y-2 mt-2">
+            <textarea
+              value={internalNotesDraft}
+              onChange={(e) => setInternalNotesDraft(e.target.value)}
+              rows={3}
+              placeholder="Tulis catatan penanda mandiri di sini (cth: unit sudah dicek baut longgar, sparepart titipan mas Budi, customer minta dihubungi sebelum jam 3)..."
+              className="w-full text-xs font-medium text-gray-800 leading-relaxed border border-amber-300 rounded-xl p-2.5 outline-none focus:border-amber-500 bg-white resize-none shadow-sm"
+              autoFocus
+            />
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <span className="text-[9px] text-amber-800/70 italic">Hanya teknisi &amp; CS yang bisa melihat</span>
+              <div className="flex gap-2">
+                <button
+                  onClick={handleSaveInternalNotes}
+                  disabled={isSavingInternalNotes}
+                  className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest bg-amber-700 text-white px-3 py-1.5 rounded-lg hover:bg-amber-800 transition disabled:opacity-50"
+                >
+                  <Check size={11} /> Simpan
+                </button>
+                <button
+                  onClick={() => setEditingInternalNotes(false)}
+                  className="text-[10px] font-bold uppercase tracking-widest text-gray-600 px-3 py-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 transition"
+                >
+                  Batal
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div
+            onClick={() => {
+              if (canEdit) {
+                setInternalNotesDraft(selectedTicket.internalNotes || '');
+                setEditingInternalNotes(true);
+              }
+            }}
+            className={`group rounded-xl p-3 border transition ${
+              selectedTicket.internalNotes
+                ? 'bg-white border-amber-200/90 cursor-pointer hover:border-amber-400'
+                : 'bg-white/70 border-dashed border-amber-300 cursor-pointer hover:bg-white hover:border-amber-400'
+            }`}
+          >
+            {selectedTicket.internalNotes ? (
+              <div className="space-y-1.5">
+                <p className="text-xs font-medium text-gray-800 leading-relaxed whitespace-pre-wrap">
+                  {selectedTicket.internalNotes}
+                </p>
+                <div className="flex items-center justify-between pt-1.5 border-t border-amber-100 text-[9px] text-gray-400">
+                  <span className="text-gray-400">
+                    {selectedTicket.internalNotesUpdatedBy ? `Penanda: ${selectedTicket.internalNotesUpdatedBy}` : 'Tersimpan'}
+                  </span>
+                  {canEdit && (
+                    <span className="text-amber-700 font-bold opacity-0 group-hover:opacity-100 transition flex items-center gap-1">
+                      <Pencil size={10} /> Edit Catatan
+                    </span>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between text-gray-400 py-1">
+                <span className="text-xs italic text-amber-800/60">
+                  {canEdit ? '+ Tambah catatan mandiri / penanda tiket...' : 'Belum ada catatan mandiri.'}
+                </span>
+                {canEdit && <Pencil size={11} className="text-amber-600 opacity-60 group-hover:opacity-100" />}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
                        {canEdit && !isTechnician && selectedTicket.warrantyStatus === 'Pending' && (
                          <div>
                              <div className="bg-amber-50 border border-amber-200 p-4 rounded-xl relative overflow-hidden">
