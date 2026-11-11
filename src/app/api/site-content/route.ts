@@ -6,7 +6,8 @@ export const revalidate = 60;
 
 export async function GET() {
   const data = await publishedSanityClient
-    .fetch(`*[_type == "siteSettings"][0].storefrontContent{ footerColumns[]{ title, links[]{ label, href, external } }, footerCsLabel, footerCsUrl, footerCompanyLine }`)
+    .fetch(`*[_type == "siteSettings"][0]{ "openingHours": supportPage.openingHours, "sc": storefrontContent{ footerColumns[]{ title, links[]{ label, href, external } }, footerCsLabel, footerCsUrl, footerCompanyLine } }`)
+    .then((d: any) => (d ? { ...(d.sc || {}), openingHours: d.openingHours } : null))
     .catch(() => null);
   return NextResponse.json(data || {}, { headers: { 'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300' } });
 }

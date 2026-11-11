@@ -2,7 +2,7 @@ import Link from 'next/link';
 
 export type NewsItem = { src: string; title: string; link?: string };
 
-/** Section "NEWS" bose.co.kr: judul Poppins 30px, 3 kartu 393×245 border #e4e4e4 jarak 60px, judul 18px. */
+/** Section "NEWS" bose.co.kr: judul Poppins 30px, 3 kartu 393×245 border #e4e4e4 jarak 60px, judul 18px. HP: 2 kartu 173px berdampingan, jarak 15px, judul 15px. */
 export default function NewsSection({ title, items }: { title: string; items: NewsItem[] }) {
   if (!items.length) return null;
   return (
@@ -16,11 +16,11 @@ export default function NewsSection({ title, items }: { title: string; items: Ne
                 <div className="relative w-full aspect-[393/245] border border-[#e4e4e4] overflow-hidden bg-[#f4f4f4]">
                   <img src={n.src} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]" />
                 </div>
-                <p className="text-[15px] md:text-[18px] leading-[23.4px] text-[#181818] mt-[16px] md:mt-[20px] line-clamp-2">{n.title}</p>
+                <p className="text-[15px] md:text-[18px] leading-[19.5px] md:leading-[23.4px] text-[#181818] mt-[12px] md:mt-[20px] line-clamp-3 md:line-clamp-2">{n.title}</p>
               </>
             );
             return (
-              <div key={i} className="group snap-start shrink-0 w-[78vw] md:w-auto">
+              <div key={i} className="group snap-start shrink-0 w-[calc((100vw-45px)/2)] md:w-auto">
                 {n.link ? <Link href={n.link} className="block">{body}</Link> : body}
               </div>
             );

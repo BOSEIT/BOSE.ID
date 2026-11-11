@@ -8,6 +8,7 @@ import CookieBanner from '@/components/CookieBanner';
 import TrackingScripts from '@/components/TrackingScripts';
 import CustomerChrome from '@/components/CustomerChrome';
 import DraftModeBanner from '@/components/DraftModeBanner';
+import LegalModalHost from '@/components/LegalModal';
 
 // Font tampilan storefront gaya Bose Korea (diukur dari bose.co.kr):
 // Poppins untuk menu, nama produk & judul section; Noto Sans untuk teks umum.
@@ -92,6 +93,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <DraftModeBanner />
         </Suspense>
         <CookieBanner />
+        <LegalModalHost />
         <TrackingScripts />
       </body>
     </html>

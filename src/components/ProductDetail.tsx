@@ -17,6 +17,7 @@ import { onAuthStateChanged, User } from 'firebase/auth';
 import { sanityImageUrl, getSanityImageUrl, type SanityImageRef } from '@/lib/sanityImage';
 import { checkoutHref } from '@/lib/authNav';
 import { LOYALTY_ENABLED, cleanHighlight } from '@/lib/features';
+import { LegalLink } from '@/components/LegalModal';
 
 
 // Feature flags — flip to true when the feature is ready to launch
@@ -1234,7 +1235,7 @@ export default function ProductDetail({ product, content }: { product: any; cont
                 { k: 'Cara pengajuan', v: <>Hubungi layanan pelanggan melalui <a href="https://wa.me/628118009910" target="_blank" rel="noopener noreferrer" className="underline">WhatsApp 0811-8009-910</a> atau <Link href="/contact-us" className="underline">halaman Hubungi Kami</Link> dengan menyertakan nomor pesanan.</> },
                 { k: 'Syarat produk', v: 'Produk dalam kondisi asli, tidak rusak, lengkap dengan seluruh aksesori, kemasan, dan bukti pembelian.' },
                 { k: 'Garansi & perbaikan', v: <>Klaim kerusakan produk ditangani melalui garansi resmi. <Link href="/warranty" className="underline">Cek garansi</Link> · <Link href="/service" className="underline">Ajukan servis</Link></> },
-                { k: 'Ketentuan lengkap', v: <><Link href="/about#kenapa-beli" className="underline">Kebijakan pengembalian</Link> · <Link href="/legal?tab=sale" className="underline">Syarat penjualan</Link></> },
+                { k: 'Ketentuan lengkap', v: <><Link href="/about#kenapa-beli" className="underline">Kebijakan pengembalian</Link> · <LegalLink kind="sale" className="underline">Syarat penjualan</LegalLink></> },
               ]).map((r) => (
                 <tr key={r.k}>
                   <td className="w-[110px] md:w-[210px] align-top bg-[rgba(24,24,24,0.03)] border border-[#ececec] px-[12px] md:px-[24px] py-[14px]">{r.k}</td>

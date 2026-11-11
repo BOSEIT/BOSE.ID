@@ -21,7 +21,7 @@ export default function WideBanner({ data, inset = false }: { data: WideBannerDa
         {data.mobileSrc && <source media="(max-width: 767px)" srcSet={data.mobileSrc} />}
         <img src={data.src} alt={data.title || ''} loading="lazy" className="absolute inset-0 w-full h-full object-cover object-[75%_50%] md:object-center" />
       </picture>
-      <div className={`relative h-full flex flex-col justify-end md:justify-center pb-[30px] md:pb-0 pl-[24px] md:pl-[20.8%] pr-[24px] max-w-[70%] md:max-w-none ${light ? 'text-white' : 'text-[#181818]'}`}>
+      <div className={`relative h-full flex flex-col justify-end md:justify-center pb-[30px] md:pb-0 pl-[24px] md:pl-[20.8%] pr-[24px] max-w-[58%] md:max-w-none ${light ? 'text-white' : 'text-[#181818]'}`}>
         {data.eyebrow && <p className={`text-[15px] leading-[1.45] md:text-[22px] ${light ? 'text-white/90' : 'text-[#555]'}`}>{data.eyebrow}</p>}
         {data.title && <p className="text-[15px] leading-[1.45] md:text-[22px] font-bold mt-[2px] md:mt-[4px]">{data.title}</p>}
         <p className={`text-[13px] md:text-[16px] mt-[14px] md:mt-[22px] ${light ? 'text-white/90' : 'text-[#555]'}`}>{data.linkText || 'Lihat produk'} &gt;&gt;</p>

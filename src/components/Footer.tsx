@@ -10,7 +10,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { LegalLink } from '@/components/LegalModal';
 import { db } from '@/lib/firebase';
 import { collection, addDoc, serverTimestamp, query, where, getDocs } from 'firebase/firestore';
 
@@ -52,10 +52,10 @@ const COLUMNS: FooterCol[] = [
 ];
 
 export default function Footer() {
-  const [open, setOpen] = useState<string | null>(null);
   const [columns, setColumns] = useState<FooterCol[]>(COLUMNS);
   const [csLabel, setCsLabel] = useState('WhatsApp 0811-8009-910');
   const [csUrl, setCsUrl] = useState('https://wa.me/628118009910');
+  const [hours, setHours] = useState('09.00 – 22.00 WIB');
   const [companyLine, setCompanyLine] = useState('PT Prima Audio Indonesia — Distributor resmi Bose di Indonesia');
 
   // Teks dari Sanity (Pengaturan Situs → Footer & Info Produk); bila kosong tetap pakai teks bawaan di atas.
@@ -67,6 +67,7 @@ export default function Footer() {
       if (d?.footerCsLabel) setCsLabel(d.footerCsLabel);
       if (d?.footerCsUrl) setCsUrl(d.footerCsUrl);
       if (d?.footerCompanyLine) setCompanyLine(d.footerCompanyLine);
+      if (d?.openingHours) setHours(d.openingHours);
     }).catch(() => {});
   }, []);
   const [newsletterEmail, setNewsletterEmail] = useState('');
@@ -97,31 +98,14 @@ export default function Footer() {
     <footer className="kr-ui">
       {/* 1. KOLOM MENU */}
       <div className="bg-[#181818] text-white">
-        <div className="max-w-[1340px] mx-auto px-[15px] md:px-[20px] pt-8 pb-6 md:pt-[95px] md:pb-[70px]">
-          <div className="hidden md:grid grid-cols-6">
+        <div className="hidden md:block max-w-[1340px] mx-auto px-[20px] pt-[95px] pb-[70px]">
+          <div className="grid grid-cols-6">
             {columns.map((col) => (
               <div key={col.title}>
                 <p className="font-poppins text-[16px] leading-[22.4px] text-white mb-[20px]">{col.title}</p>
                 <ul className="flex flex-col gap-[12px]">
                   {col.links.map((l) => <li key={l.label}>{linkEl(l)}</li>)}
                 </ul>
-              </div>
-            ))}
-          </div>
-          {/* HP: akordeon */}
-          <div className="md:hidden divide-y divide-white/10">
-            {columns.map((col) => (
-              <div key={col.title}>
-                <button type="button" onClick={() => setOpen(open === col.title ? null : col.title)} aria-expanded={open === col.title}
-                  className="font-poppins w-full flex items-center justify-between py-3.5 text-[15px] text-white text-left">
-                  {col.title}
-                  <ChevronDown size={16} className={`text-[#999] transition-transform ${open === col.title ? 'rotate-180' : ''}`} />
-                </button>
-                {open === col.title && (
-                  <ul className="flex flex-col gap-2 pb-4">
-                    {col.links.map((l) => <li key={l.label}>{linkEl(l)}</li>)}
-                  </ul>
-                )}
               </div>
             ))}
           </div>
@@ -135,16 +119,22 @@ export default function Footer() {
             <img src="/bose-logo.png" alt="Bose" className="h-[22px] w-auto brightness-0 invert opacity-90" />
           </div>
           <div>
-            <p className="text-[15px] md:text-[16px] font-bold leading-[32px] text-[#f8f8f8]">
+            <p className="hidden md:block text-[16px] font-bold leading-[32px] text-[#f8f8f8]">
               Layanan Pelanggan : <a href={csUrl} target="_blank" rel="noopener noreferrer" className="hover:underline">{csLabel}</a>
             </p>
-            <p className="text-[13px] leading-[26px] text-[#999] mt-1.5">
+            {/* HP: tombol telepon CS bergaris (pola 판매처/AS센터 bose.co.kr) */}
+            <a href={csUrl} target="_blank" rel="noopener noreferrer" className="md:hidden flex items-center justify-center gap-[8px] h-[44px] border border-[#555] text-[14px] text-[#ddd]">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 14v-2a8 8 0 0116 0v2M4 14h3v5H5a1 1 0 01-1-1v-4zM20 14h-3v5h2a1 1 0 001-1v-4z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" /></svg>
+              Layanan Pelanggan : {csLabel}
+            </a>
+            <p className="text-[13px] leading-[26px] text-[#999] mt-1.5">Jam layanan : {hours}</p>
+            <p className="text-[13px] leading-[26px] text-[#999]">
               {companyLine}
             </p>
             <p className="text-[12px] font-bold leading-[20.4px] text-[#999] mt-4 flex flex-wrap gap-x-3">
-              <Link href="/legal?tab=terms" className="hover:text-white">Syarat Penggunaan</Link><span aria-hidden="true">I</span>
-              <Link href="/legal?tab=privacy" className="hover:text-white">Kebijakan Privasi</Link><span aria-hidden="true">I</span>
-              <Link href="/legal?tab=legal" className="hover:text-white">Informasi Legal</Link>
+              <LegalLink kind="terms" className="hover:text-white">Syarat Penggunaan</LegalLink><span aria-hidden="true">I</span>
+              <LegalLink kind="privacy" className="hover:text-white">Kebijakan Privasi</LegalLink><span aria-hidden="true">I</span>
+              <LegalLink kind="legal" className="hover:text-white">Informasi Legal</LegalLink>
             </p>
             <div className="flex gap-5 mt-5">
               <a href="https://id-id.facebook.com/BoseIndonesia/" target="_blank" rel="noopener noreferrer" aria-label="Facebook" className="text-[#999] hover:text-white transition-colors">
