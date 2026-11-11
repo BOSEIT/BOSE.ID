@@ -6,13 +6,15 @@
  */
 export const LOYALTY_ENABLED = false;
 
-/** Sorotan kartu/produk dari Sanity: buang sebutan "Bose Points" dan info "Garansi resmi 1 thn" pada kartu produk. */
+/**
+ * Sorotan kartu/produk dari Sanity (bar abu-abu di bawah foto). Dibersihkan di sini:
+ * - sebutan "Garansi resmi 1 thn/tahun" dibuang (info garansi tidak ditampilkan di kartu),
+ * - sebutan "Bose Points" dibuang selama program poin belum berjalan.
+ * Hasil kosong = bar tidak ditampilkan.
+ */
 export function cleanHighlight(text?: string | null): string {
   let t = text || '';
-  if (!LOYALTY_ENABLED) {
-    t = t.replace(/\s*[+&,·-]*\s*Bose Points\s*/gi, ' ');
-  }
-  // Buang info "Garansi resmi 1 thn" / "Garansi resmi 1 tahun" pada kartu produk
-  t = t.replace(/\s*[+&,·-]*\s*Garansi\s+resmi(\s+\d+\s*(thn|tahun)?)?\s*/gi, ' ');
-  return t.replace(/\s+/g, ' ').trim();
+  t = t.replace(/garansi\s+resmi\s+1\s*(thn|tahun)/gi, ' ');
+  if (!LOYALTY_ENABLED) t = t.replace(/bose\s+points/gi, ' ');
+  return t.replace(/\s*[+&,·|-]+\s*$/g, '').replace(/^\s*[+&,·|-]+\s*/g, '').replace(/\s{2,}/g, ' ').trim();
 }

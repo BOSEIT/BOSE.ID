@@ -28,6 +28,7 @@ export const SUPPORT_TABS = [
   { label: 'Corporate Gifting', href: '/corporate-gifting' },
   { label: 'Lacak Pesanan', href: '/track' },
   { label: 'Cek Garansi', href: '/warranty' },
+  { label: 'Bose Apps', href: '/bose-apps' },
 ];
 
 export function SupportHero({ subtitle }: { subtitle?: string }) {

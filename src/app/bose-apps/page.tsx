@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { NAV_QUERY } from '@/lib/navQuery';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
+import { SupportTabs } from '@/components/SupportChrome';
 import { getSanityClient } from '@/lib/sanityServer';
 
 export const metadata: Metadata = {
@@ -82,6 +83,7 @@ export default async function BoseAppsPage() {
       </section>
 
       <main className="w-full max-w-[1440px] mx-auto px-[20px] md:px-[70px] pt-[28px] md:pt-[67px] pb-[70px] md:pb-[110px] flex-grow">
+        <div className="mb-[28px] md:mb-[40px]"><SupportTabs active="/bose-apps" /></div>
         {/* Tab (anchor) — pola baris tab bose.co.kr */}
         <ul className="flex w-full border border-[#181818] overflow-x-auto hide-scrollbar">
           {APPS_DATA.map((app, i) => (

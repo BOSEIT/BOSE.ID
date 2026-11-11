@@ -212,7 +212,6 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
       { label: 'Berita', href: '/news' },
       { label: 'Tentang PAI', href: '/about' },
       { label: 'Toko Kami', href: '/stores' },
-      { label: 'Bose Apps', href: '/bose-apps' },
     ] },
     { label: 'Layanan', href: '/faq', children: SUPPORT_TABS },
   ];
