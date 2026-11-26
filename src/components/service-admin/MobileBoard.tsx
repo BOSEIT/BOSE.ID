@@ -138,6 +138,14 @@ export function MobileSheet({ title, onClose, children }: {
   onClose: () => void;
   children: ReactNode;
 }) {
+  // Esc menutup, dan halaman di belakang sheet tidak ikut ter-scroll.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = prev; };
+  }, [onClose]);
   return (
     <div className="md:hidden svc-mobile fixed inset-0 z-[110]">
       <div className="absolute inset-0 bg-black/50 animate-in fade-in duration-200" onClick={onClose} aria-hidden="true" />

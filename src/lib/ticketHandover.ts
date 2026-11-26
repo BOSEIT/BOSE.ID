@@ -13,31 +13,45 @@ export async function confirmTicketHandover({
 }): Promise<{ isZeroCost: boolean }> {
   const ticketId = ticket.id;
   const isCancelledReturn = !!ticket.isCancelled;
-  const isZeroCost = !amount || amount === 0;
+  const alreadyConfirmedViaDoku =
+    !!ticket.paymentConfirmed &&
+    String(ticket.paymentMethod || '').toUpperCase().startsWith('DOKU') &&
+    Number(ticket.paymentConfirmedAmount || 0) >= Number(amount || 0);
+  const finalAmount = alreadyConfirmedViaDoku ? Number(ticket.paymentConfirmedAmount || amount) : amount;
+  const finalMethod = alreadyConfirmedViaDoku ? String(ticket.paymentMethod || method) : method;
+  const isZeroCost = !finalAmount || finalAmount === 0;
   const autoMessage = isCancelledReturn
-    ? `✅ Perangkat telah diserahkan kembali kepada pelanggan${!isZeroCost ? ` dan Biaya Pengecekan Rp ${amount.toLocaleString('id-ID')} (${method}) telah diterima` : ''}. Pembatalan servis selesai. Terima kasih!`
+    ? `✅ Perangkat telah diserahkan kembali kepada pelanggan${!isZeroCost ? ` dan Biaya Pengecekan Rp ${finalAmount.toLocaleString('id-ID')} (${finalMethod}) telah diterima` : ''}. Pembatalan servis selesai. Terima kasih!`
+    : alreadyConfirmedViaDoku
+    ? `✅ Perangkat telah diserahkan kembali kepada pelanggan (pembayaran Rp ${finalAmount.toLocaleString('id-ID')} via ${finalMethod} sudah lunas). Sesi tiket ini telah ditutup permanen. Terima kasih!`
     : !isZeroCost
-    ? `✅ Perangkat telah diserahkan ke pelanggan dan pembayaran sebesar Rp ${amount.toLocaleString('id-ID')} (${method}) telah dikonfirmasi. Sesi tiket ini telah ditutup permanen. Terima kasih!`
-    : `✅ Perangkat telah diserahkan kembali kepada pelanggan (${method}). Sesi tiket ini telah ditutup permanen. Terima kasih!`;
+    ? `✅ Perangkat telah diserahkan ke pelanggan dan pembayaran sebesar Rp ${finalAmount.toLocaleString('id-ID')} (${finalMethod}) telah dikonfirmasi. Sesi tiket ini telah ditutup permanen. Terima kasih!`
+    : `✅ Perangkat telah diserahkan kembali kepada pelanggan (${finalMethod}). Sesi tiket ini telah ditutup permanen. Terima kasih!`;
 
   await updateDoc(doc(db, "tickets", ticketId), {
     status: isCancelledReturn ? 'Cancelled' : 'Closed',
-    ...(isCancelledReturn && amount > 0 ? { cancelFeePaid: true } : {}),
+    ...(isCancelledReturn && finalAmount > 0 ? { cancelFeePaid: true } : {}),
     updatedAt: serverTimestamp(),
     unreadCustomer: true,
     lastMessage: autoMessage,
-    paymentConfirmed: true,
-    paymentConfirmedAmount: amount,
-    paymentMethod: method,
-    paymentConfirmedAt: serverTimestamp(),
-    paymentConfirmedBy: { uid: agent.uid, name: agent.name || agent.email || null, storeId: agent.storeId || null },
+    ...(alreadyConfirmedViaDoku
+      ? {}
+      : {
+          paymentConfirmed: true,
+          paymentConfirmedAmount: finalAmount,
+          paymentMethod: finalMethod,
+          paymentStatus: 'PAID',
+          paymentConfirmedAt: serverTimestamp(),
+          paymentConfirmedBy: { uid: agent.uid, name: agent.name || agent.email || null, storeId: agent.storeId || null },
+        }),
+    handoverBy: { uid: agent.uid, name: agent.name || agent.email || null, storeId: agent.storeId || null },
     pickupProofCustomerUrl: customerPhotoUrl,
     pickupProofItemUrl: itemPhotoUrl,
     pickupProofBypassed: photoBypassed,
     ...(photoBypassed ? { pickupProofBypassedBy: { uid: agent.uid, name: agent.name || agent.email || null } } : {}),
     closedAt: serverTimestamp(),
     closedByEmail: agent.email || agent.uid,
-    closedByName: agent.name || agent.email?.split('@')[0] || agent.uid,
+    closedByName: agent.name || agent.email?.split('@')[0] || agent?.uid,
   });
 
   await addDoc(collection(db, `tickets/${ticketId}/messages`), {
@@ -45,8 +59,10 @@ export async function confirmTicketHandover({
   });
   await addDoc(collection(db, `tickets/${ticketId}/logs`), {
     text: isZeroCost
-      ? `${agent.name || agent.email} mengkonfirmasi unit telah diserahkan kembali ke pelanggan (${method}). Tiket ditutup.`
-      : `${agent.name || agent.email} mengkonfirmasi barang diambil pelanggan & pembayaran Rp ${amount.toLocaleString('id-ID')} (${method}). Tiket ditutup.`,
+      ? `${agent.name || agent.email} mengkonfirmasi unit telah diserahkan kembali ke pelanggan (${finalMethod}). Tiket ditutup.`
+      : alreadyConfirmedViaDoku
+      ? `${agent.name || agent.email} mengkonfirmasi serah terima fisik unit (sudah lunas Rp ${finalAmount.toLocaleString('id-ID')} via ${finalMethod}). Tiket ditutup.`
+      : `${agent.name || agent.email} mengkonfirmasi barang diambil pelanggan & pembayaran Rp ${finalAmount.toLocaleString('id-ID')} (${finalMethod}). Tiket ditutup.`,
     createdAt: serverTimestamp()
   });
 

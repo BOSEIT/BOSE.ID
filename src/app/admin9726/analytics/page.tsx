@@ -90,7 +90,7 @@ export default function WebAnalyticsDashboard() {
     setErrorMsg(null);
 
     try {
-      const res = await fetch('/api/analytics');
+      const res = await fetch('/api/analytics', { headers: { Authorization: `Bearer ${await auth.currentUser?.getIdToken()}` } });
       const json = await res.json();
       if (json.data) {
         setAnalytics(json.data);

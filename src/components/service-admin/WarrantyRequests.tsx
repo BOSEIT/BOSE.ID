@@ -120,11 +120,11 @@ export default function WarrantyRequests() {
   const pendingCount = registrations.filter(r => r.status === 'PENDING_REVIEW').length;
 
   return (
-    <div className="flex-1 overflow-y-auto p-6">
+    <div className="flex-1 overflow-y-auto p-4 md:p-8">
       {/* Header */}
       <div className="mb-6">
         <div className="flex items-center gap-3 mb-1">
-          <h2 className="text-lg font-black uppercase tracking-tight">Warranty Requests</h2>
+          <h2 className="text-xl font-bold">Garansi</h2>
           {pendingCount > 0 && (
             <span className="bg-amber-100 text-amber-700 text-xs font-bold px-2.5 py-1 rounded-full">
               {pendingCount} pending

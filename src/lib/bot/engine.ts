@@ -10,10 +10,10 @@ export type BotProduct = {
 };
 export type BotFaq = { question: string; keywords: string[]; answer: string; linkLabel?: string; link?: string; wa?: boolean };
 export type BotCard = { name: string; slug: string; price: number; originalPrice?: number; pct?: number; image?: string; colors?: string[]; note?: string };
-export type BotReply = { text: string; cards?: BotCard[]; links?: { label: string; href: string }[]; quick?: string[]; wa?: boolean };
+export type BotReply = { text: string; cards?: BotCard[]; links?: { label: string; href: string }[]; quick?: string[]; wa?: boolean; openService?: boolean };
 export type StockInfo = { live: boolean; byColor: Record<string, number>; stores: { name: string; qty: number }[] } | null;
 
-export const DEFAULT_QUICK = ['Promo hari ini', 'Rekomendasi earbuds', 'Garansi', 'Ongkir & pengiriman', 'Lokasi toko'];
+export const DEFAULT_QUICK = ['Promo hari ini', 'Rekomendasi earbuds', 'Garansi', 'Ajukan Service', 'Lokasi toko'];
 
 const rp = (n: number) => 'Rp ' + Math.round(n).toLocaleString('id-ID');
 export const activeDiscount = (p: BotProduct) =>
@@ -34,6 +34,9 @@ export function normalize(s: string): string {
     .replace(/\bsound ?link\b/g, ' soundlink ')
     .replace(/\bsound ?bar\b/g, ' soundbar ')
     .replace(/\bsub ?woofer\b|\bbass module\b/g, ' bassmodule ')
+    .replace(/\bspare\s*parts?\b|\bsperpat\b|\bsperpart\b/g, ' sparepart ')
+    .replace(/\b(benrrin|benerin|serpis|servis|servs|repairs?)\b/g, ' service ')
+    .replace(/\bhilamg\b/g, ' hilang ')
     .replace(/\s+/g, ' ');
   return t.trim();
 }
@@ -102,6 +105,43 @@ export function answer(raw: string, products: BotProduct[], faqs: BotFaq[], stoc
     return { text: 'Sama-sama! 😊 Kalau ada pertanyaan lain, tanya saja ya.', quick: DEFAULT_QUICK };
   if (has(t, ['admin', 'cs', 'customer service', 'manusia', 'operator', 'whatsapp', 'wa', 'chat dengan tim', 'hubungi tim', 'bicara dengan']))
     return { text: 'Tim kami siap membantu langsung lewat WhatsApp resmi Bose Indonesia.', wa: true };
+
+  // 1b) niat service / perbaikan / sparepart / trade-in / invoice hilang → tawarkan ajukan service atau info cek garansi
+  if (has(t, ['invoice hilang', 'nota hilang', 'bon hilang', 'cek garansi'])) {
+    return {
+      text: 'Anda dapat mengecek status garansi produk Bose lewat nomor seri (S/N) di halaman Cek Garansi.\n\nJika membeli di Tokopedia/Shopee/Blibli Official Store, invoice digital masih bisa diunduh di riwayat transaksi aplikasi. Jika bukti pembelian hilang total: unit repairable tetap dapat diservice berbayar, atau untuk seri earbuds tersedia opsi *Trade-In diskon 15%* di Service Center.',
+      openService: true,
+      links: [{ label: 'Cek Garansi (S/N)', href: '/warranty' }, { label: 'Service Center', href: '/service' }],
+      quick: ['Tanya hal lain', 'Lokasi toko', 'Chat dengan tim kami'],
+    };
+  }
+
+  if (has(t, ['ajukan service', 'service', 'perbaikan', 'rusak', 'mati total', 'tidak nyala', 'ga nyala', 'gak nyala', 'tidak bisa charge', 'tidak bisa cas', 'battery issue', 'kresek', 'trade in', 'tradein', 'sparepart', 'earpad', 'baterai rusak', 'klaim garansi', 'hilang sebelah', 'beli sebelah'])) {
+    return {
+      text: 'Untuk perbaikan, pengecekan unit, atau klaim garansi resmi Bose & Breville, Anda bisa langsung cek panduan bot atau ajukan di menu *Konsultasi & Ajukan Service* di sini (tanpa pindah halaman).\n\nService Center PIK (Ruko Golf Island Blok E No. 181) buka Senin–Jumat, 08.30–12.00 & 13.00–17.00 WIB, atau Anda bisa titip unit di store resmi Bose terdekat.',
+      openService: true,
+      links: [{ label: 'Halaman Service Center', href: '/service' }],
+      quick: ['Tanya hal lain', 'Lokasi toko', 'Chat dengan tim kami'],
+    };
+  }
+
+  // 1c) lacak pesanan toko / B2B corporate
+  if (has(t, ['tracking', 'lacak', 'pesanan saya', 'terkonfirmasi', 'lupa email'])) {
+    return {
+      text: 'Untuk mengecek status pesanan belanja online (kode *BOSE-...*), silakan buka halaman Lacak Pesanan atau hubungi WhatsApp resmi kami bila lupa email transaksi.',
+      links: [{ label: 'Lacak Pesanan', href: '/track' }],
+      wa: true,
+      quick: ['Tanya hal lain', 'Chat dengan tim kami'],
+    };
+  }
+  if (has(t, ['corporate', 'perusahaan', 'pengadaan', 'b2b', 'partnership', 'markom'])) {
+    return {
+      text: 'Untuk pengadaan corporate / B2B atau kerjasama partnership Bose Indonesia, silakan kunjungi halaman Corporate Gifting atau hubungi tim kami lewat WhatsApp resmi.',
+      links: [{ label: 'Corporate Gifting', href: '/corporate-gifting' }],
+      wa: true,
+      quick: ['Tanya hal lain', 'Chat dengan tim kami'],
+    };
+  }
 
   // 2) pertanyaan kebijakan dari daftar tanya-jawab Sanity (dicek sebelum produk bila kata kuncinya kuat)
   const faqHit = bestFaq(t, faqs);

@@ -48,9 +48,9 @@ export function partApprovalFieldsFor(ticket: any, parts: PartTag[] | undefined,
 // Yang ditahan: mulai perbaikan, dan Set Ready dari Completed (jalur normal). Alur
 // batal/pengembalian unit nggak ditahan — unitnya nggak jadi pakai part.
 export function partApprovalGate(ticket: any, action: string): string | null {
-  if (!isPartApprovalPending(ticket) || ticket?.isCancelled) return null;
+  if (!isPartApprovalPending(ticket) || ticket?.isCancelled || ticket?.voidCheck || ticket?.status === 'Void' || ticket?.partDiscontinued) return null;
   const blocks = action === 'In Repair'
-    || (['Ready to Pickup', 'Ready to Ship'].includes(action) && ticket.status === 'Completed');
+    || (['Ready to Pickup', 'Ready to Ship'].includes(action) && ['On Check', 'In Repair', 'Completed'].includes(ticket?.status));
   if (!blocks) return null;
   return ticket.partApproval?.status === 'OUT_OF_STOCK'
     ? 'Sparepart ditandai STOK KOSONG oleh warehouse — tunggu warehouse ACC setelah stok masuk.'

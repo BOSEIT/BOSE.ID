@@ -1,23 +1,23 @@
 "use client";
 
 import { useState, useEffect, useMemo } from 'react';
+import { PageHeader } from './ui';
 import { db } from "@/lib/firebase";
 import { collection, query, onSnapshot, where, getDocs } from 'firebase/firestore';
 import {
   Gauge, Wrench, Headset, ChevronLeft, ChevronRight, Star, CheckCircle, Clock,
   Users, Ticket, Ban, Trophy, Medal, AlertTriangle, Store, Zap, RefreshCw,
-  TrendingUp, TrendingDown, ArrowUpDown, Calendar, Percent, Download
+  TrendingUp, TrendingDown, ArrowUpDown, Percent
 } from 'lucide-react';
-import toast from 'react-hot-toast';
-import * as XLSX from 'xlsx';
-import { csExportRow, techExportRow } from '@/lib/teamPerformanceExport';
+import { getFrontDeskHandlingHours } from '@/lib/teamPerformanceExport';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import TechDashboard from './TechDashboard';
 import CSDashboard from './CSDashboard';
 import { isSLABreached, getTicketAgeDays } from '@/lib/slaCheck';
+import { isCancelledTicket } from '@/lib/serviceBilling';
 
 const DIFFICULTY_POINTS: Record<number, number> = { 1: 1, 2: 3, 3: 5 };
-const DONE_STATUSES = ['Completed', 'Closed', 'Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store'];
+const DONE_STATUSES = ['Completed', 'Void', 'Closed', 'Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store', 'Shipped to Customer'];
 
 interface TeamPerformanceProps {
   agent: any;
@@ -33,10 +33,10 @@ const StatCard = ({ label, value, subtext, badge, icon: Icon, colorClass }: any)
     </div>
     <div className="min-w-0 flex-1">
       <div className="flex items-center justify-between gap-1">
-        <p className="text-[9px] font-black text-gray-400 uppercase tracking-widest truncate">{label}</p>
+        <p className="text-xs font-bold text-gray-400 truncate">{label}</p>
         {badge && <div>{badge}</div>}
       </div>
-      <p className="text-xl font-black text-black">{value}</p>
+      <p className="text-xl font-bold text-black">{value}</p>
       {subtext && <p className="text-[10px] font-bold text-gray-400 mt-0.5">{subtext}</p>}
     </div>
   </div>
@@ -51,7 +51,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
   const [allTickets, setAllTickets] = useState<any[]>([]);
   const [stores, setStores] = useState<any[]>([]);
   const [storeFilter, setStoreFilter] = useState('All');
-  const [selectedStaff, setSelectedStaff] = useState<{ email: string; name: string; role: string } | null>(null);
+  const [selectedStaff, setSelectedStaff] = useState<{ email: string; name: string; role: string; storeId?: string } | null>(null);
   const [ticketsLoading, setTicketsLoading] = useState(false);
   const [ticketsUpdatedAt, setTicketsUpdatedAt] = useState<Date | null>(null);
 
@@ -95,7 +95,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
     setTicketsLoading(true);
     try {
       const snap = await getDocs(collection(db, 'tickets'));
-      setAllTickets(snap.docs.map(d => ({ id: d.id, ...d.data() as any })));
+      setAllTickets(snap.docs.map(d => ({ id: d.id, ...d.data() as any })).filter((t: any) => !t.mergedIntoTicketId));
       setTicketsUpdatedAt(new Date());
     } catch (err: any) {
       console.warn("Supressed tickets fetch:", err.message);
@@ -134,48 +134,13 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
     [brandFilteredTickets, storeFilter]
   );
 
-  // Satu file berisi semua staff di tab aktif — ngikutin filter bulan, merk & cabang di
-  // layar. Patokan periodenya sama dengan ringkasan: teknisi = tiket yang masuk/dikerjakan/
-  // selesai di bulan itu, After Sales = tiket yang ditutup di bulan itu.
-  const handleExportAll = () => {
-    const isTech = roleTab === 'TECH';
-    const staff = storeFilteredStaff.filter(s => s.role === roleTab);
-    const emailKey = isTech ? 'agentEmail' : 'closedByEmail';
-    const nameOf = (email: string) => {
-      const s = staff.find(x => x.email === email);
-      return s?.name || email.split('@')[0];
-    };
-    const inPeriod = (t: any) => {
-      if (selectedMonth === 'ALL') return true;
-      return isTech
-        ? [t.techQueuedAt, t.createdAt, t.completedAt].some(v => monthKeyOf(v) === selectedMonth)
-        : monthKeyOf(t.closedAt) === selectedMonth;
-    };
-    const emails = new Set(staff.map(s => s.email));
-    const rows = storeFilteredTickets
-      .filter(t => emails.has(t[emailKey]) && inPeriod(t))
-      .sort((a, b) => nameOf(a[emailKey]).localeCompare(nameOf(b[emailKey])) || a.id.localeCompare(b.id))
-      .map((t, i) => isTech ? techExportRow(t, i, nameOf(t.agentEmail)) : csExportRow(t, i, nameOf(t.closedByEmail)));
-
-    if (rows.length === 0) {
-      toast.error(`Tidak ada data di ${formatMonthLabel(selectedMonth)}.`);
-      return;
-    }
-    const worksheet = XLSX.utils.json_to_sheet(rows);
-    worksheet['!cols'] = Object.keys(rows[0]).map(k => ({ wch: k === 'No' ? 5 : ['Keluhan Awal', 'Diagnosa Teknisi'].includes(k) ? 35 : 20 }));
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, isTech ? 'Semua Teknisi' : 'Semua After Sales');
-    XLSX.writeFile(workbook, `Kinerja_Semua_${isTech ? 'Teknisi' : 'After_Sales'}_${activeBrandFilter}_${selectedMonth === 'ALL' ? 'Semua_Waktu' : selectedMonth}.xlsx`);
-    toast.success(`${rows.length} tiket berhasil diexport.`);
-  };
-
   // Ringkasan per Teknisi
   const techSummaries = useMemo(() => {
     const isAllTime = selectedMonth === 'ALL';
     const summaries = storeFilteredStaff.filter(s => s.role === 'TECH').map(s => {
       const mine = storeFilteredTickets.filter(t => t.agentEmail === s.email);
       // Void & Part Discontinued dikecualikan dari skor
-      const withDifficulty = mine.filter(t => typeof t.difficulty === 'number' && !t.voidCheck && !t.partDiscontinued);
+      const withDifficulty = mine.filter(t => typeof t.difficulty === 'number' && !t.voidCheck && t.status !== 'Void' && !t.partDiscontinued);
 
       // Tiket scorable di periode terpilih
       const scorablePeriod = withDifficulty.filter(t => isAllTime || monthKeyOf(t.completedAt) === selectedMonth);
@@ -185,33 +150,34 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
       const scorablePrev = isAllTime ? [] : withDifficulty.filter(t => monthKeyOf(t.completedAt) === prevMonthKey);
       const ownScorePrev = scorablePrev.reduce((sum, t) => sum + (DIFFICULTY_POINTS[t.difficulty] || 0), 0);
 
-      // Tiket selesai
-      const completedAll = mine.filter(t => DONE_STATUSES.includes(t.status)).length;
+      // Tiket selesai (tidak termasuk tiket batal/cancel yang lagi proses retur)
+      const isFinishedRepair = (t: any) => !isCancelledTicket(t) && DONE_STATUSES.includes(t.status);
+      const completedAll = mine.filter(isFinishedRepair).length;
       const completedPeriod = isAllTime
         ? completedAll
-        : mine.filter(t => DONE_STATUSES.includes(t.status) && monthKeyOf(t.completedAt) === selectedMonth).length;
+        : mine.filter(t => isFinishedRepair(t) && monthKeyOf(t.completedAt) === selectedMonth).length;
       const completedPrev = isAllTime
         ? 0
-        : mine.filter(t => DONE_STATUSES.includes(t.status) && monthKeyOf(t.completedAt) === prevMonthKey).length;
+        : mine.filter(t => isFinishedRepair(t) && monthKeyOf(t.completedAt) === prevMonthKey).length;
 
-      // Tiket aktif
-      const activeTickets = mine.filter(t => !DONE_STATUSES.includes(t.status) && !['Closed', 'Cancelled'].includes(t.status));
+      // Tiket aktif (yang masih butuh pengerjaan teknisi atau copot part)
+      const activeTickets = mine.filter(t => !DONE_STATUSES.includes(t.status) && !['Cancelled', 'Cancelled - Pending Payment', 'Closed'].includes(t.status) && !t.isCancelled);
       const slaBreached = activeTickets.filter(isSLABreached).length;
       const staleActive = activeTickets.filter(t => getTicketAgeDays(t) >= 3).length;
 
       // Void / Part Disc
-      const voidAll = mine.filter(t => t.voidCheck || t.partDiscontinued).length;
+      const voidAll = mine.filter(t => t.voidCheck || t.status === 'Void' || t.partDiscontinued).length;
       const voidPeriod = isAllTime
         ? voidAll
-        : mine.filter(t => (t.voidCheck || t.partDiscontinued) && monthKeyOf(t.completedAt) === selectedMonth).length;
+        : mine.filter(t => (t.voidCheck || t.status === 'Void' || t.partDiscontinued) && monthKeyOf(t.completedAt) === selectedMonth).length;
 
-      // Waktu Penyelesaian rata-rata di periode ini
+      // Waktu Penyelesaian rata-rata di periode ini (tidak termasuk tunggu harga/ACC/part)
       const withCompletionTime = scorablePeriod.filter(t => t.techQueuedAt && t.completedAt);
       const avgCompletionHoursPeriod = withCompletionTime.length > 0
         ? withCompletionTime.reduce((sum, t) => {
             const start = t.techQueuedAt.toDate ? t.techQueuedAt.toDate() : new Date(t.techQueuedAt);
             const end = t.completedAt.toDate ? t.completedAt.toDate() : new Date(t.completedAt);
-            const waitingMs = (t.waitingApprovalMs || 0) + (t.waitingSparepartMs || 0);
+            const waitingMs = (t.waitingApprovalMs || 0) + (t.waitingSparepartMs || 0) + (t.waitingPricingMs || 0);
             const activeMs = Math.max(0, (end.getTime() - start.getTime()) - waitingMs);
             return sum + activeMs / 3_600_000;
           }, 0) / withCompletionTime.length
@@ -224,6 +190,12 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
         const mCompleted = monthKeyOf(t.completedAt);
         return mQueued === selectedMonth || mCreated === selectedMonth || mCompleted === selectedMonth;
       }).length;
+      const assignedPrev = isAllTime ? 0 : mine.filter(t => {
+        const mQueued = monthKeyOf(t.techQueuedAt);
+        const mCreated = monthKeyOf(t.createdAt);
+        const mCompleted = monthKeyOf(t.completedAt);
+        return mQueued === prevMonthKey || mCreated === prevMonthKey || mCompleted === prevMonthKey;
+      }).length;
 
       const completionRate = assignedPeriod > 0
         ? Math.round((completedPeriod / assignedPeriod) * 100)
@@ -232,9 +204,11 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
       return {
         email: s.email,
         name: (s.fullName || s.firstName || s.email.split('@')[0]).trim(),
+        storeId: s.storeId || '',
         isSupervisor: !!s.isSupervisor,
         totalTickets: mine.length,
         assignedPeriod,
+        assignedPrev,
         completed: completedAll,
         completedPeriod,
         completedPrev,
@@ -243,6 +217,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
         slaBreached,
         staleActive,
         scorePeriod: ownScorePeriod,
+        ownScorePeriodRaw: ownScorePeriod,
         prevScore: ownScorePrev,
         avgCompletionHoursPeriod,
         voidOrDiscontinued: voidAll,
@@ -254,15 +229,15 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
       };
     });
 
-    // Redistribusi skor supervisor ke teknisi reguler
+    // Redistribusi skor supervisor ke teknisi reguler sesuai beban periode masing-masing
     const regulars = summaries.filter(s => !s.isSupervisor);
     if (regulars.length > 0) {
       // 1. Redistribusi periode terpilih
-      const loadPeriod = new Map(regulars.map(s => [s.email, s.totalTickets]));
+      const loadPeriod = new Map(regulars.map(s => [s.email, s.assignedPeriod]));
       for (const sup of summaries.filter(s => s.isSupervisor)) {
         const supTicket = storeFilteredTickets.filter(t => t.agentEmail === sup.email);
         const supScorable = supTicket.filter(t =>
-          typeof t.difficulty === 'number' && !t.voidCheck && !t.partDiscontinued &&
+          typeof t.difficulty === 'number' && !t.voidCheck && t.status !== 'Void' && !t.partDiscontinued &&
           (isAllTime || monthKeyOf(t.completedAt) === selectedMonth)
         );
         for (const t of supScorable) {
@@ -275,11 +250,11 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
 
       // 2. Redistribusi bulan sebelumnya untuk perbandingan MoM yang adil
       if (!isAllTime) {
-        const loadPrev = new Map(regulars.map(s => [s.email, s.totalTickets]));
+        const loadPrev = new Map(regulars.map(s => [s.email, s.assignedPrev]));
         for (const sup of summaries.filter(s => s.isSupervisor)) {
           const supTicket = storeFilteredTickets.filter(t => t.agentEmail === sup.email);
           const supPrevScorable = supTicket.filter(t =>
-            typeof t.difficulty === 'number' && !t.voidCheck && !t.partDiscontinued &&
+            typeof t.difficulty === 'number' && !t.voidCheck && t.status !== 'Void' && !t.partDiscontinued &&
             monthKeyOf(t.completedAt) === prevMonthKey
           );
           for (const t of supPrevScorable) {
@@ -329,18 +304,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
       const calcAvgHours = (ticketList: any[]) => {
         const valid = ticketList.filter(t => t.createdAt && t.closedAt);
         if (valid.length === 0) return null;
-        return valid.reduce((sum, t) => {
-          const start = t.createdAt.toDate ? t.createdAt.toDate() : new Date(t.createdAt);
-          const end = t.closedAt.toDate ? t.closedAt.toDate() : new Date(t.closedAt);
-          let techActiveMs = 0;
-          if (t.techQueuedAt && t.completedAt) {
-            const techStart = t.techQueuedAt.toDate ? t.techQueuedAt.toDate() : new Date(t.techQueuedAt);
-            const techEnd = t.completedAt.toDate ? t.completedAt.toDate() : new Date(t.completedAt);
-            techActiveMs = Math.max(0, techEnd.getTime() - techStart.getTime());
-          }
-          const handlingMs = Math.max(0, (end.getTime() - start.getTime()) - techActiveMs);
-          return sum + handlingMs / 3_600_000;
-        }, 0) / valid.length;
+        return valid.reduce((sum, t) => sum + getFrontDeskHandlingHours(t), 0) / valid.length;
       };
 
       const closedPeriodTickets = mine.filter(t => isAllTime ? true : monthKeyOf(t.closedAt) === selectedMonth);
@@ -353,6 +317,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
       return {
         email: s.email,
         name: (s.fullName || s.firstName || s.email.split('@')[0]).trim(),
+        storeId: s.storeId || '',
         totalClosed: mine.length,
         closedPeriod,
         closedPrev,
@@ -452,7 +417,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
       closedGrowth,
       teamAvgHours,
     };
-  }, [roleTab, techSummaries, csSummaries, selectedMonth]);
+  }, [roleTab, techSummaries, csSummaries]);
 
   const podium = activeList.slice(0, 3);
   const medalColors = ['bg-amber-400 text-amber-950', 'bg-gray-300 text-gray-800', 'bg-orange-300 text-orange-900'];
@@ -464,15 +429,29 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
         <div className="px-8 pt-6 shrink-0">
           <button
             onClick={() => setSelectedStaff(null)}
-            className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-widest text-gray-500 hover:text-black transition"
+            className="flex items-center gap-1.5 text-xs font-bold text-gray-500 hover:text-black transition"
           >
             <ChevronLeft size={14}/> Kembali ke Team Performance
           </button>
         </div>
         {selectedStaff.role === 'TECH' ? (
-          <TechDashboard agent={agent} activeBrandFilter={activeBrandFilter} setActiveTab={() => {}} setSelectedChatTicketId={() => {}} targetAgent={selectedStaff} />
+          <TechDashboard
+            agent={agent}
+            activeBrandFilter={activeBrandFilter}
+            setActiveTab={() => {}}
+            setSelectedChatTicketId={() => {}}
+            targetAgent={selectedStaff}
+            initialMonth={selectedMonth === 'ALL' ? '' : selectedMonth}
+          />
         ) : (
-          <CSDashboard agent={agent} activeBrandFilter={activeBrandFilter} setActiveTab={() => {}} setSelectedChatTicketId={() => {}} targetAgent={selectedStaff} />
+          <CSDashboard
+            agent={agent}
+            activeBrandFilter={activeBrandFilter}
+            setActiveTab={() => {}}
+            setSelectedChatTicketId={() => {}}
+            targetAgent={selectedStaff}
+            initialMonth={selectedMonth === 'ALL' ? '' : selectedMonth}
+          />
         )}
       </div>
     );
@@ -480,29 +459,24 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
 
   return (
     <div className="h-full flex flex-col bg-[#F8FAFC] overflow-y-auto custom-scrollbar">
-      <div className="px-8 pt-8 pb-6 shrink-0 bg-gradient-to-br from-violet-600 via-violet-600 to-indigo-700 text-white">
-        <h1 className="text-2xl font-black uppercase tracking-widest flex items-center gap-3">
-          <Gauge size={24}/> Team Performance
-        </h1>
-        <p className="text-xs text-violet-100 mt-1 font-bold uppercase tracking-widest">
-          Performa &amp; perbandingan staff Teknisi &amp; After Sales bulanan &amp; persentase detail
-        </p>
+      <div className="px-4 md:px-8 pt-5 md:pt-8 shrink-0">
+        <PageHeader icon={Gauge} title="Team Performance" description="Performa dan perbandingan staf Teknisi & After Sales per bulan, lengkap dengan persentase." />
       </div>
 
-      <div className="px-8 -mt-4 pb-8 space-y-6">
+      <div className="px-4 md:px-8 pb-8 space-y-6">
         {/* TOP CONTROLS: ROLE TABS + MONTH SELECTOR + STORE FILTER */}
         <div className="flex flex-wrap items-center justify-between gap-4">
           {/* Role Switcher */}
           <div className="flex bg-white p-1 rounded-xl w-max shadow-sm border border-gray-100">
             <button
               onClick={() => setRoleTab('TECH')}
-              className={`flex items-center gap-2 px-5 py-2 rounded-lg text-xs font-bold uppercase tracking-widest transition ${roleTab === 'TECH' ? 'bg-violet-600 text-white shadow-sm' : 'text-gray-500 hover:text-black'}`}
+              className={`flex items-center gap-2 px-5 py-2 rounded-lg text-xs font-bold transition ${roleTab === 'TECH' ? 'bg-violet-600 text-white shadow-sm' : 'text-gray-500 hover:text-black'}`}
             >
               <Wrench size={14}/> Teknisi
             </button>
             <button
               onClick={() => setRoleTab('AFTER_SALES')}
-              className={`flex items-center gap-2 px-5 py-2 rounded-lg text-xs font-bold uppercase tracking-widest transition ${roleTab === 'AFTER_SALES' ? 'bg-teal-600 text-white shadow-sm' : 'text-gray-500 hover:text-black'}`}
+              className={`flex items-center gap-2 px-5 py-2 rounded-lg text-xs font-bold transition ${roleTab === 'AFTER_SALES' ? 'bg-teal-600 text-white shadow-sm' : 'text-gray-500 hover:text-black'}`}
             >
               <Headset size={14}/> After Sales
             </button>
@@ -512,7 +486,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
           <div className="flex flex-wrap items-center gap-2.5">
             {/* Month Picker */}
             <div className="flex items-center bg-white rounded-xl border border-gray-100 shadow-sm p-1">
-              <button
+              <button aria-label="Bulan Sebelumnya"
                 onClick={() => {
                   if (selectedMonth === 'ALL') setSelectedMonth(currentMonthKey);
                   else setSelectedMonth(getPrevMonth(selectedMonth));
@@ -532,7 +506,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                 className="bg-transparent text-xs font-bold text-gray-800 px-2 py-1 outline-none cursor-pointer"
               />
 
-              <button
+              <button aria-label="Bulan Berikutnya"
                 onClick={() => {
                   if (selectedMonth === 'ALL') setSelectedMonth(currentMonthKey);
                   else setSelectedMonth(getNextMonth(selectedMonth));
@@ -547,14 +521,14 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
             {/* Quick buttons */}
             <button
               onClick={() => setSelectedMonth(currentMonthKey)}
-              className={`px-3 py-2 rounded-xl text-xs font-bold uppercase tracking-wider border shadow-sm transition ${selectedMonth === currentMonthKey ? 'bg-indigo-50 border-indigo-200 text-indigo-700' : 'bg-white border-gray-100 text-gray-500 hover:text-black'}`}
+              className={`px-3 py-2 rounded-xl text-xs font-bold border shadow-sm transition ${selectedMonth === currentMonthKey ? 'bg-indigo-50 border-indigo-200 text-indigo-700' : 'bg-white border-gray-100 text-gray-500 hover:text-black'}`}
             >
               Bulan Ini
             </button>
 
             <button
               onClick={() => setSelectedMonth('ALL')}
-              className={`px-3 py-2 rounded-xl text-xs font-bold uppercase tracking-wider border shadow-sm transition ${selectedMonth === 'ALL' ? 'bg-indigo-50 border-indigo-200 text-indigo-700' : 'bg-white border-gray-100 text-gray-500 hover:text-black'}`}
+              className={`px-3 py-2 rounded-xl text-xs font-bold border shadow-sm transition ${selectedMonth === 'ALL' ? 'bg-indigo-50 border-indigo-200 text-indigo-700' : 'bg-white border-gray-100 text-gray-500 hover:text-black'}`}
             >
               Semua Waktu
             </button>
@@ -563,7 +537,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
             {selectedMonth !== 'ALL' && (
               <button
                 onClick={() => setCompareMode(!compareMode)}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold uppercase tracking-wider border shadow-sm transition ${compareMode ? 'bg-violet-50 border-violet-200 text-violet-700' : 'bg-white border-gray-100 text-gray-400 hover:text-gray-700'}`}
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border shadow-sm transition ${compareMode ? 'bg-violet-50 border-violet-200 text-violet-700' : 'bg-white border-gray-100 text-gray-400 hover:text-gray-700'}`}
                 title="Bandingkan performa dengan bulan sebelumnya"
               >
                 <ArrowUpDown size={13} />
@@ -583,16 +557,6 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                 {stores.map(st => <option key={st.id} value={st.id}>{st.name || st.id}</option>)}
               </select>
             </div>
-
-            {/* Export semua staff di tab aktif */}
-            <button
-              onClick={handleExportAll}
-              disabled={ticketsLoading}
-              className="flex items-center gap-2 bg-black text-white px-3 py-2 rounded-xl shadow-sm text-xs font-bold hover:bg-gray-800 transition disabled:opacity-50"
-            >
-              <Download size={14}/>
-              Export Semua {roleTab === 'TECH' ? 'Teknisi' : 'After Sales'}
-            </button>
 
             {/* Refresh */}
             <button
@@ -638,7 +602,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                 colorClass="bg-amber-50 text-amber-600"
                 badge={
                   compareMode && selectedMonth !== 'ALL' ? (
-                    <span className={`text-[9px] font-black px-1.5 py-0.5 rounded flex items-center gap-0.5 ${teamStats.scoreGrowth >= 0 ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'}`}>
+                    <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-0.5 ${teamStats.scoreGrowth >= 0 ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'}`}>
                       {teamStats.scoreGrowth >= 0 ? <TrendingUp size={10} /> : <TrendingDown size={10} />}
                       {teamStats.scoreGrowth >= 0 ? `+${teamStats.scoreGrowth}%` : `${teamStats.scoreGrowth}%`} MoM
                     </span>
@@ -653,7 +617,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                 colorClass="bg-emerald-50 text-emerald-600"
                 badge={
                   compareMode && selectedMonth !== 'ALL' ? (
-                    <span className={`text-[9px] font-black px-1.5 py-0.5 rounded flex items-center gap-0.5 ${teamStats.completedGrowth >= 0 ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'}`}>
+                    <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-0.5 ${teamStats.completedGrowth >= 0 ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'}`}>
                       {teamStats.completedGrowth >= 0 ? <TrendingUp size={10} /> : <TrendingDown size={10} />}
                       {teamStats.completedGrowth >= 0 ? `+${teamStats.completedGrowth}%` : `${teamStats.completedGrowth}%`} MoM
                     </span>
@@ -675,7 +639,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                 colorClass={(teamStats.totalSlaBreached ?? 0) > 0 ? 'bg-red-50 text-red-600' : 'bg-gray-100 text-gray-400'}
                 badge={
                   (teamStats.totalSlaBreached ?? 0) > 0 ? (
-                    <span className="text-[9px] font-black bg-red-100 text-red-700 px-1.5 py-0.5 rounded">
+                    <span className="text-[10px] font-bold bg-red-100 text-red-700 px-1.5 py-0.5 rounded">
                       {teamStats.slaBreachRate}% dari aktif
                     </span>
                   ) : undefined
@@ -699,7 +663,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                 colorClass="bg-emerald-50 text-emerald-600"
                 badge={
                   compareMode && selectedMonth !== 'ALL' ? (
-                    <span className={`text-[9px] font-black px-1.5 py-0.5 rounded flex items-center gap-0.5 ${teamStats.closedGrowth >= 0 ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'}`}>
+                    <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-0.5 ${teamStats.closedGrowth >= 0 ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'}`}>
                       {teamStats.closedGrowth >= 0 ? <TrendingUp size={10} /> : <TrendingDown size={10} />}
                       {teamStats.closedGrowth >= 0 ? `+${teamStats.closedGrowth}%` : `${teamStats.closedGrowth}%`} MoM
                     </span>
@@ -731,35 +695,35 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
             {podium.map((s: any, idx: number) => (
               <button
                 key={s.email}
-                onClick={() => setSelectedStaff({ email: s.email, name: s.name, role: roleTab })}
+                onClick={() => setSelectedStaff({ email: s.email, name: s.name, role: roleTab, storeId: s.storeId })}
                 className="text-left bg-white rounded-2xl border border-gray-100 shadow-sm p-5 hover:shadow-md hover:-translate-y-0.5 transition-all"
               >
                 <div className="flex items-center justify-between mb-3">
-                  <div className={`w-8 h-8 rounded-full flex items-center justify-center font-black text-xs shrink-0 ${medalColors[idx]}`}>
+                  <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${medalColors[idx]}`}>
                     {idx === 0 ? <Trophy size={14}/> : <Medal size={14}/>}
                   </div>
-                  <span className="text-[9px] font-black uppercase tracking-widest text-gray-300">#{idx + 1}</span>
+                  <span className="text-xs font-bold text-gray-300">#{idx + 1}</span>
                 </div>
                 <div className="flex items-center gap-3 mb-3">
-                  <div className={`w-11 h-11 rounded-full flex items-center justify-center font-black text-sm shrink-0 ${roleTab === 'TECH' ? 'bg-violet-100 text-violet-700' : 'bg-teal-100 text-teal-700'}`}>
+                  <div className={`w-11 h-11 rounded-full flex items-center justify-center font-bold text-sm shrink-0 ${roleTab === 'TECH' ? 'bg-violet-100 text-violet-700' : 'bg-teal-100 text-teal-700'}`}>
                     {initials(s.name)}
                   </div>
                   <div className="min-w-0">
-                    <p className="font-black text-black text-sm truncate">{s.name}</p>
+                    <p className="font-bold text-black text-sm truncate">{s.name}</p>
                     <p className="text-[10px] text-gray-400 font-bold">
-                      Kontribusi Tim: <span className="font-extrabold text-gray-700">{roleTab === 'TECH' ? `${s.scoreShare}%` : `${s.closedShare}%`}</span>
+                      Kontribusi Tim: <span className="font-bold text-gray-700">{roleTab === 'TECH' ? `${s.scoreShare}%` : `${s.closedShare}%`}</span>
                     </p>
                   </div>
                 </div>
                 {roleTab === 'TECH' ? (
                   <div className="flex items-center justify-between">
-                    <span className="text-[9px] font-black text-gray-400 uppercase tracking-widest">
+                    <span className="text-xs font-bold text-gray-400">
                       Skor {selectedMonth === 'ALL' ? 'Total' : 'Periode'}
                     </span>
                     <div className="text-right">
-                      <span className="text-lg font-black text-violet-600 block">{s.scorePeriod}</span>
+                      <span className="text-lg font-bold text-violet-600 block">{s.scorePeriod}</span>
                       {compareMode && selectedMonth !== 'ALL' && (
-                        <span className={`text-[9px] font-bold flex items-center justify-end gap-0.5 ${s.scoreGrowthPct >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                        <span className={`text-[10px] font-bold flex items-center justify-end gap-0.5 ${s.scoreGrowthPct >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
                           {s.scoreGrowthPct >= 0 ? <TrendingUp size={9}/> : <TrendingDown size={9}/>}
                           {s.scoreGrowthPct >= 0 ? `+${s.scoreGrowthPct}%` : `${s.scoreGrowthPct}%`} MoM
                         </span>
@@ -768,13 +732,13 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                   </div>
                 ) : (
                   <div className="flex items-center justify-between">
-                    <span className="text-[9px] font-black text-gray-400 uppercase tracking-widest">
+                    <span className="text-xs font-bold text-gray-400">
                       Ditutup {selectedMonth === 'ALL' ? 'Total' : 'Periode'}
                     </span>
                     <div className="text-right">
-                      <span className="text-lg font-black text-teal-600 block">{s.closedPeriod}</span>
+                      <span className="text-lg font-bold text-teal-600 block">{s.closedPeriod}</span>
                       {compareMode && selectedMonth !== 'ALL' && (
-                        <span className={`text-[9px] font-bold flex items-center justify-end gap-0.5 ${s.closedGrowthPct >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                        <span className={`text-[10px] font-bold flex items-center justify-end gap-0.5 ${s.closedGrowthPct >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
                           {s.closedGrowthPct >= 0 ? <TrendingUp size={9}/> : <TrendingDown size={9}/>}
                           {s.closedGrowthPct >= 0 ? `+${s.closedGrowthPct}%` : `${s.closedGrowthPct}%`} MoM
                         </span>
@@ -791,7 +755,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
         <div className="bg-white rounded-2xl border border-gray-100 p-6 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div>
-              <p className="text-sm font-black uppercase tracking-widest text-black">
+              <p className="text-sm font-bold uppercase tracking-widest text-black">
                 Perbandingan {roleTab === 'TECH' ? 'Skor Kinerja Teknisi' : 'Tiket Ditutup After Sales'}
               </p>
               <p className="text-[10px] text-gray-400 font-bold mt-0.5">
@@ -847,15 +811,15 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
               </BarChart>
             </ResponsiveContainer>
           ) : (
-            <p className="text-center py-10 text-[10px] font-bold text-gray-300 uppercase tracking-widest">Belum ada staff di role ini</p>
+            <p className="text-center py-10 text-xs font-bold text-gray-300">Belum ada staff di role ini</p>
           )}
         </div>
 
         {/* STAFF LIST TABLE DENGAN PERSENTASE */}
-        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-          <table className="w-full text-left text-sm">
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-x-auto">
+          <table className="w-full min-w-[640px] text-left text-sm">
             <thead>
-              <tr className="text-[10px] text-gray-400 font-black uppercase tracking-widest border-b border-gray-100 bg-gray-50">
+              <tr className="text-xs text-gray-400 font-bold border-b border-gray-100 bg-gray-50">
                 <th className="px-6 py-3">Nama</th>
                 {roleTab === 'TECH' ? (
                   <>
@@ -883,13 +847,18 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                 <tr key={s.email} className="hover:bg-gray-50/60 transition-colors">
                   <td className="px-6 py-3.5">
                     <div className="flex items-center gap-3">
-                      <div className={`w-8 h-8 rounded-full flex items-center justify-center font-black text-[10px] shrink-0 ${roleTab === 'TECH' ? 'bg-violet-100 text-violet-700' : 'bg-teal-100 text-teal-700'}`}>
+                      <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-[10px] shrink-0 ${roleTab === 'TECH' ? 'bg-violet-100 text-violet-700' : 'bg-teal-100 text-teal-700'}`}>
                         {initials(s.name)}
                       </div>
                       <div>
                         <span className="font-bold text-black block">{s.name}</span>
                         {s.isSupervisor && (
-                          <span className="text-[9px] font-bold text-violet-600 bg-violet-50 px-1 rounded">Supervisor</span>
+                          <span
+                            className="text-[10px] font-bold text-violet-600 bg-violet-50 px-1.5 py-0.5 rounded inline-block mt-0.5"
+                            title="Poin supervisor diredistribusi secara adil ke teknisi reguler sesuai beban periode"
+                          >
+                            Supervisor{s.ownScorePeriodRaw > 0 ? ` · ${s.ownScorePeriodRaw} pts diredistribusi` : ''}
+                          </span>
                         )}
                       </div>
                     </div>
@@ -898,7 +867,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                     <>
                       <td className="px-6 py-3.5">
                         <div className="flex items-center gap-2">
-                          <span className="font-black text-violet-600 text-base">{s.scorePeriod}</span>
+                          <span className="font-bold text-violet-600 text-base">{s.scorePeriod}</span>
                           {compareMode && selectedMonth !== 'ALL' && (
                             <span className={`text-[10px] font-bold px-1 py-0.5 rounded flex items-center gap-0.5 ${s.scoreGrowthPct >= 0 ? 'text-emerald-700 bg-emerald-50' : 'text-rose-700 bg-rose-50'}`}>
                               {s.scoreGrowthPct >= 0 ? <TrendingUp size={10}/> : <TrendingDown size={10}/>}
@@ -923,14 +892,14 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                       <td className="px-6 py-3.5 text-gray-600">
                         {s.active}
                         {s.staleActive > 0 && (
-                          <span className="ml-1.5 text-[9px] font-black text-amber-600 bg-amber-50 border border-amber-100 px-1.5 py-0.5 rounded">
-                            {s.staleActive} &gt;3hr
+                          <span className="ml-1.5 text-[10px] font-bold text-amber-600 bg-amber-50 border border-amber-100 px-1.5 py-0.5 rounded">
+                            {s.staleActive} &gt;3 hari
                           </span>
                         )}
                       </td>
                       <td className="px-6 py-3.5">
                         {s.slaBreached > 0 ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-black text-red-600 bg-red-50 border border-red-200 px-2 py-1 rounded-lg">
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-red-600 bg-red-50 border border-red-200 px-2 py-1 rounded-lg">
                             <AlertTriangle size={11}/> {s.slaBreached}
                           </span>
                         ) : <span className="text-gray-300">—</span>}
@@ -941,7 +910,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                     <>
                       <td className="px-6 py-3.5">
                         <div className="flex items-center gap-2">
-                          <span className="font-black text-teal-600 text-base">{s.closedPeriod}</span>
+                          <span className="font-bold text-teal-600 text-base">{s.closedPeriod}</span>
                           {compareMode && selectedMonth !== 'ALL' && (
                             <span className={`text-[10px] font-bold px-1 py-0.5 rounded flex items-center gap-0.5 ${s.closedGrowthPct >= 0 ? 'text-emerald-700 bg-emerald-50' : 'text-rose-700 bg-rose-50'}`}>
                               {s.closedGrowthPct >= 0 ? <TrendingUp size={10}/> : <TrendingDown size={10}/>}
@@ -964,8 +933,8 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                   )}
                   <td className="px-6 py-3.5 text-right">
                     <button
-                      onClick={() => setSelectedStaff({ email: s.email, name: s.name, role: roleTab })}
-                      className="text-[10px] font-bold uppercase tracking-widest text-blue-600 hover:text-blue-800 transition"
+                      onClick={() => setSelectedStaff({ email: s.email, name: s.name, role: roleTab, storeId: s.storeId })}
+                      className="text-xs font-bold text-blue-600 hover:text-blue-800 transition"
                     >
                       Lihat Dashboard →
                     </button>
@@ -973,7 +942,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                 </tr>
               ))}
               {activeList.length === 0 && (
-                <tr><td colSpan={roleTab === 'TECH' ? 8 : 5} className="text-center py-10 text-[10px] font-bold text-gray-300 uppercase tracking-widest">Belum ada staff di role ini</td></tr>
+                <tr><td colSpan={roleTab === 'TECH' ? 9 : 6} className="text-center py-10 text-xs font-bold text-gray-300">Belum ada staff di role ini</td></tr>
               )}
             </tbody>
           </table>

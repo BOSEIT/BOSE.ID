@@ -5,7 +5,7 @@
 // batas yang SAMA, nggak ada dua definisi "telat" yang beda-beda di tempat berbeda.
 export const SLA_DONE_STATUSES = [
   'Closed', 'Cancelled',
-  'Completed', 'Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store', 'Shipped to Customer',
+  'Completed', 'Void', 'Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store', 'Shipped to Customer',
   'Cancelled - Pending Payment',
 ];
 

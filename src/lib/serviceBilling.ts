@@ -65,7 +65,7 @@ export function billedRepairAmount(t: any): number {
   if (isCancelledTicket(t)) return 0;
   const hasItems = Array.isArray(t?.costDetails) && t.costDetails.length > 0;
   if (hasItems) return computeCharges(t.costDetails, t.costDiscount).total;
-  if (t?.voidCheck || t?.partDiscontinued) return 0;
+  if (t?.status === 'Void' || t?.voidCheck || t?.partDiscontinued) return 0;
   return Number(t?.repairCost ?? t?.totalCost ?? t?.cost ?? 0) || 0;
 }
 
@@ -115,7 +115,7 @@ export type ServiceInvoice = {
   ppn: number;
   isFreeTotal: boolean;          // total Rp 0 karena semua item ditanggung garansi
   hasPartialWarranty: boolean;   // sebagian item gratis, sisanya tetap ditagih
-  noCostReason: 'void' | 'partDiscontinued' | 'warranty' | 'free' | null;
+  noCostReason: 'void' | 'partDiscontinued' | 'noFault' | 'warranty' | 'free' | null;
   cancelFee: number;
   cancelFeePaid: boolean;
 };
@@ -161,9 +161,10 @@ export function buildServiceInvoice(t: any): ServiceInvoice {
     };
   }
 
-  const noCostReason = t?.partDiscontinued ? 'partDiscontinued' : t?.voidCheck ? 'void' : t?.isWarranty ? 'warranty' : 'free';
+  const noCostReason = t?.partDiscontinued ? 'partDiscontinued' : (t?.voidCheck || t?.status === 'Void') ? 'void' : t?.noFaultFound ? 'noFault' : t?.isWarranty ? 'warranty' : 'free';
   const title = noCostReason === 'void' ? 'Laporan Pemeriksaan (Void)'
     : noCostReason === 'partDiscontinued' ? 'Laporan Service (Part Discontinued)'
+    : noCostReason === 'noFault' ? 'Laporan Pengecekan (Unit Aman)'
     : 'Invoice Perbaikan';
   return { ...base, kind: 'noCost', title, lines: [], total: 0, ...withTax(0), noCostReason };
 }

@@ -38,6 +38,7 @@ const nextConfig: NextConfig = {
                      "https://snap-assets.sandbox.midtrans.com https://snap-assets.midtrans.com " +
                      "https://snap-assets.al-pc-id-b.cdn.gtflabs.io " +
                      "https://api.sandbox.midtrans.com https://api.midtrans.com " +
+                     "https://sandbox.doku.com https://jokul.doku.com https://staging.doku.com https://checkout.doku.com " +
                      "https://pay.google.com https://gwk.gopayapi.com " +
                      "https://o.alicdn.com https://g.alicdn.com " +
                      "https://apis.google.com https://www.gstatic.com " +
@@ -49,6 +50,7 @@ const nextConfig: NextConfig = {
                    "connect-src 'self' " +
                      "https://api.sandbox.midtrans.com https://api.midtrans.com " +
                      "https://snap-assets.sandbox.midtrans.com https://snap-assets.midtrans.com " +
+                     "https://api-sandbox.doku.com https://api.doku.com https://sandbox.doku.com https://jokul.doku.com https://staging.doku.com https://checkout.doku.com " +
                      "https://gwk.gopayapi.com https://o.alicdn.com https://g.alicdn.com " +
                      "https://*.firebaseio.com wss://*.firebaseio.com " +
                      "https://firestore.googleapis.com " +
@@ -59,6 +61,7 @@ const nextConfig: NextConfig = {
                    "frame-src 'self' " +
                      "https://bose-4f566.firebaseapp.com https://accounts.google.com " +
                      "https://app.sandbox.midtrans.com https://app.midtrans.com " +
+                     "https://sandbox.doku.com https://jokul.doku.com https://staging.doku.com https://checkout.doku.com " +
                      "https://gwk.gopayapi.com " +
                      "https://www.youtube.com https://youtube.com https://www.youtube-nocookie.com; " +
                    "frame-ancestors 'self' http://localhost:3333 https://*.sanity.studio https://*.sanity.io;",

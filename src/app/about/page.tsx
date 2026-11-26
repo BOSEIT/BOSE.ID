@@ -4,7 +4,7 @@ import { Award, ShieldCheck, Headset, ShieldAlert, ChevronDown } from 'lucide-re
 import { NAV_QUERY } from '@/lib/navQuery';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
-import OurStoryTabs from '@/components/OurStoryTabs';
+import { SupportTabs } from '@/components/SupportChrome';
 import { getSanityClient } from '@/lib/sanityServer';
 
 export const metadata: Metadata = {
@@ -52,7 +52,7 @@ export default async function AboutPage() {
       </section>
 
       <main className="w-full max-w-[1440px] mx-auto px-[20px] md:px-[70px] pt-[28px] md:pt-[67px] pb-[70px] md:pb-[110px] flex-grow">
-        <OurStoryTabs active="/about" />
+        <SupportTabs active="/about" />
 
         {/* Blok teks + foto selang-seling (pola 소개) */}
         <div className="mt-[40px] md:mt-[64px]">

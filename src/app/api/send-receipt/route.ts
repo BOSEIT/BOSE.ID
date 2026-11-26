@@ -96,7 +96,7 @@ export async function POST(request: Request) {
 
             <div style="margin-top: 40px; text-align: center; display: flex; gap: 12px; justify-content: center; flex-wrap: wrap;">
               <a href="${process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000'}/invoice/${orderData.orderId}" style="background-color: #131317; color: #ffffff; padding: 14px 28px; text-decoration: none; font-weight: bold; font-size: 11px; text-transform: uppercase; letter-spacing: 2px; border-radius: 4px; display: inline-block;">Download PDF Invoice</a>
-              <a href="${process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000'}/track?id=${orderData.orderId}" style="background-color: #ffffff; color: #131317; padding: 14px 28px; text-decoration: none; font-weight: bold; font-size: 11px; text-transform: uppercase; letter-spacing: 2px; border-radius: 4px; display: inline-block; border: 1px solid #131317;">Track Your Order</a>
+              <a href="${process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000'}/track?id=${orderData.orderId}&email=${encodeURIComponent(orderData.customerEmail || '')}&auto=1" style="background-color: #ffffff; color: #131317; padding: 14px 28px; text-decoration: none; font-weight: bold; font-size: 11px; text-transform: uppercase; letter-spacing: 2px; border-radius: 4px; display: inline-block; border: 1px solid #131317;">Track Your Order</a>
             </div>
           </div>
 

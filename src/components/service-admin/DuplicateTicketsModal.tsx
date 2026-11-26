@@ -14,7 +14,7 @@ const pairKey = (p: DuplicatePair) => [p.source.id, p.target.id].sort().join('|'
 function TicketSide({ title, ticket, onOpen }: { title: string; ticket: any; onOpen: () => void }) {
   return (
     <button type="button" onClick={onOpen} className="min-w-0 flex-1 text-left bg-gray-50 hover:bg-gray-100 border border-gray-200 rounded-xl p-3 transition cursor-pointer">
-      <p className="text-[9px] font-black uppercase tracking-widest text-gray-400">{title}</p>
+      <p className="text-[10px] font-black uppercase tracking-widest text-gray-400">{title}</p>
       <p className="text-xs font-black text-gray-900 mt-1 truncate">{ticket.id}</p>
       <p className="text-[11px] text-gray-600 mt-0.5 truncate">{ticket.productName || '-'}</p>
       <p className="text-[10px] font-bold text-blue-700 mt-1 truncate">{ticket.status}</p>
@@ -111,7 +111,7 @@ export default function DuplicateTicketsModal({ tickets, agent, onClose, onOpenT
             <h3 className="text-sm font-black uppercase tracking-tight text-gray-900 flex items-center gap-2"><Copy size={15} /> Cek Tiket Dobel</h3>
             <p className="text-[11px] text-gray-500 mt-0.5">Tiket aktif dengan nomor WhatsApp atau email yang sama.</p>
           </div>
-          <button type="button" onClick={onClose} className="w-8 h-8 rounded-xl bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-500 transition cursor-pointer"><X size={16} /></button>
+          <button aria-label="Tutup" type="button" onClick={onClose} className="w-8 h-8 rounded-xl bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-500 transition cursor-pointer"><X size={16} /></button>
         </div>
 
         <div className="p-5 overflow-y-auto space-y-3">
@@ -125,13 +125,13 @@ export default function DuplicateTicketsModal({ tickets, agent, onClose, onOpenT
               <div key={key} className="border border-gray-200 rounded-2xl p-4">
                 <div className="flex items-center justify-between gap-3 mb-3">
                   <p className="text-xs font-black text-gray-900 truncate">{target.userName || source.userName || 'Pelanggan'}</p>
-                  <span className={`shrink-0 text-[9px] font-black uppercase tracking-widest px-2 py-1 rounded-md ${pair.strong ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-800'}`}>
+                  <span className={`shrink-0 text-[10px] font-black uppercase tracking-widest px-2 py-1 rounded-md ${pair.strong ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-800'}`}>
                     {pair.strong ? 'Kemungkinan dobel' : 'Unit berbeda'}
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
                   <TicketSide title="Digabung & ditutup" ticket={source} onOpen={() => onOpenTicket(source)} />
-                  <button type="button" title="Tukar arah gabung" disabled={!canMerge} onClick={() => setSwapped(prev => ({ ...prev, [key]: !prev[key] }))} className="shrink-0 w-8 h-8 rounded-lg border border-gray-200 hover:bg-gray-50 flex items-center justify-center text-gray-500 transition disabled:opacity-40 cursor-pointer">
+                  <button aria-label="Tukar arah gabung" type="button" title="Tukar arah gabung" disabled={!canMerge} onClick={() => setSwapped(prev => ({ ...prev, [key]: !prev[key] }))} className="shrink-0 w-8 h-8 rounded-lg border border-gray-200 hover:bg-gray-50 flex items-center justify-center text-gray-500 transition disabled:opacity-40 cursor-pointer">
                     <ArrowLeftRight size={14} />
                   </button>
                   <TicketSide title="Tiket utama" ticket={target} onOpen={() => onOpenTicket(target)} />

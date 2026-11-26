@@ -5,6 +5,8 @@ import { PremiumConfirm } from '@/lib/premiumAlert';
 import { buildWaitingTimeFields } from '@/lib/ticketTiming';
 import { cancelReturnFields, cancelReturnMessage, isOnTechBench, isUnitWithUs, preCancelSnapshot, returnStatusFor } from '@/lib/ticketCancel';
 import { buildTransitionFields, resolveTargetStatus, transitionBlockReason, transitionInternalNote } from '@/lib/ticketTransitionFields';
+import { buildHandoffSignal, isCostPendingTicket } from '@/lib/ticketHandoff';
+import { triggerTicketWa } from '@/lib/ticketWaClient';
 import { UNCLAIMED_DAYS } from '@/lib/unclaimedPolicy';
 
 // Operasi tiket Front Desk — satu implementasi yang dipakai Kanban, panel tiket, dan Chat Room.
@@ -88,7 +90,13 @@ export async function transitionTicketStatus({ ticket, action: requestedAction, 
     const storeName = stores.find(s => s.id === ticket.location)?.name || ticket.location || '';
     const note = transitionInternalNote(ticket, action, agent, storeName);
     if (note) await internalNote(ticket.id, note, agent);
-    if (!silent) sendStatusEmails(ticket, action, fields, agent, autoMessage, stores);
+    if (!silent) {
+      sendStatusEmails(ticket, action, fields, agent, autoMessage, stores);
+      if (['Ready to Pickup', 'Ready to Ship', 'Arrived at Store'].includes(action) && !isCostPendingTicket(ticket) && !ticket?.isExchange) {
+        triggerTicketWa({ event: 'TICKET_FINISHED', ticketId: ticket.id, targetStatus: action })
+          .catch(err => console.warn('Gagal kirim auto WA selesai:', err));
+      }
+    }
     toast.success(action === 'Closed' ? 'Tiket masuk ke Arsip.' : 'Status diperbarui!', { id: toastId });
     return true;
   } catch (e) {
@@ -120,6 +128,7 @@ export async function cancelTicket(ticket: any, feeInput: string, agent: any) {
       await updateDoc(doc(db, 'tickets', ticket.id), {
         ...preCancelSnapshot(ticket), status: 'Cancel Perbaikan', cancelFee: fee, cancelReason: 'Dibatalkan oleh admin',
         cancelPerbaikanAt: serverTimestamp(), cancelPerbaikanBy: byName, ...buildWaitingTimeFields(ticket, 'Cancel Perbaikan'),
+        ...buildHandoffSignal({ target: 'TECH', byRole: 'ADMIN', byName, note: 'Dibatalkan After Sales · Copot part', timestampValue: serverTimestamp() }),
         updatedAt: serverTimestamp(), unreadCustomer: true, lastMessage: msg,
       });
       await systemMessage(ticket.id, msg);
@@ -142,6 +151,8 @@ export async function cancelTicket(ticket: any, feeInput: string, agent: any) {
       postServiceEmail({ email: ticket.userEmail, ticketId: ticket.id, status: 'Perbaikan Dibatalkan — Unit Dikembalikan', brand: ticket.brand, customerName: ticket.userName, productName: ticket.productName, message: msg })
         .catch(err => console.warn('Email error:', err));
     }
+    triggerTicketWa({ event: 'TICKET_FINISHED', ticketId: ticket.id, targetStatus: returnStatusFor(ticket) })
+      .catch(err => console.warn('Gagal kirim auto WA pembatalan:', err));
     toast.success('Dibatalkan — unit masuk antrean Pickup / Pengiriman.', { id: toastId });
   } catch {
     toast.error('Gagal memproses pembatalan.', { id: toastId });
@@ -283,6 +294,52 @@ export async function finishExchange(ticket: any, agent: any) {
   }
 }
 
+export async function markTicketVoid(ticket: any, reason: string, agent: any): Promise<boolean> {
+  const cleanReason = reason.trim();
+  if (!cleanReason) {
+    toast.error('Alasan Void wajib diisi!');
+    return false;
+  }
+  const actor = agentName(agent);
+  const toastId = toast.loading('Menandai tiket Void...');
+  try {
+    await updateDoc(doc(db, 'tickets', ticket.id), {
+      status: 'Void',
+      voidCheck: true,
+      voidReason: cleanReason,
+      partDiscontinued: false,
+      noFaultFound: false,
+      techNotes: cleanReason,
+      ...(ticket?.completedAt ? {} : { completedAt: serverTimestamp() }),
+      ...(ticket?.checkPhaseEndedAt ? {} : { checkPhaseEndedAt: serverTimestamp() }),
+      ...buildWaitingTimeFields(ticket, 'Void'),
+      costStatus: null,
+      costDetails: [],
+      totalCost: 0,
+      repairCost: 0,
+      costDiscount: 0,
+      partApproval: null,
+      partApprovalPending: false,
+      ...buildHandoffSignal({
+        target: 'ADMIN',
+        byRole: 'ADMIN',
+        byName: actor,
+        note: 'Tiket ditandai Void',
+        timestampValue: serverTimestamp(),
+      }),
+      updatedAt: serverTimestamp(),
+    });
+    await logToTicket(ticket.id, `${actor} menandai tiket VOID — ${cleanReason}`);
+    await internalNote(ticket.id, `[VOID] Tiket ditandai Void oleh ${actor}.\nAlasan: ${cleanReason}`, agent);
+    toast.success('Tiket dipindah ke kolom Void!', { id: toastId });
+    return true;
+  } catch (err) {
+    console.error('markTicketVoid error:', err);
+    toast.error('Gagal menandai tiket Void.', { id: toastId });
+    return false;
+  }
+}
+
 // Unit melewati batas pengambilan (ditandai cron api/cron/unclaimed-units) — keputusan
 // akhirnya WAJIB dicatat staf (metode + catatan), bukan dieksekusi otomatis sistem,
 // biar ada jejak tertulis kalau suatu saat pelanggan mempersoalkan.
@@ -326,10 +383,10 @@ export async function resolveUnclaimedUnit(t: any, agent: any) {
 }
 
 // Cuma buat mendahulukan antrean — nominal tagihan tetap dari rincian per item.
-export async function togglePriorityWarranty(ticket: any, agent: any) {
-  const next = !ticket.isPriority;
+// `next` & `extra` dipakai cek garansi Accurate (centang eksplisit + simpan dasar pengecekannya).
+export async function togglePriorityWarranty(ticket: any, agent: any, next: boolean = !ticket.isPriority, extra: Record<string, unknown> = {}) {
   try {
-    await updateDoc(doc(db, 'tickets', ticket.id), { isPriority: next, isWarranty: next, updatedAt: serverTimestamp() });
+    await updateDoc(doc(db, 'tickets', ticket.id), { ...extra, isPriority: next, isWarranty: next, updatedAt: serverTimestamp() });
     await logToTicket(ticket.id, `${agentName(agent)} ${next ? 'menandai' : 'mencabut tanda'} tiket ini sebagai Prioritas/Garansi.`);
     toast.success(next ? 'Tiket ditandai Prioritas & Garansi.' : 'Tanda Prioritas & Garansi dicabut.');
   } catch {

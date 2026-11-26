@@ -30,7 +30,7 @@ const CRON_SECRET = process.env.CRON_SECRET;
 
 // Status aktif yang unitnya belum/nggak lagi bisa diambil — stempel lama di sini dibersihkan.
 const NOT_READY_STATUSES = [
-  'Ready to Ship', 'Shipped to Store', 'Shipped to Customer', 'Completed', 'In Queue', 'On Check',
+  'Ready to Ship', 'Shipped to Store', 'Shipped to Customer', 'Completed', 'Void', 'In Queue', 'On Check',
   'Waiting Sparepart', 'In Repair', 'Waiting Pricing', 'Waiting Approval', 'Waiting Cancel',
   'Approved - Ready to Repair', 'Cancel Perbaikan', 'Cancelled - Pending Payment',
 ];
@@ -172,7 +172,7 @@ export async function GET(request: Request) {
       // ── H-7: PENGINGAT ────────────────────────────────────────────────
       if (left <= UNCLAIMED_REMIND_BEFORE_DAYS && !t.unclaimedReminderAt) {
         const deadlineText = formatDeadlineID(deadline);
-        const customerText = `Halo ${t.userName || 'Kak'}, unit *${t.productName || 'Anda'}* (Tiket ${t.id}) sudah siap diambil di ${pickupPlace} sejak ${age} hari lalu.\n\nMohon diambil paling lambat *${deadlineText}* (${left > 0 ? `tinggal ${left} hari` : 'hari ini hari terakhir'}). Sesuai ketentuan servis yang disetujui saat unit diterima, unit yang tidak diambil lewat dari ${UNCLAIMED_DAYS} hari dianggap ditinggalkan dan akan diproses (daur ulang/pemusnahan) tanpa ganti rugi.\n\nCek tiket: ${trackUrlOf(t)}\n\nTerima kasih — ${brand} Indonesia Service Center`;
+        const customerText = `Halo ${t.userName || 'Kak'}, unit *${t.productName || 'Anda'}* (Tiket ${t.id}) sudah siap diambil di ${pickupPlace} sejak ${age} hari lalu.\n\nMohon diambil paling lambat *${deadlineText}* (${left > 0 ? `tinggal ${left} hari` : 'hari ini hari terakhir'}). Sesuai ketentuan servis (batas 3 bulan / ${UNCLAIMED_DAYS} hari) yang disetujui saat unit diterima, unit yang tidak diambil lewat dari 3 bulan (${UNCLAIMED_DAYS} hari) dianggap ditinggalkan dan akan didaur ulang/musnahkan tanpa ganti rugi.\n\nCek tiket: ${trackUrlOf(t)}\n\nTerima kasih — ${brand} Indonesia Service Center`;
         const staffText = `⏰ [H-${UNCLAIMED_REMIND_BEFORE_DAYS} UNIT BELUM DIAMBIL]\nTiket: ${t.id}\nUnit: ${t.productName || '-'}\nPelanggan: ${t.userName || '-'} (${t.phone || 'tanpa no. HP'})\nLokasi unit: ${pickupPlace}\nSiap diambil: ${formatDateID(readyAt)} (${age} hari)\nBatas: ${deadlineText}\n\nMohon follow up pelanggan.`;
 
         const channels: Record<string, boolean> = {};

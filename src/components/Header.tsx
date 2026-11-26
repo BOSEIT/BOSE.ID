@@ -208,11 +208,6 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
       return { label: c.title, href, children: kids.length ? [{ label: 'Semua', href }, ...kids] : undefined };
     }),
     { label: 'Professional', href: 'https://probettersound.id' },
-    { label: 'Our Story', href: '/news', children: [
-      { label: 'Berita', href: '/news' },
-      { label: 'Tentang PAI', href: '/about' },
-      { label: 'Toko Kami', href: '/stores' },
-    ] },
     { label: 'Layanan', href: '/faq', children: SUPPORT_TABS },
   ];
 
@@ -222,6 +217,8 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
     if (q) return activeHref === href || activeHref.startsWith(`${p}?${q}&`);
     return pathname === p || pathname.startsWith(`${p}/`);
   };
+  const isNavActive = (item: NavItem) =>
+    isActive(item.href) || (item.label === 'Layanan' && !!item.children?.some((c) => isActive(c.href)));
 
   const closeSearch = () => { setIsSearchOpen(false); setSearchQuery(''); setSearchSuggestions([]); };
   const goSearch = () => {
@@ -301,7 +298,7 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
               </Link>
             </li>
             {navItems.map((item) => {
-              const active = isActive(item.href) || (item.label === 'Our Story' && !!item.children?.some((c) => isActive(c.href)));
+              const active = isNavActive(item);
               return (
                 <li key={item.label} className="relative"
                   onMouseEnter={() => setOpenDropdown(item.label)} onMouseLeave={() => setOpenDropdown(null)}>
@@ -336,7 +333,7 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
             {navItems.map((item) => (
               <li key={item.label} className="shrink-0">
                 <Link href={item.href}
-                  className={`block text-[11px] leading-[19px] rounded-[15px] ${isActive(item.href) ? 'bg-white text-[#181818] font-bold px-[10px] py-[2px]' : 'text-white/70'}`}>
+                  className={`block text-[11px] leading-[19px] rounded-[15px] ${isNavActive(item) ? 'bg-white text-[#181818] font-bold px-[10px] py-[2px]' : 'text-white/70'}`}>
                   {item.label}
                 </Link>
               </li>
@@ -418,7 +415,7 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
             </div>
             <ul className="mt-[10px]">
               {[{ label: 'HOME', href: '/' } as { label: string; href: string; children?: { label: string; href: string }[] }, ...navItems].map((item) => {
-                const active = isActive(item.href) || (item.label === 'Our Story' && !!item.children?.some((c) => isActive(c.href)));
+                const active = isNavActive(item);
                 const open = drawerTab === item.label;
                 return (
                   <li key={item.label}>
@@ -461,7 +458,7 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
               {[{ label: 'HOME', href: '/' }, ...navItems].map((item) => (
                 <li key={item.label}>
                   <Link href={item.href} onClick={() => setDrawerOpen(false)}
-                    className={`font-poppins inline-block py-[6.5px] text-[18px] leading-[30.6px] tracking-[1px] transition-colors ${isActive(item.href) ? 'text-white' : 'text-white/50 hover:text-white'}`}>
+                    className={`font-poppins inline-block py-[6.5px] text-[18px] leading-[30.6px] tracking-[1px] transition-colors ${isNavActive(item) ? 'text-white' : 'text-white/50 hover:text-white'}`}>
                     {item.label}
                   </Link>
                 </li>

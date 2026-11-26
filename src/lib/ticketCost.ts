@@ -1,4 +1,6 @@
+import { serverTimestamp } from 'firebase/firestore';
 import { costFields } from '@/lib/serviceBilling';
+import { buildHandoffSignal } from '@/lib/ticketHandoff';
 import { buildWaitingTimeFields, type FieldValueFactory } from '@/lib/ticketTiming';
 
 // Field yang ditulis tiap aksi biaya — dipisah dari komponen biar semua jalur
@@ -7,7 +9,7 @@ import { buildWaitingTimeFields, type FieldValueFactory } from '@/lib/ticketTimi
 
 // Unit udah beres dikerjain (atau lagi/udah balik ke pelanggan) — aksi biaya apa pun
 // nggak boleh mundurin status ke tahap perbaikan lagi.
-export const POST_REPAIR_STATUSES = ['Completed', 'Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store', 'Shipped to Customer', 'Closed'];
+export const POST_REPAIR_STATUSES = ['Completed', 'Void', 'Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store', 'Shipped to Customer', 'Closed'];
 const isPostRepair = (t: any) => POST_REPAIR_STATUSES.includes(t?.status);
 
 // Gratis/bayar ditentukan PER ITEM di pengajuan harga (dicentang gratis karena garansi).
@@ -22,6 +24,7 @@ export function costProposalFields(t: any, items: any[], discount: any): Record<
     ...costFields(items, discount),
     costStatus: 'Awaiting Approval',
     status,
+    handoffUnreadForAdmin: false,
     ...withAutoWarranty(t, items),
     ...buildWaitingTimeFields(t, status),
   };
@@ -34,8 +37,34 @@ export function costDirectSaveFields(t: any, items: any[], discount: any): Recor
 
 /** Pelanggan setuju / tolak penawaran biaya. */
 export function customerDecisionFields(t: any, approved: boolean, fv?: FieldValueFactory): Record<string, any> {
-  if (!approved) return { costStatus: 'Offer Rejected' };
-  const status = isPostRepair(t) ? t.status : 'Approved - Ready to Repair';
+  const ts = fv ? fv.serverTimestamp() : serverTimestamp();
+  const customerName = t?.userName || 'Pelanggan';
+  if (!approved) {
+    return {
+      costStatus: 'Offer Rejected',
+      ...buildHandoffSignal({
+        target: 'ADMIN',
+        byRole: 'CUSTOMER',
+        byName: customerName,
+        note: 'Pelanggan menolak penawaran biaya',
+        timestampValue: ts,
+      }),
+    };
+  }
+  const postRepair = isPostRepair(t);
+  const status = postRepair ? t.status : 'Approved - Ready to Repair';
   const items = (t?.costDetails || []).map((i: any) => ({ ...i, isApproved: true }));
-  return { ...costFields(items, t?.costDiscount), costStatus: 'Approved', status, ...buildWaitingTimeFields(t, status, fv) };
+  return {
+    ...costFields(items, t?.costDiscount),
+    costStatus: 'Approved',
+    status,
+    ...buildWaitingTimeFields(t, status, fv),
+    ...buildHandoffSignal({
+      target: postRepair ? 'ADMIN' : 'TECH',
+      byRole: 'CUSTOMER',
+      byName: customerName,
+      note: postRepair ? 'Biaya disetujui pelanggan · Set Ready' : 'Biaya disetujui pelanggan · Siap repair',
+      timestampValue: ts,
+    }),
+  };
 }

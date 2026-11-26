@@ -2,6 +2,7 @@ import { serverTimestamp } from 'firebase/firestore';
 import { partApprovalGate } from '@/lib/partApproval';
 import { buildWaitingTimeFields } from '@/lib/ticketTiming';
 import { cancelFlagsForTransition } from '@/lib/ticketCancel';
+import { buildHandoffSignal } from '@/lib/ticketHandoff';
 import { pickupMethodFields } from '@/lib/ticketReady';
 import { UNCLAIMED_POLICY_VERSION } from '@/lib/unclaimedPolicy';
 
@@ -21,7 +22,7 @@ export function transitionBlockReason(ticket: any, action: string): string | nul
   if (partGate) return partGate;
   // Mundur dari Ready ke Completed nggak perlu diisi ulang — diagnosanya udah lewat tahap ini.
   const isBackFromReady = ['Ready to Pickup', 'Ready to Ship'].includes(ticket?.status);
-  if (action === 'Completed' && !isBackFromReady && !ticket?.techNotes?.trim() && !ticket?.voidCheck && !ticket?.partDiscontinued) {
+  if (action === 'Completed' && !isBackFromReady && !ticket?.techNotes?.trim() && !ticket?.voidCheck && !ticket?.partDiscontinued && !ticket?.noFaultFound) {
     return 'Diagnosa teknisi wajib diisi sebelum menandai selesai!';
   }
   return null;
@@ -60,6 +61,20 @@ export function buildTransitionFields(ticket: any, action: string, agent: any, a
     fields.cancelPerbaikanAt = serverTimestamp();
     fields.cancelPerbaikanBy = actorName;
   }
+  if (action === 'Void') {
+    fields.voidCheck = true;
+    fields.partDiscontinued = false;
+    fields.noFaultFound = false;
+    if (!ticket?.completedAt) fields.completedAt = serverTimestamp();
+    if (!ticket?.checkPhaseEndedAt) fields.checkPhaseEndedAt = serverTimestamp();
+    Object.assign(fields, { costStatus: null, costDetails: [], totalCost: 0, repairCost: 0, costDiscount: 0 });
+  }
+  if (
+    ['In Queue', 'On Check', 'In Repair'].includes(action) &&
+    (ticket?.status === 'Void' || ticket?.voidCheck || ticket?.partDiscontinued || ticket?.noFaultFound)
+  ) {
+    Object.assign(fields, { voidCheck: false, partDiscontinued: false, noFaultFound: false });
+  }
   // Dipakai Team Performance & dashboard After Sales.
   if (ARCHIVE_STATUSES.includes(action)) {
     fields.closedAt = serverTimestamp();
@@ -72,8 +87,49 @@ export function buildTransitionFields(ticket: any, action: string, agent: any, a
     Object.assign(fields, {
       isCancelled: null, cancelFee: null, cancelFeePaid: null,
       requestTakeBy: null, requestTakeName: null, requestTakeStatus: null,
+      voidCheck: false, partDiscontinued: false, noFaultFound: false,
     });
   }
+
+  // Sinyal handoff realtime agar tim penerima langsung notice tiket mana yang baru berubah.
+  if (action === 'In Queue') {
+    Object.assign(fields, buildHandoffSignal({
+      target: 'TECH',
+      byRole: 'ADMIN',
+      byName: actorName,
+      note: 'Unit masuk antrean Service Center',
+      timestampValue: serverTimestamp(),
+    }));
+  } else if (action === 'Approved - Ready to Repair') {
+    Object.assign(fields, buildHandoffSignal({
+      target: 'TECH',
+      byRole: 'ADMIN',
+      byName: actorName,
+      note: ticket?.status === 'Waiting Sparepart' ? 'Sparepart tiba · Siap repair' : 'Biaya di-ACC · Siap repair',
+      timestampValue: serverTimestamp(),
+    }));
+  } else if (action === 'Cancel Perbaikan') {
+    Object.assign(fields, buildHandoffSignal({
+      target: 'TECH',
+      byRole: 'ADMIN',
+      byName: actorName,
+      note: 'Dibatalkan After Sales · Copot part',
+      timestampValue: serverTimestamp(),
+    }));
+  } else if (ticket?.status === 'Cancel Perbaikan' && ['Ready to Pickup', 'Ready to Ship'].includes(action)) {
+    Object.assign(fields, buildHandoffSignal({
+      target: 'ADMIN',
+      byRole: 'TECH',
+      byName: actorName,
+      note: 'Part selesai dicopot · Siap serah terima',
+      timestampValue: serverTimestamp(),
+    }));
+  } else if (['On Check', 'In Repair'].includes(action)) {
+    fields.handoffUnreadForTech = false;
+  } else {
+    fields.handoffUnreadForAdmin = false;
+  }
+
   return fields;
 }
 

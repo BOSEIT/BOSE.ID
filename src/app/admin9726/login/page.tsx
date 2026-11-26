@@ -1,11 +1,13 @@
 "use client";
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { auth, db } from '@/lib/firebase';
 import { signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { useRouter } from 'next/navigation';
 import { doc, getDoc } from 'firebase/firestore';
 import { Lock } from 'lucide-react';
+
+const STAFF_ROLES = ['SUPERADMIN', 'ADMIN', 'AFTER_SALES', 'TECH', 'SALES', 'CASHIER'];
 
 export default function AdminLogin() {
   const [email, setEmail] = useState('');
@@ -13,6 +15,13 @@ export default function AdminLogin() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const router = useRouter();
+
+  // Pesan bila dilempar balik dari area admin (akses ditolak / gagal verifikasi).
+  useEffect(() => {
+    const d = new URLSearchParams(window.location.search).get('denied');
+    if (d === 'error') setError('Gagal memverifikasi akun. Periksa koneksi lalu coba lagi.');
+    else if (d) setError('Akun ini tidak punya akses admin, atau belum disetujui Superadmin.');
+  }, []);
 
   const handleLogin = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -32,22 +41,21 @@ export default function AdminLogin() {
 
       const userData = userDoc.data();
 
-      if (userData.role === 'CUSTOMER') {
+      if (!STAFF_ROLES.includes(userData.role)) {
         await signOut(auth);
         setError("Anda tidak memiliki akses admin.");
         setLoading(false);
         return;
       }
 
-      if (userData.role !== 'SUPERADMIN' && userData.isApproved === false) {
+      if (userData.isApproved === false) {
         await signOut(auth);
         setError("Akun Anda berstatus PENDING. Menunggu persetujuan Superadmin.");
         setLoading(false);
         return;
       }
 
-      const dest = userData.role === 'SUPERADMIN' ? '/admin9726' : '/admin9726/orders';
-      router.push(dest);
+      router.push('/admin9726'); // Beranda menyesuaikan menu dengan hak akses
     } catch {
       setError('Akses ditolak. Email atau password salah.');
       setLoading(false);

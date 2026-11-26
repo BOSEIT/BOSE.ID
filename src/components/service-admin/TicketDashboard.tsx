@@ -3,81 +3,214 @@
 import { useState, useEffect, useMemo } from 'react';
 import { db } from "@/lib/firebase";
 import { collection, query, getDocs } from 'firebase/firestore';
-import { 
-  Ticket, 
-  Wrench, 
-  CheckCircle2, 
-  UserCheck, 
-  User, 
-  Download, 
-  CalendarDays, 
-  Activity, 
-  MapPin, 
-  Tag, 
-  Clock, 
-  DollarSign, 
-  RefreshCw, 
-  Truck, 
-  AlertTriangle, 
+import {
+  Ticket,
+  Wrench,
+  CheckCircle2,
+  CalendarDays,
+  Activity,
+  MapPin,
+  Clock,
+  DollarSign,
+  RefreshCw,
+  AlertTriangle,
   MessageCircle,
   TrendingUp,
   TrendingDown,
   ChevronLeft,
   ChevronRight,
-  Percent,
   Layers,
-  ArrowUpRight,
-  Check
+  Ban,
+  ShieldCheck,
+  FileSpreadsheet,
+  BarChart3,
+  Store,
+  Headphones,
+  Wallet,
+  FileBarChart2,
 } from 'lucide-react';
-import toast from 'react-hot-toast';
-import * as XLSX from 'xlsx';
-import { exportUnifiedTicketsExcel } from '@/lib/ticketExportHelper';
-import { billedRepairAmount, invoiceDateOf, invoiceMonthKey, isCancelledTicket } from '@/lib/serviceBilling';
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+} from 'recharts';
+import TicketDrawer from './TicketDrawer';
+import SummaryServiceView from './SummaryServiceView';
+import ServicePaymentMonitor from './ServicePaymentMonitor';
+import ServiceReportsHub from './ServiceReportsHub';
+import {
+  billedRepairAmount,
+  createdMonthKey,
+  invoiceDateOf,
+  invoiceMonthKey,
+  isCancelledTicket,
+} from '@/lib/serviceBilling';
 import { isSLABreached, getTicketAgeDays } from '@/lib/slaCheck';
 import { outstandingCancelFee } from '@/lib/ticketCancel';
+import { canOpenChatRoom } from '@/lib/serviceRoles';
+import {
+  FINISHED_STATUSES,
+  NOT_BILLED_COST_STATUSES,
+  WORKSHOP_STATUSES,
+  getProgressDays,
+  inferServiceCategory,
+  isTicketDone,
+  isTicketPendingPart,
+  isTicketVoid,
+  toDateObj,
+  type ServiceCategory,
+  type ServiceTicketRecord,
+} from '@/lib/serviceSummaryMetrics';
+
+interface DashboardAgent {
+  uid?: string;
+  email?: string;
+  name?: string;
+  role?: string;
+  permissions?: Record<string, boolean>;
+}
+
+export type DashboardSubTab = 'overview' | 'summary_service' | 'payment_monitor' | 'reports';
 
 interface TicketDashboardProps {
-  agent: any;
+  agent: DashboardAgent | null;
   activeBrandFilter: string;
   setActiveTab: (tab: string) => void;
   setSelectedChatTicketId: (id: string) => void;
+  brands?: Array<{ id: string; name: string }>;
+  canAccessOverview?: boolean;
+  canAccessPayment?: boolean;
+  canAccessReports?: boolean;
+  paidPendingHandoverCount?: number;
+  initialSubTab?: DashboardSubTab;
 }
 
-export default function TicketDashboard({ agent, activeBrandFilter, setActiveTab, setSelectedChatTicketId }: TicketDashboardProps) {
-  const [tickets, setTickets] = useState<any[]>([]);
+const STATUS_BADGE_LABELS: Record<string, string> = {
+  Consultation: 'Konsultasi',
+  'Awaiting Device': 'Menunggu Unit',
+  'In Transit to Center': 'Dikirim ke Pusat',
+  'In Queue': 'Antre Teknisi',
+  'On Check': 'Sedang Dicek',
+  'Waiting Pricing': 'Menunggu Harga',
+  'Waiting Sparepart': 'Tunggu Sparepart',
+  'Waiting Approval': 'Tunggu ACC',
+  'Approved - Ready to Repair': 'Siap Repair',
+  'In Repair': 'Sedang Repair',
+  'Cancel Perbaikan': 'Copot Part',
+  'Waiting Cancel': 'Menunggu Batal',
+  'Cancelled - Pending Payment': 'Batal - Tunggu Bayar',
+  Completed: 'Selesai Service',
+  Void: 'Void',
+  'Ready to Pickup': 'Siap Diambil',
+  'Ready to Ship': 'Siap Dikirim',
+  'Shipped to Store': 'Dikirim ke Toko',
+  'Arrived at Store': 'Tiba di Toko',
+  'Shipped to Customer': 'Dikirim ke Pelanggan',
+  Closed: 'Diarsipkan',
+  Cancelled: 'Dibatalkan',
+};
+
+const STORE_LABEL_ALIASES: Record<string, string> = {
+  pusat: 'PIK',
+  pik: 'PIK',
+  'bose-pik': 'PIK',
+  'bose-the-hudson': 'HUDSON',
+  hudson: 'HUDSON',
+  'pascal-hyper-square': 'PASCAL',
+  pascal: 'PASCAL',
+  lodan: 'LODAN',
+};
+
+function normalizeStoreLabel(raw: unknown): string {
+  const s = String(raw || '').trim();
+  if (!s) return 'PIK';
+  return STORE_LABEL_ALIASES[s.toLowerCase()] || s.toUpperCase();
+}
+
+type ActionQueueKey = 'sla' | 'waiting_part' | 'rejected' | 'cancel_repair' | 'cancel_fee' | 'scheduled';
+
+export default function TicketDashboard({
+  agent,
+  activeBrandFilter,
+  setActiveTab,
+  setSelectedChatTicketId,
+  brands = [],
+  canAccessOverview = true,
+  canAccessPayment = true,
+  canAccessReports = true,
+  paidPendingHandoverCount = 0,
+  initialSubTab,
+}: TicketDashboardProps) {
+  const allowedSubTabs: DashboardSubTab[] = [
+    ...(canAccessOverview ? (['overview', 'summary_service'] as DashboardSubTab[]) : []),
+    ...(canAccessPayment ? (['payment_monitor'] as DashboardSubTab[]) : []),
+    ...(canAccessReports ? (['reports'] as DashboardSubTab[]) : []),
+  ];
+  const defaultSubTab: DashboardSubTab =
+    initialSubTab && allowedSubTabs.includes(initialSubTab)
+      ? initialSubTab
+      : allowedSubTabs[0] || 'overview';
+  const [subTabOverride, setSubTabOverride] = useState<{ parent?: DashboardSubTab; value: DashboardSubTab }>({
+    parent: initialSubTab,
+    value: defaultSubTab,
+  });
+  const rawSubTab = subTabOverride.parent === initialSubTab ? subTabOverride.value : defaultSubTab;
+  const subTab: DashboardSubTab = allowedSubTabs.includes(rawSubTab)
+    ? rawSubTab
+    : (allowedSubTabs[0] || 'overview');
+  const setSubTab = (val: DashboardSubTab) => setSubTabOverride({ parent: initialSubTab, value: val });
+
+  const [tickets, setTickets] = useState<ServiceTicketRecord[]>([]);
   const now = new Date();
   const currentMonthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthStr);
   const [isLoading, setIsLoading] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [activeQueueTab, setActiveQueueTab] = useState<ActionQueueKey | null>(null);
+  const [showAllStores, setShowAllStores] = useState(false);
+  const [detailTicket, setDetailTicket] = useState<ServiceTicketRecord | null>(null);
 
   const fetchTickets = async () => {
     if (!agent) return;
     setIsLoading(true);
     try {
-      const q = query(collection(db, "tickets"));
-      const snapshot = await getDocs(q);
-      let fetchedTickets = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() as any }));
-      fetchedTickets.sort((a, b) => (b.updatedAt?.toMillis() || 0) - (a.updatedAt?.toMillis() || 0));
-      setTickets(fetchedTickets.filter((t: any) => !t.mergedIntoTicketId));
+      const snapshot = await getDocs(query(collection(db, 'tickets')));
+      const fetched: ServiceTicketRecord[] = snapshot.docs.map(d => ({
+        id: d.id,
+        ...(d.data() as Omit<ServiceTicketRecord, 'id'>),
+      }));
+      fetched.sort((a, b) => (toDateObj(b.updatedAt)?.getTime() || 0) - (toDateObj(a.updatedAt)?.getTime() || 0));
+      setTickets(fetched.filter(t => !t.mergedIntoTicketId));
       setLastUpdated(new Date());
-    } catch (err: any) {
-      console.warn("Dashboard fetch error:", err.message);
+    } catch (err: unknown) {
+      console.warn('Dashboard fetch error:', err instanceof Error ? err.message : err);
     } finally {
       setIsLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchTickets();
+    if (!agent) return;
+    let cancelled = false;
+    getDocs(query(collection(db, 'tickets')))
+      .then(snapshot => {
+        if (cancelled) return;
+        const fetched: ServiceTicketRecord[] = snapshot.docs.map(d => ({
+          id: d.id,
+          ...(d.data() as Omit<ServiceTicketRecord, 'id'>),
+        }));
+        fetched.sort((a, b) => (toDateObj(b.updatedAt)?.getTime() || 0) - (toDateObj(a.updatedAt)?.getTime() || 0));
+        setTickets(fetched.filter(t => !t.mergedIntoTicketId));
+        setLastUpdated(new Date());
+      })
+      .catch(err => console.warn('Dashboard fetch error:', err instanceof Error ? err.message : err));
+    return () => { cancelled = true; };
   }, [agent]);
-
-  // Helper tanggal & bulan
-  const getTicketMonth = (t: any): string | null => {
-    const d = t.createdAt?.toDate ? t.createdAt.toDate() : t.createdAt ? new Date(t.createdAt) : null;
-    if (!d || isNaN(d.getTime())) return null;
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-  };
 
   const formatMonthLabel = (monthKey: string) => {
     if (!monthKey) return 'Semua Waktu';
@@ -99,155 +232,82 @@ export default function TicketDashboard({ agent, activeBrandFilter, setActiveTab
     return `${nextDate.getFullYear()}-${String(nextDate.getMonth() + 1).padStart(2, '0')}`;
   };
 
-  // Filter dasar berdasarkan brand
   const brandFilteredTickets = useMemo(() => {
     return tickets.filter(t => activeBrandFilter === 'All' || t.brand === activeBrandFilter);
   }, [tickets, activeBrandFilter]);
 
-  // Filter periode bulan yang dipilih (jika kosong = semua waktu)
   const filteredTickets = useMemo(() => {
     if (!selectedMonth) return brandFilteredTickets;
-    return brandFilteredTickets.filter(t => getTicketMonth(t) === selectedMonth);
+    return brandFilteredTickets.filter(t => createdMonthKey(t) === selectedMonth);
   }, [brandFilteredTickets, selectedMonth]);
 
-  // Tiket bulan sebelumnya untuk pembanding MoM
   const prevMonthKey = useMemo(() => getPrevMonthKey(selectedMonth), [selectedMonth]);
   const prevMonthTickets = useMemo(() => {
     if (!prevMonthKey) return [];
-    return brandFilteredTickets.filter(t => getTicketMonth(t) === prevMonthKey);
+    return brandFilteredTickets.filter(t => createdMonthKey(t) === prevMonthKey);
   }, [brandFilteredTickets, prevMonthKey]);
 
-  // --- STATISTIK & PERSENTASE ---
+  // --- KPI 1: VOLUME INBOUND ---
   const totalTickets = filteredTickets.length;
   const prevTotalTickets = prevMonthTickets.length;
   const ticketGrowthPct = prevTotalTickets > 0 ? ((totalTickets - prevTotalTickets) / prevTotalTickets) * 100 : null;
+  const customerCount = filteredTickets.filter(t => !t.ticketType || t.ticketType === 'CUSTOMER').length;
+  const internalCount = filteredTickets.filter(t => t.ticketType === 'INTERNAL_STOCK_REPAIR').length;
+  const repeatEntryCount = filteredTickets.filter(t => !!t.isRepeatEntry).length;
 
-  const unassigned = filteredTickets.filter(t => !t.agentEmail && !['Completed', 'Closed', 'Cancelled'].includes(t.status)).length;
-  const unassignedRate = totalTickets > 0 ? (unassigned / totalTickets) * 100 : 0;
-
-  const activeTotal = filteredTickets.filter(t => !['Completed', 'Closed', 'Cancelled'].includes(t.status)).length;
-  const myActive = filteredTickets.filter(t => t.agentEmail === agent?.email && !['Completed', 'Closed', 'Cancelled'].includes(t.status)).length;
-  const myActiveShare = activeTotal > 0 ? (myActive / activeTotal) * 100 : 0;
-
-  const completed = filteredTickets.filter(t => ['Completed', 'Closed', 'Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store', 'Shipped to Customer'].includes(t.status)).length;
+  // --- KPI 2: PENYELESAIAN & TURNAROUND ---
+  const completedTickets = useMemo(
+    () => filteredTickets.filter(t => isTicketDone(t)),
+    [filteredTickets]
+  );
+  const cancelledCount = useMemo(
+    () => filteredTickets.filter(t => isCancelledTicket(t)).length,
+    [filteredTickets]
+  );
+  const completed = completedTickets.length;
   const completionRate = totalTickets > 0 ? (completed / totalTickets) * 100 : 0;
 
-  // Tiket belum selesai (pending / pengerjaan aktif) & persentasenya
-  const uncompleted = totalTickets - completed;
-  const uncompletedRate = totalTickets > 0 ? (uncompleted / totalTickets) * 100 : 0;
+  const avgTurnaroundDays = useMemo(() => {
+    const days = completedTickets.map(getProgressDays).filter((n): n is number => n !== null && n > 0);
+    if (days.length === 0) return null;
+    return days.reduce((s, d) => s + d, 0) / days.length;
+  }, [completedTickets]);
 
-  // Penilaian Rata-rata Efektivitas Penyelesaian (Grade A - D)
-  const getPerformanceEvaluation = (rate: number) => {
-    if (rate >= 85) {
-      return {
-        grade: 'A',
-        label: 'Sangat Baik (A)',
-        color: 'emerald',
-        badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300',
-        textClass: 'text-emerald-700',
-        description: 'Performa sangat optimal, laju penyelesaian melampaui target operasional.'
-      };
-    } else if (rate >= 70) {
-      return {
-        grade: 'B',
-        label: 'Baik (B)',
-        color: 'blue',
-        badgeClass: 'bg-blue-100 text-blue-800 border-blue-300',
-        textClass: 'text-blue-700',
-        description: 'Kinerja operasional solid dan memenuhi standar penanganan servis.'
-      };
-    } else if (rate >= 50) {
-      return {
-        grade: 'C',
-        label: 'Cukup (C)',
-        color: 'amber',
-        badgeClass: 'bg-amber-100 text-amber-800 border-amber-300',
-        textClass: 'text-amber-700',
-        description: 'Perlu akselerasi pengerjaan unit dan tindak lanjut persetujuan biaya.'
-      };
-    } else {
-      return {
-        grade: 'D',
-        label: 'Perlu Perhatian (D)',
-        color: 'rose',
-        badgeClass: 'bg-rose-100 text-rose-800 border-rose-300',
-        textClass: 'text-rose-700',
-        description: 'Beban tiket aktif tinggi, butuh evaluasi antrean dan ketersediaan part.'
-      };
-    }
-  };
+  // --- KPI 3: BEBAN LIVE WORKSHOP (LINTAS BULAN) ---
+  const liveActiveTickets = useMemo(
+    () => brandFilteredTickets.filter(t => !isCancelledTicket(t) && !!t.status && !FINISHED_STATUSES.includes(t.status)),
+    [brandFilteredTickets]
+  );
+  const unassignedWorkshop = useMemo(
+    () => liveActiveTickets.filter(t => !t.agentEmail && !!t.status && WORKSHOP_STATUSES.includes(t.status)).length,
+    [liveActiveTickets]
+  );
+  const waitingPartLive = useMemo(
+    () => liveActiveTickets.filter(t => isTicketPendingPart(t)).length,
+    [liveActiveTickets]
+  );
+  const myActiveLive = useMemo(
+    () => liveActiveTickets.filter(t => t.agentEmail === agent?.email).length,
+    [liveActiveTickets, agent?.email]
+  );
 
-  const performanceEval = getPerformanceEvaluation(completionRate);
-
-  // Breakdown status pengerjaan untuk progress bar detail
-  const statusStats = useMemo(() => {
-    const sDone = filteredTickets.filter(t => !t.isCancelled && ['Completed', 'Closed', 'Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store', 'Shipped to Customer'].includes(t.status)).length;
-    const sWorkshop = filteredTickets.filter(t => ['In Queue', 'On Check', 'Waiting Sparepart', 'Approved - Ready to Repair', 'In Repair'].includes(t.status)).length;
-    const sPricing = filteredTickets.filter(t => ['Waiting Pricing', 'Waiting Approval', 'Waiting Cancel'].includes(t.status) || ['Needs Pricing', 'Awaiting Approval', 'Offer Rejected'].includes(t.costStatus)).length;
-    const sCancelled = filteredTickets.filter(t => t.isCancelled || ['Cancelled', 'Cancel Perbaikan', 'Cancelled - Pending Payment'].includes(t.status)).length;
-    const sConsult = filteredTickets.filter(t => ['Consultation', 'Awaiting Device', 'In Transit to Center'].includes(t.status)).length;
-
-    return {
-      done: { count: sDone, pct: totalTickets > 0 ? (sDone / totalTickets) * 100 : 0 },
-      workshop: { count: sWorkshop, pct: totalTickets > 0 ? (sWorkshop / totalTickets) * 100 : 0 },
-      pricing: { count: sPricing, pct: totalTickets > 0 ? (sPricing / totalTickets) * 100 : 0 },
-      cancelled: { count: sCancelled, pct: totalTickets > 0 ? (sCancelled / totalTickets) * 100 : 0 },
-      consult: { count: sConsult, pct: totalTickets > 0 ? (sConsult / totalTickets) * 100 : 0 },
-    };
-  }, [filteredTickets, totalTickets]);
-
-  const todayStr = new Date().toISOString().slice(0, 10);
-  const scheduledShipments = filteredTickets
-    .filter(t => t.scheduledShipDate && t.status === 'Ready to Pickup')
-    .sort((a, b) => a.scheduledShipDate.localeCompare(b.scheduledShipDate));
-
-  const unpaidCancelFees = filteredTickets
-    .filter(t => t.status === 'Cancelled - Pending Payment' || (outstandingCancelFee(t) > 0 && !['Cancelled', 'Closed'].includes(t.status)))
-    .map(t => ({ ...t, _ageDays: t.updatedAt?.toDate ? Math.floor((Date.now() - t.updatedAt.toDate().getTime()) / 86400000) : 0 }))
-    .sort((a, b) => b._ageDays - a._ageDays);
-
-  const rejectedOffers = filteredTickets
-    .filter(t => t.costStatus === 'Offer Rejected' && t.status !== 'Cancel Perbaikan' && !['Closed', 'Cancelled', 'Cancelled - Pending Payment'].includes(t.status));
-
-  const cancelPerbaikanTickets = filteredTickets.filter(t => t.status === 'Cancel Perbaikan');
-
-  // Tiket Melewati Batas SLA (dipindahkan dari Dispatcher Center ke Master Dashboard)
-  const breachedTickets = useMemo(() => {
-    return brandFilteredTickets.filter(t => isSLABreached(t));
-  }, [brandFilteredTickets]);
-
-  const customerTickets = filteredTickets.filter(t => !t.ticketType || t.ticketType === 'CUSTOMER');
-  const internalTickets = filteredTickets.filter(t => t.ticketType === 'INTERNAL_STOCK_REPAIR');
-  const activeInternalTickets = internalTickets.filter(t => !['Completed', 'Closed', 'Cancelled'].includes(t.status));
-  const customerPct = totalTickets > 0 ? (customerTickets.length / totalTickets) * 100 : 0;
-  const internalPct = totalTickets > 0 ? (internalTickets.length / totalTickets) * 100 : 0;
-
-  // --- KEUANGAN & PENDAPATAN ---
-  // Revenue dikelompokkan per bulan SELESAI / BATAL (sama dengan bulan di invoice & export
-  // XERO), bukan bulan tiket masuk. Dulu: (1) pakai bulan masuk, (2) tiket yang udah lanjut
-  // ke Ready to Pickup/Ship/Shipped hilang dari revenue sampai Closed, (3) tiket batal
-  // ikut kehitung biaya perbaikannya + cancel fee sekaligus, (4) penawaran yang belum di-ACC
-  // / ditolak ikut kehitung.
-  const NOT_BILLED_COST_STATUSES = ['Awaiting Approval', 'Offer Rejected', 'Needs Pricing', 'Rejected'];
+  // --- KPI 4: FINANSIAL (BASIS TGL SELESAI / BATAL) ---
   const revenueTicketsFor = (monthKey: string) =>
     brandFilteredTickets.filter(t => invoiceDateOf(t) && (!monthKey || invoiceMonthKey(t) === monthKey));
-  const sumRepair = (list: any[]) => list
-    .filter(t => !isCancelledTicket(t) && !NOT_BILLED_COST_STATUSES.includes(t.costStatus))
-    .reduce((sum, t) => sum + billedRepairAmount(t), 0);
-  const sumCancelFee = (list: any[]) => list
-    .filter(t => isCancelledTicket(t))
-    .reduce((sum, t) => sum + (Number(t.cancelFee) || 0), 0);
+  const sumRepair = (list: ServiceTicketRecord[]) =>
+    list
+      .filter(t => !isCancelledTicket(t) && (!t.costStatus || !NOT_BILLED_COST_STATUSES.includes(t.costStatus)))
+      .reduce((sum, t) => sum + billedRepairAmount(t), 0);
+  const sumCancelFee = (list: ServiceTicketRecord[]) =>
+    list
+      .filter(t => isCancelledTicket(t))
+      .reduce((sum, t) => sum + (Number(t.cancelFee) || 0), 0);
 
   const revenueTickets = revenueTicketsFor(selectedMonth);
-  const closedTickets = revenueTickets.filter(t => !isCancelledTicket(t));
-  const warrantyTickets = closedTickets.filter(t => t.isWarranty);
-  const paidTickets = closedTickets.filter(t => !t.isWarranty);
-
   const totalRevenue = sumRepair(revenueTickets);
   const totalCancelFee = sumCancelFee(revenueTickets);
   const grandTotalRevenue = totalRevenue + totalCancelFee;
 
-  // Pembanding revenue bulan sebelumnya
   const prevRevenueTickets = prevMonthKey ? revenueTicketsFor(prevMonthKey) : [];
   const prevRevenue = sumRepair(prevRevenueTickets) + sumCancelFee(prevRevenueTickets);
   const revenueGrowthPct = prevRevenue > 0 ? ((grandTotalRevenue - prevRevenue) / prevRevenue) * 100 : null;
@@ -255,750 +315,962 @@ export default function TicketDashboard({ agent, activeBrandFilter, setActiveTab
   const confirmedPaymentTotal = revenueTickets
     .filter(t => t.paymentConfirmed)
     .reduce((sum, t) => sum + (Number(t.paymentConfirmedAmount) || 0), 0);
+  const unpaidAmount = Math.max(0, grandTotalRevenue - confirmedPaymentTotal);
   const collectionRatePct = grandTotalRevenue > 0 ? (confirmedPaymentTotal / grandTotalRevenue) * 100 : 0;
 
-  const warrantyPct = closedTickets.length > 0 ? (warrantyTickets.length / closedTickets.length) * 100 : 0;
-  const paidPct = closedTickets.length > 0 ? (paidTickets.length / closedTickets.length) * 100 : 0;
+  // --- TREN GRAFIK (HARIAN JIKA PILIH BULAN, BULANAN JIKA SEMUA WAKTU) ---
+  const trendData = useMemo(() => {
+    if (selectedMonth) {
+      const [y, m] = selectedMonth.split('-').map(Number);
+      const daysInMonth = new Date(y, m, 0).getDate();
+      const map = new Map<number, { masuk: number; selesai: number; batal: number }>();
+      for (let d = 1; d <= daysInMonth; d++) {
+        map.set(d, { masuk: 0, selesai: 0, batal: 0 });
+      }
+      brandFilteredTickets.forEach(t => {
+        const cr = toDateObj(t.createdAt || t.updatedAt);
+        if (cr && `${cr.getFullYear()}-${String(cr.getMonth() + 1).padStart(2, '0')}` === selectedMonth) {
+          const row = map.get(cr.getDate());
+          if (row) row.masuk++;
+        }
+        const inv = invoiceDateOf(t);
+        if (inv && `${inv.getFullYear()}-${String(inv.getMonth() + 1).padStart(2, '0')}` === selectedMonth) {
+          const row = map.get(inv.getDate());
+          if (row) {
+            if (isCancelledTicket(t)) row.batal++;
+            else row.selesai++;
+          }
+        }
+      });
+      return Array.from(map.entries()).map(([day, vals]) => ({
+        label: String(day),
+        ...vals,
+      }));
+    }
 
-  const getStatusBadge = (status: string) => {
-    const s = (status || '').toLowerCase();
-    if (s === 'cancel perbaikan') {
-        return <span className="bg-red-100 text-red-800 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest flex items-center gap-1.5 w-fit border border-red-300"><AlertTriangle size={12}/> Cancel Perbaikan</span>;
+    // Semua waktu: 12 bulan terakhir berdasarkan data atau kalender berjalan
+    const months: string[] = [];
+    const base = new Date();
+    for (let i = 11; i >= 0; i--) {
+      const d = new Date(base.getFullYear(), base.getMonth() - i, 1);
+      months.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
     }
-    if (s.includes('open') || s.includes('pending') || s.includes('waiting') || s.includes('queue')) {
-        return <span className="bg-orange-100 text-orange-700 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest flex items-center gap-1.5 w-fit"><Clock size={12}/> {status}</span>;
-    }
-    if (s.includes('progress') || s.includes('repair') || s.includes('check')) {
-        return <span className="bg-blue-100 text-blue-700 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest flex items-center gap-1.5 w-fit "><Activity size={12}/> {status}</span>;
-    }
-    if (s.includes('close') || s.includes('ready') || s.includes('complet')) {
-        return <span className="bg-emerald-100 text-emerald-700 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest flex items-center gap-1.5 w-fit"><CheckCircle2 size={12}/> {status}</span>;
-    }
-    return <span className="bg-gray-100 text-gray-700 px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest w-fit">{status}</span>;
-  };
+    return months.map(mk => {
+      const [y, m] = mk.split('-').map(Number);
+      const label = new Date(y, m - 1, 1).toLocaleDateString('id-ID', { month: 'short', year: '2-digit' });
+      const masuk = brandFilteredTickets.filter(t => createdMonthKey(t) === mk).length;
+      const selesai = brandFilteredTickets.filter(t => !isCancelledTicket(t) && invoiceMonthKey(t) === mk).length;
+      const batal = brandFilteredTickets.filter(t => isCancelledTicket(t) && invoiceMonthKey(t) === mk).length;
+      return { label, masuk, selesai, batal };
+    });
+  }, [brandFilteredTickets, selectedMonth]);
 
-  const StatCard = ({ title, count, subtitle, icon: Icon, colorClass, badge }: any) => (
-    <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-gray-100 flex max-md:flex-col items-start justify-between gap-4 max-md:gap-2.5 transition-all hover:shadow-md hover:-translate-y-0.5">
-      <div className="flex items-start gap-4 min-w-0">
-        <div className={`max-md:hidden p-3.5 rounded-xl shrink-0 ${colorClass}`}>
-          <Icon size={22} />
-        </div>
-        <div className="min-w-0">
-          <h3 className="text-[10px] font-extrabold text-gray-400 uppercase tracking-widest mb-1 truncate">{title}</h3>
-          <p className="text-xl sm:text-3xl font-black text-black">{count}</p>
-          {subtitle && <p className="text-[10px] font-bold text-gray-500 mt-1 max-md:line-clamp-2">{subtitle}</p>}
-        </div>
-      </div>
-      {badge && (
-        <div className="shrink-0">{badge}</div>
-      )}
-    </div>
+  // --- KOMPOSISI KATEGORI (CE / PRO / BRV) & OUTCOME ---
+  const categoryBreakdown = useMemo(() => {
+    const cats: ServiceCategory[] = ['CE', 'PRO', 'BRV'];
+    return cats.map(cat => {
+      const list = filteredTickets.filter(t => inferServiceCategory(t) === cat);
+      const done = list.filter(isTicketDone).length;
+      const warranty = list.filter(t => !!t.isWarranty).length;
+      const voidCnt = list.filter(isTicketVoid).length;
+      return {
+        category: cat,
+        total: list.length,
+        sharePct: totalTickets > 0 ? (list.length / totalTickets) * 100 : 0,
+        done,
+        finishPct: list.length > 0 ? (done / list.length) * 100 : 0,
+        warranty,
+        voidCnt,
+      };
+    });
+  }, [filteredTickets, totalTickets]);
+
+  const outcomeComposition = useMemo(() => {
+    const warranty = filteredTickets.filter(t => !!t.isWarranty);
+    const replace = warranty.filter(t => !!t.isExchange).length;
+    const serviceParts = Math.max(0, warranty.length - replace);
+    const nonWarranty = filteredTickets.filter(t => !t.isWarranty);
+    const voidCnt = nonWarranty.filter(isTicketVoid).length;
+    const repairable = Math.max(0, nonWarranty.length - voidCnt);
+    const local = filteredTickets.filter(t => t.unitOrigin !== 'LN').length;
+    const overseas = filteredTickets.filter(t => t.unitOrigin === 'LN').length;
+    return {
+      warranty: warranty.length,
+      replace,
+      serviceParts,
+      nonWarranty: nonWarranty.length,
+      voidCnt,
+      repairable,
+      local,
+      overseas,
+    };
+  }, [filteredTickets]);
+
+  // --- PERFORMA PER CABANG / LOKASI ---
+  const storeBreakdown = useMemo(() => {
+    const map = new Map<
+      string,
+      { store: string; inbound: number; done: number; activeLive: number; days: number[]; revenue: number }
+    >();
+    const ensure = (store: string) => {
+      let entry = map.get(store);
+      if (!entry) {
+        entry = { store, inbound: 0, done: 0, activeLive: 0, days: [], revenue: 0 };
+        map.set(store, entry);
+      }
+      return entry;
+    };
+
+    filteredTickets.forEach(t => {
+      const store = normalizeStoreLabel(t.location || t.originStore || t.createdByStoreId || t.storeId);
+      const e = ensure(store);
+      e.inbound++;
+      if (isTicketDone(t)) {
+        e.done++;
+        const d = getProgressDays(t);
+        if (d !== null && d > 0) e.days.push(d);
+      }
+    });
+
+    liveActiveTickets.forEach(t => {
+      const store = normalizeStoreLabel(t.location || t.originStore || t.createdByStoreId || t.storeId);
+      ensure(store).activeLive++;
+    });
+
+    revenueTickets.forEach(t => {
+      const store = normalizeStoreLabel(t.location || t.originStore || t.createdByStoreId || t.storeId);
+      const rev = isCancelledTicket(t)
+        ? Number(t.cancelFee) || 0
+        : t.costStatus && NOT_BILLED_COST_STATUSES.includes(t.costStatus)
+        ? 0
+        : billedRepairAmount(t);
+      ensure(store).revenue += rev;
+    });
+
+    return Array.from(map.values())
+      .map(e => ({
+        ...e,
+        avgDays: e.days.length > 0 ? e.days.reduce((a, b) => a + b, 0) / e.days.length : null,
+      }))
+      .sort((a, b) => b.inbound - a.inbound || b.activeLive - a.activeLive);
+  }, [filteredTickets, liveActiveTickets, revenueTickets]);
+
+  // --- PIPELINE 5 TAHAP (SALING EKSKLUSIF) ---
+  const statusStats = useMemo(() => {
+    let sDone = 0;
+    let sWorkshop = 0;
+    let sPricing = 0;
+    let sCancelled = 0;
+    let sConsult = 0;
+
+    filteredTickets.forEach(t => {
+      const status = t.status || '';
+      const costStatus = t.costStatus || '';
+      if (isCancelledTicket(t)) sCancelled++;
+      else if (['Waiting Pricing', 'Waiting Approval'].includes(status) || NOT_BILLED_COST_STATUSES.includes(costStatus)) sPricing++;
+      else if (FINISHED_STATUSES.includes(status)) sDone++;
+      else if (WORKSHOP_STATUSES.includes(status)) sWorkshop++;
+      else sConsult++;
+    });
+
+    const pct = (n: number) => (totalTickets > 0 ? (n / totalTickets) * 100 : 0);
+    return {
+      done: { count: sDone, pct: pct(sDone) },
+      workshop: { count: sWorkshop, pct: pct(sWorkshop) },
+      pricing: { count: sPricing, pct: pct(sPricing) },
+      consult: { count: sConsult, pct: pct(sConsult) },
+      cancelled: { count: sCancelled, pct: pct(sCancelled) },
+    };
+  }, [filteredTickets, totalTickets]);
+
+  // --- ACTION ALERTS (LIVE LINTAS BULAN, COMPACT) ---
+  const breachedTickets = useMemo(
+    () => brandFilteredTickets.filter(t => isSLABreached(t)).sort((a, b) => getTicketAgeDays(b) - getTicketAgeDays(a)),
+    [brandFilteredTickets]
+  );
+  const rejectedOffers = useMemo(
+    () =>
+      brandFilteredTickets.filter(
+        t => t.costStatus === 'Offer Rejected' && t.status !== 'Cancel Perbaikan' && !['Closed', 'Cancelled', 'Cancelled - Pending Payment'].includes(t.status || '')
+      ),
+    [brandFilteredTickets]
+  );
+  const cancelPerbaikanTickets = useMemo(
+    () => brandFilteredTickets.filter(t => t.status === 'Cancel Perbaikan'),
+    [brandFilteredTickets]
+  );
+  const refMs = lastUpdated ? lastUpdated.getTime() : 0;
+  const unpaidCancelFees = useMemo(() => {
+    return brandFilteredTickets
+      .filter(t => t.status === 'Cancelled - Pending Payment' || (outstandingCancelFee(t) > 0 && !['Cancelled', 'Closed'].includes(t.status || '')))
+      .map(t => {
+        const upd = toDateObj(t.updatedAt);
+        return {
+          ...t,
+          _ageDays: upd && refMs ? Math.max(0, Math.floor((refMs - upd.getTime()) / 86400000)) : 0,
+        };
+      })
+      .sort((a, b) => b._ageDays - a._ageDays);
+  }, [brandFilteredTickets, refMs]);
+
+  const scheduledShipments = useMemo(
+    () =>
+      brandFilteredTickets
+        .filter(t => t.scheduledShipDate && t.status === 'Ready to Pickup')
+        .sort((a, b) => String(a.scheduledShipDate).localeCompare(String(b.scheduledShipDate))),
+    [brandFilteredTickets]
   );
 
+  const waitingPartQueueItems = useMemo(
+    () =>
+      liveActiveTickets
+        .filter(t => isTicketPendingPart(t))
+        .sort((a, b) => getTicketAgeDays(b) - getTicketAgeDays(a)),
+    [liveActiveTickets]
+  );
+
+  const actionQueues: { key: ActionQueueKey; label: string; count: number; items: Array<ServiceTicketRecord & { _ageDays?: number }>; activePill: string }[] = [
+    { key: 'sla', label: 'SLA Terlewat', count: breachedTickets.length, items: breachedTickets, activePill: 'bg-rose-600 text-white border-rose-600' },
+    { key: 'waiting_part', label: 'Tunggu Part', count: waitingPartQueueItems.length, items: waitingPartQueueItems, activePill: 'bg-amber-600 text-white border-amber-600' },
+    { key: 'rejected', label: 'Biaya Ditolak', count: rejectedOffers.length, items: rejectedOffers, activePill: 'bg-red-600 text-white border-red-600' },
+    { key: 'cancel_repair', label: 'Copot Part', count: cancelPerbaikanTickets.length, items: cancelPerbaikanTickets, activePill: 'bg-amber-700 text-white border-amber-700' },
+    { key: 'cancel_fee', label: 'Cancel Fee', count: unpaidCancelFees.length, items: unpaidCancelFees, activePill: 'bg-orange-600 text-white border-orange-600' },
+    { key: 'scheduled', label: 'Kirim Terjadwal', count: scheduledShipments.length, items: scheduledShipments, activePill: 'bg-indigo-600 text-white border-indigo-600' },
+  ];
+
+  const totalActionAlerts = actionQueues.reduce((sum, q) => sum + q.count, 0);
+  const currentQueue =
+    actionQueues.find(q => q.key === activeQueueTab && q.count > 0) ||
+    actionQueues.find(q => q.count > 0) ||
+    actionQueues[0];
+
+  // --- TOP PRODUK MASUK SERVICE ---
+  const topProducts = useMemo(() => {
+    const map = new Map<string, { name: string; category: ServiceCategory; count: number; warranty: number; voidCnt: number }>();
+    filteredTickets.forEach(t => {
+      const name = String(t.productName || 'Perangkat Lainnya').trim();
+      const cat = inferServiceCategory(t);
+      const existing = map.get(name) || { name, category: cat, count: 0, warranty: 0, voidCnt: 0 };
+      existing.count++;
+      if (t.isWarranty) existing.warranty++;
+      if (isTicketVoid(t)) existing.voidCnt++;
+      map.set(name, existing);
+    });
+    return Array.from(map.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
+  }, [filteredTickets]);
+
+  const getStatusBadge = (t: ServiceTicketRecord) => {
+    const status = t.status || '';
+    const label = STATUS_BADGE_LABELS[status] || status || '-';
+    if (isCancelledTicket(t)) {
+      return <span className="bg-rose-50 text-rose-700 border border-rose-200 px-2 py-0.5 rounded-md text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap"><Ban size={10} /> {label}</span>;
+    }
+    if (FINISHED_STATUSES.includes(status)) {
+      return <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-md text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap"><CheckCircle2 size={10} /> {label}</span>;
+    }
+    if (['Waiting Pricing', 'Waiting Approval'].includes(status) || (t.costStatus && NOT_BILLED_COST_STATUSES.includes(t.costStatus))) {
+      return <span className="bg-purple-50 text-purple-700 border border-purple-200 px-2 py-0.5 rounded-md text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap"><Clock size={10} /> {label}</span>;
+    }
+    if (WORKSHOP_STATUSES.includes(status)) {
+      return <span className="bg-sky-50 text-sky-700 border border-sky-200 px-2 py-0.5 rounded-md text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap"><Wrench size={10} /> {label}</span>;
+    }
+    return <span className="bg-gray-100 text-gray-700 border border-gray-200 px-2 py-0.5 rounded-md text-[10px] font-bold whitespace-nowrap">{label}</span>;
+  };
+
+  const subtitleByTab: Record<DashboardSubTab, string> = {
+    overview: `Ringkasan performa operasional, cabang, tren, dan finansial${lastUpdated ? ` · Diperbarui ${lastUpdated.toLocaleTimeString('id-ID')}` : ''}`,
+    summary_service: 'Rekap bulanan CE, PRO, BRV & produktivitas teknisi selaras tab Summary Service Google Sheets',
+    payment_monitor: 'Pantau kas masuk, tagihan belum lunas, transaksi DOKU, dan serah terima unit',
+    reports: 'Pusat laporan & export Excel terpadu (Principal, XERO, Open/All Tiket, Tim, Sparepart)',
+  };
+
   return (
-    <div className="p-3 md:p-8 space-y-3 md:space-y-6 h-full overflow-y-auto custom-scrollbar">
-      {/* HEADER SECTION DENGAN KONTROL FILTER BULAN & AKSI */}
-      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-6 max-md:gap-3 bg-white p-6 max-md:p-4 rounded-2xl border border-gray-100 shadow-sm">
-        <div>
-          <div className="flex items-center gap-3">
-            <div className="max-md:hidden w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
-              <Activity size={22}/>
+    <div className="p-3 md:p-6 space-y-5 h-full overflow-y-auto custom-scrollbar bg-[#F8FAFC]">
+      {/* HEADER + SUB-TAB SWITCHER */}
+      <div className="bg-white p-4 md:p-5 rounded-2xl border border-gray-200/80 shadow-2xs space-y-4">
+        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="max-md:hidden w-10 h-10 rounded-xl bg-black text-white flex items-center justify-center shrink-0">
+              <Activity size={20} />
             </div>
-            <div>
-              <h2 className="text-lg md:text-2xl font-black text-black">
-                Analytics Dashboard
-              </h2>
-              <p className="max-md:hidden text-xs font-bold text-gray-500 uppercase tracking-widest">
-                Ringkasan &amp; Statistik Operasional Service Center
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-lg md:text-xl font-black text-black">Service Center Dashboard</h2>
+                <span className="text-[11px] font-bold text-blue-700 bg-blue-50 border border-blue-100 px-2.5 py-0.5 rounded-full">
+                  {activeBrandFilter === 'All' ? 'Semua Brand' : activeBrandFilter}
+                  {subTab === 'overview' ? ` · ${formatMonthLabel(selectedMonth)}` : ''}
+                </span>
+              </div>
+              <p className="text-xs text-gray-500 mt-0.5">{subtitleByTab[subTab]}</p>
+            </div>
+          </div>
+
+          {/* KONTROL PERIODE (KHUSUS OVERVIEW) */}
+          {subTab === 'overview' && (
+            <div className="flex items-center gap-2 w-full lg:w-auto flex-wrap">
+              <button
+                onClick={fetchTickets}
+                disabled={isLoading}
+                title="Refresh data"
+                className="sm:w-auto max-md:flex-1 h-9 bg-white hover:bg-gray-50 border border-gray-200 text-gray-700 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition disabled:opacity-50 shrink-0"
+              >
+                <RefreshCw size={13} className={isLoading ? 'animate-spin' : ''} /> {isLoading ? 'Memuat...' : 'Refresh'}
+              </button>
+
+              <div className="max-md:basis-full max-md:order-first h-9 max-md:justify-between sm:w-auto flex items-center gap-1 bg-gray-50 px-1 rounded-xl border border-gray-200">
+                <button
+                  aria-label="Bulan Sebelumnya"
+                  onClick={() => setSelectedMonth(getPrevMonthKey(selectedMonth || currentMonthStr))}
+                  title="Bulan Sebelumnya"
+                  className="p-1.5 hover:bg-white rounded-lg text-gray-500 hover:text-black transition"
+                >
+                  <ChevronLeft size={15} />
+                </button>
+                <div className="flex items-center gap-1.5 px-2 min-w-0">
+                  <CalendarDays size={13} className="text-blue-600 shrink-0" />
+                  <input
+                    type="month"
+                    value={selectedMonth}
+                    onChange={(e) => setSelectedMonth(e.target.value)}
+                    className="bg-transparent text-xs font-bold text-gray-800 outline-none cursor-pointer min-w-0 w-full"
+                  />
+                </div>
+                <button
+                  aria-label="Bulan Berikutnya"
+                  onClick={() => setSelectedMonth(getNextMonthKey(selectedMonth || currentMonthStr))}
+                  title="Bulan Berikutnya"
+                  className="p-1.5 hover:bg-white rounded-lg text-gray-500 hover:text-black transition"
+                >
+                  <ChevronRight size={15} />
+                </button>
+              </div>
+
+              {selectedMonth ? (
+                <button
+                  onClick={() => setSelectedMonth('')}
+                  className="max-md:flex-1 sm:w-auto h-9 px-3 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold transition whitespace-nowrap"
+                >
+                  Semua Waktu
+                </button>
+              ) : (
+                <button
+                  onClick={() => setSelectedMonth(currentMonthStr)}
+                  className="max-md:flex-1 sm:w-auto h-9 px-3 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-xl text-xs font-bold transition whitespace-nowrap"
+                >
+                  Bulan Ini
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* SUB-TAB NAVIGATION */}
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-gray-100">
+          {canAccessOverview && (
+            <button
+              type="button"
+              onClick={() => setSubTab('overview')}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition ${
+                subTab === 'overview'
+                  ? 'bg-black text-white shadow-2xs'
+                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200 hover:text-black'
+              }`}
+            >
+              <BarChart3 size={14} />
+              Overview
+            </button>
+          )}
+
+          {canAccessOverview && (
+            <button
+              type="button"
+              onClick={() => setSubTab('summary_service')}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition ${
+                subTab === 'summary_service'
+                  ? 'bg-emerald-600 text-white shadow-2xs'
+                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200 hover:text-black'
+              }`}
+            >
+              <FileSpreadsheet size={14} />
+              Summary Service
+              <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
+                subTab === 'summary_service' ? 'bg-white/20 text-white' : 'bg-emerald-100 text-emerald-800'
+              }`}>
+                CE · PRO · BRV
+              </span>
+            </button>
+          )}
+
+          {canAccessPayment && (
+            <button
+              type="button"
+              onClick={() => setSubTab('payment_monitor')}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition ${
+                subTab === 'payment_monitor'
+                  ? 'bg-black text-white shadow-2xs'
+                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200 hover:text-black'
+              }`}
+            >
+              <Wallet size={14} />
+              Pembayaran
+              {paidPendingHandoverCount > 0 && (
+                <span className={`text-[10px] font-bold px-1.5 min-w-[18px] h-[18px] rounded-full inline-flex items-center justify-center ${
+                  subTab === 'payment_monitor' ? 'bg-white text-black' : 'bg-rose-500 text-white'
+                }`}>
+                  {paidPendingHandoverCount > 99 ? '99+' : paidPendingHandoverCount}
+                </span>
+              )}
+            </button>
+          )}
+
+          {canAccessReports && (
+            <button
+              type="button"
+              onClick={() => setSubTab('reports')}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition ${
+                subTab === 'reports'
+                  ? 'bg-indigo-600 text-white shadow-2xs'
+                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200 hover:text-black'
+              }`}
+            >
+              <FileBarChart2 size={14} />
+              Laporan &amp; Export
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* KONTEN SUB-TAB SUMMARY SERVICE */}
+      {subTab === 'summary_service' && (
+        <SummaryServiceView
+          tickets={tickets}
+          activeBrandFilter={activeBrandFilter}
+          onOpenTicket={ticket => setDetailTicket(ticket)}
+        />
+      )}
+
+      {/* KONTEN SUB-TAB PEMBAYARAN */}
+      {subTab === 'payment_monitor' && (
+        <ServicePaymentMonitor
+          agent={agent}
+          activeBrandFilter={activeBrandFilter}
+          setActiveTab={setActiveTab}
+          setSelectedChatTicketId={setSelectedChatTicketId}
+          embedded={true}
+        />
+      )}
+
+      {/* KONTEN SUB-TAB LAPORAN */}
+      {subTab === 'reports' && (
+        <ServiceReportsHub activeBrandFilter={activeBrandFilter} brands={brands} embedded={true} />
+      )}
+
+      {/* KONTEN SUB-TAB OVERVIEW (ROMBAK TOTAL: BERBOBOT & TANPA OVERLAP) */}
+      {subTab === 'overview' && (
+        <>
+          {/* BARIS 1: 4 KPI EKSEKUTIF (MASING-MASING PUNYA DOMAIN UNIK) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4">
+            <div className="bg-white p-4 md:p-5 rounded-2xl border border-gray-200/80 shadow-2xs flex flex-col justify-between gap-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Tiket Masuk (Inbound)</span>
+                <span className="p-2 rounded-xl bg-blue-50 text-blue-600 shrink-0"><Ticket size={16} /></span>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="text-2xl sm:text-3xl font-black text-black tabular-nums">{totalTickets}</p>
+                {selectedMonth && ticketGrowthPct != null && (
+                  <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${ticketGrowthPct >= 0 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}`}>
+                    {ticketGrowthPct >= 0 ? <TrendingUp size={11} /> : <TrendingDown size={11} />}
+                    {ticketGrowthPct >= 0 ? `+${ticketGrowthPct.toFixed(1)}%` : `${ticketGrowthPct.toFixed(1)}%`} MoM
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-gray-500 truncate">
+                <b className="text-gray-800">{customerCount}</b> Customer · <b className="text-gray-800">{internalCount}</b> Internal · <b className="text-gray-800">{repeatEntryCount}</b> 2x Masuk
+              </p>
+            </div>
+
+            <div className="bg-white p-4 md:p-5 rounded-2xl border border-gray-200/80 shadow-2xs flex flex-col justify-between gap-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Penyelesaian &amp; SLA</span>
+                <span className="p-2 rounded-xl bg-emerald-50 text-emerald-600 shrink-0"><CheckCircle2 size={16} /></span>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="text-2xl sm:text-3xl font-black text-emerald-700 tabular-nums">{completionRate.toFixed(1)}%</p>
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                  {completed} selesai
+                </span>
+              </div>
+              <p className="text-xs text-gray-500 truncate">
+                Avg selesai: <b className="text-gray-800">{avgTurnaroundDays != null ? `${avgTurnaroundDays.toFixed(1)} hr` : '-'}</b> · Batal: <b className="text-rose-700">{cancelledCount}</b>
+              </p>
+            </div>
+
+            <div className="bg-white p-4 md:p-5 rounded-2xl border border-gray-200/80 shadow-2xs flex flex-col justify-between gap-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Beban Aktif (Live)</span>
+                <span className="p-2 rounded-xl bg-amber-50 text-amber-600 shrink-0"><Clock size={16} /></span>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="text-2xl sm:text-3xl font-black text-amber-700 tabular-nums">{liveActiveTickets.length}</p>
+                <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${breachedTickets.length > 0 ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-gray-50 text-gray-600 border-gray-200'}`}>
+                  {breachedTickets.length} breach SLA
+                </span>
+              </div>
+              <p className="text-xs text-gray-500 truncate">
+                <b className={unassignedWorkshop > 0 ? 'text-rose-600' : 'text-gray-800'}>{unassignedWorkshop} belum diambil</b>
+                {' · '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (waitingPartLive > 0) {
+                      setActiveQueueTab('waiting_part');
+                      document.getElementById('action-queues-panel')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    } else {
+                      setSubTab('summary_service');
+                    }
+                  }}
+                  className={`font-bold underline decoration-amber-400/70 underline-offset-2 hover:text-amber-800 ${waitingPartLive > 0 ? 'text-amber-700' : 'text-gray-600'}`}
+                  title={waitingPartLive > 0 ? 'Lihat daftar tiket tunggu sparepart' : 'Buka Summary Service'}
+                >
+                  {waitingPartLive} tunggu part
+                </button>
+                {' · '}Saya: {myActiveLive}
+              </p>
+            </div>
+
+            <div className="bg-white p-4 md:p-5 rounded-2xl border border-gray-200/80 shadow-2xs flex flex-col justify-between gap-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Pendapatan (Tgl Selesai)</span>
+                <span className="p-2 rounded-xl bg-teal-50 text-teal-600 shrink-0"><DollarSign size={16} /></span>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="text-xl sm:text-2xl font-black text-black tabular-nums truncate">Rp {grandTotalRevenue.toLocaleString('id-ID')}</p>
+                {selectedMonth && revenueGrowthPct != null && (
+                  <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${revenueGrowthPct >= 0 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}`}>
+                    {revenueGrowthPct >= 0 ? `+${revenueGrowthPct.toFixed(1)}%` : `${revenueGrowthPct.toFixed(1)}%`} MoM
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-gray-500 truncate">
+                Kas masuk: <b className="text-teal-700">{collectionRatePct.toFixed(0)}%</b> · Piutang: <b className="text-gray-800">Rp {unpaidAmount.toLocaleString('id-ID')}</b>
               </p>
             </div>
           </div>
-          {lastUpdated && (
-            <p className="text-[10px] font-bold text-gray-400 mt-2 max-md:mt-0.5">
-              Update data terakhir: {lastUpdated.toLocaleTimeString('id-ID')}
-            </p>
-          )}
-        </div>
 
-        <div className="flex items-center gap-2 sm:gap-2.5 w-full lg:w-auto flex-wrap max-md:order-last">
-          <button 
-            onClick={fetchTickets} 
-            disabled={isLoading} 
-            title="Refresh data" 
-            className="sm:w-auto max-md:flex-1 max-md:h-11 bg-gray-50 hover:bg-gray-100 border border-gray-200 text-gray-700 px-3.5 py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-2 transition-all active:scale-95 uppercase tracking-wider disabled:opacity-50 shrink-0 shadow-xs"
-          >
-            <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''}/> {isLoading ? 'Memuat...' : 'Refresh'}
-          </button>
+          {/* BARIS 2: TREN GRAFIK VOLUME & KOMPOSISI KATEGORI (CE / PRO / BRV + GARANSI) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            {/* Tren Tiket Masuk vs Selesai */}
+            <div className="lg:col-span-7 bg-white border border-gray-200/80 rounded-2xl p-5 shadow-2xs flex flex-col justify-between gap-4">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <h3 className="text-sm font-black text-black flex items-center gap-2">
+                    <BarChart3 size={16} className="text-blue-600" />
+                    {selectedMonth ? `Tren Harian (${formatMonthLabel(selectedMonth)})` : 'Tren 12 Bulan Terakhir'}
+                  </h3>
+                  <p className="text-xs text-gray-500">Perbandingan tiket masuk vs unit selesai service</p>
+                </div>
+                <div className="flex items-center gap-3 text-[11px] font-bold">
+                  <span className="inline-flex items-center gap-1.5 text-gray-700"><span className="w-2.5 h-2.5 rounded-xs bg-blue-600" /> Masuk</span>
+                  <span className="inline-flex items-center gap-1.5 text-gray-700"><span className="w-2.5 h-2.5 rounded-xs bg-emerald-500" /> Selesai</span>
+                </div>
+              </div>
 
-          {/* Month Navigation Controls */}
-          <div className="max-md:basis-full max-md:order-first max-md:h-11 max-md:justify-between sm:w-auto flex items-center gap-1 bg-gray-50 p-1 rounded-xl border border-gray-200">
-            <button
-              onClick={() => setSelectedMonth(getPrevMonthKey(selectedMonth || currentMonthStr))}
-              title="Bulan Sebelumnya"
-              className="p-1.5 hover:bg-white rounded-lg text-gray-500 hover:text-black transition"
-            >
-              <ChevronLeft size={16} />
-            </button>
-            <div className="flex items-center gap-1.5 px-2 min-w-0">
-              <CalendarDays size={15} className="text-blue-600 shrink-0" />
-              <input
-                type="month"
-                value={selectedMonth}
-                onChange={(e) => setSelectedMonth(e.target.value)}
-                className="bg-transparent text-xs max-md:!text-sm font-black text-gray-800 outline-none cursor-pointer min-w-0 w-full"
-              />
-            </div>
-            <button
-              onClick={() => setSelectedMonth(getNextMonthKey(selectedMonth || currentMonthStr))}
-              title="Bulan Berikutnya"
-              className="p-1.5 hover:bg-white rounded-lg text-gray-500 hover:text-black transition"
-            >
-              <ChevronRight size={16} />
-            </button>
-          </div>
-
-          {selectedMonth ? (
-            <button
-              onClick={() => setSelectedMonth('')}
-              className="max-md:flex-1 sm:w-auto px-3.5 py-2.5 max-md:h-11 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold transition whitespace-nowrap"
-            >
-              Semua Waktu
-            </button>
-          ) : (
-            <button
-              onClick={() => setSelectedMonth(currentMonthStr)}
-              className="max-md:flex-1 sm:w-auto px-3.5 py-2.5 max-md:h-11 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-xl text-xs font-bold transition whitespace-nowrap"
-            >
-              Bulan Ini
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Periode Banner Indikator */}
-      <div className="flex flex-wrap items-center justify-between gap-3 max-md:gap-2 bg-blue-50/70 border border-blue-100 px-5 max-md:px-4 py-3 rounded-xl text-xs">
-        <div className="flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-blue-600 shrink-0" />
-          <p className="font-bold text-blue-900">
-            Menampilkan Analitik: <b className="font-black text-blue-950 uppercase">{formatMonthLabel(selectedMonth)}</b>
-            {selectedMonth && prevMonthKey && (
-              <span className="text-blue-700 font-medium ml-1.5 hidden sm:inline">
-                (Dibandingkan dengan {formatMonthLabel(prevMonthKey)})
-              </span>
-            )}
-          </p>
-        </div>
-        <div className="flex items-center gap-3 text-[11px] font-black uppercase tracking-wider text-blue-800 flex-wrap">
-          <span>{totalTickets} Tiket Terdata</span>
-          <span>•</span>
-          <span>{completionRate.toFixed(1)}% Tingkat Selesai</span>
-          {breachedTickets.length > 0 && (
-            <>
-              <span>•</span>
-              <span className="text-rose-600 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full flex items-center gap-1">
-                <AlertTriangle size={11} /> {breachedTickets.length} Melewati Batas SLA
-              </span>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* STAT CARDS DENGAN PERSENTASE & PENILAIAN RATA-RATA */}
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4">
-        {/* 1. Total Tiket */}
-        <StatCard 
-          title="Total Tiket" 
-          count={totalTickets} 
-          subtitle={selectedMonth ? `Masuk di ${formatMonthLabel(selectedMonth)} (100%)` : 'Total Keseluruhan (100%)'} 
-          badge={
-            selectedMonth && ticketGrowthPct != null ? (
-              <span className={`inline-flex items-center gap-1 text-[10px] font-black px-2.5 py-1 rounded-full ${ticketGrowthPct >= 0 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}`}>
-                {ticketGrowthPct >= 0 ? <TrendingUp size={12}/> : <TrendingDown size={12}/>}
-                {ticketGrowthPct >= 0 ? `+${ticketGrowthPct.toFixed(1)}%` : `${ticketGrowthPct.toFixed(1)}%`} MoM
-              </span>
-            ) : (
-              <span className="text-[10px] font-black px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-                100% Terdata
-              </span>
-            )
-          }
-          icon={Ticket} 
-          colorClass="bg-blue-50 text-blue-600 border border-blue-100" 
-        />
-
-        {/* 2. Tiket Sudah Selesai */}
-        <StatCard 
-          title="Sudah Selesai" 
-          count={`${completed} Tiket`} 
-          subtitle={`${completionRate.toFixed(1)}% dari total tiket masuk`} 
-          badge={
-            <span className="inline-flex items-center gap-1 text-[10px] font-black px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
-              <CheckCircle2 size={12}/> {completionRate.toFixed(1)}% Selesai
-            </span>
-          }
-          icon={CheckCircle2} 
-          colorClass="bg-emerald-50 text-emerald-600 border border-emerald-100" 
-        />
-
-        {/* 3. Tiket Belum Selesai */}
-        <StatCard 
-          title="Belum Selesai" 
-          count={`${uncompleted} Tiket`} 
-          subtitle={`${uncompletedRate.toFixed(1)}% dalam antrean & pengerjaan`} 
-          badge={
-            <span className={`inline-flex items-center gap-1 text-[10px] font-black px-2.5 py-1 rounded-full ${uncompleted > 0 ? 'bg-amber-100 text-amber-800 border border-amber-200' : 'bg-gray-100 text-gray-500'}`}>
-              <Clock size={12}/> {uncompletedRate.toFixed(1)}% Pending
-            </span>
-          }
-          icon={Clock} 
-          colorClass="bg-amber-50 text-amber-600 border border-amber-100" 
-        />
-
-        {/* 4. Penilaian Rata-rata */}
-        <StatCard 
-          title="Penilaian Rata-rata" 
-          count={performanceEval.label} 
-          subtitle={`Skor: ${completionRate.toFixed(1)}/100 • Grade ${performanceEval.grade}`} 
-          badge={
-            <span className={`inline-flex items-center gap-1 text-[10px] font-black px-2.5 py-1 rounded-full border ${performanceEval.badgeClass}`}>
-              <Activity size={12}/> Grade {performanceEval.grade}
-            </span>
-          }
-          icon={Activity} 
-          colorClass="bg-indigo-50 text-indigo-600 border border-indigo-100" 
-        />
-      </div>
-
-      {/* [+] RINGKASAN PENILAIAN RATA-RATA & RASIO SUDAH VS BELUM SELESAI */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white p-6 max-md:p-4 rounded-2xl shadow-sm border border-slate-800">
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-4">
-          <div>
-            <div className="flex flex-wrap items-center gap-2 mb-1.5">
-              <span className={`text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-md border ${performanceEval.badgeClass}`}>
-                Penilaian Kinerja: {performanceEval.label}
-              </span>
-              <span className="text-xs text-indigo-200 font-bold bg-white/10 px-2.5 py-0.5 rounded-md border border-white/10">
-                Skor Efektivitas: <strong className="text-white">{completionRate.toFixed(1)} / 100</strong>
-              </span>
-            </div>
-            <h3 className="text-base font-black text-white">Rasio Evaluasi Tiket: Sudah Selesai vs Belum Selesai</h3>
-            <p className="text-xs text-slate-300 mt-1">{performanceEval.description}</p>
-          </div>
-          <div className="flex items-center gap-4 shrink-0 bg-white/10 px-4 py-2.5 rounded-xl border border-white/10 backdrop-blur-sm">
-            <div className="text-right">
-              <span className="text-[10px] text-emerald-300 font-extrabold uppercase tracking-wider block">Sudah Selesai</span>
-              <span className="text-base font-black text-emerald-400">{completed} ({completionRate.toFixed(1)}%)</span>
-            </div>
-            <div className="h-7 w-px bg-white/20" />
-            <div>
-              <span className="text-[10px] text-amber-300 font-extrabold uppercase tracking-wider block">Belum Selesai</span>
-              <span className="text-base font-black text-amber-400">{uncompleted} ({uncompletedRate.toFixed(1)}%)</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Visual Dual Progress Bar */}
-        <div className="space-y-2">
-          <div className="w-full h-3.5 bg-white/10 rounded-full overflow-hidden flex p-0.5 border border-white/10">
-            <div
-              style={{ width: `${completionRate}%` }}
-              title={`Sudah Selesai: ${completionRate.toFixed(1)}%`}
-              className="h-full bg-emerald-500 rounded-full transition-all"
-            />
-            <div
-              style={{ width: `${uncompletedRate}%` }}
-              title={`Belum Selesai: ${uncompletedRate.toFixed(1)}%`}
-              className="h-full bg-amber-500 rounded-full transition-all ml-1"
-            />
-          </div>
-          <div className="flex flex-wrap justify-between items-center text-[11px] font-bold text-slate-300 px-1 gap-2">
-            <span className="flex items-center gap-1.5 text-emerald-400">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
-              Sudah Selesai: <strong>{completionRate.toFixed(1)}%</strong> ({completed} dari {totalTickets} tiket)
-            </span>
-            <span className="flex items-center gap-1.5 text-amber-400">
-              <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" />
-              Belum Selesai: <strong>{uncompletedRate.toFixed(1)}%</strong> ({uncompleted} dari {totalTickets} tiket)
-            </span>
-          </div>
-        </div>
-
-        {/* Sub-status operasional antrean & tugas aktif */}
-        <div className="mt-4 pt-3.5 border-t border-white/10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
-          <div className="flex items-center justify-between bg-white/5 px-3.5 py-2 rounded-xl border border-white/10">
-            <span className="text-slate-300">Antrean Belum Ada Teknisi:</span>
-            <span className={`font-black ${unassigned > 0 ? 'text-red-400' : 'text-slate-300'}`}>
-              {unassigned} tiket ({unassignedRate.toFixed(1)}%)
-            </span>
-          </div>
-          <div className="flex items-center justify-between bg-white/5 px-3.5 py-2 rounded-xl border border-white/10">
-            <span className="text-slate-300">Beban Tiket Aktif Saya:</span>
-            <span className="font-black text-orange-400">
-              {myActive} tiket ({myActiveShare.toFixed(1)}% tim)
-            </span>
-          </div>
-          <div className="flex items-center justify-between bg-white/5 px-3.5 py-2 rounded-xl border border-white/10">
-            <span className="text-slate-300">Total Basis Tiket:</span>
-            <span className="font-black text-indigo-300">
-              {totalTickets} unit (100.0%)
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* [+] RINCIAN STATUS & DISTRIBUSI PERSENTASE */}
-      <div className="bg-white border border-gray-100 rounded-2xl shadow-sm p-6">
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-4">
-          <div>
-            <h3 className="text-sm font-black uppercase tracking-widest text-black flex items-center gap-2">
-              <Layers size={16} className="text-violet-600" /> Distribusi Alur Status Tiket
-            </h3>
-            <p className="text-xs text-gray-400 font-medium">Persentase pengerjaan di setiap tahap operasional</p>
-          </div>
-          <span className="text-xs font-black text-violet-700 bg-violet-50 border border-violet-100 px-3 py-1 rounded-lg">
-            Total {totalTickets} Tiket
-          </span>
-        </div>
-
-        <div className="w-full h-3 bg-gray-100 rounded-full overflow-hidden flex mb-4">
-          <div style={{ width: `${statusStats.done.pct}%` }} title={`Selesai: ${statusStats.done.pct.toFixed(1)}%`} className="h-full bg-emerald-500 transition-all" />
-          <div style={{ width: `${statusStats.workshop.pct}%` }} title={`Teknisi: ${statusStats.workshop.pct.toFixed(1)}%`} className="h-full bg-sky-500 transition-all" />
-          <div style={{ width: `${statusStats.pricing.pct}%` }} title={`Konfirmasi Biaya: ${statusStats.pricing.pct.toFixed(1)}%`} className="h-full bg-purple-500 transition-all" />
-          <div style={{ width: `${statusStats.consult.pct}%` }} title={`Konsultasi & Transit: ${statusStats.consult.pct.toFixed(1)}%`} className="h-full bg-blue-400 transition-all" />
-          <div style={{ width: `${statusStats.cancelled.pct}%` }} title={`Dibatalkan: ${statusStats.cancelled.pct.toFixed(1)}%`} className="h-full bg-red-400 transition-all" />
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 pt-1">
-          <div className="bg-emerald-50/70 border border-emerald-100 p-3 rounded-xl">
-            <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 block">Selesai / Pickup</span>
-            <div className="flex items-baseline gap-1.5 mt-1">
-              <span className="text-lg font-black text-emerald-900">{statusStats.done.count}</span>
-              <span className="text-xs font-bold text-emerald-600">({statusStats.done.pct.toFixed(1)}%)</span>
-            </div>
-          </div>
-          <div className="bg-sky-50/70 border border-sky-100 p-3 rounded-xl">
-            <span className="text-[10px] font-black uppercase tracking-wider text-sky-700 block">Pengerjaan Teknisi</span>
-            <div className="flex items-baseline gap-1.5 mt-1">
-              <span className="text-lg font-black text-sky-900">{statusStats.workshop.count}</span>
-              <span className="text-xs font-bold text-sky-600">({statusStats.workshop.pct.toFixed(1)}%)</span>
-            </div>
-          </div>
-          <div className="bg-purple-50/70 border border-purple-100 p-3 rounded-xl">
-            <span className="text-[10px] font-black uppercase tracking-wider text-purple-700 block">Konfirmasi Biaya</span>
-            <div className="flex items-baseline gap-1.5 mt-1">
-              <span className="text-lg font-black text-purple-900">{statusStats.pricing.count}</span>
-              <span className="text-xs font-bold text-purple-600">({statusStats.pricing.pct.toFixed(1)}%)</span>
-            </div>
-          </div>
-          <div className="bg-blue-50/70 border border-blue-100 p-3 rounded-xl">
-            <span className="text-[10px] font-black uppercase tracking-wider text-blue-700 block">Konsultasi / Transit</span>
-            <div className="flex items-baseline gap-1.5 mt-1">
-              <span className="text-lg font-black text-blue-900">{statusStats.consult.count}</span>
-              <span className="text-xs font-bold text-blue-600">({statusStats.consult.pct.toFixed(1)}%)</span>
-            </div>
-          </div>
-          <div className="bg-red-50/70 border border-red-100 p-3 rounded-xl">
-            <span className="text-[10px] font-black uppercase tracking-wider text-red-700 block">Batal / Ditolak</span>
-            <div className="flex items-baseline gap-1.5 mt-1">
-              <span className="text-lg font-black text-red-900">{statusStats.cancelled.count}</span>
-              <span className="text-xs font-bold text-red-600">({statusStats.cancelled.pct.toFixed(1)}%)</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* [+] TIKET MELEWATI BATAS SLA — DIPINDAHKAN DARI DISPATCHER CENTER */}
-      {breachedTickets.length > 0 && (
-        <div className="bg-white border-2 border-rose-300 rounded-2xl shadow-sm overflow-hidden">
-          <div className="p-4 sm:p-5 border-b border-rose-200 bg-rose-50 flex items-center justify-between flex-wrap gap-2">
-            <div className="flex items-center gap-2.5">
-              <AlertTriangle size={18} className="text-rose-600" />
-              <div>
-                <h3 className="font-black text-rose-800 text-sm uppercase tracking-widest flex items-center gap-2">
-                  Tiket Melewati Batas SLA — Butuh Perhatian Segera
-                  <span className="text-[10px] font-black bg-rose-600 text-white px-2 py-0.5 rounded-full">
-                    {breachedTickets.length} Unit
-                  </span>
-                </h3>
-                <p className="text-[11px] text-rose-700/80 font-medium mt-0.5">
-                  Tiket aktif yang total umurnya &ge; 48 jam atau fase pengerjaan teknisi &ge; 24 jam belum selesai.
-                </p>
+              <div className="h-[230px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={trendData} margin={{ top: 6, right: 8, left: -18, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
+                    <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#64748B' }} axisLine={false} tickLine={false} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: '#64748B' }} axisLine={false} tickLine={false} />
+                    <Tooltip
+                      contentStyle={{ borderRadius: 12, borderColor: '#E2E8F0', fontSize: 12 }}
+                      cursor={{ fill: '#F8FAFC' }}
+                    />
+                    <Bar dataKey="masuk" name="Tiket Masuk" fill="#2563EB" radius={[4, 4, 0, 0]} maxBarSize={18} />
+                    <Bar dataKey="selesai" name="Selesai" fill="#10B981" radius={[4, 4, 0, 0]} maxBarSize={18} />
+                  </BarChart>
+                </ResponsiveContainer>
               </div>
             </div>
-            <button
-              onClick={() => setActiveTab('kanban')}
-              className="text-xs font-bold text-rose-700 hover:text-rose-900 bg-white border border-rose-200 px-3.5 py-2 rounded-xl hover:bg-rose-100 transition shadow-xs flex items-center gap-1.5"
-            >
-              <span>Buka di Dispatcher Center</span>
-              <span>→</span>
-            </button>
-          </div>
-          <div className="p-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
-            {breachedTickets.slice(0, 12).map(t => {
-              const ageDays = getTicketAgeDays(t);
-              return (
-                <div
-                  key={t.id}
-                  className="p-4 rounded-xl border border-rose-200 bg-rose-50/50 hover:bg-rose-100/60 transition flex flex-col justify-between gap-3 shadow-2xs"
-                >
-                  <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <span className="font-mono text-[10px] font-black text-rose-700 bg-white border border-rose-200 px-2 py-0.5 rounded">
-                        #{t.id.slice(0, 10)}
-                      </span>
-                      <span className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-rose-600 text-white">
-                        {ageDays > 0 ? `Umur: ${ageDays} Hari` : 'SLA Terlewat'}
-                      </span>
-                    </div>
-                    <h4 className="font-bold text-xs text-gray-900 truncate">
-                      {t.productName}
-                    </h4>
-                    <div className="text-[11px] text-gray-500 font-medium flex items-center gap-1.5 mt-0.5 flex-wrap">
-                      <span>{t.userName || 'Walk-In'}</span>
-                      <span>·</span>
-                      <span className="text-gray-700 font-bold">📍 {t.location || t.originStore || 'Pusat'}</span>
-                      {t.serialNumber && t.serialNumber !== '-' && (
-                        <>
-                          <span>·</span>
-                          <span className="font-mono text-gray-400">SN: {t.serialNumber}</span>
-                        </>
-                      )}
-                    </div>
-                    <div className="mt-2 text-[10px] text-rose-800 font-semibold flex items-center gap-1 bg-white/80 border border-rose-100 rounded-lg px-2 py-1 flex-wrap">
-                      <Clock size={11} className="text-rose-600" />
-                      <span>Status: <strong className="font-black text-black">{t.status}</strong></span>
-                      {t.agentEmail && (
-                        <>
-                          <span>·</span>
-                          <span>Teknisi: <strong className="text-indigo-600">{t.agentName || t.agentEmail.split('@')[0]}</strong></span>
-                        </>
-                      )}
-                    </div>
-                  </div>
 
-                  <div className="pt-2 border-t border-rose-200/60 flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedChatTicketId(t.id);
-                        setActiveTab('admin_chat');
-                      }}
-                      className="flex-1 text-center py-1.5 bg-white hover:bg-gray-50 border border-rose-200 text-rose-700 rounded-lg text-[10px] font-black uppercase tracking-wider transition"
-                    >
-                      Buka Chat
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('kanban')}
-                      className="flex-1 text-center py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[10px] font-black uppercase tracking-wider transition shadow-xs"
-                    >
-                      Buka di Papan
-                    </button>
-                  </div>
+            {/* Komposisi Kategori CE/PRO/BRV & Garansi/Non-Garansi */}
+            <div className="lg:col-span-5 bg-white border border-gray-200/80 rounded-2xl p-5 shadow-2xs flex flex-col justify-between gap-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-black text-black flex items-center gap-2">
+                    <Headphones size={16} className="text-emerald-600" /> Komposisi Layanan
+                  </h3>
+                  <p className="text-xs text-gray-500">Breakdown kategori CE, PRO, BRV &amp; tipe klaim</p>
                 </div>
-              );
-            })}
-          </div>
-          {breachedTickets.length > 12 && (
-            <div className="p-3 bg-rose-50/50 border-t border-rose-200 text-center">
-              <button
-                type="button"
-                onClick={() => setActiveTab('kanban')}
-                className="text-xs font-bold text-rose-700 hover:underline"
-              >
-                + Lihat {breachedTickets.length - 12} tiket lainnya di Dispatcher Center →
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* [+] Penawaran Ditolak — Butuh Negosiasi CS */}
-      {rejectedOffers.length > 0 && (
-        <div className="bg-white border-2 border-red-300 rounded-2xl shadow-sm overflow-hidden">
-          <div className="p-5 border-b border-red-200 bg-red-50 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <AlertTriangle size={18} className="text-red-600" />
-              <h3 className="font-black text-red-800 text-sm uppercase tracking-widest">Penawaran Ditolak — Butuh Negosiasi CS</h3>
-              <span className="text-[10px] font-black bg-red-600 text-white px-2 py-0.5 rounded-full">{rejectedOffers.length}</span>
-            </div>
-            <span className="text-[10px] font-black uppercase tracking-widest text-red-700">Perlu Tindakan After Sales</span>
-          </div>
-          <div className="p-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
-            {rejectedOffers.map(t => (
-              <button
-                key={t.id}
-                onClick={() => { setSelectedChatTicketId(t.id); setActiveTab('admin_chat'); }}
-                className="text-left p-4 rounded-xl border border-red-200 bg-red-50/60 hover:bg-red-100/70 hover:border-red-400 transition hover:-translate-y-0.5"
-              >
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[10px] font-black uppercase tracking-widest bg-white text-red-700 px-2 py-0.5 rounded-md border border-red-200">#{t.id.slice(-6)}</span>
-                  <span className="text-[9px] font-black uppercase tracking-widest text-red-600 bg-red-100 px-2 py-0.5 rounded border border-red-200">Ditolak Customer</span>
-                </div>
-                <p className="text-sm font-bold text-black truncate">{t.userName || t.userEmail || 'Pelanggan'}</p>
-                <p className="text-xs text-red-700 font-bold mt-0.5">Penawaran: Rp {Number(t.totalCost || t.repairCost || t.cost || 0).toLocaleString('id-ID')}</p>
-                {t.rejectionReason && (
-                  <p className="text-[11px] text-gray-600 italic mt-1 line-clamp-1">Alasan: "{t.rejectionReason}"</p>
-                )}
-                <div className="mt-2.5 pt-2 border-t border-red-200 flex items-center justify-between text-[10px] font-black uppercase text-red-700">
-                  <span className="flex items-center gap-1"><MessageCircle size={12}/> Klik untuk Negosiasi CS</span>
-                  <span>→</span>
-                </div>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* [+] Cancel Perbaikan — Sedang di Teknisi untuk Copot Part */}
-      {cancelPerbaikanTickets.length > 0 && (
-        <div className="bg-white border-2 border-amber-300 rounded-2xl shadow-sm overflow-hidden">
-          <div className="p-5 border-b border-amber-200 bg-amber-50 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Wrench size={18} className="text-amber-600" />
-              <h3 className="font-black text-amber-800 text-sm uppercase tracking-widest">Cancel Perbaikan — Unit di Teknisi (Copot Part)</h3>
-              <span className="text-[10px] font-black bg-amber-600 text-white px-2 py-0.5 rounded-full">{cancelPerbaikanTickets.length}</span>
-            </div>
-            <span className="text-[10px] font-black uppercase tracking-widest text-amber-700">Menunggu Konfirmasi Teknisi</span>
-          </div>
-          <div className="p-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
-            {cancelPerbaikanTickets.map(t => (
-              <button
-                key={t.id}
-                onClick={() => { setSelectedChatTicketId(t.id); setActiveTab('admin_chat'); }}
-                className="text-left p-4 rounded-xl border border-amber-200 bg-amber-50/60 hover:bg-amber-100/70 hover:border-amber-400 transition hover:-translate-y-0.5"
-              >
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[10px] font-black uppercase tracking-widest bg-white text-amber-800 px-2 py-0.5 rounded-md border border-amber-200">#{t.id.slice(-6)}</span>
-                  <span className="text-[9px] font-black uppercase tracking-widest text-amber-700 bg-amber-100 px-2 py-0.5 rounded border border-amber-300">Copot Sparepart</span>
-                </div>
-                <p className="text-sm font-bold text-black truncate">{t.userName || t.userEmail || 'Pelanggan'}</p>
-                <p className="text-xs text-gray-600 font-medium mt-0.5">{t.productName || 'Perangkat'}</p>
-                <p className="text-[10px] text-amber-800 font-bold mt-1">Teknisi: {t.agentName || (t.agentEmail ? t.agentEmail.split('@')[0] : 'Belum Ditugaskan')}</p>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* [+] Reminder Pengiriman Terjadwal ke Cabang */}
-      {scheduledShipments.length > 0 && (
-        <div className="bg-white border border-amber-200 rounded-2xl shadow-sm overflow-hidden">
-          <div className="p-5 border-b border-amber-100 bg-amber-50 flex items-center gap-2">
-            <Truck size={18} className="text-amber-600" />
-            <h3 className="font-black text-amber-700 text-sm uppercase tracking-widest">Pengiriman Terjadwal ke Cabang</h3>
-            <span className="text-[10px] font-black bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full">{scheduledShipments.length}</span>
-          </div>
-          <div className="p-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
-            {scheduledShipments.map(t => {
-              const isOverdue = t.scheduledShipDate < todayStr;
-              const isToday = t.scheduledShipDate === todayStr;
-              const dateLabel = new Date(t.scheduledShipDate).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
-              return (
                 <button
-                  key={t.id}
-                  onClick={() => { setSelectedChatTicketId(t.id); setActiveTab('admin_chat'); }}
-                  className={`text-left p-4 rounded-xl border transition hover:-translate-y-0.5 ${isOverdue ? 'bg-red-50 border-red-200 hover:border-red-400' : isToday ? 'bg-amber-50 border-amber-300 hover:border-amber-500' : 'bg-gray-50 border-gray-200 hover:border-gray-400'}`}
+                  type="button"
+                  onClick={() => setSubTab('summary_service')}
+                  className="text-[11px] font-bold text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1 rounded-lg transition"
                 >
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-[10px] font-black uppercase tracking-widest bg-white px-2 py-0.5 rounded-md border border-gray-200">#{t.id.slice(-6)}</span>
-                    <span className={`text-[9px] font-black uppercase tracking-widest ${isOverdue ? 'text-red-600' : isToday ? 'text-amber-600' : 'text-gray-500'}`}>
-                      {isOverdue ? 'Terlewat' : isToday ? 'Hari Ini' : dateLabel}
-                    </span>
-                  </div>
-                  <p className="text-sm font-bold text-black truncate">{t.userName || t.userEmail || 'Pelanggan'}</p>
-                  <p className="text-xs text-gray-500 font-medium flex items-center gap-1 mt-0.5"><MapPin size={11}/> {t.scheduledShipStore}{isOverdue || isToday ? ` · ${dateLabel}` : ''}</p>
+                  Matriks Lengkap →
                 </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
+              </div>
 
-      {/* [+] Cancel Fee Belum Dibayar — dulu nggak ada tempat mana pun yang nunjukin
-          ini, tiket bisa nyangkut berminggu-minggu tanpa ada yang follow-up customer. */}
-      {unpaidCancelFees.length > 0 && (
-        <div className="bg-white border border-red-200 rounded-2xl shadow-sm overflow-hidden">
-          <div className="p-5 border-b border-red-100 bg-red-50 flex items-center gap-2">
-            <DollarSign size={18} className="text-red-600" />
-            <h3 className="font-black text-red-700 text-sm uppercase tracking-widest">Cancel Fee Belum Dibayar</h3>
-            <span className="text-[10px] font-black bg-red-100 text-red-700 px-2 py-0.5 rounded-full">{unpaidCancelFees.length}</span>
-          </div>
-          <div className="p-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
-            {unpaidCancelFees.map(t => (
-              <button
-                key={t.id}
-                onClick={() => { setSelectedChatTicketId(t.id); setActiveTab('admin_chat'); }}
-                className={`text-left p-4 rounded-xl border transition hover:-translate-y-0.5 ${t._ageDays >= 7 ? 'bg-red-50 border-red-200 hover:border-red-400' : 'bg-gray-50 border-gray-200 hover:border-gray-400'}`}
-              >
-                <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[10px] font-black uppercase tracking-widest bg-white px-2 py-0.5 rounded-md border border-gray-200">#{t.id.slice(-6)}</span>
-                  <span className={`text-[9px] font-black uppercase tracking-widest ${t._ageDays >= 7 ? 'text-red-600' : 'text-gray-500'}`}>{t._ageDays} hari</span>
+              <div className="space-y-3">
+                {categoryBreakdown.map(cat => (
+                  <div key={cat.category} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="font-black text-black bg-gray-100 px-2 py-0.5 rounded-md w-11 text-center">
+                          {cat.category}
+                        </span>
+                        <span className="font-bold text-gray-800 tabular-nums">{cat.total} unit</span>
+                        <span className="text-[11px] text-gray-400">({cat.sharePct.toFixed(0)}%)</span>
+                      </div>
+                      <span className="text-[11px] font-bold text-emerald-700 tabular-nums">
+                        {cat.finishPct.toFixed(0)}% selesai
+                      </span>
+                    </div>
+                    <div className="w-full h-2 bg-gray-100 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          cat.category === 'CE' ? 'bg-blue-600' : cat.category === 'PRO' ? 'bg-violet-600' : 'bg-amber-500'
+                        }`}
+                        style={{ width: `${cat.sharePct}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 pt-3 border-t border-gray-100 text-xs">
+                <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-100">
+                  <p className="text-[10px] font-bold text-amber-800 uppercase">Garansi</p>
+                  <p className="text-base font-black text-amber-950 tabular-nums">{outcomeComposition.warranty}</p>
+                  <p className="text-[10px] text-amber-800 truncate">{outcomeComposition.replace} Replace · {outcomeComposition.serviceParts} Part</p>
                 </div>
-                <p className="text-sm font-bold text-black truncate">{t.userName || t.userEmail || 'Pelanggan'}</p>
-                <p className="text-xs text-gray-500 font-medium mt-0.5">Cancel Fee: Rp {Number(t.cancelFee || 0).toLocaleString('id-ID')}</p>
-              </button>
-            ))}
+                <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-100">
+                  <p className="text-[10px] font-bold text-emerald-800 uppercase">Non-Garansi</p>
+                  <p className="text-base font-black text-emerald-950 tabular-nums">{outcomeComposition.nonWarranty}</p>
+                  <p className="text-[10px] text-emerald-800 truncate">{outcomeComposition.repairable} Repair · {outcomeComposition.voidCnt} Void</p>
+                </div>
+                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80">
+                  <p className="text-[10px] font-bold text-slate-600 uppercase">Asal Unit</p>
+                  <p className="text-base font-black text-slate-900 tabular-nums">{outcomeComposition.local}/{outcomeComposition.overseas}</p>
+                  <p className="text-[10px] text-slate-600 truncate">Lokal / Overseas</p>
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
-      )}
 
-      {/* Breakdown Kustomer vs Stok Internal */}
-      <div className="bg-white border border-gray-100 rounded-2xl shadow-sm p-5 flex flex-col sm:flex-row items-start sm:items-center gap-4">
-        <p className="text-[10px] font-black uppercase tracking-widest text-gray-400 shrink-0">Komposisi Tiket</p>
-        <div className="flex-1 flex flex-wrap gap-3 items-center">
-          <div className="flex items-center gap-2 bg-blue-50 border border-blue-100 px-4 py-2 rounded-xl">
-            <span className="text-[10px] font-black uppercase tracking-widest text-blue-600">Tiket Kustomer</span>
-            <span className="text-lg font-black text-blue-700">{customerTickets.length}</span>
-            <span className="text-xs font-bold text-blue-600">({customerPct.toFixed(1)}%)</span>
-          </div>
-          <div className="flex items-center gap-2 bg-red-50 border border-red-100 px-4 py-2 rounded-xl">
-            <span className="text-[10px] font-black uppercase tracking-widest text-red-600">Stok Internal</span>
-            <span className="text-lg font-black text-red-700">{internalTickets.length}</span>
-            <span className="text-xs font-bold text-red-600">({internalPct.toFixed(1)}%)</span>
-            {activeInternalTickets.length > 0 && (
-              <span className="text-[9px] font-black uppercase text-red-500 bg-red-100 border border-red-200 px-1.5 py-0.5 rounded-full">{activeInternalTickets.length} aktif</span>
-            )}
-          </div>
-          <div className="flex-1 h-3 bg-gray-100 rounded-full overflow-hidden flex min-w-[100px]">
-            <div style={{ width: `${totalTickets > 0 ? customerPct : 50}%` }} title={`Kustomer: ${customerPct.toFixed(1)}%`} className="h-full bg-blue-400 transition-all" />
-            <div style={{ width: `${totalTickets > 0 ? internalPct : 50}%` }} title={`Internal: ${internalPct.toFixed(1)}%`} className="h-full bg-red-400 transition-all" />
-          </div>
-        </div>
-      </div>
+          {/* BARIS 3: PERFORMA CABANG & PIPELINE + ACTION ALERTS */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+            {/* Performa per Cabang / Lokasi */}
+            <div className="lg:col-span-6 bg-white border border-gray-200/80 rounded-2xl shadow-2xs overflow-hidden flex flex-col">
+              <div className="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between gap-2 bg-gray-50/70">
+                <div>
+                  <h3 className="text-sm font-black text-black flex items-center gap-2">
+                    <Store size={16} className="text-indigo-600" /> Beban &amp; Performa per Cabang
+                  </h3>
+                  <p className="text-xs text-gray-500">Distribusi volume masuk, antrean live, &amp; revenue cabang</p>
+                </div>
+                {storeBreakdown.length > 6 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllStores(v => !v)}
+                    className="text-[11px] font-bold text-gray-700 hover:text-black bg-white border border-gray-200 px-2.5 py-1 rounded-lg transition shrink-0"
+                  >
+                    {showAllStores ? 'Ringkas (6)' : `Semua (${storeBreakdown.length})`}
+                  </button>
+                )}
+              </div>
 
-      {/* [+] FINANCE ANALYTICS SECTION */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 bg-white border border-gray-100 rounded-2xl shadow-sm p-6">
-           <div className="flex justify-between items-center mb-6">
-             <h3 className="text-sm font-black uppercase tracking-widest text-black flex items-center gap-2">
-               <DollarSign size={18} className="text-emerald-500"/> Ringkasan Pendapatan &amp; Finansial
-               <span className="text-[9px] font-bold text-gray-400 normal-case tracking-normal">(berdasarkan tgl selesai / batal)</span>
-             </h3>
-             {selectedMonth && revenueGrowthPct != null && (
-               <span className={`inline-flex items-center gap-1 text-[10px] font-black px-2.5 py-1 rounded-full ${revenueGrowthPct >= 0 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}`}>
-                 {revenueGrowthPct >= 0 ? <TrendingUp size={12}/> : <TrendingDown size={12}/>}
-                 {revenueGrowthPct >= 0 ? `+${revenueGrowthPct.toFixed(1)}%` : `${revenueGrowthPct.toFixed(1)}%`} MoM
-               </span>
-             )}
-           </div>
+              <div className={`overflow-x-auto flex-1 ${showAllStores ? 'max-h-[340px] overflow-y-auto custom-scrollbar' : ''}`}>
+                <table className="w-full text-xs">
+                  <thead className="sticky top-0 bg-gray-50 z-10">
+                    <tr className="border-b border-gray-100 text-gray-500">
+                      <th className="text-left px-4 py-2.5 font-bold">Cabang</th>
+                      <th className="text-right px-3 py-2.5 font-bold">Masuk</th>
+                      <th className="text-right px-3 py-2.5 font-bold">Selesai</th>
+                      <th className="text-right px-3 py-2.5 font-bold">Aktif Live</th>
+                      <th className="text-right px-3 py-2.5 font-bold">Avg Hari</th>
+                      <th className="text-right px-4 py-2.5 font-bold">Revenue</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {storeBreakdown.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="text-center py-8 text-gray-400 font-semibold">Belum ada data cabang</td>
+                      </tr>
+                    ) : (
+                      (showAllStores ? storeBreakdown : storeBreakdown.slice(0, 6)).map(row => (
+                        <tr key={row.store} className="hover:bg-gray-50">
+                          <td className="px-4 py-2.5 font-bold text-black flex items-center gap-1.5 whitespace-nowrap">
+                            <MapPin size={12} className="text-blue-600 shrink-0" />
+                            <span>{row.store}</span>
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-bold tabular-nums">{row.inbound}</td>
+                          <td className="px-3 py-2.5 text-right text-emerald-700 font-bold tabular-nums">{row.done}</td>
+                          <td className="px-3 py-2.5 text-right tabular-nums">
+                            <span className={`px-1.5 py-0.5 rounded font-bold ${row.activeLive > 0 ? 'bg-amber-50 text-amber-800' : 'text-gray-400'}`}>
+                              {row.activeLive}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-right text-gray-600 tabular-nums">
+                            {row.avgDays != null ? `${row.avgDays.toFixed(1)} hr` : '-'}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-bold text-black tabular-nums whitespace-nowrap">
+                            Rp {row.revenue.toLocaleString('id-ID')}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
 
-           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
-              <div className="p-4 bg-emerald-50 rounded-xl border border-emerald-100">
-                 <p className="text-[10px] font-bold text-emerald-600 uppercase tracking-widest mb-1">Total Revenue (Berbayar)</p>
-                 <p className="text-xl sm:text-2xl font-black text-emerald-700">Rp {grandTotalRevenue.toLocaleString('id-ID')}</p>
-                 {revenueGrowthPct != null && (
-                   <p className={`text-[10px] font-bold mt-1 ${revenueGrowthPct >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                     {revenueGrowthPct >= 0 ? `▲ +${revenueGrowthPct.toFixed(1)}%` : `▼ ${revenueGrowthPct.toFixed(1)}%`} vs bln lalu
-                   </p>
-                 )}
-              </div>
-              <div className="p-4 bg-teal-50 rounded-xl border border-teal-100" title="Nilai yang sudah beneran diterima kasir saat serah terima/pickup unit.">
-                 <p className="text-[10px] font-bold text-teal-600 uppercase tracking-widest mb-1">Kas Diterima (Real)</p>
-                 <p className="text-xl sm:text-2xl font-black text-teal-700">Rp {confirmedPaymentTotal.toLocaleString('id-ID')}</p>
-                 <p className="text-[10px] font-bold text-teal-600 mt-1">
-                   Realisasi: {collectionRatePct.toFixed(1)}% dari total
-                 </p>
-              </div>
-              <div className="p-4 bg-red-50 rounded-xl border border-red-100">
-                 <p className="text-[10px] font-bold text-red-600 uppercase tracking-widest mb-1">Pemasukan Cancel Fee</p>
-                 <p className="text-xl sm:text-2xl font-black text-red-700">Rp {totalCancelFee.toLocaleString('id-ID')}</p>
-                 <p className="text-[10px] font-bold text-red-500 mt-1">
-                   {grandTotalRevenue > 0 ? `${((totalCancelFee / grandTotalRevenue) * 100).toFixed(1)}% dari revenue` : '0%'}
-                 </p>
-              </div>
-              <div className="p-4 bg-amber-50 rounded-xl border border-amber-100">
-                 <p className="text-[10px] font-bold text-amber-600 uppercase tracking-widest mb-1">Tiket Klaim Garansi</p>
-                 <p className="text-xl sm:text-2xl font-black text-amber-700">{warrantyTickets.length} <span className="text-sm font-bold">Unit</span></p>
-                 <p className="text-[10px] font-bold text-amber-600 mt-1">
-                   Porsi: {warrantyPct.toFixed(1)}% pekerjaan selesai
-                 </p>
-              </div>
-           </div>
-           
-           {/* Visual Ratio Bar */}
-           <div className="mt-4">
-              <div className="flex justify-between items-end mb-2">
-                 <span className="text-[10px] font-bold text-gray-500 uppercase tracking-widest">Rasio Pekerjaan Selesai: Berbayar vs Garansi</span>
-                 <span className="text-[10px] font-black text-gray-700 uppercase">
-                   {paidPct.toFixed(1)}% Berbayar · {warrantyPct.toFixed(1)}% Garansi
-                 </span>
-              </div>
-              <div className="w-full h-4 bg-gray-100 rounded-full overflow-hidden flex">
-                 <div style={{ width: `${closedTickets.length > 0 ? paidPct : 50}%` }} title={`Berbayar: ${paidPct.toFixed(1)}%`} className="h-full bg-emerald-500 transition-all"></div>
-                 <div style={{ width: `${closedTickets.length > 0 ? warrantyPct : 50}%` }} title={`Garansi: ${warrantyPct.toFixed(1)}%`} className="h-full bg-amber-400 transition-all"></div>
-              </div>
-              <div className="flex justify-between mt-2 text-[10px] font-bold uppercase tracking-widest">
-                 <span className="text-emerald-600 flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-emerald-500"></div> Berbayar: {paidTickets.length} unit ({paidPct.toFixed(1)}%)</span>
-                 <span className="text-amber-600 flex items-center gap-1">Garansi: {warrantyTickets.length} unit ({warrantyPct.toFixed(1)}%) <div className="w-2 h-2 rounded-full bg-amber-400"></div></span>
-              </div>
-           </div>
-        </div>
+            {/* Pipeline Tahap & Action Alerts Ringkas */}
+            <div className="lg:col-span-6 bg-white border border-gray-200/80 rounded-2xl shadow-2xs p-5 flex flex-col justify-between gap-4">
+              {/* Pipeline Bar */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-black text-black flex items-center gap-2">
+                    <Layers size={16} className="text-violet-600" /> Pipeline Tahap Periode
+                  </h3>
+                  <span className="text-[11px] font-bold text-gray-500">{totalTickets} tiket</span>
+                </div>
 
-        <div className="bg-white border border-gray-100 rounded-2xl shadow-sm p-6 flex flex-col justify-center items-center text-center">
-           <div className="w-16 h-16 bg-blue-50 text-blue-600 rounded-full flex items-center justify-center mb-4"><Activity size={32}/></div>
-           <h4 className="text-sm font-black uppercase tracking-widest text-black mb-1">Performa Periode</h4>
-           <p className="text-xs text-blue-600 font-black uppercase tracking-wider mb-2">
-             {formatMonthLabel(selectedMonth)}
-           </p>
-           <div className="w-full bg-gray-50 p-3 rounded-xl mb-4 text-left text-xs space-y-1.5 border border-gray-100">
-             <div className="flex justify-between text-gray-500 font-medium">
-               <span>Total Tiket Terdata:</span>
-               <b className="text-black font-black">{totalTickets}</b>
-             </div>
-             <div className="flex justify-between text-gray-500 font-medium">
-               <span>Tingkat Selesai:</span>
-               <b className="text-emerald-600 font-black">{completionRate.toFixed(1)}%</b>
-             </div>
-             <div className="flex justify-between text-gray-500 font-medium">
-               <span>Realisasi Kas:</span>
-               <b className="text-teal-600 font-black">{collectionRatePct.toFixed(1)}%</b>
-             </div>
-           </div>
-        </div>
-      </div>
+                <div className="w-full h-2.5 bg-gray-100 rounded-full overflow-hidden flex">
+                  <div style={{ width: `${statusStats.done.pct}%` }} title={`Selesai: ${statusStats.done.count}`} className="h-full bg-emerald-500" />
+                  <div style={{ width: `${statusStats.workshop.pct}%` }} title={`Teknisi: ${statusStats.workshop.count}`} className="h-full bg-sky-500" />
+                  <div style={{ width: `${statusStats.pricing.pct}%` }} title={`Harga/ACC: ${statusStats.pricing.count}`} className="h-full bg-purple-500" />
+                  <div style={{ width: `${statusStats.consult.pct}%` }} title={`Konsultasi/Transit: ${statusStats.consult.count}`} className="h-full bg-blue-400" />
+                  <div style={{ width: `${statusStats.cancelled.pct}%` }} title={`Batal: ${statusStats.cancelled.count}`} className="h-full bg-rose-400" />
+                </div>
 
-      <div className="bg-white border border-gray-100 rounded-2xl overflow-hidden shadow-sm">
-        <div className="p-6 border-b border-gray-50 flex justify-between items-center bg-gray-50/50">
-            <h3 className="font-black text-black text-lg flex items-center gap-2"><Ticket size={18} className="text-blue-500"/> Tiket Terbaru</h3>
-        </div>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-gray-600">
+                  <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-emerald-500" /> Selesai <b>{statusStats.done.count}</b></span>
+                  <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-sky-500" /> Teknisi <b>{statusStats.workshop.count}</b></span>
+                  <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-purple-500" /> Harga/ACC <b>{statusStats.pricing.count}</b></span>
+                  <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-blue-400" /> Konsultasi <b>{statusStats.consult.count}</b></span>
+                  <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-rose-400" /> Batal <b>{statusStats.cancelled.count}</b></span>
+                </div>
+              </div>
 
-        <div className="p-6 grid grid-cols-1 gap-4">
-          {filteredTickets.length === 0 ? (
-             <div className="text-center py-16 bg-gray-50 rounded-2xl border-2 border-dashed border-gray-200">
-                <p className="text-gray-400 font-bold text-sm uppercase tracking-widest">Belum Ada Data</p>
-             </div>
-          ) : (
-             filteredTickets.slice(0, 10).map(t => (
-                <div key={t.id} className="bg-white border border-gray-100 rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-5 hover:border-black transition-all group">
-                    <div className="flex-1 flex flex-col gap-2">
-                        <div className="flex flex-wrap items-center gap-3 mb-1">
-                            <span className="text-[10px] font-black text-black uppercase tracking-widest bg-gray-100 px-2.5 py-1 rounded-md">#{t.id.slice(-6)}</span>
-                            {t.ticketType === 'INTERNAL_STOCK_REPAIR' && (
-                              <span className="text-[9px] font-black uppercase tracking-widest bg-red-100 text-red-700 border border-red-200 px-2 py-1 rounded-md">STOK INTERNAL</span>
+              {/* Action Alerts Compact */}
+              <div id="action-queues-panel" className="pt-3 border-t border-gray-100 space-y-3 flex-1 flex flex-col">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    {totalActionAlerts > 0 ? (
+                      <AlertTriangle size={15} className="text-rose-600 shrink-0" />
+                    ) : (
+                      <ShieldCheck size={15} className="text-emerald-600 shrink-0" />
+                    )}
+                    <h4 className="text-xs font-black text-black">Prioritas Tindak Lanjut (Live)</h4>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('kanban')}
+                    className="text-[11px] font-bold text-gray-700 hover:text-black underline underline-offset-2"
+                  >
+                    Buka Ticket Manager →
+                  </button>
+                </div>
+
+                {totalActionAlerts === 0 ? (
+                  <div className="px-3.5 py-3 rounded-xl bg-emerald-50/60 border border-emerald-100 text-xs text-emerald-700 font-semibold flex items-center gap-2">
+                    <CheckCircle2 size={14} /> Tidak ada SLA terlewat, penawaran ditolak, atau antrean tertunda.
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap gap-1.5">
+                      {actionQueues.map(q => {
+                        const isActive = currentQueue.key === q.key;
+                        return (
+                          <button
+                            key={q.key}
+                            type="button"
+                            onClick={() => setActiveQueueTab(q.key)}
+                            disabled={q.count === 0}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                              isActive
+                                ? q.activePill
+                                : q.count > 0
+                                ? 'bg-white border-gray-200 text-gray-700 hover:border-gray-400'
+                                : 'bg-gray-50 border-gray-100 text-gray-300 cursor-not-allowed'
+                            }`}
+                          >
+                            <span>{q.label}</span>
+                            <span className={`px-1 rounded text-[10px] font-black ${isActive ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-700'}`}>
+                              {q.count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="divide-y divide-gray-100 border border-gray-100 rounded-xl overflow-hidden">
+                      {currentQueue.items.slice(0, 5).map(t => (
+                        <div
+                          key={t.id}
+                          onClick={() => setDetailTicket(t)}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => { if (e.key === 'Enter') setDetailTicket(t); }}
+                          className="px-3 py-2 flex items-center justify-between gap-2 hover:bg-gray-50 cursor-pointer text-xs"
+                        >
+                          <div className="min-w-0 flex items-center gap-2">
+                            <span className="font-mono text-[10px] font-bold text-gray-600 bg-gray-100 px-1.5 py-0.5 rounded shrink-0">
+                              #{t.id.slice(0, 10)}
+                            </span>
+                            <span className="font-bold text-black truncate">{t.productName || 'Perangkat'}</span>
+                            <span className="text-gray-400 truncate max-sm:hidden">· {t.userName || 'Walk-In'}</span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="text-[10px] font-bold text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded">
+                              {currentQueue.key === 'cancel_fee'
+                                ? `Rp ${Number(t.cancelFee || 0).toLocaleString('id-ID')}`
+                                : currentQueue.key === 'scheduled'
+                                ? ((t.scheduledShipDate || '') < todayStr ? 'Terlewat' : t.scheduledShipDate === todayStr ? 'Hari Ini' : (t.scheduledShipDate || '-'))
+                                : `${getTicketAgeDays(t)} hr`}
+                            </span>
+                            {canOpenChatRoom(agent) && (
+                              <button
+                                type="button"
+                                aria-label="Buka chat"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedChatTicketId(t.id);
+                                  setActiveTab('admin_chat');
+                                }}
+                                className="p-1 rounded-md bg-gray-100 hover:bg-gray-200 text-gray-700"
+                              >
+                                <MessageCircle size={12} />
+                              </button>
                             )}
-                            <span className="text-[10px] font-bold text-gray-400 flex items-center gap-1.5"><CalendarDays size={12}/> {t.updatedAt?.toDate ? t.updatedAt.toDate().toLocaleDateString('id-ID') : ''}</span>
+                          </div>
                         </div>
-                        <div className="flex items-center gap-2.5">
-                            <div className="w-8 h-8 rounded-full bg-gray-100 text-gray-500 flex items-center justify-center shrink-0"><User size={14} /></div>
-                            <h4 className="text-sm font-bold text-black truncate">{t.userName || t.userEmail || 'Pelanggan'}</h4>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* BARIS 4: TOP PRODUK MASUK SERVICE & AKTIVITAS TERBARU */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+            {/* Top Produk Masuk Service */}
+            <div className="lg:col-span-5 bg-white border border-gray-200/80 rounded-2xl overflow-hidden shadow-2xs flex flex-col">
+              <div className="px-5 py-3.5 border-b border-gray-100 bg-gray-50/70">
+                <h3 className="font-black text-black text-sm">Top Produk Masuk Service</h3>
+                <p className="text-xs text-gray-500">Model paling sering ditangani pada periode ini</p>
+              </div>
+              <div className="divide-y divide-gray-100 flex-1">
+                {topProducts.length === 0 ? (
+                  <p className="text-center py-10 text-xs text-gray-400 font-semibold">Belum ada data produk</p>
+                ) : (
+                  topProducts.map((p, idx) => (
+                    <div key={p.name} className="px-5 py-3 flex items-center justify-between gap-3">
+                      <div className="min-w-0 flex items-center gap-2.5">
+                        <span className="w-5 h-5 rounded-full bg-gray-100 text-[10px] font-black text-gray-700 flex items-center justify-center shrink-0">
+                          {idx + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-black truncate">{p.name}</p>
+                          <p className="text-[11px] text-gray-500">
+                            {p.category} · {p.warranty} garansi · {p.voidCnt} void
+                          </p>
                         </div>
+                      </div>
+                      <span className="text-xs font-black text-black bg-gray-100 px-2.5 py-1 rounded-lg tabular-nums shrink-0">
+                        {p.count} unit
+                      </span>
                     </div>
-                    <div className="flex-1 flex flex-col gap-2 border-t md:border-t-0 border-gray-100 pt-4 md:pt-0">
-                        <p className="text-sm font-black text-black line-clamp-1">{t.productName}</p>
-                        <div className="flex flex-wrap items-center gap-2">
-                            {t.brand && <span className="text-[9px] font-bold text-gray-500 uppercase bg-gray-50 px-2 py-1 rounded border border-gray-200 flex items-center gap-1"><Tag size={10}/> {t.brand}</span>}
-                            {t.location && <span className="text-[9px] font-bold text-blue-600 uppercase bg-blue-50 px-2 py-1 rounded border border-blue-100 flex items-center gap-1"><MapPin size={10}/> {t.location}</span>}
-                        </div>
-                    </div>
-                    <div className="flex-1 flex justify-start md:justify-end border-t md:border-t-0 border-gray-100 pt-4 md:pt-0 mt-1 md:mt-0">
-                        {getStatusBadge(t.status)}
-                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {/* Aktivitas Tiket Terbaru */}
+            <div className="lg:col-span-7 bg-white border border-gray-200/80 rounded-2xl overflow-hidden shadow-2xs flex flex-col">
+              <div className="px-5 py-3.5 border-b border-gray-100 flex justify-between items-center bg-gray-50/70">
+                <div>
+                  <h3 className="font-black text-black text-sm">Aktivitas Tiket Terbaru</h3>
+                  <p className="text-xs text-gray-500">Klik baris untuk membuka detail tiket</p>
                 </div>
-             ))
-          )}
-        </div>
-      </div>
+                {canAccessPayment && (
+                  <button
+                    type="button"
+                    onClick={() => setSubTab('payment_monitor')}
+                    className="text-xs font-bold text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1.5 rounded-xl transition shrink-0"
+                  >
+                    Monitor Pembayaran →
+                  </button>
+                )}
+              </div>
+
+              <div className="divide-y divide-gray-100 flex-1">
+                {filteredTickets.length === 0 ? (
+                  <div className="text-center py-12">
+                    <p className="text-gray-400 font-bold text-xs">Belum ada tiket pada periode ini</p>
+                  </div>
+                ) : (
+                  filteredTickets.slice(0, 6).map(t => (
+                    <div
+                      key={t.id}
+                      onClick={() => setDetailTicket(t)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => { if (e.key === 'Enter') setDetailTicket(t); }}
+                      className="px-5 py-3 flex items-center justify-between gap-3 hover:bg-gray-50 transition cursor-pointer"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-[10px] font-bold text-gray-600 bg-gray-100 px-1.5 py-0.5 rounded shrink-0">
+                            #{t.id.slice(0, 10)}
+                          </span>
+                          <span className="text-xs font-bold text-black truncate">
+                            {t.userName || t.userEmail || 'Pelanggan'}
+                          </span>
+                          <span className="text-[10px] font-bold text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded shrink-0">
+                            {inferServiceCategory(t)}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-gray-500 truncate mt-0.5">
+                          <b className="text-gray-700">{t.productName || 'Perangkat'}</b>
+                          {t.location ? ` · ${normalizeStoreLabel(t.location)}` : ''}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <span className="text-[11px] text-gray-400 max-sm:hidden">
+                          {toDateObj(t.updatedAt)?.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }) || '-'}
+                        </span>
+                        {getStatusBadge(t)}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+
+      {detailTicket && (
+        <TicketDrawer
+          ticket={detailTicket}
+          agent={agent}
+          onClose={() => setDetailTicket(null)}
+          onOpenFullChat={
+            canOpenChatRoom(agent)
+              ? () => {
+                  setSelectedChatTicketId(detailTicket.id);
+                  setDetailTicket(null);
+                  setActiveTab('admin_chat');
+                }
+              : undefined
+          }
+        />
+      )}
     </div>
   );
 }

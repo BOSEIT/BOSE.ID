@@ -192,7 +192,7 @@ export async function POST(request: Request) {
           const siteBase = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
           await fetch(`${siteBase}/api/accurate`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.CRON_SECRET || ''}` },
             body: JSON.stringify({
               event: 'ORDER_PAID',
               orderId: orderData.orderId,

@@ -77,6 +77,14 @@ const ACTIONS: Action[] = [
     run: c => applyUpdate(c.t, { status: 'In Queue', techQueuedAt: NOW }) },
   { name: 'teknisi selesai perbaikan', when: t => BENCH.includes(t.status) && notCancelled(t),
     run: c => { applyUpdate(c.t, { status: 'Completed', completedAt: NOW }); c.shadow.repaired = true; } },
+  { name: 'tandai Void', when: t => BENCH.includes(t.status) && notCancelled(t),
+    run: c => {
+      applyUpdate(c.t, {
+        status: 'Void', voidCheck: true, partDiscontinued: false, noFaultFound: false,
+        costDetails: [], costDiscount: 0, totalCost: 0, repairCost: 0, costStatus: null, completedAt: NOW,
+      });
+      c.shadow.agreed = 0;
+    } },
   { name: 'teknisi minta harga', when: t => ['In Queue', 'On Check'].includes(t.status),
     run: c => applyUpdate(c.t, { status: 'Waiting Pricing', costStatus: 'Needs Pricing' }) },
   { name: 'admin ajukan harga', when: t => notCancelled(t) && open(t),
@@ -117,7 +125,7 @@ const ACTIONS: Action[] = [
     run: c => { recordCancel(c); applyUpdate(c.t, { status: 'Cancelled', ...cancelFlagsForTransition(c.t, 'Cancelled', 'Admin'), closedAt: NOW }); } },
   { name: 'teknisi selesai Cancel Perbaikan', when: t => t.status === 'Cancel Perbaikan',
     run: c => applyUpdate(c.t, { status: 'Ready to Pickup', ...cancelFlagsForTransition(c.t, 'Ready to Pickup', 'Teknisi') }) },
-  { name: 'front desk set ready', when: t => t.status === 'Completed' && notCancelled(t) && ['Approved', undefined, null].includes(t.costStatus),
+  { name: 'front desk set ready', when: t => ['Completed', 'Void'].includes(t.status) && notCancelled(t) && ['Approved', undefined, null].includes(t.costStatus),
     run: c => applyUpdate(c.t, { status: returnStatusFor(c.t) }) },
   { name: 'serah terima unit', when: t => ['Ready to Pickup', 'Ready to Ship'].includes(t.status),
     run: c => {

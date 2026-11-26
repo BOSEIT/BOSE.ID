@@ -134,11 +134,19 @@ export default function CostEditorModal({ ticket, agent, isTechnician = false, o
     // Unit yang udah selesai dikerjain nggak diturunin balik ke 'Waiting Approval'; badge
     // 🛡️ Garansi otomatis nyala kalau ada item yang dicentang gratis.
     const { fullValue, discount, total: finalTotal, hasFreeItem: hasAnyFreeItem } = computeCharges(validItems, costModal.discount);
+    const paidSoFar = Number(ticket?.paymentConfirmedAmount || 0);
+    const paymentSyncFields = paidSoFar > 0
+      ? {
+          paymentConfirmed: finalTotal <= paidSoFar,
+          paymentStatus: finalTotal <= paidSoFar ? 'PAID' : 'PARTIAL',
+        }
+      : {};
     const toastId = toast.loading("Mengirim pengajuan harga...");
 
     try {
       await updateDoc(doc(db, "tickets", ticket.id), {
         ...costProposalFields(ticket, validItems, costModal.discount),
+        ...paymentSyncFields,
         costNotes: costModal.notes || "",
         updatedAt: serverTimestamp(),
         unreadCustomer: true,
@@ -219,11 +227,19 @@ export default function CostEditorModal({ ticket, agent, isTechnician = false, o
     if (validItems.length === 0) return toast.error("Minimal harus ada 1 komponen dengan harga valid!");
 
     const { total: finalTotal } = computeCharges(validItems, costModal.discount);
+    const paidSoFar = Number(ticket?.paymentConfirmedAmount || 0);
+    const paymentSyncFields = paidSoFar > 0
+      ? {
+          paymentConfirmed: finalTotal <= paidSoFar,
+          paymentStatus: finalTotal <= paidSoFar ? 'PAID' : 'PARTIAL',
+        }
+      : {};
     const toastId = toast.loading("Menyimpan rincian biaya...");
 
     try {
       await updateDoc(doc(db, "tickets", ticket.id), {
         ...costDirectSaveFields(ticket, validItems, costModal.discount),
+        ...paymentSyncFields,
         costNotes: costModal.notes || "",
         updatedAt: serverTimestamp(),
       });
@@ -250,7 +266,7 @@ export default function CostEditorModal({ ticket, agent, isTechnician = false, o
   return (
       <div className="svc-mobile fixed inset-0 z-[200] bg-black/60 backdrop-blur-sm flex items-end md:items-center justify-center md:p-4">
         <div className="bg-white p-8 max-md:p-5 max-md:pb-[calc(1.25rem+env(safe-area-inset-bottom))] rounded-3xl max-md:rounded-b-none max-md:max-w-none max-md:max-h-[92dvh] max-md:overflow-y-auto max-w-lg w-full shadow-2xl relative max-h-[90vh] flex flex-col">
-          <button onClick={onClose} className="absolute top-5 right-5 text-gray-400 hover:text-black"><X size={20} /></button>
+          <button aria-label="Tutup" onClick={onClose} className="absolute top-5 right-5 text-gray-400 hover:text-black"><X size={20} /></button>
           <div className="w-16 h-16 bg-green-50 text-green-600 rounded-full flex items-center justify-center mx-auto mb-4 shrink-0"><DollarSign size={32}/></div>
           <h3 className="text-xl font-extrabold mb-1 uppercase tracking-widest text-center text-black shrink-0">
             {ticket?.costStatus === 'Approved' ? 'Edit Biaya Perbaikan' : 'Atur / Ajukan Biaya'}
@@ -258,17 +274,22 @@ export default function CostEditorModal({ ticket, agent, isTechnician = false, o
           <p className="text-[11px] text-gray-400 text-center mb-2">
             {canDirectSaveCost(agent) ? 'Ubah rincian biaya atau harga. Klik "Simpan Langsung" untuk memproses tanpa perlu persetujuan ulang pelanggan.' : 'Ubah rincian biaya atau harga, lalu ajukan ke pelanggan untuk disetujui.'}
           </p>
+          {Number(ticket?.paymentConfirmedAmount || 0) > 0 && (
+            <div className="mb-2 px-3.5 py-2.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900">
+              <b>Sudah dibayar:</b> Rp {Number(ticket.paymentConfirmedAmount).toLocaleString('id-ID')} ({ticket.paymentMethod || 'DOKU'}). Jika nominal diubah lebih besar, sistem otomatis hanya menagih selisih kekurangannya.
+            </div>
+          )}
           
           <div className="flex-1 overflow-y-auto pr-2 custom-scrollbar space-y-3 mb-4 mt-2">
             {costModal.items.map((item, index) => (
               <div key={index} className="flex items-start gap-3 p-3.5 rounded-2xl border bg-gray-50 border-gray-100">
                 <div className="flex-1 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-[9px] font-black text-gray-400 uppercase tracking-widest">
+                    <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest">
                       Item #{index + 1}
                     </span>
                     {item.isApproved && (
-                      <span className="text-[8px] bg-emerald-100 text-emerald-700 font-bold uppercase tracking-widest px-2 py-0.5 rounded">
+                      <span className="text-[10px] bg-emerald-100 text-emerald-700 font-bold uppercase tracking-widest px-2 py-0.5 rounded">
                         Telah Disetujui
                       </span>
                     )}
@@ -321,7 +342,7 @@ export default function CostEditorModal({ ticket, agent, isTechnician = false, o
                         className="w-full pl-7 pr-1.5 py-2 bg-white border border-gray-200 rounded-xl text-xs font-bold text-center focus:outline-none focus:border-black"
                         title="Jumlah / Qty"
                       />
-                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[9px] font-black text-gray-400 uppercase pointer-events-none">
+                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] font-black text-gray-400 uppercase pointer-events-none">
                         Qty
                       </span>
                     </div>
@@ -396,7 +417,7 @@ export default function CostEditorModal({ ticket, agent, isTechnician = false, o
                 </div>
                 
                 {costModal.items.length > 1 && (
-                  <button onClick={() => handleRemoveCostItem(index)} className="p-2.5 text-red-400 hover:text-red-600 bg-white border border-gray-200 hover:bg-red-50 rounded-xl transition mt-5" title="Hapus Komponen"><Trash2 size={15}/></button>
+                  <button aria-label="Hapus Komponen" onClick={() => handleRemoveCostItem(index)} className="p-2.5 text-red-400 hover:text-red-600 bg-white border border-gray-200 hover:bg-red-50 rounded-xl transition mt-5" title="Hapus Komponen"><Trash2 size={15}/></button>
                 )}
               </div>
             ))}

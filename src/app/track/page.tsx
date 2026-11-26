@@ -26,6 +26,13 @@ export default function TrackOrderPage() {
     if (id) setSearchInput(id);
     else if (resi) setSearchInput(resi);
     if (email) setEmailInput(email);
+    // Tamu yang baru checkout di perangkat ini: data verifikasinya diingat, tidak perlu ketik ulang.
+    if (id && !email) {
+      try {
+        const saved = JSON.parse(localStorage.getItem('bose-last-order') || 'null');
+        if (saved?.orderId === id && saved?.email) { setEmailInput(saved.email); setAutoRun(true); }
+      } catch { /* abaikan */ }
+    }
     // Datang dari tab "Lacak pesanan tamu" di halaman masuk → langsung cari.
     if (params.get('auto') === '1' && (id || resi) && email) setAutoRun(true);
   }, []);
@@ -45,7 +52,7 @@ export default function TrackOrderPage() {
 
     // Guest harus memasukkan email untuk verifikasi
     if (!isLoggedIn && !emailInput.trim()) {
-      setError('Masukkan email yang digunakan saat checkout untuk verifikasi.');
+      setError('Masukkan email atau nomor WhatsApp yang digunakan saat checkout untuk verifikasi.');
       return;
     }
 
@@ -55,16 +62,24 @@ export default function TrackOrderPage() {
 
     try {
       // Coba cari by orderId dulu, fallback ke trackingNumber (resi)
-      const emailParam = !isLoggedIn ? `&email=${encodeURIComponent(emailInput.trim())}` : '';
-      let res = await fetch(`/api/orders/lookup?orderId=${encodeURIComponent(input)}${emailParam}`);
+      const verify = emailInput.trim();
+      const emailParam = !isLoggedIn ? (verify.includes('@') ? `&email=${encodeURIComponent(verify)}` : `&phone=${encodeURIComponent(verify)}`) : '';
+      // Pelanggan yang login dikenali lewat token (pemilik pesanan); tamu lewat email pemesan.
+      const headers: Record<string, string> = {};
+      if (isLoggedIn) {
+        const { auth } = require('@/lib/firebase');
+        const token = await auth.currentUser?.getIdToken();
+        if (token) headers.Authorization = `Bearer ${token}`;
+      }
+      let res = await fetch(`/api/orders/lookup?orderId=${encodeURIComponent(input)}${emailParam}`, { headers });
 
       // Kalau tidak ketemu by orderId, coba by resi
       if (res.status === 404) {
-        res = await fetch(`/api/orders/lookup?resi=${encodeURIComponent(input)}${emailParam}`);
+        res = await fetch(`/api/orders/lookup?resi=${encodeURIComponent(input)}${emailParam}`, { headers });
       }
 
       if (res.status === 403) {
-        setError('Email tidak cocok dengan data pesanan. Periksa kembali email yang digunakan saat checkout.');
+        setError('Email atau nomor WhatsApp tidak cocok dengan pesanan ini. Periksa kembali data yang Anda isi saat checkout.');
         return;
       }
 
@@ -114,11 +129,13 @@ export default function TrackOrderPage() {
           />
           {!isLoggedIn && (
             <input
-              type="email"
+              type="text"
+              inputMode="email"
+              autoComplete="off"
               value={emailInput}
               onChange={(e) => setEmailInput(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleTrack()}
-              placeholder="Email yang digunakan saat checkout"
+              placeholder="Email atau No. WhatsApp saat checkout"
               className="h-[48px] bg-white border border-[#ccc] px-4 outline-none focus:border-[#181818] text-[14px]"
             />
           )}

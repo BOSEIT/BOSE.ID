@@ -1,7 +1,10 @@
 import { NextResponse } from 'next/server';
 import { BetaAnalyticsDataClient } from '@google-analytics/data';
+import { verifyAdminRequest } from '@/lib/firebaseAdmin';
 
-export async function GET() {
+export async function GET(request: Request) {
+  // Data traffic situs hanya untuk staf.
+  if (!(await verifyAdminRequest(request))) return NextResponse.json({ error: 'Akses ditolak.' }, { status: 401 });
   try {
     const propertyId = process.env.GA4_PROPERTY_ID;
     const clientEmail = process.env.GA4_CLIENT_EMAIL;

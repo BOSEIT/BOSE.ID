@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { dbAdmin } from '@/lib/firebaseAdmin';
+import { dbAdmin, verifyAdminRequest, verifyFirebaseToken } from '@/lib/firebaseAdmin';
+import { normalizePhone } from '@/lib/phone';
 
 // GET /api/orders/lookup?orderId=xxx&email=yyy
 // GET /api/orders/lookup?resi=xxx
@@ -9,6 +10,7 @@ export async function GET(request: Request) {
   const orderId = searchParams.get('orderId');
   const resi = searchParams.get('resi');
   const email = searchParams.get('email');
+  const phone = searchParams.get('phone');
 
   if (!orderId && !resi) {
     return NextResponse.json({ error: 'orderId atau resi harus diisi' }, { status: 400 });
@@ -28,9 +30,25 @@ export async function GET(request: Request) {
 
     const orderData = snapshot.docs[0].data();
 
-    // Verifikasi email jika dikirim (wajib untuk track order guest)
-    if (email && orderData.customerEmail?.toLowerCase().trim() !== email.toLowerCase().trim()) {
-      return NextResponse.json({ error: 'Email tidak cocok dengan data pesanan' }, { status: 403 });
+    // Akses diberikan bila: (a) staf, (b) pemilik pesanan yang sedang login, atau (c) tamu yang
+    // menyebut email pemesan. Tanpa salah satunya, jangan bocorkan data pesanan.
+    const staff = await verifyAdminRequest(request);
+    let allowed = !!staff;
+    if (!allowed) {
+      const user = await verifyFirebaseToken(request);
+      if (user && (orderData.userId === user.uid || (user.email && orderData.customerEmail?.toLowerCase().trim() === user.email.toLowerCase().trim()))) {
+        allowed = true;
+      }
+    }
+    if (!allowed) {
+      if (!email && !phone) return NextResponse.json({ error: 'Email atau nomor WhatsApp pemesan wajib diisi' }, { status: 403 });
+      // Nomor HP dibandingkan setelah dinormalkan (0812..., +62812..., 812... dianggap sama).
+      const orderPhone = String(orderData.address?.phone || orderData.customerPhone || orderData.phone || '');
+      const phoneOk = !!phone && phone.replace(/\D/g, '').length >= 8 && !!orderPhone && normalizePhone(orderPhone) === normalizePhone(phone);
+      const emailOk = !!email && orderData.customerEmail?.toLowerCase().trim() === email.toLowerCase().trim();
+      if (!emailOk && !phoneOk) {
+        return NextResponse.json({ error: 'Data tidak cocok dengan pesanan' }, { status: 403 });
+      }
     }
 
     return NextResponse.json({ id: snapshot.docs[0].id, ...orderData });

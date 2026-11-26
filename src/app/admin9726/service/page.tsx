@@ -4,15 +4,16 @@ import { Suspense, useState, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { db, auth } from "@/lib/firebase";
 import { onAuthStateChanged } from 'firebase/auth';
-import { collection, onSnapshot, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
+import { collection, onSnapshot, doc, getDoc, query, where } from 'firebase/firestore';
 import toast from 'react-hot-toast';
-import { exportUnifiedTicketsExcel } from '@/lib/ticketExportHelper';
-import { invoiceMonthKey } from '@/lib/serviceBilling';
+import type { SparepartMasterItem } from '@/lib/sparepartPo';
+import { getServiceAccess, getServiceTabs } from '@/lib/adminNav';
 
 // IMPORT KOMPONEN TAB
-import TicketDashboard from '@/components/service-admin/TicketDashboard';
+import TicketDashboard, { type DashboardSubTab } from '@/components/service-admin/TicketDashboard';
 import TicketManagement from '@/components/service-admin/TicketManagement';
 import TechDashboard from '@/components/service-admin/TechDashboard';
+import CSDashboard from '@/components/service-admin/CSDashboard';
 import TechKanban from '@/components/service-admin/TechKanban';
 import TicketArchive from '@/components/service-admin/TicketArchive';
 import AdminChatRoom from '@/components/service-admin/AdminChatRoom';
@@ -23,7 +24,13 @@ import RequestApprovals from '@/components/service-admin/RequestApprovals';
 import SparepartApprovals from '@/components/service-admin/SparepartApprovals';
 import StorePartLoans from '@/components/service-admin/StorePartLoans';
 
-import { LayoutDashboard, Kanban, ShieldCheck, Wrench, Archive, MessageSquare, Settings, BadgeCheck, ChevronLeft, ChevronRight, Gauge, ClipboardCheck, Download, CalendarDays, PackageCheck, Package, Menu, X, ArrowLeftRight } from 'lucide-react';
+import { LayoutDashboard, Kanban, ShieldCheck, Headset, Wrench, Archive, MessageSquare, Settings, BadgeCheck, Gauge, ClipboardCheck, FileSpreadsheet, PackageCheck, Package, Menu, X, ArrowLeftRight, Zap, ExternalLink, Copy, RefreshCw } from 'lucide-react';
+import { Dropdown, MenuItem, MenuLabel, MenuDivider, Chevron } from '@/components/service-admin/ui';
+import { hasAnyChatNotification } from '@/lib/ticketReplyPriority';
+
+// Penanda chat pelanggan di navigasi admin: wajib dijawab manusia ATAU chat baru yang dibalas bot (belum dibuka admin).
+// Reset hanya saat dibuka admin / dibalas staf manusia.
+const chatNeedsReply = hasAnyChatNotification;
 
 export default function AdminServicePage() {
   return <Suspense fallback={null}><AdminServicePortal /></Suspense>;
@@ -37,59 +44,49 @@ function AdminServicePortal() {
   const [agent, setAgent] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('dashboard');
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  useEffect(() => setMobileNavOpen(false), [activeTab]);
+  const [dashboardSubTab, setDashboardSubTab] = useState<DashboardSubTab | undefined>(undefined);
   
   const [brands, setBrands] = useState<any[]>([]);
   const [tickets, setTickets] = useState<any[]>([]);
   
   const [activeBrandFilter, setActiveBrandFilter] = useState('All');
   const [selectedChatTicketId, setSelectedChatTicketId] = useState<string | null>(null);
-  const [isExporting, setIsExporting] = useState(false);
   const [exportMonth, setExportMonth] = useState('');
-  // Basis periode export: 'selesai' = bulan unit selesai diperbaiki / dibatalkan (sama
-  // dengan bulan di nomor invoice), 'masuk' = bulan tiket dibuat (laporan unit masuk).
-  const [exportDateBasis, setExportDateBasis] = useState<'selesai' | 'masuk'>('selesai');
-  // [+] Panel kiri bisa diciutkan — berguna di monitor kecil (resepsionis) biar konten kanan lebih lega
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => typeof window !== 'undefined' && localStorage.getItem('serviceSidebarCollapsed') === 'true');
-  const toggleSidebar = () => {
-    setSidebarCollapsed(prev => {
-      const next = !prev;
-      localStorage.setItem('serviceSidebarCollapsed', String(next));
-      return next;
-    });
-  };
-
-  // 2. PENENTUAN ROLE (Aman dari null dengan optional chaining '?')
-  const isTechnician = agent?.role === 'TECH';
-  const isAfterSales = agent?.role === 'AFTER_SALES' || agent?.role === 'SUPERADMIN';
-  const isRetailAdmin = agent?.role === 'ADMIN';
-
-  // Permission granular — fallback ke role jika permissions belum diset
-  const canAccessSpareparts = agent?.permissions
-    ? !!agent.permissions.spareparts
-    : ['SUPERADMIN', 'ADMIN', 'TECH'].includes(agent?.role);
-
-  // FIX: `permissions.techwork` udah bisa di-toggle dari Directory & Authorities
-  // (mis. buat kasih staff After Sales akses ke Tech Workspace), tapi tab-nya
-  // sebelumnya digerbang HARDCODE ke `isTechnician` doang — permission yang
-  // udah di-ON-in nggak pernah dibaca sama sekali, jadi tab-nya tetap nggak
-  // muncul. Sekarang ngikutin pola permission lain di file ini: fallback ke
-  // role TECH kalau permissions belum pernah diset (staff lama).
-  const canAccessTechWorkspace = agent?.permissions ? !!agent.permissions.techwork : isTechnician;
-
-  // Modul lintas-role buat atasan liat performa staff After Sales & Teknisi lain —
-  // murni permission manual, nggak ada fallback role (harus di-ON-in eksplisit di Directory & Authorities).
-  const canAccessTeamPerformance = agent?.role === 'SUPERADMIN' || !!agent?.permissions?.teamPerformance;
-
-  // Daftar terpusat "Request Ambil Duluan" — Superadmin selalu punya akses, atau staff dengan izin eksplisit.
-  const canAccessRequestApprovals = agent?.role === 'SUPERADMIN' || !!agent?.permissions?.requestApprovals;
-
-  // Warehouse sparepart — ACC part dari teknisi & request toko. Superadmin selalu punya akses,
-  // atau staff yang dicentang izinnya (Users & Staff → "ACC Sparepart (Warehouse)").
-  const canAccessSparepartApproval = agent?.role === 'SUPERADMIN' || !!agent?.permissions?.sparepartApproval;
+  // Basis periode sync Google Sheets: default 'masuk' = bulan tiket dibuat (tiket masuk),
+  // 'selesai' = bulan unit selesai diperbaiki / dibatalkan.
+  const [exportDateBasis, setExportDateBasis] = useState<'selesai' | 'masuk'>('masuk');
+  const [gsheetModalOpen, setGsheetModalOpen] = useState(false);
+  const [gsheetStatus, setGsheetStatus] = useState<{
+    configured: boolean;
+    clientEmail: string | null;
+    defaultSpreadsheetId: string;
+    defaultGid: number;
+    autoSyncSchedule?: string;
+    lastAutoSyncAt?: string | null;
+  } | null>(null);
+  const [gsheetSpreadsheetId, setGsheetSpreadsheetId] = useState('10cKixBp9BbxO1CftQKwqzbMk_A0mTBR-TZhRKAlkQZA');
+  const [gsheetSheetTitle, setGsheetSheetTitle] = useState('');
+  const [isSyncingSheet, setIsSyncingSheet] = useState(false);
+  const [gsheetResult, setGsheetResult] = useState<{ ok?: boolean; error?: string; sheetTitle?: string; updatedCount?: number; insertedCount?: number; totalSynced?: number } | null>(null);
+  // 2. PENENTUAN HAK AKSES — aturannya ada di lib/adminNav (satu sumber dengan menu admin).
+  const {
+    isTechnician, isAfterSales, isRetailAdmin, canAccessSpareparts, canAccessTeamPerformance,
+    canAccessRequestApprovals, canAccessSparepartApproval, canAccessFrontliner, frontDesk, techAccess, warehouseAccess, canAccessReports,
+  } = getServiceAccess(agent);
   const [pendingPartCount, setPendingPartCount] = useState(0);
+  const [pendingRequestTakeCount, setPendingRequestTakeCount] = useState(0);
   const [activeLoanCount, setActiveLoanCount] = useState(0);
+  const [prefillPOSparepart, setPrefillPOSparepart] = useState<SparepartMasterItem | null>(null);
+
+  useEffect(() => {
+    if (!canAccessRequestApprovals) return;
+    const unsub = onSnapshot(
+      query(collection(db, 'tickets'), where('requestTakeStatus', '==', 'Pending')),
+      snap => setPendingRequestTakeCount(snap.size),
+      () => {},
+    );
+    return () => unsub();
+  }, [canAccessRequestApprovals]);
 
   useEffect(() => {
     if (!canAccessSparepartApproval) return;
@@ -108,13 +105,6 @@ function AdminServicePortal() {
     return () => unsub();
   }, [canAccessSparepartApproval, canAccessSpareparts]);
 
-  // Frontliner (Staff Retail/After Sales yang cuma jaga Front Desk) — permission
-  // manual, nggak ada fallback role. Checkbox ini SELALU berlaku begitu di-ON-in di
-  // Directory & Authorities, nggak peduli role dasarnya — biar admin bisa "downgrade"
-  // Staff Retail/After Sales tertentu ke Ticket Manager MODE LIHAT SAJA (cek status +
-  // bikin Walk-In, tapi nggak bisa chat/ubah status), atau kasih akses ke role lain
-  // yang tadinya belum punya akses Ticket Manager sama sekali.
-  const canAccessFrontliner = agent?.permissions ? !!agent.permissions.frontliner : false;
   const isTicketManagerReadOnly = canAccessFrontliner;
 
   // 3. EFFECT 1: CEK AUTENTIKASI
@@ -167,6 +157,15 @@ function AdminServicePortal() {
     }
   }, [agent, isTechnician, isRetailAdmin, isTicketManagerReadOnly]);
 
+  // Dari menu admin (?tab=…). Hanya tab yang memang boleh dibuka agent ini yang diterima.
+  // Efek ini harus sesudah default tab supaya pilihan dari menu yang menang.
+  const tabParam = searchParams.get('tab');
+  useEffect(() => {
+    if (!agent || !tabParam) return;
+    if (getServiceTabs(agent).some(t => t.id === tabParam)) setActiveTab(tabParam);
+    router.replace('/admin9726/service');
+  }, [agent, tabParam, router]);
+
   // Dari tombol "Buka di Chat Room" di panel notifikasi (layout admin).
   useEffect(() => {
     if (!agent || !chatTicketParam) return;
@@ -178,28 +177,7 @@ function AdminServicePortal() {
   const checkBrandNotification = (brandName: string) => {
     return tickets.some(t =>
       t.brand === brandName &&
-      (t.unreadAdmin || t.status === 'Consultation' || t.status === 'In Queue')
-    );
-  };
-
-  // [+] Item nav sidebar — otomatis icon-only pas sidebarCollapsed aktif
-  const SidebarLink = ({ active, onClick, icon: Icon, label, variant = 'default', badge }: { active: boolean; onClick: () => void; icon: any; label: string; variant?: 'default' | 'tech'; badge?: number }) => {
-    const activeClasses = variant === 'tech' ? 'bg-blue-600 text-white shadow-xs' : 'bg-black text-white shadow-xs';
-    const inactiveClasses = variant === 'tech' ? 'text-gray-500 hover:bg-blue-50 hover:text-blue-700' : 'text-gray-500 hover:bg-gray-100 hover:text-black';
-    return (
-      <button
-        onClick={onClick}
-        title={label}
-        className={`w-full flex items-center gap-2.5 py-2.5 rounded-xl text-xs font-bold transition-all max-md:px-3.5 max-md:py-3.5 max-md:text-sm ${sidebarCollapsed ? 'md:justify-center md:px-0' : 'px-3.5'} ${active ? activeClasses : inactiveClasses}`}
-      >
-        <Icon size={16} className="shrink-0" />
-        <span className={`truncate flex-1 text-left ${sidebarCollapsed ? 'md:hidden' : ''}`}>{label}</span>
-        {badge !== undefined && badge > 0 && (
-          <span className={`ml-auto ${sidebarCollapsed ? 'md:hidden' : ''} bg-rose-500 text-white text-[9px] font-black px-1.5 py-0.5 rounded-full`}>
-            {badge > 99 ? '99+' : badge}
-          </span>
-        )}
-      </button>
+      (chatNeedsReply(t) || t.status === 'Consultation' || t.status === 'In Queue')
     );
   };
 
@@ -209,72 +187,63 @@ function AdminServicePortal() {
     return new Date(year, month - 1, 1).toLocaleDateString('id-ID', { month: 'short', year: 'numeric' });
   };
 
-  const handleGlobalExportExcel = async () => {
-    setIsExporting(true);
-    const monthText = exportMonth ? ` (${formatMonthLabel(exportMonth)})` : ' (Semua Waktu)';
-    const toastId = toast.loading(`Menyiapkan data tiket ${activeBrandFilter === 'All' ? 'Semua Brand' : activeBrandFilter}${monthText}...`);
+  const openGoogleSheetModal = async () => {
+    setGsheetResult(null);
+    setGsheetModalOpen(true);
     try {
-      const q = query(collection(db, "tickets"));
-      const snapshot = await getDocs(q);
-      let data = snapshot.docs.map(document => ({ id: document.id, ...document.data() as any }));
-
-      // 1. Filter Brand aktif
-      if (activeBrandFilter !== 'All') {
-        data = data.filter(t => t.brand === activeBrandFilter);
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) return;
+      const res = await fetch('/api/service/gsheet-sync', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setGsheetStatus(data);
+        if (data.defaultSpreadsheetId) setGsheetSpreadsheetId(data.defaultSpreadsheetId);
       }
+    } catch {
+      // Tetap tampilkan modal walau cek status awal gagal
+    }
+  };
 
-      // 2. Filter Bulan jika dipilih
-      if (exportMonth && exportDateBasis === 'selesai') {
-        data = data.filter(t => invoiceMonthKey(t) === exportMonth);
-      } else if (exportMonth) {
-        data = data.filter(t => {
-          const d = t.createdAt || t.updatedAt;
-          if (!d) return false;
-          const dt = d?.toDate ? d.toDate() : new Date(d);
-          if (isNaN(dt.getTime())) return false;
-          const ticketMonthStr = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
-          return ticketMonthStr === exportMonth;
-        });
-      }
-
-      if (data.length === 0) {
-        toast.error(`Tidak ada data tiket untuk ${activeBrandFilter === 'All' ? 'Semua Brand' : activeBrandFilter}${monthText}.`, { id: toastId });
+  const handleSyncGoogleSheets = async () => {
+    setIsSyncingSheet(true);
+    setGsheetResult(null);
+    const toastId = toast.loading('Menyinkronkan data ke Google Sheets...');
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) throw new Error('Sesi login tidak ditemukan.');
+      const res = await fetch('/api/service/gsheet-sync', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          spreadsheetId: gsheetSpreadsheetId.trim(),
+          sheetTitle: gsheetSheetTitle.trim() || undefined,
+          brandFilter: activeBrandFilter,
+          month: exportMonth || undefined,
+          dateBasis: exportDateBasis,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setGsheetResult({ ok: false, error: data.error || 'Gagal sync ke Google Sheets.' });
+        toast.error(data.error || 'Gagal sync ke Google Sheets.', { id: toastId });
         return;
       }
-
-      data.sort((a, b) => {
-        const getMs = (item: any) => {
-          if (item.createdAt?.toMillis) return item.createdAt.toMillis();
-          if (item.createdAt) {
-            const ms = new Date(item.createdAt).getTime();
-            if (!isNaN(ms)) return ms;
-          }
-          if (item.updatedAt?.toMillis) return item.updatedAt.toMillis();
-          if (item.updatedAt) {
-            const ms = new Date(item.updatedAt).getTime();
-            if (!isNaN(ms)) return ms;
-          }
-          return 0;
-        };
-        return getMs(b) - getMs(a);
-      });
-
-      const brandLabel = activeBrandFilter === 'All' ? 'Semua_Brand' : activeBrandFilter;
-      const monthLabel = exportMonth ? `${exportMonth}_${exportDateBasis === 'selesai' ? 'Selesai' : 'Masuk'}` : 'Semua_Waktu';
-      const fileName = `Laporan_Service_${brandLabel}_${monthLabel}.xlsx`;
-
-      exportUnifiedTicketsExcel({
-        tickets: data,
-        fileName,
-        sheetName: "Detail Tiket Service"
-      });
-
-      toast.success(`${data.length} tiket (${brandLabel} · ${exportMonth ? formatMonthLabel(exportMonth) : 'Semua Waktu'}) berhasil diexport ke Excel!`, { id: toastId });
-    } catch (error: any) {
-      console.error("Export error:", error);
-      toast.error("Gagal export Excel: " + (error?.message || "Terjadi kesalahan"), { id: toastId });
+      setGsheetResult(data);
+      toast.success(
+        `Sync berhasil ke tab "${data.sheetTitle}": ${data.insertedCount} baru, ${data.updatedCount} diperbarui.`,
+        { id: toastId }
+      );
+    } catch (err: any) {
+      const msg = err?.message || 'Gagal menghubungi server.';
+      setGsheetResult({ ok: false, error: msg });
+      toast.error(msg, { id: toastId });
     } finally {
-      setIsExporting(false);
+      setIsSyncingSheet(false);
     }
   };
 
@@ -285,237 +254,271 @@ function AdminServicePortal() {
 
   if (!agent) return <div className="h-[80vh] flex items-center justify-center font-bold">Akses Ditolak.</div>;
 
-  const unreadCustomerChatsCount = tickets.filter(t => t.unreadAdmin).length;
-  const techUnreadChatsCount = tickets.filter(t => t.unreadAdmin && (t.agentEmail === agent?.email || !t.agentEmail)).length;
+  // Notif tetap nyala sampai after sales BALAS — sekadar dibuka/dibaca (unreadAdmin jadi false) belum dianggap beres.
+  const unreadCustomerChatsCount = tickets.filter(chatNeedsReply).length;
+  const techUnreadChatsCount = tickets.filter(t => chatNeedsReply(t) && (t.agentEmail === agent?.email || !t.agentEmail)).length;
+  const paidPendingHandoverCount = tickets.filter(t => !t.mergedIntoTicketId && (t.paymentConfirmed || t.paymentStatus === 'PAID')).length;
+
+  // ===============================================================
+  // NAVIGASI — satu model data dipakai tab desktop, dropdown "Lainnya", dan sheet HP
+  // ===============================================================
+  const tabMeta: Record<string, { icon: any; badge?: number; alert?: boolean }> = {
+    dashboard: { icon: LayoutDashboard, badge: frontDesk ? paidPendingHandoverCount : undefined },
+    kanban: { icon: Kanban, badge: unreadCustomerChatsCount },
+    admin_chat: { icon: MessageSquare, badge: unreadCustomerChatsCount },
+    master_archive: { icon: Archive }, warranty: { icon: BadgeCheck }, cs_dashboard: { icon: Headset },
+    tech_kanban: { icon: Wrench, badge: techUnreadChatsCount }, tech_dashboard: { icon: ShieldCheck }, tech_archive: { icon: Archive },
+    team_performance: { icon: Gauge },
+    request_approvals: { icon: ClipboardCheck, badge: pendingRequestTakeCount, alert: true },
+    sparepart_approvals: { icon: PackageCheck, badge: pendingPartCount, alert: true },
+    store_part_loans: { icon: ArrowLeftRight, badge: activeLoanCount }, warehouse_inventory: { icon: Package }, settings: { icon: Settings },
+  };
+  const navItems = getServiceTabs(agent).map(t => ({ ...t, ...tabMeta[t.id] }));
+
+  const primaryItems = navItems.filter(i => i.primary);
+  const moreItems = navItems.filter(i => !i.primary);
+  const moreGroups = Array.from(new Set(moreItems.map(i => i.group)));
+  const activeMore = moreItems.find(i => i.id === activeTab);
+  const moreAlert = moreItems.some(i => i.alert && (i.badge || 0) > 0);
+  const activeItem = navItems.find(i => i.id === activeTab);
+
+  // Brand Scope & Sync hanya relevan di tab yang membaca data tiket.
+  const brandTabs = ['dashboard', 'kanban', 'admin_chat', 'master_archive', 'cs_dashboard', 'tech_dashboard', 'tech_kanban', 'tech_archive', 'team_performance'];
+  const syncTabs = ['dashboard', 'kanban', 'admin_chat'];
+  const showBrand = brands.length > 0 && brandTabs.includes(activeTab);
+  const showSyncAction = (isAfterSales || isRetailAdmin) && syncTabs.includes(activeTab);
+  const brandHasNotif = brands.some(b => checkBrandNotification(b.name));
+  const brandLabel = activeBrandFilter === 'All' ? 'Semua Brand' : activeBrandFilter;
+  const chatTarget = isTechnician ? 'tech_kanban' : isAfterSales && !canAccessFrontliner ? 'admin_chat' : 'kanban';
+
+  const pickBrand = (name: string) => { setActiveBrandFilter(name); try { localStorage.setItem('globalBrandFilter', name); } catch {} };
+
+  const handleSetActiveTab = (tab: string) => {
+    if (tab === 'payment_monitor' || tab === 'reports') {
+      setDashboardSubTab(tab);
+      setActiveTab('dashboard');
+      return;
+    }
+    setActiveTab(tab);
+  };
 
   // Tab bawah di HP: maksimal 4 menu utama sesuai akses, plus tombol Menu.
   const mobileTabs = [
-    { id: 'kanban', tabs: ['kanban'], label: 'Manager', icon: Kanban, badge: unreadCustomerChatsCount, show: isAfterSales || isRetailAdmin || canAccessFrontliner },
-    { id: 'tech_kanban', tabs: ['tech_kanban'], label: 'Workspace', icon: Wrench, badge: techUnreadChatsCount, show: canAccessTechWorkspace || agent?.role === 'SUPERADMIN' },
+    { id: 'kanban', tabs: ['kanban'], label: 'Manager', icon: Kanban, badge: unreadCustomerChatsCount, show: frontDesk },
+    { id: 'tech_kanban', tabs: ['tech_kanban'], label: 'Workspace', icon: Wrench, badge: techUnreadChatsCount, show: techAccess },
     { id: 'admin_chat', tabs: ['admin_chat'], label: 'Chat', icon: MessageSquare, badge: unreadCustomerChatsCount, show: isAfterSales && !canAccessFrontliner },
-    { id: 'dashboard', tabs: ['dashboard'], label: 'Dashboard', icon: LayoutDashboard, badge: 0, show: isAfterSales },
+    { id: 'dashboard', tabs: ['dashboard'], label: 'Dashboard', icon: LayoutDashboard, badge: frontDesk ? paidPendingHandoverCount : 0, show: isAfterSales || frontDesk || canAccessReports },
     { id: isTechnician ? 'tech_archive' : 'master_archive', tabs: ['master_archive', 'tech_archive'], label: 'Arsip', icon: Archive, badge: 0, show: true },
   ].filter(t => t.show).slice(0, 4);
   const menuTabActive = !mobileTabs.some(t => t.tabs.includes(activeTab));
+  const exportPeriodText = exportMonth ? formatMonthLabel(exportMonth) : 'Semua waktu';
 
   return (
-    <div className="svc-mobile flex flex-col h-[calc(100dvh-56px)] md:h-[calc(100vh-32px)] max-md:-mt-2 max-md:-ml-3 max-md:-mr-2.5 max-md:-mb-2.5 sm:max-md:-mx-4 sm:max-md:-mb-4 bg-white md:border md:border-gray-200/80 md:rounded-2xl md:shadow-xs overflow-hidden font-sans">
-      <div className="flex flex-1 min-h-0 overflow-hidden">
-        
-        {/* SUB-SIDEBAR UNTUK SERVICE CENTER (Desktop: Sidebar, Mobile: Bottom Sheet dengan backdrop) */}
-        {mobileNavOpen && (
-          <div
-            className="md:hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200"
-            onClick={() => setMobileNavOpen(false)}
+    <div className="svc-mobile flex flex-col h-[calc(100dvh-56px)] bg-white overflow-hidden font-sans">
+
+      {/* ── TOP BAR TUNGGAL: navigasi (desktop) · Brand · Aksi ── */}
+      <header className="shrink-0 flex items-center gap-2 px-3 md:px-4 h-14 md:h-[52px] border-b border-gray-200/80 bg-white z-20">
+        {/* Judul tab aktif (HP) */}
+        <h1 className="md:hidden flex-1 min-w-0 truncate text-base font-bold text-black">{activeItem?.label || 'Service Center'}</h1>
+
+        {/* Tab utama (desktop) */}
+        <nav aria-label="Navigasi Service Center" className="max-md:hidden flex items-center gap-1 min-w-0 overflow-x-auto no-scrollbar">
+          {primaryItems.map(item => {
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleSetActiveTab(item.id)}
+                aria-current={active ? 'page' : undefined}
+                className={`shrink-0 flex items-center gap-2 h-[52px] px-3 border-b-[3px] text-[13px] font-bold transition ${active ? 'border-black text-black' : 'border-transparent text-gray-500 hover:text-black'}`}
+              >
+                <item.icon size={15} className="shrink-0" />
+                <span>{item.label}</span>
+                {!!item.badge && item.badge > 0 && (
+                  <span className={`text-[11px] font-bold px-1.5 min-w-[20px] h-5 rounded-full flex items-center justify-center bg-black text-white`}>{item.badge > 99 ? '99+' : item.badge}</span>
+                )}
+              </button>
+            );
+          })}
+
+          {moreItems.length > 0 && (
+            <Dropdown
+              label="Menu lainnya"
+              align="left"
+              panelClassName="min-w-[260px] max-h-[70vh] overflow-y-auto"
+              triggerClassName={`relative shrink-0 flex items-center gap-2 h-[52px] px-3 border-b-[3px] text-[13px] font-bold transition ${activeMore ? 'border-black text-black' : 'border-transparent text-gray-500 hover:text-black'}`}
+              trigger={(open) => (
+                <>
+                  <span>{activeMore ? activeMore.label : 'Lainnya'}</span>
+                  <Chevron open={open} />
+                  {moreAlert && !activeMore && <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-black ring-2 ring-white" />}
+                </>
+              )}
+            >
+              {(close) => (
+                <>
+                  {moreGroups.map((g, gi) => (
+                    <div key={g}>
+                      {gi > 0 && <MenuDivider />}
+                      <MenuLabel>{g}</MenuLabel>
+                      {moreItems.filter(i => i.group === g).map(item => (
+                        <MenuItem key={item.id} icon={item.icon} label={item.label} badge={item.badge} active={activeTab === item.id} onClick={() => { handleSetActiveTab(item.id); close(); }} />
+                      ))}
+                    </div>
+                  ))}
+                </>
+              )}
+            </Dropdown>
+          )}
+        </nav>
+
+        <div className="flex items-center gap-2 ml-auto shrink-0">
+          {/* BRAND — satu dropdown menggantikan deretan tombol */}
+          {showBrand && (
+            <Dropdown
+              label="Pilih brand"
+              panelClassName="min-w-[200px]"
+              triggerClassName="relative flex items-center gap-2 h-10 md:h-9 px-3 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-[13px] font-semibold text-gray-800 transition"
+              trigger={(open) => (
+                <>
+                  <span className="max-w-[110px] truncate">{brandLabel}</span>
+                  <Chevron open={open} />
+                  {brandHasNotif && <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-black ring-2 ring-white" />}
+                </>
+              )}
+            >
+              {(close) => (
+                <>
+                  <MenuLabel>Brand</MenuLabel>
+                  <MenuItem label="Semua Brand" active={activeBrandFilter === 'All'} onClick={() => { pickBrand('All'); close(); }} />
+                  {brands.map(b => (
+                    <MenuItem
+                      key={b.id}
+                      label={b.name}
+                      active={activeBrandFilter === b.name}
+                      badge={checkBrandNotification(b.name) ? 1 : undefined}
+                      onClick={() => { pickBrand(b.name); close(); }}
+                    />
+                  ))}
+                </>
+              )}
+            </Dropdown>
+          )}
+
+          {/* AKSI — satu tombol pintas untuk sync Google Sheets & jalan pintas */}
+          {(showSyncAction || (unreadCustomerChatsCount > 0 && frontDesk)) && (
+            <Dropdown
+              label="Aksi"
+              panelClassName="w-[300px]"
+              triggerClassName="relative flex items-center gap-2 h-10 md:h-9 px-3.5 rounded-xl bg-black text-white text-[13px] font-semibold hover:bg-gray-800 active:scale-95 transition disabled:opacity-50"
+              trigger={(open) => (
+                <>
+                  {isSyncingSheet ? <span className="w-3.5 h-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin" /> : <Zap size={14} />}
+                  <span className="max-md:hidden">Aksi</span>
+                  <Chevron open={open} />
+                </>
+              )}
+            >
+              {(close) => (
+                <>
+                  {unreadCustomerChatsCount > 0 && (
+                    <>
+                      <MenuLabel>Pintasan</MenuLabel>
+                      <MenuItem icon={MessageSquare} label="Buka chat belum dibalas" hint={`${unreadCustomerChatsCount} tiket menunggu balasan`} onClick={() => { setActiveTab(chatTarget); close(); }} />
+                    </>
+                  )}
+                  {showSyncAction && (
+                    <>
+                      {unreadCustomerChatsCount > 0 && <MenuDivider />}
+                      <MenuLabel>Sinkronisasi Google Sheets</MenuLabel>
+                      <div className="px-3 pb-2 space-y-2">
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="text-xs text-gray-500 font-medium">
+                            Berdasarkan
+                            <select value={exportDateBasis} onChange={(e) => setExportDateBasis(e.target.value as 'selesai' | 'masuk')} className="mt-1 w-full h-10 md:h-9 px-2 border border-gray-200 bg-white text-sm font-semibold text-gray-800 outline-none focus:border-black">
+                              <option value="selesai">Tgl selesai</option>
+                              <option value="masuk">Tgl masuk</option>
+                            </select>
+                          </label>
+                          <label className="text-xs text-gray-500 font-medium">
+                            Bulan
+                            <input type="month" value={exportMonth} onChange={(e) => setExportMonth(e.target.value)} className="mt-1 w-full h-10 md:h-9 px-2 border border-gray-200 bg-white text-sm font-semibold text-gray-800 outline-none focus:border-black" />
+                          </label>
+                        </div>
+                        {exportMonth && (
+                          <button type="button" onClick={() => setExportMonth('')} className="text-xs font-semibold text-gray-500 hover:text-black underline underline-offset-2">Reset ke semua waktu</button>
+                        )}
+                      </div>
+                      <MenuItem
+                        icon={FileSpreadsheet}
+                        label="Sync Google Sheets"
+                        hint="Template Laporan 2026 (upsert)"
+                        disabled={isSyncingSheet}
+                        onClick={() => { close(); openGoogleSheetModal(); }}
+                      />
+                    </>
+                  )}
+                </>
+              )}
+            </Dropdown>
+          )}
+        </div>
+      </header>
+
+      {/* ── KONTEN ── */}
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative bg-white">
+        {activeTab === 'dashboard' && (
+          <TicketDashboard
+            agent={agent}
+            activeBrandFilter={activeBrandFilter}
+            setActiveTab={handleSetActiveTab}
+            setSelectedChatTicketId={setSelectedChatTicketId}
+            brands={brands}
+            canAccessOverview={isAfterSales}
+            canAccessPayment={frontDesk}
+            canAccessReports={canAccessReports}
+            paidPendingHandoverCount={paidPendingHandoverCount}
+            initialSubTab={dashboardSubTab}
           />
         )}
-        <div className={`${sidebarCollapsed ? 'md:w-16' : 'md:w-60'} max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:max-h-[85dvh] max-md:rounded-t-3xl max-md:z-50 ${mobileNavOpen ? 'max-md:translate-y-0' : 'max-md:translate-y-full max-md:invisible'} bg-white md:bg-gray-50 md:border-r border-gray-200/80 flex flex-col z-10 shrink-0 transition-all duration-300 shadow-2xl md:shadow-none`}>
-          {/* Header Mobile Drawer */}
-          <div className="md:hidden pl-5 pr-3 pt-3.5 pb-1 flex items-center justify-between shrink-0">
-            <span className="text-base font-bold text-black">Menu Service Center</span>
-            <button
-              onClick={() => setMobileNavOpen(false)}
-              aria-label="Tutup menu"
-              className="w-10 h-10 rounded-full flex items-center justify-center text-gray-500 active:bg-gray-100 transition"
-            >
-              <X size={20} />
-            </button>
-          </div>
-
-          <div className="flex-1 overflow-y-auto p-2.5 max-md:px-3 max-md:pb-[calc(1rem+env(safe-area-inset-bottom))] space-y-1 custom-scrollbar">
-
-            {/* Tombol ciutkan panel hanya ada di desktop */}
-            <div className="hidden md:block">
-              <button
-                onClick={toggleSidebar}
-                title={sidebarCollapsed ? 'Perluas panel' : 'Ciutkan panel'}
-                className={`w-full flex items-center gap-2.5 py-2 mb-2 rounded-xl text-[10px] font-black uppercase tracking-widest text-gray-400 hover:bg-gray-200/80 hover:text-black transition-all ${sidebarCollapsed ? 'justify-center px-0' : 'px-3.5'}`}
-              >
-                {sidebarCollapsed ? <ChevronRight size={15}/> : <ChevronLeft size={15}/>}
-                {!sidebarCollapsed && <span>Ciutkan Panel</span>}
-              </button>
-            </div>
-
-            {(isAfterSales || isRetailAdmin || canAccessFrontliner) && (
-              <>
-                <p className={`text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 mt-2 ml-1 ${sidebarCollapsed ? 'md:hidden' : ''}`}>Front Desk & CS</p>
-                {isAfterSales && (
-                  <SidebarLink active={activeTab === 'dashboard'} onClick={() => setActiveTab('dashboard')} icon={LayoutDashboard} label="Master Dashboard" />
-                )}
-                <SidebarLink active={activeTab === 'kanban'} onClick={() => setActiveTab('kanban')} icon={Kanban} label={isTicketManagerReadOnly ? 'Ticket Manager (Lihat)' : 'Ticket Manager'} badge={unreadCustomerChatsCount} />
-                {isAfterSales && (
-                  <>
-                    {!canAccessFrontliner && <SidebarLink active={activeTab === 'admin_chat'} onClick={() => setActiveTab('admin_chat')} icon={MessageSquare} label="Admin Chat Room" badge={unreadCustomerChatsCount} />}
-                    <SidebarLink active={activeTab === 'master_archive'} onClick={() => setActiveTab('master_archive')} icon={Archive} label="Master Archive" />
-                    <SidebarLink active={activeTab === 'warranty'} onClick={() => setActiveTab('warranty')} icon={BadgeCheck} label="Warranty Requests" />
-
-                    <p className={`text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 mt-6 ml-1 ${sidebarCollapsed ? 'md:hidden' : ''}`}>System & Data</p>
-                    <SidebarLink active={activeTab === 'settings'} onClick={() => setActiveTab('settings')} icon={Settings} label="System Settings" />
-                  </>
-                )}
-              </>
-            )}
-
-            {(canAccessTechWorkspace || agent.role === 'SUPERADMIN') && (
-              <>
-                <p className={`text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 mt-6 ml-1 ${sidebarCollapsed ? 'md:hidden' : ''}`}>Technician Area</p>
-                <SidebarLink variant="tech" active={activeTab === 'tech_dashboard'} onClick={() => setActiveTab('tech_dashboard')} icon={ShieldCheck} label="My Performance" />
-                <SidebarLink variant="tech" active={activeTab === 'tech_kanban'} onClick={() => setActiveTab('tech_kanban')} icon={Wrench} label="Workspace" badge={techUnreadChatsCount} />
-                <SidebarLink variant="tech" active={activeTab === 'tech_archive'} onClick={() => setActiveTab('tech_archive')} icon={Archive} label="My Archive" />
-              </>
-            )}
-
-            {(canAccessTeamPerformance || canAccessRequestApprovals || canAccessSparepartApproval) && (
-              <>
-                <p className={`text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 mt-6 ml-1 ${sidebarCollapsed ? 'md:hidden' : ''}`}>Cross-Team</p>
-                {canAccessTeamPerformance && (
-                  <SidebarLink active={activeTab === 'team_performance'} onClick={() => setActiveTab('team_performance')} icon={Gauge} label="Team Performance" />
-                )}
-                {canAccessRequestApprovals && (
-                  <SidebarLink active={activeTab === 'request_approvals'} onClick={() => setActiveTab('request_approvals')} icon={ClipboardCheck} label="Approval Ambil Tiket" />
-                )}
-                {canAccessSparepartApproval && (
-                  <SidebarLink active={activeTab === 'sparepart_approvals'} onClick={() => setActiveTab('sparepart_approvals')} icon={PackageCheck} label="ACC Sparepart" badge={pendingPartCount} />
-                )}
-                {(canAccessSparepartApproval || canAccessSpareparts) && (
-                  <>
-                    <SidebarLink active={activeTab === 'store_part_loans'} onClick={() => setActiveTab('store_part_loans')} icon={ArrowLeftRight} label="Pinjaman Toko" badge={activeLoanCount} />
-                    <SidebarLink active={activeTab === 'warehouse_inventory'} onClick={() => setActiveTab('warehouse_inventory')} icon={Package} label="Katalog Sparepart" />
-                  </>
-                )}
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* KONTEN UTAMA KANAN */}
-        <div className="flex-1 min-w-0 flex flex-col overflow-hidden relative bg-white">
-          
-          {/* SUB-HEADER UTAMA (Brand Scope, Notif Chat, Export) */}
-          <div className="bg-white border-b border-gray-100 px-3 md:px-5 py-2 flex items-center justify-between shrink-0 z-10 gap-2 max-md:pb-0 max-md:border-b-0">
-             <div className="flex items-center gap-2 shrink-0">
-                <span className="max-md:hidden text-[9px] font-bold text-gray-400 uppercase tracking-widest bg-gray-50 px-2.5 py-1.5 rounded-lg border border-gray-100 shrink-0">
-                  Brand Scope:
-                </span>
-                
-                <div className="flex bg-gray-100/80 p-0.5 rounded-xl shrink-0 border border-gray-200/60">
-                   <button 
-                      onClick={() => { setActiveBrandFilter('All'); localStorage.setItem('globalBrandFilter', 'All'); }} 
-                      className={`px-3 md:px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${activeBrandFilter === 'All' ? 'bg-black text-white shadow-xs' : 'text-gray-500 hover:text-black hover:bg-white/80'}`}
-                   >
-                      Semua
-                   </button>
-                   {brands.map(b => {
-                     const hasNotif = checkBrandNotification(b.name);
-                     return (
-                       <button 
-                          key={b.id}
-                          onClick={() => { setActiveBrandFilter(b.name); localStorage.setItem('globalBrandFilter', b.name); }} 
-                          className={`relative px-3 md:px-4 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${activeBrandFilter === b.name ? 'bg-black text-white shadow-xs' : 'text-gray-500 hover:text-black hover:bg-white/80'}`}
-                       >
-                          {b.name}
-                          {hasNotif && (
-                            <span className="relative flex h-2 w-2">
-                              <span className="relative inline-flex rounded-full h-2 w-2 bg-red-500"></span>
-                            </span>
-                          )}
-                       </button>
-                     );
-                   })}
-                </div>
-             </div>
-
-             <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-                {unreadCustomerChatsCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab(isTechnician ? 'tech_kanban' : isAfterSales && !canAccessFrontliner ? 'admin_chat' : 'kanban')}
-                    className="max-md:hidden flex items-center gap-1.5 bg-rose-50 hover:bg-rose-100 border border-rose-200/80 px-2.5 md:px-3 py-1.5 rounded-xl transition shrink-0"
-                    title="Buka daftar chat pelanggan"
-                  >
-                    <span className="relative flex h-2 w-2">
-                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
-                      <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-500"></span>
-                    </span>
-                    <span className="text-[10px] font-black text-rose-700 uppercase tracking-wider">
-                      {unreadCustomerChatsCount} <span className="max-sm:hidden">Chat</span>
-                    </span>
-                  </button>
-                )}
-
-                {/* Halaman Arsip punya filter & export sendiri, biar nggak ada dua filter bulan yang beda. */}
-                {(isAfterSales || isRetailAdmin || canAccessFrontliner) && !['master_archive', 'tech_archive'].includes(activeTab) && (
-                  <div className="flex items-center gap-1 bg-gray-50 border border-gray-200/80 rounded-xl p-0.5 shadow-2xs">
-                    <div className="max-md:hidden flex items-center gap-1.5 px-2 py-1" title="Filter Bulan Export (Kosongkan untuk Semua Waktu)">
-                      <CalendarDays size={13} className="text-gray-400 shrink-0" />
-                      <select
-                        value={exportDateBasis}
-                        onChange={(e) => setExportDateBasis(e.target.value as 'selesai' | 'masuk')}
-                        className="bg-transparent text-[11px] font-bold text-gray-700 outline-none cursor-pointer"
-                        title="Periode berdasarkan tanggal selesai (sesuai invoice) atau tanggal masuk"
-                      >
-                        <option value="selesai">Tgl Selesai</option>
-                        <option value="masuk">Tgl Masuk</option>
-                      </select>
-                      <input
-                        type="month"
-                        value={exportMonth}
-                        onChange={(e) => setExportMonth(e.target.value)}
-                        className="bg-transparent text-[11px] font-bold text-gray-700 outline-none cursor-pointer"
-                        title="Pilih Bulan Export"
-                      />
-                      {exportMonth && (
-                        <button
-                          type="button"
-                          onClick={() => setExportMonth('')}
-                          title="Reset ke Semua Waktu"
-                          className="text-[10px] text-gray-400 hover:text-black font-bold px-1"
-                        >
-                          ✕
-                        </button>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleGlobalExportExcel}
-                      disabled={isExporting}
-                      title={`Export data tiket ${activeBrandFilter === 'All' ? 'semua brand' : activeBrandFilter} ${exportMonth ? `periode ${formatMonthLabel(exportMonth)}` : '(semua waktu)'} ke Excel`}
-                      className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white px-2.5 md:px-3 py-1.5 rounded-lg text-xs font-bold transition-all shadow-xs shrink-0 disabled:opacity-50 cursor-pointer"
-                    >
-                      <Download size={13} />
-                      <span className="max-sm:hidden">Export Excel {activeBrandFilter !== 'All' ? `(${activeBrandFilter})` : '(Semua)'}</span>
-                    </button>
-                  </div>
-                )}
-             </div>
-          </div>
-
-          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            {activeTab === 'dashboard' && <TicketDashboard agent={agent} activeBrandFilter={activeBrandFilter} setActiveTab={setActiveTab} setSelectedChatTicketId={setSelectedChatTicketId} />}
-            {activeTab === 'kanban' && <TicketManagement agent={agent} activeBrandFilter={activeBrandFilter} setActiveTab={setActiveTab} setSelectedChatTicketId={setSelectedChatTicketId} readOnly={isTicketManagerReadOnly} />}
-            {activeTab === 'admin_chat' && <AdminChatRoom agent={agent} activeBrandFilter={activeBrandFilter} selectedChatTicketId={selectedChatTicketId} setActiveTab={setActiveTab} setSelectedChatTicketId={setSelectedChatTicketId} />}
-            {activeTab === 'master_archive' && <TicketArchive agent={agent} scope="master" activeBrandFilter={activeBrandFilter} />}
-            {activeTab === 'settings' && <AdminSettings canAccessSpareparts={canAccessSpareparts} />} 
-            {activeTab === 'tech_dashboard' && <TechDashboard agent={agent} activeBrandFilter={activeBrandFilter} setActiveTab={setActiveTab} setSelectedChatTicketId={setSelectedChatTicketId} />}
-            {activeTab === 'tech_kanban' && <TechKanban agent={agent} activeBrandFilter={activeBrandFilter} setActiveTab={setActiveTab} setSelectedChatTicketId={setSelectedChatTicketId} />}
-            {activeTab === 'tech_archive' && <TicketArchive agent={agent} scope="tech" activeBrandFilter={activeBrandFilter} />}
-            {activeTab === 'warranty' && <WarrantyRequests />}
-            {activeTab === 'team_performance' && <TeamPerformance agent={agent} activeBrandFilter={activeBrandFilter} />}
-            {activeTab === 'request_approvals' && <RequestApprovals agent={agent} />}
-            {activeTab === 'sparepart_approvals' && canAccessSparepartApproval && (
-              <SparepartApprovals onNavigateToInventory={() => setActiveTab('warehouse_inventory')} />
-            )}
-            {activeTab === 'store_part_loans' && (canAccessSpareparts || canAccessSparepartApproval) && (
-              <StorePartLoans />
-            )}
-            {activeTab === 'warehouse_inventory' && (canAccessSpareparts || canAccessSparepartApproval) && (
-              <AdminSettings defaultTab="spareparts" standaloneWarehouseMode={true} canAccessSpareparts={true} onNavigate={tab => setActiveTab(tab)} />
-            )}
-          </div>
-        </div>
+        {activeTab === 'kanban' && <TicketManagement agent={agent} activeBrandFilter={activeBrandFilter} setActiveTab={handleSetActiveTab} setSelectedChatTicketId={setSelectedChatTicketId} readOnly={isTicketManagerReadOnly} />}
+        {activeTab === 'admin_chat' && <AdminChatRoom agent={agent} activeBrandFilter={activeBrandFilter} selectedChatTicketId={selectedChatTicketId} setActiveTab={handleSetActiveTab} setSelectedChatTicketId={setSelectedChatTicketId} />}
+        {activeTab === 'master_archive' && <TicketArchive agent={agent} scope="master" activeBrandFilter={activeBrandFilter} />}
+        {activeTab === 'cs_dashboard' && <CSDashboard agent={agent} activeBrandFilter={activeBrandFilter} setActiveTab={handleSetActiveTab} setSelectedChatTicketId={setSelectedChatTicketId} />}
+        {activeTab === 'settings' && <AdminSettings canAccessSpareparts={canAccessSpareparts} />}
+        {activeTab === 'tech_dashboard' && <TechDashboard agent={agent} activeBrandFilter={activeBrandFilter} setActiveTab={handleSetActiveTab} setSelectedChatTicketId={setSelectedChatTicketId} />}
+        {activeTab === 'tech_kanban' && <TechKanban agent={agent} activeBrandFilter={activeBrandFilter} setActiveTab={handleSetActiveTab} setSelectedChatTicketId={setSelectedChatTicketId} />}
+        {activeTab === 'tech_archive' && <TicketArchive agent={agent} scope="tech" activeBrandFilter={activeBrandFilter} />}
+        {activeTab === 'warranty' && <WarrantyRequests />}
+        {activeTab === 'team_performance' && <TeamPerformance agent={agent} activeBrandFilter={activeBrandFilter} />}
+        {activeTab === 'request_approvals' && <RequestApprovals agent={agent} />}
+        {activeTab === 'sparepart_approvals' && canAccessSparepartApproval && (
+          <SparepartApprovals
+            onNavigateToInventory={() => {
+              setPrefillPOSparepart(null);
+              setActiveTab('warehouse_inventory');
+            }}
+            onNavigateToCreatePO={sp => {
+              setPrefillPOSparepart(sp);
+              setActiveTab('warehouse_inventory');
+            }}
+          />
+        )}
+        {activeTab === 'store_part_loans' && warehouseAccess && <StorePartLoans />}
+        {activeTab === 'warehouse_inventory' && warehouseAccess && (
+          <AdminSettings
+            defaultTab="spareparts"
+            standaloneWarehouseMode={true}
+            canAccessSpareparts={true}
+            prefillPOSparepart={prefillPOSparepart}
+            onClearPrefillPO={() => setPrefillPOSparepart(null)}
+            onNavigate={tab => setActiveTab(tab)}
+          />
+        )}
       </div>
 
-      {/* TAB BAR BAWAH (HP) — menu utama dalam jangkauan jempol, sisanya di sheet Menu */}
+      {/* ── HP: tab bawah ── */}
       <nav aria-label="Navigasi Service Center" className="md:hidden shrink-0 flex items-stretch bg-white border-t border-gray-200 pb-[env(safe-area-inset-bottom)]">
         {mobileTabs.map(tab => {
           const active = tab.tabs.includes(activeTab);
@@ -530,7 +533,7 @@ function AdminServicePortal() {
               <span className={`relative w-14 h-7 rounded-full flex items-center justify-center transition-colors ${active ? 'bg-gray-200/80' : ''}`}>
                 <tab.icon size={20} strokeWidth={active ? 2.4 : 2} />
                 {tab.badge > 0 && (
-                  <span className="absolute -top-1 right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[11px] font-bold flex items-center justify-center ring-2 ring-white">
+                  <span className="absolute -top-1 right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-black text-white text-[11px] font-bold flex items-center justify-center ring-2 ring-white">
                     {tab.badge > 99 ? '99+' : tab.badge}
                   </span>
                 )}
@@ -541,16 +544,159 @@ function AdminServicePortal() {
         })}
         <button
           type="button"
-          onClick={() => setMobileNavOpen(true)}
-          className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 h-[60px] transition-colors ${menuTabActive || mobileNavOpen ? 'text-black' : 'text-gray-500'}`}
+          onClick={() => window.dispatchEvent(new Event('admin:open-menu'))}
+          className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 h-[60px] transition-colors ${menuTabActive ? 'text-black' : 'text-gray-500'}`}
         >
-          <span className={`relative w-14 h-7 rounded-full flex items-center justify-center transition-colors ${menuTabActive || mobileNavOpen ? 'bg-gray-200/80' : ''}`}>
+          <span className={`relative w-14 h-7 rounded-full flex items-center justify-center transition-colors ${menuTabActive ? 'bg-gray-200/80' : ''}`}>
             <Menu size={20} />
-            {pendingPartCount > 0 && <span className="absolute top-0 right-3 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-white" />}
+            {pendingPartCount > 0 && <span className="absolute top-0 right-3 w-2.5 h-2.5 rounded-full bg-black ring-2 ring-white" />}
           </span>
           <span className="text-xs font-medium">Menu</span>
         </button>
       </nav>
+
+      {/* ── MODAL SYNC GOOGLE SHEETS ── */}
+      {gsheetModalOpen && (
+        <div className="fixed inset-0 z-[130] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-lg shadow-2xl border border-gray-200 overflow-hidden">
+            <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/70">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                  <FileSpreadsheet size={18} />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-black">Sync ke Google Sheets</h3>
+                  <p className="text-xs text-gray-500">Format template Laporan Service Bose 2026 (38 kolom)</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Tutup"
+                onClick={() => setGsheetModalOpen(false)}
+                className="w-8 h-8 rounded-lg text-gray-400 hover:text-black hover:bg-gray-100 flex items-center justify-center"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4 text-xs">
+              <div className="rounded-xl bg-gray-50 border border-gray-200 p-3 flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-gray-500 block">Filter Aktif</span>
+                  <span className="font-bold text-black">
+                    {brandLabel} · {exportPeriodText} ({exportDateBasis === 'selesai' ? 'Tgl selesai' : 'Tgl masuk'})
+                  </span>
+                </div>
+                <a
+                  href={`https://docs.google.com/spreadsheets/d/${gsheetSpreadsheetId || '10cKixBp9BbxO1CftQKwqzbMk_A0mTBR-TZhRKAlkQZA'}/edit${gsheetStatus?.defaultGid ? `#gid=${gsheetStatus.defaultGid}` : ''}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-gray-200 font-bold text-gray-700 hover:text-black shrink-0"
+                >
+                  Buka Sheet <ExternalLink size={12} />
+                </a>
+              </div>
+
+              <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 px-3 py-2 text-[11px] text-emerald-900 flex items-center justify-between gap-2">
+                <span>
+                  <b>Auto-Sync Aktif:</b> tiap hari jam <b>23:00 WIB</b> (khusus delta tiket berubah · Tgl masuk).
+                </span>
+                {gsheetStatus?.lastAutoSyncAt && (
+                  <span className="text-emerald-700 font-semibold shrink-0">
+                    Terakhir: {new Date(gsheetStatus.lastAutoSyncAt).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                )}
+              </div>
+
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Spreadsheet ID</label>
+                <input
+                  type="text"
+                  value={gsheetSpreadsheetId}
+                  onChange={e => setGsheetSpreadsheetId(e.target.value)}
+                  className="w-full px-3 py-2 border border-gray-200 rounded-xl font-mono text-xs focus:outline-none focus:border-black"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Nama Tab Tujuan (opsional)</label>
+                <input
+                  type="text"
+                  value={gsheetSheetTitle}
+                  onChange={e => setGsheetSheetTitle(e.target.value)}
+                  placeholder={exportMonth ? "Kosongkan = otomatis buat/isi tab bulan (mis. Okt'26, Nov'26)" : 'Kosongkan = isi tab "Data Service App"'}
+                  className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs focus:outline-none focus:border-black"
+                />
+                <p className="text-[11px] text-gray-500 mt-1">
+                  Mode <b>upsert</b> via Ticket ID: tiket lama diperbarui, tiket baru ditambahkan di bawah tanpa menimpa catatan manual.
+                </p>
+              </div>
+
+              {gsheetStatus && !gsheetStatus.configured && (
+                <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-rose-800 space-y-1">
+                  <p className="font-bold">Kredensial Service Account belum tersedia</p>
+                  <p className="text-[11px]">
+                    Tambahkan <code>GOOGLE_SHEETS_CLIENT_EMAIL</code> &amp; <code>GOOGLE_SHEETS_PRIVATE_KEY</code> (atau gunakan Service Account Firebase/GA4 yang sudah ada) di environment server.
+                  </p>
+                </div>
+              )}
+
+              {gsheetStatus?.clientEmail && (
+                <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 space-y-1.5">
+                  <p className="font-bold text-amber-900">Akses Google Sheet (Wajib Share Editor):</p>
+                  <div className="flex items-center justify-between gap-2 bg-white border border-amber-200 rounded-lg px-2.5 py-1.5">
+                    <span className="font-mono text-[11px] text-gray-800 truncate">{gsheetStatus.clientEmail}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(gsheetStatus.clientEmail || '');
+                        toast.success('Email Service Account disalin!');
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 hover:text-black shrink-0"
+                    >
+                      <Copy size={11} /> Salin
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-amber-800">
+                    Bagikan spreadsheet target sebagai <b>Editor</b> ke email di atas dan pastikan <b>Google Sheets API</b> aktif di Google Cloud Console.
+                  </p>
+                </div>
+              )}
+
+              {gsheetResult && (
+                <div className={`rounded-xl border p-3 ${gsheetResult.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-200 text-rose-800'}`}>
+                  {gsheetResult.ok ? (
+                    <p className="font-bold">
+                      Berhasil sync {gsheetResult.totalSynced} tiket ke tab &ldquo;{gsheetResult.sheetTitle}&rdquo; ({gsheetResult.insertedCount} baru, {gsheetResult.updatedCount} diperbarui).
+                    </p>
+                  ) : (
+                    <p className="font-semibold leading-relaxed">{gsheetResult.error}</p>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="px-6 py-4 border-t border-gray-100 bg-gray-50/70 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setGsheetModalOpen(false)}
+                className="px-4 py-2 rounded-xl border border-gray-200 bg-white text-xs font-bold text-gray-700 hover:bg-gray-50"
+              >
+                Tutup
+              </button>
+              <button
+                type="button"
+                onClick={handleSyncGoogleSheets}
+                disabled={isSyncingSheet || !gsheetSpreadsheetId.trim()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-black text-white text-xs font-bold hover:bg-gray-800 disabled:opacity-50"
+              >
+                <RefreshCw size={13} className={isSyncingSheet ? 'animate-spin' : ''} />
+                {isSyncingSheet ? 'Menyinkronkan...' : 'Sync Sekarang'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

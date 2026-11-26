@@ -5,6 +5,9 @@ import { billedRepairAmount, isCancelledTicket } from '@/lib/serviceBilling';
 import { customerDecisionFields } from '@/lib/ticketCost';
 import { authorizeTicketRequest } from '@/lib/serviceTicketAuth';
 import { UNCLAIMED_DAYS, UNCLAIMED_POLICY_VERSION, policyResponseBlocker } from '@/lib/unclaimedPolicy';
+import { checkDokuOrderStatus } from '@/lib/doku';
+import { isDokuServerEnabled } from '@/lib/dokuConfig';
+import { computeServiceBillingState, markTicketDokuPaid } from '@/lib/serviceDokuPayment';
 
 const adminFieldValues = {
   serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
@@ -15,8 +18,8 @@ const adminFieldValues = {
 // (2 tab, double-tap, link lama dibuka lagi) nggak boleh nimpa keputusan sebelumnya
 // atau narik status tiket yang udah jalan mundur ke 'Approved - Ready to Repair'.
 const DECIDED_COST_STATUSES = ['Approved', 'Offer Rejected', 'Rejected'];
-const isAwaitingDecision = (t: any) =>
-  !DECIDED_COST_STATUSES.includes(t.costStatus) &&
+const isAwaitingDecision = (t: Record<string, unknown>) =>
+  !DECIDED_COST_STATUSES.includes(String(t.costStatus || '')) &&
   (t.costStatus === 'Awaiting Approval' || t.status === 'Waiting Approval');
 
 class Conflict extends Error {}
@@ -31,10 +34,13 @@ export async function POST(request: Request) {
     ticketId?: string;
     pin?: string;
     approved?: boolean;
+    paymentPreference?: 'PAY_NOW' | 'PAY_AT_PICKUP';
     unclaimedPolicyAccepted?: boolean;
     accepted?: boolean;
-    action?: 'cost_decision' | 'mark_read' | 'message_meta' | 'warranty_claim' | 'shipping_proof' | 'policy_response';
+    action?: 'cost_decision' | 'mark_read' | 'message_meta' | 'request_human' | 'warranty_claim' | 'shipping_proof' | 'policy_response' | 'switch_payment_preference';
     lastMessage?: string;
+    isMedia?: boolean;
+    reason?: string;
     invoiceUrl?: string;
     shippingProofUrl?: string;
   };
@@ -75,10 +81,41 @@ export async function POST(request: Request) {
       await ticketRef.update({
         unreadAdmin: true,
         waitingReply: true,
+        ...(body.isMedia ? { needsHumanReply: true } : {}),
         lastMessageSender: 'customer',
         lastMessage: String(body.lastMessage || '').slice(0, 500),
         lastCustomerMessageAt: now,
         updatedAt: now,
+      });
+      return NextResponse.json({ ok: true });
+    }
+
+    if (action === 'request_human') {
+      if (isCancelledTicket(t) || t.status === 'Closed') {
+        return NextResponse.json({ error: 'Tiket sudah ditutup atau dibatalkan' }, { status: 409 });
+      }
+      const cleanReason = String(body.reason || 'Jawaban bot belum cukup / butuh penjelasan tim').trim().slice(0, 200);
+      await ticketRef.update({
+        needsHumanReply: true,
+        humanRequested: true,
+        humanRequestedAt: now,
+        humanRequestReason: cleanReason,
+        unreadAdmin: true,
+        waitingReply: true,
+        lastMessageSender: 'customer',
+        lastMessage: `[Minta Dijawab Staf] ${cleanReason}`,
+        updatedAt: now,
+      });
+      await ticketRef.collection('messages').add({
+        text: `🙋 Pelanggan meminta balasan langsung dari tim Service Center (Topik: ${cleanReason}).\nTim kami akan merespons pada jam kerja Senin–Jumat 08.30–17.00 WIB (maks. 1×24 jam kerja).`,
+        senderId: 'system',
+        senderName: 'Sistem',
+        isSystem: true,
+        createdAt: now,
+      });
+      await ticketRef.collection('logs').add({
+        text: `Pelanggan menekan "Minta Staf Balas" (${cleanReason}).`,
+        createdAt: now,
       });
       return NextResponse.json({ ok: true });
     }
@@ -106,10 +143,10 @@ export async function POST(request: Request) {
       if (!body.shippingProofUrl) {
         return NextResponse.json({ error: 'shippingProofUrl wajib diisi' }, { status: 400 });
       }
-      // Tombol kirim resi cuma muncul di tahap Consultation — status lain (unit udah
-      // di toko / lagi dikerjain) nggak boleh dimundurin ke Awaiting Device.
-      if (t.status !== 'Consultation') {
-        return NextResponse.json({ error: 'Bukti pengiriman hanya bisa dikirim pada tahap konsultasi' }, { status: 409 });
+      // Tombol kirim resi muncul di tahap Consultation, atau di Awaiting Device bila customer
+      // memilih "Langsung Kirim Unit" tanpa melampirkan resi saat awal buat tiket.
+      if (t.status !== 'Consultation' && !(t.status === 'Awaiting Device' && !t.shippingProofUrl)) {
+        return NextResponse.json({ error: 'Bukti pengiriman sudah tercatat atau status tiket sudah berjalan' }, { status: 409 });
       }
       await ticketRef.update({
         status: 'Awaiting Device',
@@ -151,13 +188,62 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, accepted });
     }
 
+    if (action === 'switch_payment_preference') {
+      const nextPref = body.paymentPreference === 'PAY_NOW' ? 'PAY_NOW' : 'PAY_AT_PICKUP';
+      if (nextPref === 'PAY_NOW' && !isDokuServerEnabled()) {
+        return NextResponse.json(
+          { error: 'Pembayaran online DOKU sedang dinonaktifkan sementara.', code: 'DOKU_DISABLED' },
+          { status: 503 }
+        );
+      }
+      const billing = computeServiceBillingState(t);
+      if (billing.isFullyPaid && billing.totalBill > 0) {
+        return NextResponse.json({ error: 'Pembayaran tiket ini sudah lunas.' }, { status: 409 });
+      }
+      // Sebelum pindah ke bayar nanti di toko, pastikan sesi DOKU yang ada memang belum dibayar
+      const dokuP = (t.dokuPayment || {}) as Record<string, unknown>;
+      if (nextPref === 'PAY_AT_PICKUP' && dokuP.invoiceNumber && dokuP.status === 'PENDING') {
+        try {
+          const live = await checkDokuOrderStatus(String(dokuP.invoiceNumber));
+          if (live.paid) {
+            await markTicketDokuPaid({
+              ticketId,
+              invoiceNumber: String(dokuP.invoiceNumber),
+              paidAmount: live.amount || billing.outstanding,
+              channel: live.channel,
+              acquirer: live.acquirer,
+              transactionDate: live.transactionDate,
+              rawStatus: live.rawTxStatus,
+              source: 'status_check',
+              env: live.env,
+            });
+            return NextResponse.json({ error: 'Pembayaran di DOKU ternyata sudah berhasil & lunas!' }, { status: 409 });
+          }
+        } catch {
+          // lanjut update preference bila status DOKU belum terbaca
+        }
+      }
+
+      const prefLabel =
+        nextPref === 'PAY_AT_PICKUP'
+          ? 'Pelanggan memilih untuk membayar saat pengambilan / serah terima unit di toko (via DOKU).'
+          : 'Pelanggan memilih untuk melakukan pembayaran sekarang via DOKU.';
+      await ticketRef.update({
+        paymentPreference: nextPref,
+        ...(nextPref === 'PAY_AT_PICKUP' && !t.paymentConfirmed ? { paymentStatus: 'PAY_AT_PICKUP' } : {}),
+        updatedAt: now,
+      });
+      await ticketRef.collection('logs').doc().set({ text: prefLabel, createdAt: now });
+      return NextResponse.json({ ok: true, paymentPreference: nextPref });
+    }
+
     if (typeof body.approved !== 'boolean') {
       return NextResponse.json({ error: 'Parameter approved wajib berupa boolean' }, { status: 400 });
     }
 
     const approved = body.approved;
     const policyAccepted = approved && body.unclaimedPolicyAccepted === true;
-    let result: { status: string; costStatus: string } | null = null;
+    let result: { status: string; costStatus: string; paymentPreference?: string } | null = null;
     try {
       result = await dbAdmin.runTransaction(async (tx) => {
         // Baca ulang di dalam transaksi — snapshot di atas cuma buat otorisasi.
@@ -172,11 +258,26 @@ export async function POST(request: Request) {
 
         const total = billedRepairAmount(cur);
         const decisionFields = customerDecisionFields(cur, approved, adminFieldValues);
+        const dokuActive = isDokuServerEnabled();
+        const chosenPref =
+          total === 0
+            ? 'FREE'
+            : dokuActive && body.paymentPreference === 'PAY_NOW'
+            ? 'PAY_NOW'
+            : 'PAY_AT_PICKUP';
 
         if (approved) {
-          const approveMsg = '✅ Pelanggan telah menyetujui biaya perbaikan. Teknisi akan melanjutkan proses perbaikan.';
+          const prefChatNote =
+            total === 0 || !dokuActive
+              ? ''
+              : chosenPref === 'PAY_NOW'
+              ? ' Pelanggan memilih pembayaran sekarang melalui DOKU.'
+              : ' Pelanggan memilih pembayaran saat pengambilan / serah terima di toko.';
+          const approveMsg = `✅ Pelanggan telah menyetujui biaya perbaikan.${prefChatNote} Teknisi akan melanjutkan proses perbaikan.`;
           tx.update(ticketRef, {
             ...decisionFields,
+            paymentPreference: chosenPref,
+            paymentStatus: total === 0 ? 'PAID' : chosenPref === 'PAY_NOW' ? 'PENDING_DOKU' : 'PAY_AT_PICKUP',
             // Terpisah dari unclaimedPolicyAccepted (persetujuan saat tiket dibuat) biar
             // dua-duanya tetap ada sebagai bukti.
             ...(policyAccepted ? { costApprovalPolicy: { version: UNCLAIMED_POLICY_VERSION, acceptedAt: now } } : {}),
@@ -185,7 +286,7 @@ export async function POST(request: Request) {
             updatedAt: now,
           });
           tx.set(ticketRef.collection('logs').doc(), {
-            text: `Pelanggan MENYETUJUI biaya perbaikan${policyAccepted ? ` dan ketentuan batas pengambilan unit (versi ${UNCLAIMED_POLICY_VERSION})` : ''}. Status pindah ke Disetujui, Siap Dikerjakan.`,
+            text: `Pelanggan MENYETUJUI biaya perbaikan${total > 0 ? (dokuActive ? ` (${chosenPref === 'PAY_NOW' ? 'Bayar Sekarang via DOKU' : 'Bayar Saat Pengambilan di Toko'})` : ' (Pembayaran Manual / Di Toko)') : ' (Gratis)'}${policyAccepted ? ` dan ketentuan batas pengambilan unit (versi ${UNCLAIMED_POLICY_VERSION})` : ''}. Status pindah ke Disetujui, Siap Dikerjakan.`,
             createdAt: now,
           });
           tx.set(ticketRef.collection('messages').doc(), {
@@ -229,7 +330,11 @@ export async function POST(request: Request) {
             createdAt: now,
           });
         }
-        return { status: decisionFields.status ?? cur.status, costStatus: decisionFields.costStatus };
+        return {
+          status: decisionFields.status ?? cur.status,
+          costStatus: decisionFields.costStatus,
+          paymentPreference: approved ? chosenPref : undefined,
+        };
       });
     } catch (err) {
       if (err instanceof Conflict) {
@@ -239,8 +344,8 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json({ ok: true, approved, ...result });
-  } catch (err: any) {
-    console.error('[/api/service/cost-decision]', err?.message || err);
+  } catch (err: unknown) {
+    console.error('[/api/service/cost-decision]', err instanceof Error ? err.message : err);
     return NextResponse.json({ error: 'Gagal memproses keputusan biaya' }, { status: 500 });
   }
 }

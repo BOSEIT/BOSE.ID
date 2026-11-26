@@ -5,6 +5,8 @@ import { db, auth } from "@/lib/firebase";
 import { collection, query, onSnapshot, where, doc, updateDoc, addDoc, serverTimestamp, runTransaction } from 'firebase/firestore';
 import { ClipboardCheck, Check, X, Clock } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { PremiumConfirm } from '@/lib/premiumAlert';
+import { clearHandoffUnreadFor } from '@/lib/ticketHandoff';
 
 interface RequestApprovalsProps {
   agent: any;
@@ -71,6 +73,7 @@ export default function RequestApprovals({ agent }: RequestApprovalsProps) {
             status: 'On Check',
             techQueuedAt: serverTimestamp(),
             assignedAt: serverTimestamp(),
+            ...clearHandoffUnreadFor('TECH'),
             unreadCustomer: true,
             lastMessage: autoMessage,
           } : {}),
@@ -104,6 +107,13 @@ export default function RequestApprovals({ agent }: RequestApprovalsProps) {
   };
 
   const handleReject = async (ticket: any) => {
+    const ok = await PremiumConfirm.fire({
+      title: 'Tolak request ini?',
+      text: `Tiket ${ticket.id} kembali ke antrean umum dan request ${ticket.requestTakeName || ticket.requestTakeBy} dihapus.`,
+      icon: 'warning',
+      confirmButtonText: 'Ya, tolak',
+    });
+    if (!ok.isConfirmed) return;
     setBusyId(ticket.id);
     try {
       const rejectedName = ticket.requestTakeName || ticket.requestTakeBy;
@@ -122,16 +132,16 @@ export default function RequestApprovals({ agent }: RequestApprovalsProps) {
 
   return (
     <div className="h-full flex flex-col bg-[#F8FAFC] overflow-y-auto custom-scrollbar">
-      <div className="px-8 pt-8 pb-6 shrink-0">
-        <h1 className="text-2xl font-black uppercase tracking-widest text-black flex items-center gap-3">
+      <div className="px-4 md:px-8 pt-5 md:pt-8 pb-4 md:pb-6 shrink-0">
+        <h1 className="text-xl font-bold text-black flex items-center gap-3">
           <ClipboardCheck className="text-cyan-600" size={24}/> Approval Ambil Tiket
         </h1>
-        <p className="text-xs text-gray-500 mt-1 font-bold uppercase tracking-widest">
+        <p className="text-sm text-gray-500 mt-1">
           Request "Ambil Duluan" dari teknisi yang menunggu persetujuan
         </p>
       </div>
 
-      <div className="px-8 pb-8">
+      <div className="px-4 md:px-8 pb-6 md:pb-8">
         {tickets.length === 0 ? (
           <div className="bg-white rounded-2xl border border-gray-100 p-16 text-center shadow-sm">
             <ClipboardCheck size={40} className="text-gray-200 mx-auto mb-4"/>
@@ -143,8 +153,8 @@ export default function RequestApprovals({ agent }: RequestApprovalsProps) {
               <div key={ticket.id} className="bg-white rounded-2xl border border-gray-100 p-5 shadow-sm flex flex-col md:flex-row md:items-center gap-4">
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 mb-1 flex-wrap">
-                    <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest font-mono">{ticket.id}</span>
-                    <span className="text-[9px] font-bold text-gray-400 uppercase tracking-widest flex items-center gap-1"><Clock size={10}/> {getWaitingSince(ticket)}</span>
+                    <span className="text-xs font-bold text-gray-500 font-mono">{ticket.id}</span>
+                    <span className="text-xs font-medium text-gray-400 flex items-center gap-1"><Clock size={10}/> {getWaitingSince(ticket)}</span>
                   </div>
                   <p className="font-extrabold text-black text-sm">{ticket.productName}</p>
                   <p className="text-xs text-gray-500 mt-0.5">
@@ -156,20 +166,20 @@ export default function RequestApprovals({ agent }: RequestApprovalsProps) {
                     Diminta oleh <span className="font-bold text-cyan-700">{ticket.requestTakeName || ticket.requestTakeBy}</span>
                   </p>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-2 shrink-0 max-md:w-full">
                   <button
                     onClick={() => handleReject(ticket)}
                     disabled={busyId === ticket.id}
-                    className="flex items-center gap-1.5 bg-red-50 border border-red-200 text-red-600 hover:bg-red-100 px-4 py-2.5 rounded-xl text-[10px] font-bold uppercase tracking-widest transition disabled:opacity-50"
+                    className="flex-1 md:flex-none justify-center flex items-center gap-1.5 bg-white border border-red-200 text-red-600 hover:bg-red-50 px-4 h-11 md:h-10 rounded-xl text-sm font-semibold transition disabled:opacity-50"
                   >
-                    <X size={13}/> Reject
+                    <X size={14}/> Tolak
                   </button>
                   <button
                     onClick={() => handleApprove(ticket)}
                     disabled={busyId === ticket.id}
-                    className="flex items-center gap-1.5 bg-black text-white hover:bg-gray-800 px-4 py-2.5 rounded-xl text-[10px] font-bold uppercase tracking-widest transition disabled:opacity-50"
+                    className="flex-[2] md:flex-none justify-center flex items-center gap-1.5 bg-black text-white hover:bg-gray-800 px-4 h-11 md:h-10 rounded-xl text-sm font-semibold transition disabled:opacity-50"
                   >
-                    <Check size={13}/> Approve &amp; Mulai Cek
+                    <Check size={14}/> Setujui &amp; Mulai Cek
                   </button>
                 </div>
               </div>

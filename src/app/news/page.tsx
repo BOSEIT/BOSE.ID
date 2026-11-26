@@ -3,7 +3,6 @@ import Link from 'next/link';
 import { NAV_QUERY } from '@/lib/navQuery';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
-import OurStoryTabs from '@/components/OurStoryTabs';
 import { getSanityClient } from '@/lib/sanityServer';
 
 export const metadata: Metadata = {
@@ -47,14 +46,12 @@ export default async function NewsPage({ searchParams }: { searchParams?: Promis
         </div>
       </section>
 
-      <main className="w-full max-w-[1440px] mx-auto px-[20px] md:px-[70px] pt-[28px] md:pt-[67px] pb-[70px] md:pb-[110px] flex-grow">
-        <OurStoryTabs active="/news" />
-
-        {settings?.notice && <p className="mt-[40px] text-center text-[13px] md:text-[14px] text-[rgba(24,24,24,0.7)]">{settings.notice}</p>}
+      <main className="w-full max-w-[1440px] mx-auto px-[20px] md:px-[70px] pt-[40px] md:pt-[70px] pb-[70px] md:pb-[110px] flex-grow">
+        {settings?.notice && <p className="mb-[32px] md:mb-[48px] text-center text-[13px] md:text-[14px] text-[rgba(24,24,24,0.7)]">{settings.notice}</p>}
 
         {posts.length === 0 && !q && !total ? (
           // Belum ada berita yang terbit (semua masih draft) → keterangan "segera hadir"
-          <div className="py-[80px] md:py-[120px] text-center">
+          <div className="py-[60px] md:py-[90px] text-center">
             <h2 className="text-[22px] md:text-[30px] leading-[1.3] font-bold">Segera hadir</h2>
             <p className="mt-[16px] mx-auto max-w-[520px] text-[14px] md:text-[16px] leading-[1.9] text-[rgba(24,24,24,0.65)] whitespace-pre-line">
               {settings?.emptyText || 'Konten berita sedang dalam tahap penyusunan.\nNantikan kabar terbaru dari Bose Indonesia.'}
@@ -62,9 +59,9 @@ export default async function NewsPage({ searchParams }: { searchParams?: Promis
             <Link href="/shop" className="inline-flex items-center mt-[32px] h-[46px] px-[36px] bg-[#181818] text-white text-[14px] hover:bg-black/80">Lihat produk</Link>
           </div>
         ) : posts.length === 0 ? (
-          <p className="py-[100px] text-center text-[15px] text-[rgba(24,24,24,0.6)]">{q ? `Tidak ada berita untuk "${q}".` : 'Belum ada berita.'}</p>
+          <p className="py-[80px] text-center text-[15px] text-[rgba(24,24,24,0.6)]">{q ? `Tidak ada berita untuk "${q}".` : 'Belum ada berita.'}</p>
         ) : (
-          <ul className="mt-[40px] md:mt-[60px] grid grid-cols-1 md:grid-cols-3 gap-x-[24px] md:gap-x-[61px] gap-y-[40px] md:gap-y-[70px]">
+          <ul className="grid grid-cols-1 md:grid-cols-3 gap-x-[24px] md:gap-x-[61px] gap-y-[40px] md:gap-y-[70px]">
             {posts.map((p: any) => (
               <li key={p.slug}>
                 <Link href={`/news/${p.slug}`} className="block group">

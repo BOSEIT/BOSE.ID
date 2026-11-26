@@ -20,6 +20,7 @@ const COLUMNS: FooterCol[] = [
     { label: 'Tentang PAI', href: '/about' },
     { label: 'Kenapa Beli di PAI', href: '/about#kenapa-beli' },
     { label: 'Toko Kami', href: '/stores' },
+    { label: 'Newsroom', href: '/news' },
     { label: 'Karier', href: 'https://recruitment.intiberkatjaya.com', external: true },
   ] },
   { title: 'Headphones', links: [

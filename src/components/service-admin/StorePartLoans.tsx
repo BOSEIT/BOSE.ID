@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
-  ArrowLeftRight, Plus, Search, X, Download, CheckCircle2, RotateCcw,
+  ArrowLeftRight, Plus, Search, X, CheckCircle2, RotateCcw,
   Store, User, Phone, Calendar, DollarSign, Package, Edit3, Trash2,
   Upload, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight,
   Copy, Check, Layers, Filter, Sparkles, AlertCircle, Eye, ArrowUpRight
@@ -458,37 +458,6 @@ export default function StorePartLoans() {
     }
   };
 
-  // Export to Excel
-  const handleExportExcel = () => {
-    if (!filteredLoans.length) {
-      toast.error('Tidak ada data untuk diekspor.');
-      return;
-    }
-
-    const rows = filteredLoans.map((l, idx) => ({
-      'NO': idx + 1,
-      'TGL': l.date || '',
-      'NO DD / NO PJ': l.noPJ || '',
-      'NAMA CUSTOMER': l.customerName || '',
-      'QTY': l.qty || 1,
-      'KETERANGAN': l.sparepartName || '',
-      'PART NUMBER': l.partNumber || '',
-      'REQ BY': l.storeName ? `${l.storeName}: ${l.reqBy || '-'}` : (l.reqBy || ''),
-      'PRICE': l.price || 0,
-      'INVOICE / RETUR': l.status === 'INVOICED' ? (l.invoiceNumber || 'INVOICE') : l.status === 'RETURNED' ? (l.returnCode || 'RETUR') : 'DIPINJAM',
-      'KETERANGAN (SN)': l.note || '',
-    }));
-
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Pinjaman Sparepart Toko');
-
-    const now = new Date();
-    const dateStr = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
-    XLSX.writeFile(wb, `Laporan_Pinjaman_Sparepart_Toko_${dateStr}.xlsx`);
-    toast.success(`${rows.length} data berhasil diekspor ke Excel!`);
-  };
-
   // Excel Import Handler
   const handleImportExcelFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -670,35 +639,35 @@ export default function StorePartLoans() {
   };
 
   return (
-    <div className="h-full overflow-y-auto custom-scrollbar p-4 sm:p-8 bg-[#f8fafc]">
-      <div className="max-w-[1500px] mx-auto space-y-6">
+    <div className="h-full overflow-y-auto custom-scrollbar p-4 sm:p-6 bg-[#f8fafc]">
+      <div className="max-w-[1440px] mx-auto space-y-5">
         
         {/* ============================================================
-            1. HEADER SECTION (Spacious, Clean & High-End)
+            1. HEADER SECTION (Compact Linear/Stripe Command Header)
         ============================================================ */}
-        <div className="bg-white border border-slate-200/70 rounded-2xl p-5 sm:p-6 shadow-xs">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-            <div className="flex items-start gap-4">
-              <div className="w-12 h-12 bg-slate-900 text-white rounded-2xl flex items-center justify-center shadow-xs shrink-0 mt-0.5">
-                <ArrowLeftRight size={22} className="stroke-[2.2]" />
+        <div className="bg-white border border-slate-200/80 rounded-2xl px-5 py-4 shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <div className="w-10 h-10 bg-slate-900 text-white rounded-xl flex items-center justify-center shadow-xs shrink-0">
+                <ArrowLeftRight size={19} className="stroke-[2.2]" />
               </div>
-              <div className="space-y-1">
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  <h1 className="text-xl sm:text-2xl font-black uppercase tracking-tight text-slate-900">
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h1 className="text-lg font-extrabold text-slate-950 tracking-tight">
                     Pinjaman Sparepart Toko
                   </h1>
-                  <span className="bg-slate-100 text-slate-700 text-xs font-mono font-bold px-2.5 py-0.5 rounded-full border border-slate-200">
+                  <span className="bg-slate-100 text-slate-700 text-[11px] font-mono font-bold px-2.5 py-0.5 rounded-full border border-slate-200">
                     {loans.length} Catatan
                   </span>
                 </div>
-                <p className="text-xs sm:text-sm text-slate-500 font-normal leading-relaxed max-w-2xl">
-                  Sirkulasi peminjaman sparepart titipan toko cabang ke customer. Pantau status barang hingga terbit invoice penjualan atau fisik barang diretur kembali ke gudang.
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Pantau sparepart titipan cabang hingga terbit invoice penjualan atau diretur kembali ke gudang.
                 </p>
               </div>
             </div>
 
             {/* ACTION BUTTONS */}
-            <div className="flex items-center gap-2.5 flex-wrap self-start lg:self-center">
+            <div className="flex items-center gap-2 flex-wrap shrink-0">
               <input
                 type="file"
                 accept=".xlsx,.xls"
@@ -710,27 +679,18 @@ export default function StorePartLoans() {
                 type="button"
                 disabled={isImporting}
                 onClick={() => fileInputRef.current?.click()}
-                className="px-4 py-2.5 bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold text-slate-700 hover:text-slate-900 flex items-center gap-2 transition shadow-xs disabled:opacity-50 cursor-pointer"
+                className="h-9 px-3.5 bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold text-slate-700 hover:text-slate-900 inline-flex items-center gap-1.5 transition disabled:opacity-50 cursor-pointer"
               >
-                <Upload size={15} className="text-blue-600" />
+                <Upload size={14} className="text-blue-600" />
                 <span>{isImporting ? 'Mengimpor...' : 'Import Excel'}</span>
               </button>
 
               <button
                 type="button"
-                onClick={handleExportExcel}
-                className="px-4 py-2.5 bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 rounded-xl text-xs font-bold text-slate-700 hover:text-slate-900 flex items-center gap-2 transition shadow-xs cursor-pointer"
-              >
-                <Download size={15} className="text-emerald-600" />
-                <span>Export Excel</span>
-              </button>
-
-              <button
-                type="button"
                 onClick={handleOpenCreate}
-                className="px-5 py-2.5 bg-slate-950 hover:bg-slate-800 text-white rounded-xl text-xs font-bold uppercase tracking-wider flex items-center gap-2 transition shadow-sm hover:shadow cursor-pointer"
+                className="h-9 px-4 bg-slate-950 hover:bg-slate-800 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition shadow-xs cursor-pointer"
               >
-                <Plus size={16} />
+                <Plus size={15} />
                 <span>Pinjamkan ke Toko</span>
               </button>
             </div>
@@ -738,74 +698,74 @@ export default function StorePartLoans() {
         </div>
 
         {/* ============================================================
-            2. STATS OVERVIEW CARDS (Spacious & Refined)
+            2. STATS OVERVIEW CARDS (Compact & Balanced)
         ============================================================ */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
           {/* SEDANG DI TOKO */}
-          <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-xs hover:shadow-md hover:border-amber-300 transition-all duration-200">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-[11px] font-black uppercase tracking-wider text-amber-700">Sedang di Toko</span>
-              <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center border border-amber-200/70">
-                <Package size={18} />
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs hover:border-amber-300 transition">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-bold text-amber-700">Sedang di Toko</span>
+              <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center border border-amber-200/60">
+                <Package size={15} />
               </div>
             </div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-black text-slate-900 tracking-tight">{borrowedCount}</span>
-              <span className="text-xs font-bold text-amber-600">unit part</span>
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-2xl font-black text-slate-900 tabular-nums">{borrowedCount}</span>
+              <span className="text-xs font-semibold text-amber-600">unit</span>
             </div>
-            <p className="text-xs font-medium text-slate-500 mt-2">
+            <p className="text-[11px] font-medium text-slate-500 mt-1">
               Nilai: <span className="font-mono font-bold text-slate-900">Rp {borrowedValue.toLocaleString('id-ID')}</span>
             </p>
           </div>
 
           {/* LAKU (INVOICED) */}
-          <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-xs hover:shadow-md hover:border-emerald-300 transition-all duration-200">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-[11px] font-black uppercase tracking-wider text-emerald-700">Laku (Invoiced)</span>
-              <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-200/70">
-                <CheckCircle2 size={18} />
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs hover:border-emerald-300 transition">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-bold text-emerald-700">Laku (Invoiced)</span>
+              <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-200/60">
+                <CheckCircle2 size={15} />
               </div>
             </div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-black text-slate-900 tracking-tight">{invoicedCount}</span>
-              <span className="text-xs font-bold text-emerald-600">transaksi</span>
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-2xl font-black text-slate-900 tabular-nums">{invoicedCount}</span>
+              <span className="text-xs font-semibold text-emerald-600">transaksi</span>
             </div>
-            <p className="text-xs font-medium text-slate-500 mt-2">
-              Terbit invoice Xero / kasir POS
+            <p className="text-[11px] font-medium text-slate-500 mt-1">
+              Terbit invoice Xero / POS
             </p>
           </div>
 
           {/* DIRETUR KE GUDANG */}
-          <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-xs hover:shadow-md hover:border-blue-300 transition-all duration-200">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-[11px] font-black uppercase tracking-wider text-blue-700">Diretur ke Gudang</span>
-              <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center border border-blue-200/70">
-                <RotateCcw size={18} />
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs hover:border-blue-300 transition">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-bold text-blue-700">Diretur ke Gudang</span>
+              <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center border border-blue-200/60">
+                <RotateCcw size={15} />
               </div>
             </div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-black text-slate-900 tracking-tight">{returnedCount}</span>
-              <span className="text-xs font-bold text-blue-600">unit part</span>
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-2xl font-black text-slate-900 tabular-nums">{returnedCount}</span>
+              <span className="text-xs font-semibold text-blue-600">unit</span>
             </div>
-            <p className="text-xs font-medium text-slate-500 mt-2">
-              Fisik kembali & stok gudang otomatis nambah
+            <p className="text-[11px] font-medium text-slate-500 mt-1">
+              Fisik kembali ke stok gudang
             </p>
           </div>
 
           {/* TOTAL CATATAN */}
-          <div className="bg-white border border-slate-200/70 rounded-2xl p-5 shadow-xs hover:shadow-md hover:border-slate-300 transition-all duration-200">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-[11px] font-black uppercase tracking-wider text-slate-500">Total Catatan</span>
-              <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center border border-slate-200/70">
-                <Layers size={18} />
+          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs hover:border-slate-300 transition">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-bold text-slate-600">Total Catatan</span>
+              <div className="w-8 h-8 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center border border-slate-200/60">
+                <Layers size={15} />
               </div>
             </div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-black text-slate-900 tracking-tight">{loans.length}</span>
-              <span className="text-xs font-bold text-slate-500">pinjaman</span>
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-2xl font-black text-slate-900 tabular-nums">{loans.length}</span>
+              <span className="text-xs font-semibold text-slate-500">pinjaman</span>
             </div>
-            <p className="text-xs font-medium text-slate-500 mt-2">
-              Januari s/d November 2026
+            <p className="text-[11px] font-medium text-slate-500 mt-1">
+              Semua periode tercatat
             </p>
           </div>
         </div>
@@ -903,7 +863,7 @@ export default function StorePartLoans() {
                 className="w-full bg-slate-50/80 border border-slate-200 pl-10 pr-9 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-950 focus:bg-white placeholder:text-slate-400 transition"
               />
               {searchTerm && (
-                <button
+                <button aria-label="Tutup"
                   onClick={() => setSearchTerm('')}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-black cursor-pointer"
                 >
@@ -958,7 +918,7 @@ export default function StorePartLoans() {
               <div className="w-14 h-14 bg-slate-100 rounded-3xl flex items-center justify-center mx-auto mb-3.5 text-slate-400">
                 <AlertCircle size={26} />
               </div>
-              <h3 className="text-base font-black text-slate-900">Tidak ada pinjaman toko yang cocok</h3>
+              <h3 className="text-base font-bold text-slate-900">Tidak ada pinjaman toko yang cocok</h3>
               <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-md mx-auto">
                 Coba sesuaikan kata kunci pencarian, filter status, toko, atau pilih periode bulan lain.
               </p>
@@ -978,238 +938,332 @@ export default function StorePartLoans() {
               )}
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead className="sticky top-0 z-10 bg-slate-100/95 backdrop-blur-xs border-b border-slate-200 text-[11px] font-black uppercase tracking-wider text-slate-500 select-none">
-                  <tr>
-                    <th className="py-4 px-5 w-40">No. PJ & Tanggal</th>
-                    <th className="py-4 px-5 min-w-[170px]">Customer</th>
-                    <th className="py-4 px-5 w-44">Toko & Pemohon</th>
-                    <th className="py-4 px-5 min-w-[280px]">Sparepart & Part Number</th>
-                    <th className="py-4 px-5 text-right w-32">Harga</th>
-                    <th className="py-4 px-5 text-center w-44">Status / Referensi</th>
-                    <th className="py-4 px-5 text-right w-40">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 font-medium">
-                  {paginatedLoans.map((l, rowIdx) => {
-                    const isBorrowed = l.status === 'BORROWED';
-                    const isInvoiced = l.status === 'INVOICED';
-                    const isReturned = l.status === 'RETURNED';
-
-                    return (
-                      <tr
-                        key={l.id}
-                        className={`hover:bg-slate-50/90 transition-colors ${
-                          rowIdx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40'
-                        }`}
-                      >
-                        {/* NO PJ & TANGGAL */}
-                        <td className="py-4 px-5 whitespace-nowrap align-top">
+            <>
+              {/* MOBILE CARD VIEW (< md) */}
+              <div className="md:hidden divide-y divide-slate-100">
+                {paginatedLoans.map(l => {
+                  const isBorrowed = l.status === 'BORROWED';
+                  const isInvoiced = l.status === 'INVOICED';
+                  const isReturned = l.status === 'RETURNED';
+                  return (
+                    <div key={`m-${l.id}`} className="p-4 space-y-3 bg-white">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
                           <div className="flex items-center gap-1.5">
-                            <span className="font-mono font-bold text-slate-900 bg-slate-100/90 border border-slate-200 px-2.5 py-0.5 rounded-md text-xs block w-fit">
+                            <span className="font-mono font-bold text-slate-900 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded text-xs">
                               {l.noPJ || '—'}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => handleCopy(l.noPJ, `pj-${l.id}`, 'No. PJ')}
-                              className="text-slate-400 hover:text-slate-800 p-1 transition cursor-pointer"
-                              title="Salin No. PJ"
-                            >
-                              {copiedId === `pj-${l.id}` ? (
-                                <Check size={13} className="text-emerald-600" />
-                              ) : (
-                                <Copy size={13} />
-                              )}
-                            </button>
+                            <span className="text-[11px] text-slate-500">{formatDateIndo(l.date)}</span>
                           </div>
-                          <span className="text-xs text-slate-500 mt-1.5 flex items-center gap-1.5 font-normal">
-                            <Calendar size={12} className="text-slate-400" /> {formatDateIndo(l.date)}
-                          </span>
-                        </td>
-
-                        {/* CUSTOMER */}
-                        <td className="py-4 px-5 whitespace-nowrap align-top">
-                          <div className="flex items-center gap-2.5">
-                            <div className={`w-8 h-8 rounded-full border flex items-center justify-center font-black text-xs shrink-0 ${getInitialColor(l.customerName)}`}>
-                              {(l.customerName || '?').charAt(0).toUpperCase()}
-                            </div>
-                            <div className="min-w-0">
-                              <span className="font-bold text-slate-900 text-sm block truncate" title={l.customerName}>
-                                {l.customerName}
-                              </span>
-                              {l.customerPhone ? (
-                                <span className="font-mono text-xs text-slate-500 flex items-center gap-1 mt-0.5">
-                                  <Phone size={11} className="text-slate-400" /> {l.customerPhone}
-                                </span>
-                              ) : (
-                                <span className="text-[11px] text-slate-400 block mt-0.5 font-normal">Customer Toko</span>
-                              )}
-                            </div>
-                          </div>
-                        </td>
-
-                        {/* TOKO & REQ BY */}
-                        <td className="py-4 px-5 whitespace-nowrap align-top">
-                          <div className="inline-flex items-center gap-1.5 bg-indigo-50/80 border border-indigo-200/70 text-indigo-700 px-2.5 py-1 rounded-lg text-xs font-bold">
-                            <Store size={13} />
-                            <span>{l.storeName || 'Toko'}</span>
-                          </div>
-                          <p className="text-xs text-slate-500 mt-1.5 truncate font-normal" title={l.reqBy}>
-                            Req: <b className="text-slate-800 font-semibold">{l.reqBy || '—'}</b>
+                          <p className="font-bold text-slate-900 text-sm mt-1.5">{l.customerName}</p>
+                          <p className="text-xs text-slate-500">
+                            {l.storeName || 'Toko'} · Req: <b className="text-slate-700">{l.reqBy || '—'}</b>
                           </p>
-                        </td>
-
-                        {/* SPAREPART & PART NUMBER */}
-                        <td className="py-4 px-5 min-w-[280px] align-top">
-                          <div className="space-y-1.5">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <span className="font-bold text-slate-900 text-sm">
-                                {l.sparepartName}
-                              </span>
-                              {l.qty > 1 && (
-                                <span className="bg-slate-900 text-white text-[10px] font-black px-2 py-0.5 rounded-md">
-                                  x{l.qty}
-                                </span>
-                              )}
-                            </div>
-
-                            {/* Part Number Badge */}
-                            {l.partNumber && (
-                              <div className="flex items-center gap-1.5">
-                                <span className="font-mono text-xs font-bold text-slate-700 bg-slate-100 border border-slate-200/90 px-2 py-0.5 rounded inline-block">
-                                  PN: {l.partNumber}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => handleCopy(l.partNumber!, `pn-${l.id}`, 'Part Number')}
-                                  className="text-slate-400 hover:text-slate-800 p-0.5 transition cursor-pointer"
-                                  title="Salin Part Number"
-                                >
-                                  {copiedId === `pn-${l.id}` ? (
-                                    <Check size={12} className="text-emerald-600" />
-                                  ) : (
-                                    <Copy size={12} />
-                                  )}
-                                </button>
-                              </div>
-                            )}
-
-                            {/* Note / SN pill */}
-                            {l.note && (
-                              <div className="flex items-center gap-1.5 text-xs font-mono text-slate-600 bg-slate-50 border border-slate-200/70 rounded-lg px-2.5 py-1 max-w-md">
-                                <span className="truncate flex-1" title={l.note}>{l.note}</span>
-                                <button
-                                  type="button"
-                                  onClick={() => handleCopy(l.note!, `sn-${l.id}`, 'Keterangan / SN')}
-                                  className="text-slate-400 hover:text-slate-800 shrink-0 cursor-pointer p-0.5"
-                                  title="Salin Keterangan / SN"
-                                >
-                                  {copiedId === `sn-${l.id}` ? (
-                                    <Check size={12} className="text-emerald-600" />
-                                  ) : (
-                                    <Copy size={12} />
-                                  )}
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        </td>
-
-                        {/* HARGA */}
-                        <td className="py-4 px-5 text-right whitespace-nowrap align-top font-mono font-bold text-slate-900 text-xs sm:text-sm">
-                          {l.price ? `Rp ${l.price.toLocaleString('id-ID')}` : '—'}
-                        </td>
-
-                        {/* STATUS / REFERENSI */}
-                        <td className="py-4 px-5 text-center whitespace-nowrap align-top">
+                        </div>
+                        <div className="text-right shrink-0">
                           {isBorrowed && (
-                            <span className="inline-flex items-center gap-1.5 bg-amber-50 text-amber-900 border border-amber-200 px-3 py-1 rounded-lg font-black text-[11px] uppercase tracking-wider">
-                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                            <span className="inline-flex items-center gap-1 bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-md font-bold text-[11px]">
                               Dipinjam
                             </span>
                           )}
-
                           {isInvoiced && (
-                            <div className="inline-flex flex-col items-center gap-1">
-                              <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-800 border border-emerald-200 px-2.5 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider">
-                                <CheckCircle2 size={12} /> Laku
-                              </span>
-                              {l.invoiceNumber && (
-                                <span className="font-mono text-xs font-black text-emerald-700 bg-emerald-50/70 border border-emerald-200/80 px-2 py-0.5 rounded-md">
-                                  {l.invoiceNumber}
-                                </span>
-                              )}
-                            </div>
+                            <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-md font-bold text-[11px]">
+                              Laku {l.invoiceNumber ? `· ${l.invoiceNumber}` : ''}
+                            </span>
                           )}
-
                           {isReturned && (
-                            <div className="inline-flex flex-col items-center gap-1">
-                              <span className="inline-flex items-center gap-1 bg-blue-50 text-blue-800 border border-blue-200 px-2.5 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wider">
-                                <RotateCcw size={12} /> Retur Gudang
-                              </span>
-                              {l.returnCode && (
-                                <span className="font-mono text-xs font-black text-blue-700 bg-blue-50/70 border border-blue-200/80 px-2 py-0.5 rounded-md">
-                                  {l.returnCode}
-                                </span>
-                              )}
-                            </div>
+                            <span className="inline-flex items-center gap-1 bg-blue-50 text-blue-800 border border-blue-200 px-2 py-0.5 rounded-md font-bold text-[11px]">
+                              Retur {l.returnCode ? `· ${l.returnCode}` : ''}
+                            </span>
                           )}
-                        </td>
+                          <p className="font-mono font-bold text-slate-900 text-xs mt-1">
+                            {l.price ? `Rp ${l.price.toLocaleString('id-ID')}` : '—'}
+                          </p>
+                        </div>
+                      </div>
 
-                        {/* AKSI */}
-                        <td className="py-4 px-5 text-right whitespace-nowrap align-top">
-                          <div className="flex items-center justify-end gap-1.5">
-                            {isBorrowed && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => handleInvoice(l)}
-                                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl transition shadow-2xs flex items-center gap-1.5 cursor-pointer"
-                                  title="Customer deal: Masukkan No. Invoice Xero"
-                                >
-                                  <CheckCircle2 size={13} />
-                                  <span>Invoice</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleReturn(l)}
-                                  className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-bold text-xs rounded-xl transition flex items-center gap-1.5 cursor-pointer"
-                                  title="Customer batal: Barang fisik kembali ke gudang & stok bertambah"
-                                >
-                                  <RotateCcw size={13} />
-                                  <span>Retur</span>
-                                </button>
-                              </>
-                            )}
+                      <div className="bg-slate-50 border border-slate-200/70 rounded-xl p-2.5 text-xs space-y-1">
+                        <p className="font-bold text-slate-900">
+                          {l.sparepartName} {l.qty > 1 ? `(x${l.qty})` : ''}
+                        </p>
+                        {l.partNumber && <p className="font-mono text-[11px] text-slate-600">PN: {l.partNumber}</p>}
+                        {l.note && <p className="font-mono text-[11px] text-slate-500 break-words">{l.note}</p>}
+                      </div>
 
+                      <div className="flex items-center justify-end gap-1.5 pt-1">
+                        {isBorrowed && (
+                          <>
                             <button
                               type="button"
-                              onClick={() => handleEditNote(l)}
-                              className="p-2 hover:bg-slate-100 text-slate-500 hover:text-black rounded-xl transition cursor-pointer"
-                              title="Edit Keterangan / Serial Number"
+                              onClick={() => handleInvoice(l)}
+                              className="px-3 py-1.5 bg-emerald-600 text-white font-bold text-xs rounded-lg inline-flex items-center gap-1"
                             >
-                              <Edit3 size={15} />
+                              <CheckCircle2 size={12} /> Invoice
                             </button>
+                            <button
+                              type="button"
+                              onClick={() => handleReturn(l)}
+                              className="px-3 py-1.5 bg-blue-50 text-blue-700 border border-blue-200 font-bold text-xs rounded-lg inline-flex items-center gap-1"
+                            >
+                              <RotateCcw size={12} /> Retur
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleEditNote(l)}
+                          className="p-2 bg-slate-100 text-slate-700 rounded-lg"
+                          aria-label="Edit"
+                        >
+                          <Edit3 size={14} />
+                        </button>
+                        {isBorrowed && (
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(l)}
+                            className="p-2 bg-rose-50 text-rose-600 rounded-lg"
+                            aria-label="Batalkan Pinjaman"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
 
-                            {isBorrowed && (
+              {/* DESKTOP TABLE (Compact 5 Columns + Sticky Right Aksi -> NEVER clipped) */}
+              <div className="hidden md:block overflow-x-auto custom-scrollbar">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead className="sticky top-0 z-20 bg-slate-100/95 backdrop-blur-xs border-b border-slate-200 text-[11px] uppercase tracking-wider font-extrabold text-slate-500 select-none">
+                    <tr>
+                      <th className="py-3.5 px-4 w-[135px]">No. PJ &amp; Tgl</th>
+                      <th className="py-3.5 px-4 min-w-[200px]">Customer &amp; Cabang</th>
+                      <th className="py-3.5 px-4 min-w-[230px]">Sparepart &amp; Catatan</th>
+                      <th className="py-3.5 px-4 text-right w-[180px]">Harga &amp; Status</th>
+                      <th className="sticky right-0 z-30 bg-slate-100 py-3.5 px-4 text-right w-[188px] border-l border-slate-200/80 shadow-[-8px_0_12px_-8px_rgba(15,23,42,0.12)]">
+                        Aksi
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 font-medium">
+                    {paginatedLoans.map((l, rowIdx) => {
+                      const isBorrowed = l.status === 'BORROWED';
+                      const isInvoiced = l.status === 'INVOICED';
+                      const isReturned = l.status === 'RETURNED';
+                      const rowBg = rowIdx % 2 === 0 ? 'bg-white' : 'bg-slate-50';
+
+                      return (
+                        <tr
+                          key={l.id}
+                          className={`${rowBg} hover:bg-slate-100/60 transition-colors group`}
+                        >
+                          {/* NO PJ & TANGGAL */}
+                          <td className="py-3.5 px-4 whitespace-nowrap align-top">
+                            <div className="flex items-center gap-1">
+                              <span className="font-mono font-bold text-slate-900 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md text-xs">
+                                {l.noPJ || '—'}
+                              </span>
                               <button
                                 type="button"
-                                onClick={() => handleDelete(l)}
-                                className="p-2 hover:bg-rose-50 text-slate-400 hover:text-rose-600 rounded-xl transition cursor-pointer"
-                                title="Batalkan Pinjaman"
+                                onClick={() => handleCopy(l.noPJ, `pj-${l.id}`, 'No. PJ')}
+                                className="text-slate-400 hover:text-slate-800 p-1 transition cursor-pointer"
+                                title="Salin No. PJ"
                               >
-                                <Trash2 size={15} />
+                                {copiedId === `pj-${l.id}` ? (
+                                  <Check size={12} className="text-emerald-600" />
+                                ) : (
+                                  <Copy size={12} />
+                                )}
                               </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                            </div>
+                            <span className="text-[11px] text-slate-500 mt-1 flex items-center gap-1 font-normal">
+                              <Calendar size={11} className="text-slate-400" /> {formatDateIndo(l.date)}
+                            </span>
+                          </td>
+
+                          {/* CUSTOMER & TOKO */}
+                          <td className="py-3.5 px-4 align-top">
+                            <div className="flex items-start gap-2.5">
+                              <div className={`w-7 h-7 rounded-full border flex items-center justify-center font-bold text-[11px] shrink-0 mt-0.5 ${getInitialColor(l.customerName)}`}>
+                                {(l.customerName || '?').charAt(0).toUpperCase()}
+                              </div>
+                              <div className="min-w-0">
+                                <span className="font-bold text-slate-900 text-xs sm:text-sm block truncate max-w-[190px]" title={l.customerName}>
+                                  {l.customerName}
+                                </span>
+                                <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                                  <span className="inline-flex items-center gap-1 bg-indigo-50 border border-indigo-200/70 text-indigo-700 px-1.5 py-0.5 rounded text-[10px] font-bold">
+                                    <Store size={10} />
+                                    {l.storeName || 'Toko'}
+                                  </span>
+                                  {l.reqBy && (
+                                    <span className="text-[11px] text-slate-500 truncate max-w-[110px]" title={l.reqBy}>
+                                      {l.reqBy}
+                                    </span>
+                                  )}
+                                </div>
+                                {l.customerPhone && (
+                                  <span className="font-mono text-[11px] text-slate-400 flex items-center gap-1 mt-0.5">
+                                    <Phone size={10} /> {l.customerPhone}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+
+                          {/* SPAREPART & PART NUMBER */}
+                          <td className="py-3.5 px-4 align-top max-w-[300px]">
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-bold text-slate-900 text-xs sm:text-sm leading-snug">
+                                  {l.sparepartName}
+                                </span>
+                                {l.qty > 1 && (
+                                  <span className="bg-slate-900 text-white text-[10px] font-bold px-1.5 py-0.5 rounded">
+                                    x{l.qty}
+                                  </span>
+                                )}
+                              </div>
+
+                              {l.partNumber && (
+                                <div className="flex items-center gap-1">
+                                  <span className="font-mono text-[11px] font-bold text-slate-700 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded">
+                                    PN: {l.partNumber}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopy(l.partNumber!, `pn-${l.id}`, 'Part Number')}
+                                    className="text-slate-400 hover:text-slate-800 p-0.5 transition cursor-pointer"
+                                    title="Salin Part Number"
+                                  >
+                                    {copiedId === `pn-${l.id}` ? (
+                                      <Check size={11} className="text-emerald-600" />
+                                    ) : (
+                                      <Copy size={11} />
+                                    )}
+                                  </button>
+                                </div>
+                              )}
+
+                              {l.note && (
+                                <div className="flex items-center gap-1 text-[11px] font-mono text-slate-600 bg-slate-50 border border-slate-200/70 rounded-md px-2 py-0.5 max-w-[270px]">
+                                  <span className="truncate flex-1" title={l.note}>{l.note}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopy(l.note!, `sn-${l.id}`, 'Keterangan / SN')}
+                                    className="text-slate-400 hover:text-slate-800 shrink-0 cursor-pointer p-0.5"
+                                    title="Salin Keterangan / SN"
+                                  >
+                                    {copiedId === `sn-${l.id}` ? (
+                                      <Check size={11} className="text-emerald-600" />
+                                    ) : (
+                                      <Copy size={11} />
+                                    )}
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </td>
+
+                          {/* HARGA & STATUS */}
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap align-top">
+                            <div className="font-mono font-bold text-slate-900 text-xs sm:text-sm tabular-nums">
+                              {l.price ? `Rp ${l.price.toLocaleString('id-ID')}` : '—'}
+                            </div>
+                            <div className="mt-1.5 flex flex-col items-end gap-1">
+                              {isBorrowed && (
+                                <span className="inline-flex items-center gap-1 bg-amber-50 text-amber-900 border border-amber-200 px-2 py-0.5 rounded-md font-bold text-[11px]">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                                  Dipinjam
+                                </span>
+                              )}
+
+                              {isInvoiced && (
+                                <>
+                                  <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-md text-[11px] font-bold">
+                                    <CheckCircle2 size={11} /> Laku
+                                  </span>
+                                  {l.invoiceNumber && (
+                                    <span className="font-mono text-[11px] font-bold text-emerald-700 bg-emerald-50/70 border border-emerald-200/80 px-1.5 py-0.5 rounded">
+                                      {l.invoiceNumber}
+                                    </span>
+                                  )}
+                                </>
+                              )}
+
+                              {isReturned && (
+                                <>
+                                  <span className="inline-flex items-center gap-1 bg-blue-50 text-blue-800 border border-blue-200 px-2 py-0.5 rounded-md text-[11px] font-bold">
+                                    <RotateCcw size={11} /> Retur
+                                  </span>
+                                  {l.returnCode && (
+                                    <span className="font-mono text-[11px] font-bold text-blue-700 bg-blue-50/70 border border-blue-200/80 px-1.5 py-0.5 rounded">
+                                      {l.returnCode}
+                                    </span>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          </td>
+
+                          {/* AKSI — STICKY RIGHT SO NEVER CLIPPED */}
+                          <td className={`sticky right-0 z-10 ${rowBg} group-hover:bg-slate-50 py-3.5 px-4 text-right whitespace-nowrap align-top border-l border-slate-200/80 shadow-[-8px_0_12px_-8px_rgba(15,23,42,0.12)]`}>
+                            <div className="flex items-center justify-end gap-1">
+                              {isBorrowed && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleInvoice(l)}
+                                    className="h-7 px-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] rounded-lg transition shadow-2xs inline-flex items-center gap-1 cursor-pointer"
+                                    title="Customer deal: Masukkan No. Invoice Xero"
+                                  >
+                                    <CheckCircle2 size={12} />
+                                    <span>Invoice</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleReturn(l)}
+                                    className="h-7 px-2.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-bold text-[11px] rounded-lg transition inline-flex items-center gap-1 cursor-pointer"
+                                    title="Customer batal: Barang fisik kembali ke gudang & stok bertambah"
+                                  >
+                                    <RotateCcw size={12} />
+                                    <span>Retur</span>
+                                  </button>
+                                </>
+                              )}
+
+                              <button
+                                aria-label="Edit Keterangan / Serial Number"
+                                type="button"
+                                onClick={() => handleEditNote(l)}
+                                className="h-7 w-7 inline-flex items-center justify-center hover:bg-slate-200/70 text-slate-500 hover:text-black rounded-lg transition cursor-pointer"
+                                title="Edit Keterangan / Serial Number"
+                              >
+                                <Edit3 size={14} />
+                              </button>
+
+                              {isBorrowed && (
+                                <button
+                                  aria-label="Batalkan Pinjaman"
+                                  type="button"
+                                  onClick={() => handleDelete(l)}
+                                  className="h-7 w-7 inline-flex items-center justify-center hover:bg-rose-50 text-slate-400 hover:text-rose-600 rounded-lg transition cursor-pointer"
+                                  title="Batalkan Pinjaman"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
 
           {/* ============================================================
@@ -1242,7 +1296,7 @@ export default function StorePartLoans() {
               {/* PAGINATION BUTTONS */}
               <div className="flex items-center gap-1.5 self-center sm:self-auto">
                 {/* First Page */}
-                <button
+                <button aria-label="Halaman Pertama"
                   type="button"
                   disabled={currentPage === 1}
                   onClick={() => setCurrentPage(1)}
@@ -1253,7 +1307,7 @@ export default function StorePartLoans() {
                 </button>
 
                 {/* Prev */}
-                <button
+                <button aria-label="Halaman Sebelumnya"
                   type="button"
                   disabled={currentPage === 1}
                   onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
@@ -1307,7 +1361,7 @@ export default function StorePartLoans() {
                 </div>
 
                 {/* Next */}
-                <button
+                <button aria-label="Halaman Selanjutnya"
                   type="button"
                   disabled={currentPage === totalPages}
                   onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
@@ -1318,7 +1372,7 @@ export default function StorePartLoans() {
                 </button>
 
                 {/* Last Page */}
-                <button
+                <button aria-label="Halaman Terakhir"
                   type="button"
                   disabled={currentPage === totalPages}
                   onClick={() => setCurrentPage(totalPages)}
@@ -1349,7 +1403,7 @@ export default function StorePartLoans() {
                   <ArrowLeftRight size={18} />
                 </span>
                 <div>
-                  <h3 className="text-base font-black uppercase tracking-tight text-slate-900">
+                  <h3 className="text-base font-bold uppercase tracking-tight text-slate-900">
                     Pinjamkan Sparepart ke Toko
                   </h3>
                   <p className="text-xs text-slate-500 font-medium">
@@ -1357,7 +1411,7 @@ export default function StorePartLoans() {
                   </p>
                 </div>
               </div>
-              <button
+              <button aria-label="Tutup"
                 type="button"
                 onClick={() => setIsCreateModalOpen(false)}
                 className="p-2 rounded-xl hover:bg-slate-100 text-slate-400 hover:text-black transition cursor-pointer"
@@ -1372,7 +1426,7 @@ export default function StorePartLoans() {
               {/* TANGGAL & NO PJ */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
+                  <label className="text-xs font-bold text-slate-500 block mb-1">
                     Tanggal
                   </label>
                   <input
@@ -1384,7 +1438,7 @@ export default function StorePartLoans() {
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
+                  <label className="text-xs font-bold text-slate-500 block mb-1">
                     No. PJ / No. Surat
                   </label>
                   <input
@@ -1399,7 +1453,7 @@ export default function StorePartLoans() {
 
               {/* TOKO TUJUAN */}
               <div>
-                <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
+                <label className="text-xs font-bold text-slate-500 block mb-1">
                   Toko Tujuan (Cabang)
                 </label>
                 <div className="flex gap-1.5 flex-wrap mb-2">
@@ -1427,7 +1481,7 @@ export default function StorePartLoans() {
               {/* PIC & CUSTOMER */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
+                  <label className="text-xs font-bold text-slate-500 block mb-1">
                     PIC Toko / Req By
                   </label>
                   <input
@@ -1439,7 +1493,7 @@ export default function StorePartLoans() {
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
+                  <label className="text-xs font-bold text-slate-500 block mb-1">
                     Nama Customer
                   </label>
                   <input
@@ -1455,7 +1509,7 @@ export default function StorePartLoans() {
 
               {/* PILIH SPAREPART */}
               <div>
-                <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
+                <label className="text-xs font-bold text-slate-500 block mb-1">
                   Pilih Sparepart / Aksesoris
                 </label>
                 <div className="relative mb-1.5">
@@ -1498,7 +1552,7 @@ export default function StorePartLoans() {
                 {selectedPart && (
                   <div className="bg-indigo-50/70 border border-indigo-100 rounded-xl p-3 mt-1.5 flex items-center justify-between">
                     <div>
-                      <p className="text-xs font-black text-indigo-950">{selectedPart.name}</p>
+                      <p className="text-xs font-bold text-indigo-950">{selectedPart.name}</p>
                       <p className="text-[10px] font-mono text-indigo-700">
                         {selectedPart.partNumber && `PN: ${selectedPart.partNumber} · `}
                         Sisa Stok Gudang: <b>{selectedPart.unlimitedStock ? 'Unlimited' : `${selectedPart.stock} pcs`}</b>
@@ -1518,7 +1572,7 @@ export default function StorePartLoans() {
               {/* QTY & HARGA */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
+                  <label className="text-xs font-bold text-slate-500 block mb-1">
                     Jumlah (Qty)
                   </label>
                   <input
@@ -1531,7 +1585,7 @@ export default function StorePartLoans() {
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
+                  <label className="text-xs font-bold text-slate-500 block mb-1">
                     Harga Jual (Rp)
                   </label>
                   <input
@@ -1547,7 +1601,7 @@ export default function StorePartLoans() {
 
               {/* KETERANGAN / SN */}
               <div>
-                <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 block mb-1">
+                <label className="text-xs font-bold text-slate-500 block mb-1">
                   Keterangan (Serial Number / PPI)
                 </label>
                 <input
@@ -1571,7 +1625,7 @@ export default function StorePartLoans() {
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="flex-1 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider bg-slate-950 hover:bg-slate-800 text-white transition disabled:opacity-50 cursor-pointer shadow-xs"
+                  className="flex-1 py-2.5 rounded-xl text-xs font-bold bg-slate-950 hover:bg-slate-800 text-white transition disabled:opacity-50 cursor-pointer shadow-xs"
                 >
                   {isSubmitting ? 'Menyimpan...' : 'Simpan Pinjaman'}
                 </button>

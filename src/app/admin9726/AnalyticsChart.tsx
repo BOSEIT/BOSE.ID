@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { auth } from '@/lib/firebase';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import { Activity, Users, Eye, Smartphone, Globe } from 'lucide-react';
 
@@ -13,7 +14,7 @@ export default function AnalyticsChart() {
   useEffect(() => {
     const fetchAnalytics = async () => {
       try {
-        const res = await fetch('/api/analytics');
+        const res = await fetch('/api/analytics', { headers: { Authorization: `Bearer ${await auth.currentUser?.getIdToken()}` } });
         const json = await res.json();
         if (json.data) {
           setAnalytics(json.data);

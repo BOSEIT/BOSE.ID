@@ -41,7 +41,7 @@ export default function MonthPicker({ value, onChange, label, emptyLabel = 'Semu
     <div ref={rootRef} className="relative w-full sm:w-auto">
       <button type="button" onClick={toggle} aria-haspopup="dialog" aria-expanded={open} className="w-full flex items-center gap-2 bg-white px-3 py-2.5 rounded-xl border border-gray-200 hover:border-black transition cursor-pointer">
         <CalendarDays size={15} className="text-gray-400 shrink-0" />
-        {label && <span className="text-[9px] font-black uppercase tracking-widest text-gray-400 whitespace-nowrap">{label}</span>}
+        {label && <span className="text-[10px] font-black uppercase tracking-widest text-gray-400 whitespace-nowrap">{label}</span>}
         <span className="text-xs font-bold text-gray-800 whitespace-nowrap flex-1 text-left">{display}</span>
         <ChevronDown size={14} className={`text-gray-400 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>

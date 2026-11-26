@@ -9,13 +9,18 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    // Staf yang masih PENDING (isApproved == false) tidak punya kuasa apa pun, walau role-nya sudah terisi.
+    function isApprovedUser() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isApproved', true) != false;
+    }
+
     function isSuperAdmin() {
       return isAuthenticated() &&
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'SUPERADMIN';
     }
 
     function isAdmin() {
-      return isAuthenticated() && (
+      return isAuthenticated() && isApprovedUser() && (
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['ADMIN', 'SUPERADMIN']
       );
     }
@@ -23,6 +28,7 @@ service cloud.firestore {
     function isStaff() {
       return isAuthenticated() &&
         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        isApprovedUser() &&
         'role' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data &&
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in
           ['ADMIN', 'SUPERADMIN', 'AFTER_SALES', 'TECH', 'SALES'];
@@ -38,7 +44,16 @@ service cloud.firestore {
 
     match /users/{userId} {
       allow read: if isOwner(userId) || isStaff();
-      allow write: if isOwner(userId) || isSuperAdmin();
+      // Pemilik tidak boleh memberi dirinya sendiri role/persetujuan. Daftar staf baru hanya boleh
+      // masuk sebagai ADMIN yang belum disetujui; Superadmin yang menyetujuinya.
+      allow create: if isSuperAdmin() || (isOwner(userId) && (
+        !('role' in request.resource.data)
+        || request.resource.data.role == 'CUSTOMER'
+        || (request.resource.data.role == 'ADMIN' && request.resource.data.get('isApproved', true) == false)
+      ));
+      allow update: if isSuperAdmin() || (isOwner(userId)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'isApproved', 'permissions', 'storeId', 'isSupervisor', 'division', 'posPin']));
+      allow delete: if isOwner(userId) || isSuperAdmin();
       match /addresses/{addressId} {
         allow read, write: if isOwner(userId) || isStaff();
       }
@@ -81,13 +96,24 @@ service cloud.firestore {
 
     // FIX: dulu create: if true dan update boleh jika status PENDING
     match /orders/{orderId} {
-      allow get: if true;
+      // Hanya staf atau pemilik pesanan. Pelacakan tamu lewat /api/orders/lookup (Admin SDK + cek email).
+      allow get: if isStaff()
+        || (isAuthenticated() && resource.data.userId == request.auth.uid)
+        || (isAuthenticated() && resource.data.customerEmail == request.auth.token.email);
       allow list: if isStaff()
         || (isAuthenticated() && resource.data.userId == request.auth.uid)
         || (isAuthenticated() && resource.data.customerEmail == request.auth.token.email);
-      allow create: if isAuthenticated();
+      // Pelanggan hanya bisa membuat pesanan berstatus PENDING atas namanya sendiri; status PAID dst.
+      // hanya datang dari webhook Midtrans (Admin SDK) atau staf.
+      allow create: if isStaff()
+        || (isAuthenticated() && request.resource.data.status == 'PENDING' && request.resource.data.userId == request.auth.uid);
+      // Pemilik hanya boleh membatalkan, mengonfirmasi penerimaan, atau menandai email review terkirim.
       allow update: if isStaff()
-        || (isAuthenticated() && resource.data.userId == request.auth.uid);
+        || (isAuthenticated() && resource.data.userId == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cancelReason', 'warrantyExpiry', 'reviewEmailSent', 'scannedSNs'])
+            && (!('status' in request.resource.data.diff(resource.data).affectedKeys())
+                || (request.resource.data.status == 'CANCELLED' && resource.data.status in ['PENDING', 'PAID', 'PROCESSING'])
+                || (request.resource.data.status == 'COMPLETED' && resource.data.status in ['SHIPPED', 'DELIVERED'])));
       allow delete: if isSuperAdmin();
     }
 
@@ -110,7 +136,8 @@ service cloud.firestore {
     }
 
     match /sparepart_po/{poId} {
-      allow read, write: if isAdmin();
+      allow read: if isStaff();
+      allow write: if isAdmin();
     }
 
     match /settings/{docId} {

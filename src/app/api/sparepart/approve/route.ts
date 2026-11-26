@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { dbAdmin, verifyFirebaseToken } from '@/lib/firebaseAdmin';
+import { buildHandoffSignal } from '@/lib/ticketHandoff';
 
 // POST /api/sparepart/approve — aksi Warehouse atas permintaan sparepart.
 //   kind: 'ticket' → part yang ditag teknisi di tiket servis (lib/partApproval)
@@ -52,8 +53,14 @@ export async function POST(request: Request) {
 
       if (action === 'out_of_stock') {
         const fields = { status: 'OUT_OF_STOCK', outOfStockNote: note || '', outOfStockByName: actor.name, outOfStockAt: FieldValue.serverTimestamp() };
-        if (kind === 'ticket') tx.update(ref, { partApproval: { ...current, ...fields } });
-        else tx.update(ref, fields);
+        if (kind === 'ticket') {
+          tx.update(ref, {
+            partApproval: { ...current, ...fields },
+            ...buildHandoffSignal({ target: 'ADMIN', byRole: 'WAREHOUSE', byName: actor.name, note: 'Stok sparepart kosong di Gudang', timestampValue: FieldValue.serverTimestamp() }),
+          });
+        } else {
+          tx.update(ref, fields);
+        }
         return { items, data };
       }
 
@@ -102,6 +109,7 @@ export async function POST(request: Request) {
           partApproval: { ...current, ...approvedFields },
           partApprovalPending: false,
           partApprovedItems: FieldValue.arrayUnion(...items.map(i => ({ sparepartId: i.sparepartId, name: i.name || '', qty: i.qty }))),
+          ...buildHandoffSignal({ target: 'TECH', byRole: 'WAREHOUSE', byName: actor.name, note: 'Sparepart di-ACC Gudang · Siap dikerjakan', timestampValue: FieldValue.serverTimestamp() }),
           updatedAt: FieldValue.serverTimestamp(),
         });
       } else {

@@ -11,7 +11,7 @@ import { createdMonthKey } from '../src/lib/serviceBilling';
 import { needsCustomerPolicyResponse, policyResponseBlocker } from '../src/lib/unclaimedPolicy';
 
 const STATUSES = ['Consultation', 'Awaiting Device', 'In Transit to Center', 'In Queue', 'On Check', 'Waiting Pricing', 'Waiting Sparepart', 'Waiting Approval',
-  'Approved - Ready to Repair', 'In Repair', 'Cancel Perbaikan', 'Completed', 'Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store', 'Shipped to Customer', 'Closed', 'Cancelled'];
+  'Approved - Ready to Repair', 'In Repair', 'Cancel Perbaikan', 'Completed', 'Void', 'Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store', 'Shipped to Customer', 'Closed', 'Cancelled'];
 const COST = [undefined, 'Needs Pricing', 'Awaiting Approval', 'Offer Rejected', 'Approved'];
 const BOOL = [false, true];
 const LEGACY = ['Waiting Cancel', 'Cancelled - Pending Payment'];
@@ -36,7 +36,7 @@ for (const isPriority of BOOL) for (const origin of ['walk_in', undefined]) for 
     if (a.effect.kind === 'status') check(!LEGACY.includes(a.effect.action), `Target status lama: ${label}`);
   }
   // Tukar Baru cuma bisa diproses dari tahap ini; alur kirim setelahnya tetap butuh serah terima.
-  if (isExchange && ['Completed', 'Ready to Pickup', 'Ready to Ship'].includes(status)) {
+  if (isExchange && ['Completed', 'Void', 'Ready to Pickup', 'Ready to Ship'].includes(status)) {
     check(!ids.some(i => ['ready-pickup', 'ready-ship', 'handover'].includes(i)), `Tukar Baru masuk alur biasa ${ids}: ${label}`);
   }
   if (status === 'Waiting Sparepart') {
@@ -58,9 +58,17 @@ check(isZeroCostTicket(paid) === isZeroCostTicket({ ...paid, isPriority: true, i
 // Transisi.
 const agent = { name: 'Staf', email: 'staf@x.id', uid: 'u1' };
 const stamp = (f: Record<string, any>, k: string) => f[k] !== undefined;
-for (const [from, extra] of [['Consultation', {}], ['Completed', {}]] as const) {
+for (const [from, extra] of [['Consultation', {}], ['Completed', {}], ['Void', { voidCheck: true }]] as const) {
   check(stamp(buildTransitionFields({ status: from, ...extra }, 'Closed', agent), 'closedAt'), `closedAt hilang dari ${from}`);
 }
+const voidFlow = all(getTicketFlowActions({ id: 'TV', status: 'Void', voidCheck: true, productName: 'Unit' }, { storeName: 'Toko' }));
+check(voidFlow.some(a => a.id === 'ready-pickup') && voidFlow.some(a => a.id === 'ready-ship') && voidFlow.some(a => a.id === 'archive'), 'Status Void harus punya aksi Siap Ambil / Siap Kirim / Arsip');
+const backVoid = all(getTicketFlowActions({ id: 'TV', status: 'Ready to Pickup', voidCheck: true }, { storeName: 'Toko' })).find(a => a.id === 'back-to-completed');
+check(backVoid?.effect.kind === 'status' && backVoid.effect.action === 'Void', 'Mundur dari Ready pada tiket Void harus kembali ke Void');
+const revertVoid = buildTransitionFields({ status: 'Void', voidCheck: true }, 'On Check', agent);
+check(revertVoid.voidCheck === false && revertVoid.partDiscontinued === false, 'Mundur dari Void ke On Check wajib bersihkan flag Void');
+const reopenedVoid = buildTransitionFields({ status: 'Closed', voidCheck: true }, 'In Queue', agent);
+check(reopenedVoid.voidCheck === false, 'Buka kembali tiket arsip Void harus membersihkan voidCheck');
 const cancelledTicket = { status: 'Ready to Pickup', isCancelled: true };
 check(resolveTargetStatus(cancelledTicket, 'Closed') === 'Cancelled', 'Tiket batal harus tutup sebagai Cancelled');
 const closedCancelled = buildTransitionFields(cancelledTicket, 'Cancelled', agent);
@@ -86,7 +94,7 @@ check(!needsPolicyConfirmation({ status: 'Closed' }, 'In Queue'), 'Buka kembali 
 check(policyConfirmationFields(agent).unclaimedPolicyAcceptedVia === 'staff_confirmation' && policyConfirmationFields(agent).unclaimedPolicyAcceptedBy === 'Staf', 'Catatan konfirmasi harus menyimpan staf');
 
 // Pesan yang memulai hitungan batas pengambilan wajib memuat ketentuannya.
-for (const status of ['Completed', 'Shipped to Store']) {
+for (const status of ['Completed', 'Void', 'Shipped to Store']) {
   const flow = getTicketFlowActions({ status, totalCost: 100000 }, { storeName: 'Toko' });
   const start = all(flow).find(a => a.effect.kind === 'status' && ['Ready to Pickup', 'Arrived at Store'].includes(a.effect.action));
   check(!!start && start.effect.kind === 'status' && start.effect.autoMessage.includes('90 hari'), `Pesan ${status} tanpa ketentuan 90 hari`);
@@ -118,6 +126,20 @@ for (const [a, direct, chat] of roles) {
   check(canDirectSaveCost(a) === direct, `canDirectSaveCost salah: ${JSON.stringify(a)}`);
   check(canOpenChatRoom(a) === chat, `canOpenChatRoom salah: ${JSON.stringify(a)}`);
 }
+
+// NO_FAULT (Produk Aman Saat Dicek): tolak biaya tidak boleh munculkan tombol Copot Part ke teknisi.
+const noFaultRejected = getTicketFlowActions(
+  { id: 'T', status: 'Completed', costStatus: 'Offer Rejected', noFaultFound: true, totalCost: 50000 },
+  { storeName: 'Toko' }
+);
+check(
+  !all(noFaultRejected).some(a => a.id === 'cancel-to-tech'),
+  'Unit aman (noFaultFound) dengan harga ditolak dilarang punya aksi Copot Part ke teknisi'
+);
+check(
+  noFaultRejected.primary?.id === 'cost',
+  'Unit aman dengan harga ditolak harus mengarahkan Admin ke Revisi Harga'
+);
 
 console.log(`${combos.toLocaleString('id-ID')} kombinasi tiket dicek.`);
 if (failures.length) {

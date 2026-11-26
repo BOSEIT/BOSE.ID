@@ -48,6 +48,7 @@ export default function ServiceInvoiceView({ ticket, storeName, invoiceNumber }:
     ? `Tiket dibatalkan tanpa biaya.${ticket.cancelReason ? ` Alasan: ${ticket.cancelReason}` : ''}`
     : inv.noCostReason === 'partDiscontinued' ? 'Sparepart tidak tersedia — servis tidak dapat dilakukan.'
     : inv.noCostReason === 'void' ? 'Pemeriksaan selesai — tiket di-void, bebas biaya perbaikan.'
+    : inv.noCostReason === 'noFault' ? 'Pemeriksaan selesai — unit aman / normal, bebas biaya.'
     : inv.noCostReason === 'warranty' ? `Servis ditanggung garansi ${brandName}.`
     : 'Servis gratis.';
 
@@ -95,6 +96,11 @@ export default function ServiceInvoiceView({ ticket, storeName, invoiceNumber }:
                 {inv.cancelFeePaid ? 'Lunas' : 'Menunggu Pembayaran'}
               </span>
             )}
+            {inv.kind === 'repair' && !inv.isFreeTotal && ticket.paymentConfirmed && (
+              <span className="inline-block mt-2 px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#e8f7ee] text-[#1a7f37]">
+                Lunas{ticket.paymentMethod ? ` (${ticket.paymentMethod})` : ''}
+              </span>
+            )}
           </div>
         </div>
 
@@ -125,12 +131,13 @@ export default function ServiceInvoiceView({ ticket, storeName, invoiceNumber }:
         </div>
 
         {/* HASIL PEMERIKSAAN */}
-        {(ticket.techNotes || ticket.voidCheck || ticket.partDiscontinued) && (
+        {(ticket.techNotes || ticket.voidCheck || ticket.partDiscontinued || ticket.noFaultFound) && (
           <div className="mt-5 rounded-xl bg-[#f5f5f7] print:bg-[#f5f5f7] px-4 py-3">
             <p className="text-[11.5px] text-[#86868b] mb-1">
               Hasil pemeriksaan teknisi
               {ticket.voidCheck && <span className="text-[#1d1d1f] font-medium"> · Void (bebas biaya)</span>}
               {ticket.partDiscontinued && <span className="text-[#b25e00] font-medium"> · Sparepart discontinued</span>}
+              {ticket.noFaultFound && <span className="text-[#1a7f37] font-medium"> · Unit aman / normal</span>}
             </p>
             {ticket.techNotes && <p className="text-[#3a3a3c] whitespace-pre-line">{ticket.techNotes}</p>}
             {ticket.partDiscontinued && (

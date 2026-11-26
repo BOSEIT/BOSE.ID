@@ -1,11 +1,12 @@
 "use client";
 
 import React, { useState, useEffect, Suspense } from 'react';
-import { db, auth } from '@/lib/firebase';
+import { db, auth, storage } from '@/lib/firebase';
 import { collection, doc, setDoc, getDocs, query, where, serverTimestamp, addDoc, getDoc } from 'firebase/firestore';
+import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 import { onAuthStateChanged, updateProfile } from 'firebase/auth';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ShieldCheck, ArrowLeft, ArrowRight } from 'lucide-react';
+import { ShieldCheck, ArrowLeft, ArrowRight, Upload } from 'lucide-react';
 import Link from 'next/link';
 import Image from 'next/image';
 import toast, { Toaster } from 'react-hot-toast';
@@ -15,6 +16,7 @@ import { normalizePhone } from '@/lib/phone';
 import { ensureSession } from '@/lib/ticketAccess';
 import { SAVED_PIN_KEY } from '@/components/ServiceTicketRoom';
 import { UNCLAIMED_POLICY_VERSION, unclaimedPolicyShort, unclaimedPolicyText } from '@/lib/unclaimedPolicy';
+import { SERVICE_CENTER_ADDRESS } from '@/lib/bot/consultationEngine';
 
 function BrevilleServiceContent() {
   const router = useRouter();
@@ -28,6 +30,9 @@ function BrevilleServiceContent() {
   const [isSearching, setIsSearching] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [policyAccepted, setPolicyAccepted] = useState(false);
+  const [submissionMode, setSubmissionMode] = useState<'consultation' | 'direct_send'>('consultation');
+  const [deliveryMethod, setDeliveryMethod] = useState<'courier_pik' | 'dropoff_pik' | 'dropoff_store'>('courier_pik');
+  const [shippingProofFile, setShippingProofFile] = useState<File | null>(null);
 
   // Form Data & Master Products
   const [formData, setFormData] = useState({ name: '', email: '', phone: '', product: '', issue: '', kelengkapan: '' });
@@ -240,6 +245,14 @@ function BrevilleServiceContent() {
       const batchId = `BATCH-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
       const createdTickets: { id: string; productName: string }[] = [];
       const ticketIds = await reserveTicketIds(allUnits.length);
+      const isDirectSend = submissionMode === 'direct_send';
+
+      let uploadedProofUrl = '';
+      if (isDirectSend && shippingProofFile) {
+        const storageRef = ref(storage, `shipping_proofs/${ticketIds[0]}/${Date.now()}_${shippingProofFile.name}`);
+        const uploadTask = await uploadBytesResumable(storageRef, shippingProofFile);
+        uploadedProofUrl = await getDownloadURL(uploadTask.ref);
+      }
 
       for (let unitIndex = 0; unitIndex < allUnits.length; unitIndex++) {
         const unit = allUnits[unitIndex];
@@ -261,13 +274,16 @@ function BrevilleServiceContent() {
           unclaimedPolicyAcceptedVia: 'online_form',
           trackingPin: pin,
           batchId,
-          status: 'Consultation',
+          status: isDirectSend ? 'Awaiting Device' : 'Consultation',
+          ...(isDirectSend ? { deliveryMethod, ...(uploadedProofUrl ? { shippingProofUrl: uploadedProofUrl } : {}) } : {}),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-          unreadAdmin: true,
-          unreadCustomer: false,
+          unreadAdmin: isDirectSend,
+          unreadCustomer: isDirectSend,
           totalCost: 0,
-          lastMessage: "Pendaftaran Layanan Perbaikan"
+          lastMessage: isDirectSend
+            ? (uploadedProofUrl ? 'Langsung Kirim Unit (Resi Terlampir)' : 'Langsung Kirim Unit — Menunggu Pengiriman')
+            : "Pendaftaran Layanan Perbaikan"
         });
 
         // 2. AUTO-VAULT LOGIC (Cek & Masukkan ke My Devices jika belum ada) — jangan
@@ -288,11 +304,32 @@ function BrevilleServiceContent() {
           console.warn("Gagal simpan customer_units:", unitErr);
         }
 
-        // 3. PESAN SISTEM AWAL
-        await addDoc(collection(db, `tickets/${customId}/messages`), {
-          text: `Halo ${formData.name}! Layanan Breville Care telah menerima pengajuan untuk produk ${unit.product} Anda.\n\nSilakan detailkan keluhan Anda di sini (bisa lampirkan foto). Tim teknisi kami akan segera merespon.\n\nJika tim kami menyarankan Anda untuk mengirimkan unit fisik, silakan gunakan tombol "Kirim Unit" yang ada di layar atas.\n\nKetentuan: ${unclaimedPolicyShort()}`,
-          senderId: 'system', senderName: 'Breville Care', isSystem: true, createdAt: serverTimestamp()
-        });
+        if (isDirectSend) {
+          const deliveryLabel =
+            deliveryMethod === 'dropoff_pik'
+              ? 'Antar Langsung ke PIK'
+              : deliveryMethod === 'dropoff_store'
+              ? 'Titip di Store Resmi Terdekat'
+              : 'Kirim via Kurir ke PIK';
+          await addDoc(collection(db, `tickets/${customId}/messages`), {
+            text: `📦 Halo ${formData.name}! Tiket pengiriman Breville Care untuk ${unit.product} telah terbit (${deliveryLabel}).\n\nTuliskan ID TIKET *${customId}* di luar kemasan paket dan kirim/antar ke:\n${SERVICE_CENTER_ADDRESS}\n\n${uploadedProofUrl ? 'Bukti resi sudah kami terima.' : 'Unggah foto resi lewat tombol "Upload Resi" di atas bila unit sudah dikirim.'}\n\nKetentuan: ${unclaimedPolicyShort()}`,
+            ...(uploadedProofUrl ? { fileUrl: uploadedProofUrl, imageUrl: uploadedProofUrl } : {}),
+            senderId: 'system', senderName: 'Breville Care', isSystem: true, createdAt: serverTimestamp()
+          });
+        } else {
+          // 3. PESAN SISTEM AWAL
+          await addDoc(collection(db, `tickets/${customId}/messages`), {
+            text: `Halo ${formData.name}! Layanan Breville Care telah menerima pengajuan untuk produk ${unit.product} Anda.\n\nSilakan detailkan keluhan Anda di sini (bisa lampirkan foto). Tim teknisi kami akan segera merespon.\n\nJika tim kami menyarankan Anda untuk mengirimkan unit fisik, silakan gunakan tombol "Kirim Unit" yang ada di layar atas.\n\nKetentuan: ${unclaimedPolicyShort()}`,
+            senderId: 'system', senderName: 'Breville Care', isSystem: true, createdAt: serverTimestamp()
+          });
+
+          // Respon awal otomatis dari Bot Konsultasi
+          await fetch('/api/service/consultation-bot', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ticketId: customId, pin, mode: 'initial' }),
+          }).catch(() => {});
+        }
 
         createdTickets.push({ id: customId, productName: unit.product });
       }
@@ -304,14 +341,27 @@ function BrevilleServiceContent() {
         body: JSON.stringify({ email: formData.email, ticketId: createdTickets[0].id, action: 'TICKET_CREATED', pin }),
       }).catch(err => console.warn('Gagal kirim email konfirmasi tiket:', err));
 
+      // Auto WhatsApp konfirmasi tiket baru Breville (PIN, link tracking & ketentuan 3 bulan / 90 hari).
+      fetch('/api/service/send-wa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${await currentUser.getIdToken().catch(() => '')}` },
+        body: JSON.stringify({
+          event: 'TICKET_CREATED',
+          ticketId: createdTickets[0].id,
+          ticketIds: createdTickets.map(t => t.id),
+          pin,
+        }),
+      }).catch(err => console.warn('Gagal kirim WA konfirmasi tiket Breville:', err));
+
       toast.success("Permintaan berhasil diajukan!", { id: toastId });
       setUnits([]);
+      setShippingProofFile(null);
       localStorage.setItem(SAVED_PIN_KEY, pin);
 
       if (createdTickets.length === 1) {
         await PremiumAlert.fire({
           title: 'Tiket Berhasil Dibuat!',
-          html: `ID Tiket: <b>${createdTickets[0].id}</b><br>PIN Tracking: <b style="font-size:24px; letter-spacing:4px;">${pin}</b><br><br><small>Simpan PIN ini untuk melacak status servis Anda kapan saja.</small>`,
+          html: `ID Tiket: <b>${createdTickets[0].id}</b><br>PIN Tracking: <b style="font-size:24px; letter-spacing:4px;">${pin}</b><br><br><small>${isDirectSend ? 'Tulis ID Tiket ini di luar kemasan paket saat mengirim/menitipkan unit Anda.' : 'Simpan PIN ini untuk melacak status servis Anda kapan saja.'}</small>`,
           icon: 'success',
         });
         router.push(`/breville/service/${createdTickets[0].id}`);
@@ -322,7 +372,7 @@ function BrevilleServiceContent() {
           html: `PIN Tracking (berlaku buat semua unit): <b style="font-size:24px; letter-spacing:4px;">${pin}</b><br><br>${listHtml}<br><br><small>Simpan PIN ini untuk melacak status servis Anda kapan saja.</small>`,
           icon: 'success',
         });
-        setBatchTickets(createdTickets.map(t => ({ ...t, status: 'Consultation', trackingPin: pin })));
+        setBatchTickets(createdTickets.map(t => ({ ...t, status: isDirectSend ? 'Awaiting Device' : 'Consultation', trackingPin: pin })));
       }
 
     } catch (error: any) {
@@ -460,6 +510,58 @@ function BrevilleServiceContent() {
                       <label className="text-[10px] font-bold text-[#0F4C33] uppercase tracking-[0.15em] block mb-2.5">Kelengkapan yang Disertakan (Opsional)</label>
                       <input type="text" value={formData.kelengkapan} onChange={e => setFormData({...formData, kelengkapan: e.target.value})} placeholder="Cth: Charger, tanpa box" className="w-full bg-transparent border-b border-black/15 pb-3 text-sm font-medium outline-none focus:border-[#0F4C33] text-black transition" />
                     </div>
+
+                    <div>
+                      <label className="text-[10px] font-bold text-[#0F4C33] uppercase tracking-[0.15em] block mb-3">Alur Layanan</label>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setSubmissionMode('consultation')}
+                          className={`p-4 rounded-xl border text-left transition ${submissionMode === 'consultation' ? 'bg-black text-white border-black' : 'bg-white text-black border-black/15 hover:border-black'}`}
+                        >
+                          <p className="text-xs font-bold uppercase tracking-wider">Konsultasi Dulu</p>
+                          <p className={`text-[11px] mt-1 ${submissionMode === 'consultation' ? 'text-neutral-300' : 'text-neutral-500'}`}>Tanya asisten &amp; tim teknisi sebelum kirim unit.</p>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSubmissionMode('direct_send')}
+                          className={`p-4 rounded-xl border text-left transition ${submissionMode === 'direct_send' ? 'bg-black text-white border-black' : 'bg-white text-black border-black/15 hover:border-black'}`}
+                        >
+                          <p className="text-xs font-bold uppercase tracking-wider">Langsung Kirim / Antar Unit</p>
+                          <p className={`text-[11px] mt-1 ${submissionMode === 'direct_send' ? 'text-neutral-300' : 'text-neutral-500'}`}>Sudah siap kirim ke PIK / titip store (tanpa konsultasi).</p>
+                        </button>
+                      </div>
+                    </div>
+
+                    {submissionMode === 'direct_send' && (
+                      <div className="bg-[#0F4C33]/[0.04] border border-[#0F4C33]/15 rounded-xl p-4 space-y-3.5">
+                        <div className="grid grid-cols-3 gap-2">
+                          {[
+                            { id: 'courier_pik' as const, label: 'Kurir ke PIK' },
+                            { id: 'dropoff_pik' as const, label: 'Antar ke PIK' },
+                            { id: 'dropoff_store' as const, label: 'Titip Store' },
+                          ].map(opt => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setDeliveryMethod(opt.id)}
+                              className={`py-2 px-2 rounded-lg text-[10px] font-bold uppercase tracking-wider border transition ${deliveryMethod === opt.id ? 'bg-[#0F4C33] text-white border-[#0F4C33]' : 'bg-white text-neutral-600 border-black/10 hover:border-black'}`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="text-[11px] text-neutral-600 leading-relaxed whitespace-pre-line bg-white border border-black/10 rounded-lg p-3">
+                          <b className="text-black block mb-1">Alamat Service Center (tulis ID Tiket di luar paket):</b>
+                          {SERVICE_CENTER_ADDRESS}
+                        </div>
+                        <label className="flex items-center gap-2.5 bg-white border border-dashed border-black/20 hover:border-[#0F4C33] rounded-lg p-3 cursor-pointer text-[11px] text-neutral-600 transition">
+                          <Upload size={14} className="shrink-0 text-[#0F4C33]" />
+                          <span className="truncate">{shippingProofFile ? shippingProofFile.name : 'Unggah foto resi (opsional — boleh menyusul)'}</span>
+                          <input type="file" accept="image/*,.pdf" className="hidden" onChange={e => setShippingProofFile(e.target.files?.[0] || null)} />
+                        </label>
+                      </div>
+                    )}
 
                     <label className="flex items-start gap-3 bg-[#0F4C33]/[0.04] border border-[#0F4C33]/15 rounded-xl p-4 cursor-pointer select-none">
                       <input type="checkbox" checked={policyAccepted} onChange={e => setPolicyAccepted(e.target.checked)} className="accent-[#0F4C33] w-4 h-4 mt-0.5 shrink-0" />

@@ -556,7 +556,7 @@ export default function AdminPOS() {
       try {
         await fetch('/api/accurate', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await auth.currentUser?.getIdToken()}` },
           body: JSON.stringify({
             event: 'SN_SWAP_DENT',
             orderId: qcPendingOrder.orderId,

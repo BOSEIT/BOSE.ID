@@ -1,31 +1,33 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
 import { db, auth, storage } from '@/lib/firebase';
-import { collection, query, onSnapshot, doc, updateDoc, serverTimestamp, orderBy, addDoc, getDoc, getDocs, where, runTransaction } from 'firebase/firestore';
+import { collection, query, onSnapshot, doc, updateDoc, serverTimestamp, orderBy, addDoc, where, getDocs } from 'firebase/firestore';
 import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 import {
-  Send, Paperclip, ChevronLeft, Headphones, MessageCircle, ShieldCheck, Wrench, Activity, HelpCircle, Trash2, Ban, ShieldAlert,
-  X, FileText, Package, CheckCircle2, RotateCcw, SendToBack, Pencil, Check, Printer, ExternalLink, Eye, StickyNote,
+  Send, Paperclip, ChevronLeft, Headphones, ShieldCheck, Wrench, Activity, Trash2,
+  X, FileText, Package, Pencil, Check, Printer, ExternalLink, StickyNote,
+  ArrowRightCircle, User, SlidersHorizontal,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { PremiumConfirm } from '@/lib/premiumAlert';
-import { partApprovalFieldsFor, isPartApprovalPending } from '@/lib/partApproval';
-import { buildWaitingTimeFields } from '@/lib/ticketTiming';
 import { normalizePhone } from '@/lib/phone';
-import { getWAReminderMessage } from '@/lib/waMessage';
 import { createClient } from 'next-sanity';
 import ServiceProductAutocomplete from '@/components/ServiceProductAutocomplete';
-import { SparepartTagPicker } from './SparepartTagPicker';
+import { FormattedChatText } from '@/components/FormattedChatText';
 import { MARK_COLORS } from '@/lib/ticketMarks';
 import { handoverUrl, labelUrl, needsHandoverPrint } from '@/lib/serviceHandover';
-import { getTicketFlowActions, type TicketAction } from '@/lib/ticketActions';
 import { sendRepairInvoiceEmail, togglePriorityWarranty } from '@/lib/ticketOps';
 import { isFrontlinerAgent, isTechnicianAgent } from '@/lib/serviceRoles';
-import { UNCLAIMED_DAYS, unclaimedPolicyShort, isReadyForPickup, readyAtOf, unclaimedDeadline, unclaimedDaysLeft, formatDateID, formatDeadlineID } from '@/lib/unclaimedPolicy';
+import { UNCLAIMED_DAYS, unclaimedPolicyShort } from '@/lib/unclaimedPolicy';
 import TicketStageTimes from './TicketStageTimes';
-import { TicketActionIcon, useTicketActions } from './useTicketActions';
+import { useTicketActions } from './useTicketActions';
+import TicketProcessView from './TicketProcessView';
+import ProcessTicketModal from './ProcessTicketModal';
+import WarrantyCheckCard from './WarrantyCheckCard';
+import { isUnreadHandoffFor } from '@/lib/ticketHandoff';
+import { getHumanReplyBadge } from '@/lib/ticketReplyPriority';
+import { BOSE_SYMPTOM_CODES, matchBoseSymptomCode } from '@/lib/boseSymptomCodes';
 import { processMediaForUpload, isVideoUrl } from '@/lib/mediaCompressor';
 
 const sanityClient = createClient({
@@ -43,24 +45,31 @@ const QUICK_REPLIES = [
   "Terima kasih atas konfirmasinya, segera kami proses.",
 ];
 
-export type TicketWorkspaceTab = 'customer' | 'internal' | 'logs' | 'info';
+export type TicketWorkspaceTab = 'process' | 'customer' | 'internal' | 'info' | 'logs';
+// Form edit yang langsung terbuka saat panel dibuka dari menu ⋯ kartu.
+export type TicketWorkspaceEdit = 'customer' | 'product' | 'sn' | 'issue' | 'diagnosis' | 'notes';
 
 interface TicketWorkspaceProps {
   ticket: any;
   agent: any;
-  // page: isi Chat Room (panel info nempel di kanan pas layarnya lega). drawer: dibuka dari Kanban/notifikasi.
+  // page: isi Chat Room / Service Desk. drawer: dibuka dari Kanban/notifikasi.
   layout: 'page' | 'drawer';
+  // desk: workspace 1 layar penuh (Service Desk & Meja Kerja Teknisi) dengan Proses + Detail terintegrasi.
+  variant?: 'default' | 'desk';
+  workspaceScope?: 'tech' | 'frontdesk';
   initialTab?: TicketWorkspaceTab;
+  initialEdit?: TicketWorkspaceEdit;
   readOnly?: boolean;
+  headerExtra?: React.ReactNode;
   onBack?: () => void;
   onClose?: () => void;
   onOpenFullChat?: () => void;
+  onOpenProcess?: () => void;
 }
 
-// Satu tempat kerja per tiket: chat pelanggan, catatan teknisi, log, serta Info & Aksi.
-// Gantiin Quick Chat, modal Detail, dan isi Chat Room yang dulu punya logika sendiri-sendiri.
-export default function TicketWorkspace({ ticket, agent, layout, initialTab, readOnly: readOnlyProp = false, onBack, onClose, onOpenFullChat }: TicketWorkspaceProps) {
-  const isTechnician = isTechnicianAgent(agent);
+// Satu tempat kerja per tiket: Info & Dokumen, chat pelanggan, catatan teknisi, dan log.
+export default function TicketWorkspace({ ticket, agent, layout, variant = 'default', workspaceScope, initialTab, initialEdit, readOnly: readOnlyProp = false, headerExtra, onBack, onClose, onOpenFullChat, onOpenProcess }: TicketWorkspaceProps) {
+  const isTechnician = isTechnicianAgent(agent) || workspaceScope === 'tech';
   const readOnly = readOnlyProp || isFrontlinerAgent(agent);
   const canEdit = !readOnly;
 
@@ -79,9 +88,14 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editMessageDraft, setEditMessageDraft] = useState('');
   const [editMessageOriginal, setEditMessageOriginal] = useState('');
-  // Default tab pas pertama kali buka — abis itu tab dipertahankan pas pindah-pindah
-  // tiket (nggak reset ke default lagi), sesuai kebiasaan WhatsApp/chat app lain.
-  const [chatTab, setChatTab] = useState<TicketWorkspaceTab>(() => initialTab || (isTechnician ? 'internal' : 'customer'));
+  // Di mode drawer, status perubahan dipindah ke Center Modal; tab drawer fokus di Info, Chat, Teknisi, Logs.
+  const [chatTab, setChatTab] = useState<TicketWorkspaceTab>(() => {
+    if (variant === 'desk') return initialTab || 'process';
+    if (layout === 'drawer' && initialTab === 'process') return 'info';
+    return initialTab || (isTechnician ? 'internal' : 'customer');
+  });
+  const [sideTab, setSideTab] = useState<'process' | 'info'>('process');
+  const [localProcessModalOpen, setLocalProcessModalOpen] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -111,21 +125,6 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
   const [editingLocation, setEditingLocation] = useState(false);
   const [locationDraft, setLocationDraft] = useState('');
   const [isSavingLocation, setIsSavingLocation] = useState(false);
-  const [rejectWarrantyModal, setRejectWarrantyModal] = useState({ isOpen: false, notes: '' });
-  const [reportModal, setReportModal] = useState<{ isOpen: boolean; techNotes: string; parts: { sparepartId: string; name: string }[] }>({ isOpen: false, techNotes: '', parts: [] });
-
-  // Kesulitan kasus (1=Gampang, 2=Sedang, 3=Lama) — wajib dipilih tiap kali teknisi
-  // menutup tiket, dipakai buat skor performa di My Performance.
-  const [selectedDifficulty, setSelectedDifficulty] = useState<1 | 2 | 3 | null>(null);
-  const DIFFICULTY_OPTIONS: { value: 1 | 2 | 3; label: string }[] = [
-    { value: 1, label: 'Gampang' },
-    { value: 2, label: 'Sedang' },
-    { value: 3, label: 'Lama' },
-  ];
-  // outcome VOID: tiket "dicek, ternyata nggak perlu diperbaiki". outcome PART_DISCONTINUED:
-  // butuh sparepart yang udah nggak diproduksi/nggak tersedia jadi nggak bisa diperbaiki.
-  // Keduanya tetap lewat serah terima normal tapi kategori kesulitan otomatis 1 (Gampang).
-  const [pickupModal, setPickupModal] = useState<{ isOpen: boolean; outcome: 'REPAIR' | 'VOID' | 'PART_DISCONTINUED' | 'NEEDS_PRICING'; partNote: string; voidReason: string; diagnosisNotes: string; parts: { sparepartId: string; name: string }[] }>({ isOpen: false, outcome: 'REPAIR', partNote: '', voidReason: '', diagnosisNotes: '', parts: [] });
   const [stores, setStores] = useState<any[]>([]);
   const [marks, setMarks] = useState<any[]>([]); // [+] Mark/label kustom buat tiket Walk-In, dikelola dari System Settings
 
@@ -156,14 +155,24 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
     setEditingMessageId(null);
     setEditingIssue(false); setEditingTechNotes(false); setEditingProduct(false);
     setEditingSerialNumber(false); setEditingCustomerInfo(false); setEditingLocation(false); setIsEditingKelengkapan(false);
-    // Yang lihat saja & teknisi nggak boleh nyuci notif chat — nanti CS nggak tahu ada pesan baru.
-    if (readOnly || isTechnician) return;
+    // Di mode desk (antrean split-view), unread chat hanya dihapus saat staf benar-benar membuka tab Chat-nya.
+    if (readOnly || isTechnician || variant === 'desk') return;
     const cleared: Record<string, boolean> = {};
     if (ticket?.unreadAdmin) cleared.unreadAdmin = false;
     if (ticket?.unreadAdminInternal) cleared.unreadAdminInternal = false;
     if (Object.keys(cleared).length) updateDoc(doc(db, 'tickets', ticket.id), cleared).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ticket?.id]);
+
+  useEffect(() => {
+    if (variant !== 'desk' || readOnly || isTechnician || !selectedTicket?.id) return;
+    const cleared: Record<string, boolean> = {};
+    if (chatTab === 'customer' && selectedTicket.unreadAdmin) cleared.unreadAdmin = false;
+    if (chatTab === 'internal' && selectedTicket.unreadAdminInternal) cleared.unreadAdminInternal = false;
+    if (Object.keys(cleared).length) {
+      updateDoc(doc(db, 'tickets', selectedTicket.id), cleared).catch(() => {});
+    }
+  }, [variant, readOnly, isTechnician, chatTab, selectedTicket?.id, selectedTicket?.unreadAdmin, selectedTicket?.unreadAdminInternal]);
 
   useEffect(() => {
     if (!selectedTicket?.id) return;
@@ -261,6 +270,10 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
           unreadCustomer: true,
           unreadAdmin: false,
           waitingReply: false,
+          needsHumanReply: false,
+          humanRequested: false,
+          humanRequestReason: null,
+          humanRequestedAt: null,
           lastMessageSender: 'admin',
           answeredAt: serverTimestamp()
         });
@@ -374,7 +387,7 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
 
   const handleSaveIssueSummary = async () => {
     if (!selectedTicket) return;
-    const trimmed = issueDraft.trim();
+    const trimmed = issueDraft.trim().toUpperCase();
     if (!trimmed) { toast.error("Deskripsi keluhan tidak boleh kosong."); return; }
     const toastId = toast.loading("Menyimpan keluhan...");
     try {
@@ -399,7 +412,9 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
       try {
         const qWarehouse = query(collection(db, "service_products"), where("brand", "==", brand));
         const warehouseSnap = await getDocs(qWarehouse);
-        const warehouseProducts = warehouseSnap.docs.map(d => d.data().name);
+        const warehouseProducts = warehouseSnap.docs
+          .filter(d => !d.data().isPartBom)
+          .map(d => ({ name: String(d.data().name || ''), sku: String(d.data().sku || ''), category: String(d.data().category || '') }));
 
         let sanityProducts: string[] = [];
         if (brand === 'Bose') {
@@ -407,8 +422,10 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
           sanityProducts = sanityData.map((p: any) => p.name);
         }
 
-        const merged = Array.from(new Set([...sanityProducts, ...warehouseProducts])).map(name => ({ name }));
-        merged.sort((a, b) => a.name.localeCompare(b.name));
+        const byName = new Map<string, { name: string; sku?: string; category?: string }>();
+        sanityProducts.forEach(name => { if (name) byName.set(name.trim().toLowerCase(), { name: name.trim() }); });
+        warehouseProducts.forEach(p => { if (p.name) byName.set(p.name.trim().toLowerCase(), p); });
+        const merged = Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name));
         setMasterProducts(merged);
       } catch (err) {
         console.warn("Gagal menarik master produk:", err);
@@ -417,14 +434,23 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
   }, [editingProduct, selectedTicket?.brand]);
 
   // Salah ketik/salah pilih nama produk pas bikin tiket — dibenerin di sini biar
-  // gak perlu bikin ulang tiketnya.
+  // gak perlu bikin ulang tiketnya (wajib pilih produk yang ada di database).
   const handleSaveProductName = async () => {
     if (!selectedTicket) return;
-    const trimmed = productDraft.trim();
+    const trimmed = productDraft.trim().toUpperCase();
     if (!trimmed) { toast.error("Nama produk tidak boleh kosong."); return; }
+    const matched = masterProducts.find(p => String(p.name || '').trim().toLowerCase() === trimmed.toLowerCase());
+    if (!matched) {
+      toast.error("Pilih nama produk yang terdaftar di database! Jika belum ada, tambahkan dulu lewat Pengaturan > Master Produk.");
+      return;
+    }
     const toastId = toast.loading("Menyimpan nama produk...");
     try {
-      await updateDoc(doc(db, "tickets", selectedTicket.id), { productName: trimmed, updatedAt: serverTimestamp() });
+      const updates: Record<string, any> = { productName: trimmed, updatedAt: serverTimestamp() };
+      if (!selectedTicket.productCategory && matched.category) {
+        updates.productCategory = matched.category;
+      }
+      await updateDoc(doc(db, "tickets", selectedTicket.id), updates);
       await addDoc(collection(db, `tickets/${selectedTicket.id}/logs`), {
         text: `${isTechnician ? 'Teknisi' : 'Admin'} mengubah nama produk.`, createdAt: serverTimestamp(),
       });
@@ -476,7 +502,20 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
     if (!trimmed) { toast.error("Diagnosa tidak boleh kosong."); return; }
     const toastId = toast.loading("Menyimpan diagnosa...");
     try {
-      await updateDoc(doc(db, "tickets", selectedTicket.id), { techNotes: trimmed, updatedAt: serverTimestamp() });
+      const { matchBoseSymptomCode } = await import('@/lib/boseSymptomCodes');
+      const autoSymptom = matchBoseSymptomCode({
+        principalSymptomCode: selectedTicket.principalSymptomCode,
+        techNotes: trimmed,
+        issueSummary: selectedTicket.issueSummary,
+        issue: selectedTicket.issue,
+        productName: selectedTicket.productName,
+        costDetails: selectedTicket.costDetails,
+      });
+      await updateDoc(doc(db, "tickets", selectedTicket.id), {
+        techNotes: trimmed,
+        ...(selectedTicket.principalSymptomCode ? {} : { principalSymptomCode: autoSymptom.code }),
+        updatedAt: serverTimestamp(),
+      });
       await addDoc(collection(db, `tickets/${selectedTicket.id}/logs`), {
         text: `${isTechnician ? 'Teknisi' : 'Admin'} ${agent.name || agent.email} memperbarui diagnosa perbaikan.`, createdAt: serverTimestamp(),
       });
@@ -516,7 +555,7 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
   // Servis/Walk-In) — biar bisa dibenerin tanpa harus bikin ulang tiketnya.
   const handleSaveCustomerInfo = async () => {
     if (!selectedTicket) return;
-    const name = customerInfoDraft.name.trim();
+    const name = customerInfoDraft.name.trim().toUpperCase();
     const email = customerInfoDraft.email.trim();
     const phone = customerInfoDraft.phone.trim();
     if (!name || !email) { toast.error("Nama dan email tidak boleh kosong."); return; }
@@ -563,7 +602,7 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
   // Digabung jadi satu toggle atas permintaan user — di operasional toko, tiket
 
   const handleSaveKelengkapan = async () => {
-    const trimmed = kelengkapanDraft.trim();
+    const trimmed = kelengkapanDraft.trim().toUpperCase();
     const toastId = toast.loading("Menyimpan kelengkapan...");
     try {
       await updateDoc(doc(db, "tickets", selectedTicket.id), { kelengkapan: trimmed, updatedAt: serverTimestamp() });
@@ -580,9 +619,7 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
 
   const handleTogglePriorityWarranty = () => togglePriorityWarranty(selectedTicket, agent);
   const handleSendInvoiceEmail = () => sendRepairInvoiceEmail(selectedTicket);
-  const openCostEditor = (_t?: any) => ticketActions.run(selectedTicket, { effect: { kind: 'cost' } });
-  const setConfirmModal = ({ action, title, message, autoMessage, silent }: { isOpen?: boolean; action: string; title: string; message: string; autoMessage: string; silent?: boolean }) =>
-    ticketActions.run(selectedTicket, { effect: { kind: 'status', action, title, message, autoMessage, silent } });
+  const openCostEditor = () => ticketActions.run(selectedTicket, { effect: { kind: 'cost' } });
 
   const handleResendEmail = async () => {
     if (!selectedTicket?.userEmail) return toast.error("Tiket ini tidak punya email pelanggan.");
@@ -618,268 +655,6 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
     window.open(`/service-invoice/${selectedTicket.id}`, '_blank');
   };
 
-
-  // Dipakai tombol "Mundur" teknisi — biar bisa balik ke On Check kalau butuh
-  // mark Void/Part Discontinued tapi kepalang lanjut ke tahap berikutnya.
-  const getPreviousStatus = (status: string) => {
-    if (status === 'On Check') return 'In Queue';
-    if (status === 'Waiting Sparepart') return 'On Check';
-    if (status === 'In Repair') return 'On Check';
-    // Sekarang 'On Check' -> 'Completed' langsung (Lapor Diagnosa/Langsung
-    // Perbaiki/Void/Part Discontinued semua lewat situ) buat mayoritas tiket —
-    // 'In Repair' cuma jalur pengecualian sparepart yang lebih jarang. Mundur ke
-    // 'On Check' aman buat dua-duanya.
-    if (status === 'Completed') return 'On Check';
-    return null;
-  };
-
-  // Serah terima teknisi (repair selesai / void / part discontinued / lapor
-  // diagnosa) — sama persis alurnya dengan Tech Kanban, biar teknisi yang kerja
-  // dari Admin Chat Room nggak kejebak tanpa jalan keluar. Metode pengembalian unit
-  // (ambil / kirim ke toko asal) bukan urusan teknisi — Front Desk yang milih pas Set Ready.
-  const handleSubmitOutcome = async () => {
-    if (!selectedTicket) return;
-    const { outcome, partNote, voidReason, diagnosisNotes, parts } = pickupModal;
-    if (outcome === 'VOID' && !voidReason.trim()) return toast.error('Isi alasan/hasil pemeriksaan dulu!');
-    if (outcome === 'NEEDS_PRICING' && !diagnosisNotes.trim()) return toast.error('Isi catatan diagnosa dulu!');
-    if (outcome === 'REPAIR' && !diagnosisNotes.trim()) return toast.error('Diagnosa / tindakan perbaikan teknisi wajib diisi!');
-    const ticketId = selectedTicket.id;
-    const isNoRepairOutcome = outcome === 'VOID' || outcome === 'PART_DISCONTINUED';
-    const difficulty = isNoRepairOutcome ? 1 : selectedDifficulty;
-    if (!difficulty) return toast.error('Pilih kategori kesulitan dulu!');
-    const toastId = toast.loading('Memperbarui status...');
-    try {
-      // Berhenti di "Completed" — belum langsung Ready to Pickup/Ship. Pelanggan
-      // belum dikabari di sini; Front Desk yang akan set Ready Pickup/Ship setelah
-      // unit dicek/dikemas ulang, biar notifikasi cuma sekali dan nggak mendahului.
-      await updateDoc(doc(db, 'tickets', ticketId), {
-        status: 'Completed',
-        difficulty,
-        completedAt: serverTimestamp(),
-        checkPhaseEndedAt: serverTimestamp(),
-        ...buildWaitingTimeFields(selectedTicket, 'Completed'),
-        // Alasan Void ditulis ke techNotes yang sama dipakai diagnosa — biar
-        // otomatis kepakai di invoice (bagian "Hasil Analisa Teknisi"), sama persis
-        // kayak alur Void dari Tech Kanban.
-        ...(outcome === 'VOID' ? { voidCheck: true, techNotes: voidReason.trim() } : {}),
-        ...(outcome === 'PART_DISCONTINUED' ? { partDiscontinued: true, partDiscontinuedNote: partNote.trim() || '' } : {}),
-        // NEEDS_PRICING: unit UDAH dibenerin, tapi masih butuh Admin ngajuin harga &
-        // customer ACC — costStatus jalan terpisah dari status, jadi tiket boleh
-        // tetap "Completed" sambil nunggu itu selesai.
-        ...(outcome === 'NEEDS_PRICING' ? { techNotes: diagnosisNotes.trim(), costStatus: 'Needs Pricing', unreadAdminInternal: true, neededSpareparts: parts } : {}),
-        ...(outcome === 'REPAIR' ? { techNotes: diagnosisNotes.trim(), neededSpareparts: parts } : {}),
-        // Void/Part Discontinued berarti nggak ada perbaikan yang beneran kejadian —
-        // bersihin proposal harga yang mungkin udah di-ACC sebelumnya biar invoice
-        // nggak salah nampilin tagihan yang udah nggak relevan.
-        ...(isNoRepairOutcome ? { costStatus: null, costDetails: [], totalCost: 0, repairCost: 0, costDiscount: 0 } : {}),
-        // Part yang ditag & belum di-ACC → minta ACC warehouse (Set Ready ditahan sampai ACC).
-        // Void/Part Discontinued nggak pakai part — permintaan yang masih jalan dibatalkan.
-        ...(isNoRepairOutcome
-          ? (isPartApprovalPending(selectedTicket) ? { partApproval: null, partApprovalPending: false } : {})
-          : partApprovalFieldsFor(selectedTicket, parts, agent)),
-        updatedAt: serverTimestamp(),
-      });
-      const outcomeLog = outcome === 'VOID'
-        ? `Tiket di-Void — unit sudah dicek, tidak ada kerusakan yang perlu diperbaiki. Alasan: ${voidReason.trim()}`
-        : outcome === 'PART_DISCONTINUED'
-        ? `Tiket ditandai Part Discontinued — sparepart yang dibutuhkan sudah tidak diproduksi/tidak tersedia.${partNote.trim() ? ` Part: ${partNote.trim()}.` : ''}`
-        : outcome === 'NEEDS_PRICING'
-        ? `Unit sudah diperbaiki (kategori: ${DIFFICULTY_OPTIONS.find(d => d.value === difficulty)?.label}) — menunggu Admin mengajukan harga ke pelanggan.`
-        : `Repair selesai (kategori: ${DIFFICULTY_OPTIONS.find(d => d.value === difficulty)?.label}). Diagnosa: ${diagnosisNotes.trim()}`;
-      await addDoc(collection(db, `tickets/${ticketId}/logs`), {
-        text: `${outcomeLog} Menunggu Front Desk set Ready.`,
-        createdAt: serverTimestamp()
-      });
-      const taggedPartsLine = parts.length ? `\n\nSparepart yang ditag: ${parts.map(p => p.name).join(', ')}` : '';
-      if (outcome === 'NEEDS_PRICING') {
-        const agentName = agent.name || agent.email?.split('@')[0] || agent.uid;
-        await addDoc(collection(db, `tickets/${ticketId}/internalMessages`), {
-          text: `[DIAGNOSA TEKNISI]\nUnit sudah diperbaiki. Kendala & Sparepart yang dipakai:\n${diagnosisNotes.trim()}${taggedPartsLine}\n\nMohon Admin untuk meninjau dan mengajukan penawaran harga ke pelanggan.`,
-          senderId: auth.currentUser?.uid || agent.uid || 'tech', senderName: agentName, senderRole: 'TECH', isAdmin: true, createdAt: serverTimestamp()
-        });
-      }
-      if (outcome === 'REPAIR') {
-        const agentName = agent.name || agent.email?.split('@')[0] || agent.uid;
-        await addDoc(collection(db, `tickets/${ticketId}/internalMessages`), {
-          text: `[DIAGNOSA & PENYELESAIAN TEKNISI]\nPerbaikan telah selesai (Kategori: ${DIFFICULTY_OPTIONS.find(d => d.value === difficulty)?.label}).\nDiagnosa & Tindakan:\n${diagnosisNotes.trim()}${taggedPartsLine}`,
-          senderId: auth.currentUser?.uid || agent.uid || 'tech', senderName: agentName, senderRole: 'TECH', isAdmin: true, createdAt: serverTimestamp()
-        });
-      }
-      toast.success('Status diperbarui! Menunggu Front Desk set Ready.', { id: toastId });
-    } catch {
-      toast.error('Gagal memperbarui status.', { id: toastId });
-    } finally {
-      setPickupModal({ isOpen: false, outcome: 'REPAIR', partNote: '', voidReason: '', diagnosisNotes: '', parts: [] });
-      setSelectedDifficulty(null);
-    }
-  };
-
-  const submitRejectWarranty = async () => {
-    if (!rejectWarrantyModal.notes.trim()) return toast.error("Catatan penolakan wajib diisi!");
-    const toastId = toast.loading("Memproses penolakan garansi...");
-
-    try {
-      await updateDoc(doc(db, "tickets", selectedTicket.id), {
-        isWarranty: false,
-        warrantyStatus: 'Rejected',
-        warrantyRejectNotes: rejectWarrantyModal.notes,
-        updatedAt: serverTimestamp(),
-        unreadCustomer: true,
-        lastMessage: "Informasi Status Garansi"
-      });
-
-      await addDoc(collection(db, `tickets/${selectedTicket.id}/messages`), {
-        text: `[INFORMASI GARANSI]\nMohon maaf, pengajuan klaim garansi Anda *DITOLAK* dengan alasan:\n"${rejectWarrantyModal.notes}"\n\nTiket ini akan dilanjutkan sebagai perbaikan berbayar (Reguler).`,
-        senderId: 'system', senderName: 'Admin Warranty', isSystem: true, createdAt: serverTimestamp()
-      });
-
-      await addDoc(collection(db, `tickets/${selectedTicket.id}/logs`), { text: `Admin menolak klaim garansi. Alasan: ${rejectWarrantyModal.notes}`, createdAt: serverTimestamp() });
-
-      toast.success("Garansi berhasil ditolak.", { id: toastId });
-      setRejectWarrantyModal({ isOpen: false, notes: '' });
-    } catch (e) { toast.error("Gagal memproses penolakan.", { id: toastId }); }
-  };
-
-  const approveWarranty = async () => {
-    const toastId = toast.loading("Memproses persetujuan garansi...");
-    try {
-      await updateDoc(doc(db, "tickets", selectedTicket.id), {
-        warrantyStatus: 'Approved',
-        updatedAt: serverTimestamp(),
-        unreadCustomer: true,
-        lastMessage: "Klaim Garansi Disetujui"
-      });
-
-      await addDoc(collection(db, `tickets/${selectedTicket.id}/messages`), {
-        text: `✅ [GARANSI DISETUJUI]\nKlaim garansi Anda telah kami verifikasi dan disetujui. Perbaikan akan dilanjutkan tanpa biaya.`,
-        senderId: 'system', senderName: 'Admin Warranty', isSystem: true, createdAt: serverTimestamp()
-      });
-
-      await addDoc(collection(db, `tickets/${selectedTicket.id}/logs`), { 
-        text: `Admin menyetujui klaim garansi pelanggan.`, createdAt: serverTimestamp() 
-      });
-
-      toast.success("Garansi berhasil disetujui!", { id: toastId });
-    } catch (e) { 
-      toast.error("Gagal menyetujui garansi.", { id: toastId }); 
-    }
-  };
-
-  const assignToMe = async () => {
-    const activeTickets = tickets.filter(t => t.agentEmail === agent.email && ['On Check', 'In Repair'].includes(t.status));
-    if (activeTickets.length >= 1) return toast.error("Gagal! Anda masih memiliki tiket aktif.");
-
-    const agentName = agent.name || agent.email?.split('@')[0] || agent.uid;
-    const agentId = agent.email || agent.uid;
-    const ticketRef = doc(db, "tickets", selectedTicket.id);
-    // Ambil tiket = langsung mulai cek, satu aksi — sama kayak di TechKanban,
-    // sebelumnya ada step terpisah "Mulai Pengecekan" yang berasa kayak
-    // konfirmasi dobel buat satu tindakan logis yang sama.
-    const autoMessage = '⚙️ Teknisi mengambil tiket ini dan langsung mulai melakukan pengecekan menyeluruh pada perangkat Anda.';
-    try {
-      // Transaksi, bukan updateDoc biasa — 2 teknisi yang nge-klik "Ambil Tiket"
-      // nyaris bersamaan sebelumnya bisa dua-duanya sukses, yang belakangan nulis
-      // nimpa yang duluan tanpa keduanya sadar.
-      await runTransaction(db, async (tx) => {
-        const snap = await tx.get(ticketRef);
-        if (!snap.exists()) throw new Error('NOT_FOUND');
-        const data = snap.data();
-        if (data.agentEmail && data.agentEmail !== agentId) throw new Error('ALREADY_TAKEN');
-        // Sama kayak TechKanban — tiket yang lagi di-request / udah di-ACC buat teknisi
-        // lain nggak boleh diserobot.
-        if (data.requestTakeBy && data.requestTakeBy !== agentId && ['Pending', 'Approved'].includes(data.requestTakeStatus)) throw new Error('RESERVED');
-        tx.update(ticketRef, {
-          agentEmail: agentId, agentName: agentName,
-          requestTakeBy: null, requestTakeName: null, requestTakeStatus: null,
-          status: 'On Check',
-          techQueuedAt: serverTimestamp(),
-          unreadCustomer: true,
-          lastMessage: autoMessage,
-          updatedAt: serverTimestamp()
-        });
-      });
-      await addDoc(collection(db, `tickets/${selectedTicket.id}/logs`), { text: `Teknisi ${agentName} mengambil alih tiket ini dan langsung memulai pengecekan.`, createdAt: serverTimestamp() });
-      await addDoc(collection(db, `tickets/${selectedTicket.id}/messages`), { text: autoMessage, senderId: 'system', senderName: 'System', isSystem: true, createdAt: serverTimestamp() });
-      toast.success("Tiket diambil & pengecekan dimulai!");
-
-      (async () => {
-        try {
-          const tSnap = await getDoc(ticketRef);
-          if (tSnap.exists() && tSnap.data().userEmail) {
-            const ticketData = tSnap.data();
-            await fetch('/api/send-service-email', {
-              method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${await auth.currentUser?.getIdToken() ?? ''}` },
-              body: JSON.stringify({ email: ticketData.userEmail, ticketId: selectedTicket.id, status: 'On Check', brand: ticketData.brand, customerName: ticketData.userName, productName: ticketData.productName, message: autoMessage })
-            });
-          }
-        } catch (emailErr) { console.warn("Gagal menembak API email notifikasi:", emailErr); }
-      })();
-    } catch (e: any) {
-      if (e?.message === 'ALREADY_TAKEN') toast.error("Gagal — tiket ini baru saja diambil teknisi lain.");
-      else if (e?.message === 'RESERVED') toast.error("Gagal — tiket ini sedang di-request teknisi lain.");
-      else toast.error("Gagal mengambil tiket.");
-    }
-  };
-
-  const transferTicket = async () => {
-    await updateDoc(doc(db, "tickets", selectedTicket.id), { agentEmail: null, agentName: null, updatedAt: serverTimestamp() });
-    const agentName = agent.name || agent.email?.split('@')[0] || agent.uid;
-    await addDoc(collection(db, `tickets/${selectedTicket.id}/logs`), { text: `Teknisi ${agentName} melepas tiket ini ke antrean umum.`, createdAt: serverTimestamp() });
-    toast.success("Tiket dilepas ke antrean umum.");
-  };
-
-  const requestTakeTicket = async () => {
-    const agentName = agent.name || agent.email?.split('@')[0] || agent.uid;
-    const agentId = agent.email || agent.uid;
-    const toastId = toast.loading("Mengirim request...");
-    const ticketRef = doc(db, "tickets", selectedTicket.id);
-    try {
-      // Sama kayak assignToMe — transaksi biar 2 teknisi yang request nyaris
-      // bersamaan nggak saling nimpa request masing-masing secara diam-diam.
-      await runTransaction(db, async (tx) => {
-        const snap = await tx.get(ticketRef);
-        if (!snap.exists()) throw new Error('NOT_FOUND');
-        const data = snap.data();
-        if (data.requestTakeStatus === 'Pending' && data.requestTakeBy !== agentId) throw new Error('ALREADY_REQUESTED');
-        tx.update(ticketRef, { requestTakeBy: agentId, requestTakeName: agentName, requestTakeStatus: 'Pending', unreadAdminInternal: true, updatedAt: serverTimestamp() });
-      });
-      await addDoc(collection(db, `tickets/${selectedTicket.id}/internalMessages`), {
-        text: `[REQUEST AMBIL TIKET] Teknisi ${agentName} meminta izin untuk memproses tiket ini lebih dulu.`, senderId: auth.currentUser?.uid || agent.uid || 'tech', senderName: agentName, senderRole: 'TECH', isAdmin: true, createdAt: serverTimestamp()
-      });
-      toast.success("Request terkirim.", { id: toastId });
-    } catch (e: any) {
-      if (e?.message === 'ALREADY_REQUESTED') toast.error("Sudah ada teknisi lain yang request duluan.", { id: toastId });
-      else toast.error("Gagal mengirim request.", { id: toastId });
-    }
-  };
-
-  // "Butuh Sparepart" — beda dari NEEDS_PRICING di pickupModal: di sini unitnya
-  // BELUM dibenerin (part-nya belum ada di tangan), jadi tetap lewat siklus lama
-  // (Waiting Sparepart -> diharga Admin -> ACC customer -> teknisi baru mulai
-  // perbaikan beneran begitu part+ACC siap).
-  const submitTechReport = async () => {
-    if(!reportModal.techNotes.trim()) return toast.error("Catatan sparepart yang dibutuhkan wajib diisi!");
-    const toastId = toast.loading("Mengirim laporan ke Admin...");
-    const agentName = agent.name || agent.email?.split('@')[0] || agent.uid;
-    try {
-      await updateDoc(doc(db, "tickets", selectedTicket.id), {
-        techNotes: reportModal.techNotes, costStatus: 'Needs Pricing', status: 'Waiting Sparepart', unreadAdminInternal: true,
-        neededSpareparts: reportModal.parts,
-        ...partApprovalFieldsFor(selectedTicket, reportModal.parts, agent),
-        checkPhaseEndedAt: serverTimestamp(),
-        ...buildWaitingTimeFields(selectedTicket, 'Waiting Sparepart'),
-        updatedAt: serverTimestamp()
-      });
-      const taggedPartsLine = reportModal.parts.length ? `\n\nSparepart yang ditag: ${reportModal.parts.map(p => p.name).join(', ')}` : '';
-      await addDoc(collection(db, `tickets/${selectedTicket.id}/internalMessages`), {
-        text: `[BUTUH SPAREPART]\nUnit belum bisa diperbaiki, sparepart yang dibutuhkan:\n${reportModal.techNotes}${taggedPartsLine}\n\nMohon Admin untuk meninjau dan mengajukan penawaran harga.`, senderId: auth.currentUser?.uid || agent.uid || 'tech', senderName: agentName, senderRole: 'TECH', isAdmin: true, createdAt: serverTimestamp()
-      });
-      await addDoc(collection(db, `tickets/${selectedTicket.id}/logs`), { text: `Teknisi menandai tiket butuh sparepart & mengirimkan catatan ke Admin.`, createdAt: serverTimestamp() });
-      toast.success("Laporan terkirim ke Admin!", { id: toastId });
-      setReportModal({ isOpen: false, techNotes: '', parts: [] });
-    } catch(e) { toast.error("Gagal mengirim laporan", { id: toastId }); }
-  };
-
   // [+] Resolve kode cabang (mis. "gi") jadi nama toko yang bisa dibaca (mis. "Grand Indonesia")
   const getStoreName = (code: string) => stores.find(s => s.id === code)?.name || code;
   const getMark = (id: string) => marks.find(m => m.id === id);
@@ -911,289 +686,506 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
   };
   const activeChatData = getChatData();
 
-  const btnClass = "w-full py-2.5 rounded-xl text-[10px] font-bold uppercase tracking-widest transition flex justify-center items-center gap-2";
-  const disabledClass = "w-full py-2.5 rounded-xl text-[10px] font-bold uppercase tracking-widest bg-gray-100 text-gray-400 border border-gray-200 cursor-not-allowed flex justify-center items-center gap-2";
+  const hasUnreadHandoff = isUnreadHandoffFor(selectedTicket, isTechnician ? 'TECH' : 'ADMIN');
+  const openPanelSection = (target: 'process' | 'info') => {
+    setSideTab(target);
+    if (layout === 'page') setChatTab(target);
+  };
 
-  const renderFlowButton = (action: TicketAction, primary: boolean) => (
-    <button
-      key={action.id}
-      type="button"
-      onClick={() => ticketActions.run(selectedTicket, action)}
-      className={`w-full px-3 py-2.5 rounded-xl border text-left transition flex items-center gap-2.5 ${primary ? 'bg-black border-black text-white hover:bg-gray-800' : action.variant === 'danger' ? 'bg-white border-red-200 text-red-600 hover:bg-red-50' : 'bg-white border-gray-200 text-gray-800 hover:border-black'}`}
-    >
-      <TicketActionIcon name={action.icon} size={14} className="shrink-0" />
-      <span className="min-w-0">
-        <span className="block text-[11px] font-black uppercase tracking-wide">{action.label}</span>
-        {action.sublabel && <span className={`block text-[10px] font-medium truncate ${primary ? 'text-white/60' : 'text-gray-400'}`}>{action.sublabel}</span>}
-      </span>
-    </button>
-  );
+  const ticketCostTotal = Number(selectedTicket?.totalCost ?? selectedTicket?.repairCost ?? 0);
+  const ticketSn = selectedTicket?.serialNumber && selectedTicket.serialNumber !== '-'
+    ? selectedTicket.serialNumber
+    : (selectedTicket?.snReference?.sn || '-');
 
-  const renderTechActions = () => {
-    const t = selectedTicket;
-    if (['Closed', 'Cancelled'].includes(t.status)) {
-      const reopen = getTicketFlowActions(t).primary;
-      return reopen?.id === 'reopen' ? renderFlowButton(reopen, true) : <div className={disabledClass}><ShieldCheck size={14}/> Tiket Diarsipkan</div>;
-    }
-    const techAreaStatuses = ['In Queue', 'On Check', 'Waiting Pricing', 'Waiting Sparepart', 'Waiting Approval', 'Approved - Ready to Repair', 'In Repair'];
-    // Part yang ditag teknisi belum di-ACC warehouse — tampil di atas aksi biar jelas
-    // kenapa "Mulai Perbaikan" / "Set Ready" ditolak (lihat lib/partApproval).
-    const partBanner = isPartApprovalPending(t) && !t.isCancelled ? (
-      <div className="w-full bg-amber-50 border border-amber-200 rounded-xl p-3">
-        <p className="text-[8px] font-black text-amber-600 uppercase tracking-widest">{t.partApproval?.status === 'OUT_OF_STOCK' ? 'Sparepart Stok Kosong' : 'Menunggu ACC Warehouse'}</p>
-        <p className="text-xs font-bold text-amber-900">{(t.partApproval?.items || []).map((i: any) => `${i.name} x${i.qty || 1}`).join(', ')}</p>
-      </div>
-    ) : null;
-      if (!techAreaStatuses.includes(t.status)) {
-         if (t.status === 'Completed') {
-            return <div className={disabledClass}><CheckCircle2 size={14}/> Menunggu Front Desk (Set Ready)</div>;
-         }
-         return <div className={disabledClass}><ShieldCheck size={14}/> Di Luar Wewenang Teknisi</div>;
-      }
+  const processPanel = selectedTicket ? (
+    <div className="p-4 bg-[#F8FAFC]">
+      <TicketProcessView
+        ticket={selectedTicket}
+        agent={agent}
+        stores={stores}
+        spareparts={spareparts}
+        queueTickets={tickets}
+        workspaceScope={workspaceScope}
+        readOnly={readOnly}
+        onOpenInfo={() => openPanelSection('info')}
+        onOpenChat={() => setChatTab(isTechnician ? 'internal' : 'customer')}
+      />
+    </div>
+  ) : null;
 
-      const isMine = t.agentEmail === (agent.email || agent.uid);
-      const isUnassigned = !t.agentEmail;
+  // Data inti unit & pelanggan + catatan diagnosa/biaya (kolom utama).
+  const primaryInfoCards = (
+    <>
+      {/* 1. Data Utama: Pelanggan & Unit dalam 1 kartu terstruktur */}
+      <section className="bg-white border border-gray-200/80 rounded-2xl p-4 shadow-2xs space-y-4">
+        {/* Pelanggan */}
+        <div>
+          <div className="flex items-center justify-between gap-2 pb-2 mb-2.5 border-b border-gray-100">
+            <h3 className="text-xs font-extrabold text-gray-900 flex items-center gap-1.5">
+              <User size={13} className="text-gray-400" />
+              <span>Pelanggan</span>
+            </h3>
+            {canEdit && !editingCustomerInfo && (
+              <button
+                type="button"
+                aria-label="Edit nama / email / no. telepon — buat benerin salah ketik pas pengajuan"
+                onClick={() => { setCustomerInfoDraft({ name: selectedTicket.userName || '', email: selectedTicket.userEmail || '', phone: selectedTicket.phone || '' }); setEditingCustomerInfo(true); }}
+                className="inline-flex items-center gap-1 text-[11px] font-bold text-gray-500 hover:text-black transition"
+              >
+                <Pencil size={11} /> Edit
+              </button>
+            )}
+          </div>
 
-      const myId = agent.email || agent.uid;
-      const isReservedForOther = (x: any) => !!x.requestTakeBy && x.requestTakeBy !== myId && ['Pending', 'Approved'].includes(x.requestTakeStatus);
-      const oldestQueueTicket = tickets.filter(x => x.status === 'In Queue' && !x.agentEmail && !isReservedForOther(x)).sort((a, b) => (a.createdAt?.toMillis() || 0) - (b.createdAt?.toMillis() || 0))[0];
-      const isOldest = oldestQueueTicket && oldestQueueTicket.id === t.id;
-      const isPriority = t.isPriority && !isReservedForOther(t);
-      const isApproved = t.requestTakeBy === myId && t.requestTakeStatus === 'Approved';
-      const hasPendingRequest = t.requestTakeBy === (agent.email || agent.uid) && t.requestTakeStatus === 'Pending';
-      const isRequestedByOther = t.requestTakeBy && t.requestTakeBy !== (agent.email || agent.uid) && t.requestTakeStatus === 'Pending';
-
-      return (
-        <div className="flex flex-col gap-2">
-          {partBanner}
-          {isUnassigned ? (
-            <>
-              {isOldest || isPriority || isApproved ? (
-                 <button onClick={assignToMe} className={`bg-black text-white hover:bg-gray-800 ${btnClass}`}>{isApproved ? 'Ambil (Telah di-ACC)' : 'Ambil Tiket'}</button>
-              ) : hasPendingRequest ? (
-                 <button disabled className={`bg-gray-100 text-gray-400  ${btnClass}`}>Menunggu ACC Admin</button>
-              ) : isRequestedByOther ? (
-                 <button disabled className={`bg-orange-50 text-orange-400 border border-orange-200 ${btnClass}`}>Di-Request Teknisi Lain</button>
-              ) : (
-                 <button onClick={requestTakeTicket} className={`bg-blue-50 text-blue-600 border border-blue-200 hover:bg-blue-100 ${btnClass}`}>Request Ambil Duluan</button>
-              )}
-            </>
-          ) : isMine ? (
-            <>
-              {t.status === 'In Queue' && <button onClick={() => setConfirmModal({isOpen: true, action: 'On Check', title: 'Mulai Pengecekan', message: 'Mulai proses pengecekan?', autoMessage: '⚙️ Teknisi mulai melakukan pengecekan menyeluruh pada perangkat Anda.'})} className={`bg-yellow-500 text-white hover:bg-yellow-600 ${btnClass}`}><Wrench size={14}/> Mulai Pengecekan</button>}
-              
-              {t.status === 'On Check' && (
-                <>
-                  {/* Lapor Diagnosa & Langsung Perbaiki dua-duanya berarti unitnya UDAH
-                      dibenerin pas dicek — jadi dua-duanya langsung ke pickupModal
-                      (status jadi Completed), bukan mampir Waiting Pricing/In Repair
-                      kayak dulu. Bedanya cuma Lapor Diagnosa masih perlu Admin
-                      ngajuin harga, Langsung Perbaiki nggak (gratis/garansi). */}
-                  <button
-                    onClick={() => { setPickupModal({ isOpen: true, outcome: 'NEEDS_PRICING', partNote: '', voidReason: '', diagnosisNotes: t.techNotes || '', parts: t.neededSpareparts || [] }); setSelectedDifficulty(null); }}
-                    className={`bg-blue-600 text-white hover:bg-blue-700 ${btnClass}`}
-                  >
-                    <FileText size={14}/> Lapor Diagnosa
-                  </button>
-                  <button
-                    onClick={() => { setPickupModal({ isOpen: true, outcome: 'REPAIR', partNote: '', voidReason: '', diagnosisNotes: t.techNotes || '', parts: t.neededSpareparts || [] }); setSelectedDifficulty(null); }}
-                    className={`bg-purple-600 text-white hover:bg-purple-700 ${btnClass}`}
-                  >
-                    <Wrench size={14}/> Langsung Perbaiki
-                  </button>
-                  <button
-                    onClick={() => setReportModal({isOpen: true, techNotes: t.techNotes || '', parts: t.neededSpareparts || []})}
-                    title="Unit belum bisa dibenerin sekarang — sparepart yang dibutuhkan belum ada di tangan"
-                    className={`bg-white border border-orange-300 text-orange-600 hover:bg-orange-50 ${btnClass}`}
-                  >
-                    <Package size={14}/> Butuh Sparepart
-                  </button>
-                  <button
-                    onClick={() => { setPickupModal({ isOpen: true, outcome: 'VOID', partNote: '', voidReason: '', diagnosisNotes: '', parts: [] }); setSelectedDifficulty(1); }}
-                    title="Unit sudah dicek, ternyata tidak ada kerusakan yang perlu diperbaiki"
-                    className={`bg-white border border-gray-300 text-gray-500 hover:bg-gray-50 hover:text-black ${btnClass}`}
-                  >
-                    <Ban size={14}/> Void
-                  </button>
-                  <button
-                    onClick={() => { setPickupModal({ isOpen: true, outcome: 'PART_DISCONTINUED', partNote: '', voidReason: '', diagnosisNotes: '', parts: [] }); setSelectedDifficulty(1); }}
-                    title="Butuh sparepart yang sudah tidak diproduksi/tidak tersedia — perbaikan tidak bisa dilakukan"
-                    className={`bg-white border border-orange-300 text-orange-500 hover:bg-orange-50 hover:text-orange-700 ${btnClass}`}
-                  >
-                    <ShieldAlert size={14}/> Part Discontinued
-                  </button>
-                </>
-              )}
-
-              {/* Setelah admin ngajuin harga, status pindah ke 'Waiting Approval' (bukan
-                  'Waiting Sparepart' lagi) — tanpa case ini, panel aksi kosong melompong
-                  pas tiket lagi nunggu ACC pelanggan. */}
-              {t.status === 'Waiting Approval' && (
-                <div className={`bg-gray-50 text-gray-500 border border-gray-200 ${btnClass}`}>⏳ Menunggu ACC Pelanggan</div>
-              )}
-
-              {t.status === 'Approved - Ready to Repair' && (
-                <>
-                  <button onClick={() => setConfirmModal({isOpen: true, action: 'In Repair', title: 'Mulai Perbaikan', message: 'Mulai proses perbaikan sekarang?', autoMessage: '🔧 Persetujuan biaya sudah diterima. Teknisi mulai melakukan perbaikan perangkat Anda.'})} className={`bg-purple-600 text-white hover:bg-purple-700 ${btnClass}`}><Wrench size={14}/> Mulai Perbaikan</button>
-                  <button
-                    onClick={() => setConfirmModal({isOpen: true, action: 'Waiting Sparepart', title: 'Tunggu Sparepart', message: 'Tandai tiket ini menunggu ketersediaan sparepart?', autoMessage: '⏳ Perbaikan menunggu ketersediaan sparepart. Kami akan update begitu sparepart siap.'})}
-                    title="Biaya sudah di-ACC tapi sparepart belum tersedia"
-                    className={`bg-white border border-orange-300 text-orange-600 hover:bg-orange-50 ${btnClass}`}
-                  >
-                    Tunggu Sparepart
-                  </button>
-                </>
-              )}
-
-              {/* Teknisi udah kirim diagnosa, sekarang giliran Admin yang ngajuin harga —
-                  dulu numpang di status 'Waiting Sparepart' bareng kasus sparepart fisik,
-                  sekarang statusnya sendiri jadi ini nggak pernah kosong panelnya lagi. */}
-              {t.status === 'Waiting Pricing' && (
-                <div className={`bg-gray-50 text-gray-500 border border-gray-200 ${btnClass}`}>⏳ Tunggu Admin (Pengajuan Harga)</div>
-              )}
-
-              {t.status === 'Waiting Sparepart' && (
-                t.costStatus === 'Needs Pricing' ? (
-                  <div className={`bg-gray-50 text-gray-500 border border-gray-200  ${btnClass}`}>⏳ Tunggu Admin</div>
-                ) : t.costStatus === 'Awaiting Approval' ? (
-                  <div className={`bg-gray-50 text-gray-500 border border-gray-200  ${btnClass}`}>⏳ Tunggu ACC Pelanggan</div>
-                ) : t.costStatus === 'Rejected' ? (
-                  <div className={`bg-red-50 text-red-500 border border-red-200  ${btnClass}`}>❌ Ditolak Pelanggan</div>
-                ) : (
-                  <button onClick={() => setConfirmModal({isOpen: true, action: 'In Repair', title: 'Mulai Perbaikan', message: 'Mulai proses perbaikan sekarang?', autoMessage: '🔧 Persetujuan / Sparepart telah siap. Teknisi mulai melakukan perbaikan.'})} className={`bg-purple-600 text-white hover:bg-purple-700 ${btnClass}`}><Wrench size={14}/> Mulai Perbaikan</button>
-                )
-              )}
-
-              {t.status === 'Cancel Perbaikan' && (
-                <div className="space-y-2 w-full">
-                  <div className="bg-red-50 border border-red-200 text-red-700 p-2.5 rounded-xl text-center">
-                    <p className="text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1">
-                      <Ban size={12} className="shrink-0" /> Cancel Perbaikan
-                    </p>
-                    <p className="text-[9px] text-red-600 mt-0.5">
-                      Pelanggan menolak harga. Copot part terpasang &amp; kembalikan perangkat ke kondisi semula.
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => setConfirmModal({
-                      isOpen: true,
-                      action: 'Ready to Pickup',
-                      title: 'Part Selesai Dicopot',
-                      message: 'Konfirmasi sparepart sudah dicopot dan unit dikembalikan ke kondisi semula?',
-                      autoMessage: '⚠️ Perbaikan dibatalkan. Sparepart telah dicopot oleh teknisi dan perangkat dikembalikan ke kondisi semula. Unit siap diambil di Service Center.'
-                    })}
-                    className={`bg-red-600 hover:bg-red-700 text-white font-black ${btnClass}`}
-                  >
-                    <CheckCircle2 size={14}/> Part Dicopot &rarr; Siap Ambil
-                  </button>
-                </div>
-              )}
-
-              {/* Silent: pelanggan belum dikabari di sini — notif "siap diambil" baru dikirim */}
-              {/* saat Front Desk beneran set Ready Pickup, biar nggak dobel/nge-gantung janji. */}
-              {t.status === 'In Repair' && (
-                <>
-                  <button onClick={() => { setPickupModal({ isOpen: true, outcome: 'REPAIR', partNote: '', voidReason: '', diagnosisNotes: t.techNotes || '', parts: t.neededSpareparts || [] }); setSelectedDifficulty(null); }} className={`bg-green-600 text-white hover:bg-green-700 ${btnClass}`}><CheckCircle2 size={14}/> Selesai & Lulus QC</button>
-                  <button
-                    onClick={() => { setPickupModal({ isOpen: true, outcome: 'PART_DISCONTINUED', partNote: '', voidReason: '', diagnosisNotes: '', parts: [] }); setSelectedDifficulty(1); }}
-                    title="Baru ketauan pas udah di tengah perbaikan kalau sparepart-nya sudah tidak diproduksi/tidak tersedia"
-                    className={`bg-white border border-orange-300 text-orange-500 hover:bg-orange-50 hover:text-orange-700 ${btnClass}`}
-                  >
-                    <ShieldAlert size={14}/> Part Discontinued
-                  </button>
-                </>
-              )}
-
-              {(() => { const prevStatus = getPreviousStatus(t.status); return prevStatus && (
-                <button onClick={() => setConfirmModal({isOpen: true, action: prevStatus, title: 'Mundur Status', message: `Kembalikan tiket ke tahap ${prevStatus}?`, autoMessage: `⏪ Teknisi mengembalikan status tiket ke ${prevStatus} untuk peninjauan ulang.`})} title="Mundur Status" className={`bg-white border border-gray-200 text-orange-600 hover:bg-orange-50 ${btnClass}`}>
-                  <RotateCcw size={14}/> Mundur
+          {editingCustomerInfo ? (
+            <div className="space-y-2">
+              <input
+                value={customerInfoDraft.name}
+                onChange={(e) => setCustomerInfoDraft({ ...customerInfoDraft, name: e.target.value.toUpperCase() })}
+                placeholder="NAMA LENGKAP"
+                className="w-full text-xs font-bold uppercase text-gray-800 border border-gray-300 rounded-xl px-3 py-2 outline-none focus:border-black"
+              />
+              <input
+                value={customerInfoDraft.email}
+                onChange={(e) => setCustomerInfoDraft({ ...customerInfoDraft, email: e.target.value })}
+                placeholder="Email"
+                className="w-full text-xs font-semibold text-gray-800 border border-gray-300 rounded-xl px-3 py-2 outline-none focus:border-black"
+              />
+              <input
+                value={customerInfoDraft.phone}
+                onChange={(e) => setCustomerInfoDraft({ ...customerInfoDraft, phone: e.target.value.replace(/[^0-9]/g, '') })}
+                placeholder="No. Telepon / WhatsApp"
+                className="w-full text-xs font-semibold text-gray-800 border border-gray-300 rounded-xl px-3 py-2 outline-none focus:border-black"
+              />
+              <div className="flex gap-2 pt-1">
+                <button type="button" onClick={handleSaveCustomerInfo} className="flex items-center gap-1 text-xs font-bold bg-black text-white px-3.5 py-1.5 rounded-xl hover:bg-gray-800">
+                  <Check size={12} /> Simpan
                 </button>
-              ); })()}
-
-              {t.status !== 'Completed' && <button onClick={transferTicket} className={`bg-white text-gray-500 border border-gray-200 hover:bg-gray-50 hover:text-black ${btnClass}`}><SendToBack size={14}/> Lepas Tiket</button>}
-            </>
+                <button type="button" onClick={() => setEditingCustomerInfo(false)} className="text-xs font-bold text-gray-600 px-3.5 py-1.5 rounded-xl border border-gray-200 hover:bg-gray-50">
+                  Batal
+                </button>
+              </div>
+            </div>
           ) : (
-            <div className={`bg-gray-50 text-gray-400 border border-gray-100 ${btnClass}`}>Dikerjakan Teknisi Lain</div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-4 gap-y-2">
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium text-gray-400">Nama</p>
+                <p className="text-xs font-bold text-gray-900 truncate mt-0.5">{selectedTicket.userName || <span className="text-gray-400 italic font-normal">—</span>}</p>
+              </div>
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium text-gray-400">WhatsApp / Telp</p>
+                <p className="text-xs font-bold text-gray-900 truncate mt-0.5 font-mono">{selectedTicket.phone || <span className="text-gray-400 italic font-sans font-normal">—</span>}</p>
+              </div>
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium text-gray-400">Email</p>
+                <p className="text-xs font-semibold text-gray-800 truncate mt-0.5" title={selectedTicket.userEmail}>{selectedTicket.userEmail || <span className="text-gray-400 italic font-normal">—</span>}</p>
+              </div>
+            </div>
           )}
         </div>
-      );
-  };
 
-  const renderFrontDeskActions = () => {
-    const t = selectedTicket;
-    const flow = getTicketFlowActions(t, { storeName: t.location ? getStoreName(t.location) : '' });
-    const readyAt = isReadyForPickup(t) ? readyAtOf(t) : null;
-    const daysLeft = readyAt ? unclaimedDaysLeft(readyAt) : 0;
-    return (
-      <div className="flex flex-col gap-2">
-        {isPartApprovalPending(t) && !t.isCancelled && (
-          <div className="bg-amber-50 border border-amber-200 rounded-xl p-3">
-            <p className="text-[9px] font-black text-amber-600 uppercase tracking-widest">{t.partApproval?.status === 'OUT_OF_STOCK' ? 'Sparepart Stok Kosong' : 'Menunggu ACC Warehouse'}</p>
-            <p className="text-xs font-bold text-amber-900">{(t.partApproval?.items || []).map((i: any) => `${i.name} x${i.qty || 1}`).join(', ')}</p>
+        {/* Informasi Unit & Identitas */}
+        <div className="pt-3 border-t border-gray-100">
+          <div className="flex items-center justify-between gap-2 pb-2 mb-3 border-b border-gray-100">
+            <h3 className="text-xs font-extrabold text-gray-900 flex items-center gap-1.5">
+              <Package size={13} className="text-gray-400" />
+              <span>Unit &amp; Kelengkapan</span>
+            </h3>
+            <div className="inline-flex bg-gray-100 p-0.5 rounded-lg shrink-0">
+              {(['Bose', 'Breville'] as const).map((b) => (
+                <button
+                  key={b}
+                  type="button"
+                  onClick={() => handleSaveBrand(b)}
+                  disabled={!canEdit}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition ${(selectedTicket.brand || 'Bose') === b ? 'bg-black text-white shadow-2xs' : 'text-gray-500 hover:text-black'}`}
+                >
+                  {b}
+                </button>
+              ))}
+            </div>
           </div>
-        )}
-        {t.status === 'Cancel Perbaikan' && (
-          <div className="bg-amber-50 border border-amber-200 rounded-xl p-3">
-            <p className="text-[9px] font-black text-amber-700 uppercase tracking-widest">Dioper ke Teknisi</p>
-            <p className="text-xs font-bold text-amber-900">Unit lagi di meja teknisi untuk pencopotan sparepart &amp; pemulihan ke kondisi semula.</p>
-          </div>
-        )}
-        {t.costStatus === 'Offer Rejected' && !['Cancel Perbaikan', 'Closed', 'Cancelled'].includes(t.status) && (
-          <div className="bg-red-50 border border-red-200 rounded-xl p-3">
-            <p className="text-[9px] font-black text-red-600 uppercase tracking-widest">Penawaran Ditolak Pelanggan</p>
-            <p className="text-xs font-bold text-red-900">Negosiasi lewat chat atau revisi biaya. Kalau fix batal, oper ke teknisi untuk copot part.</p>
-          </div>
-        )}
-        {t.status === 'Ready to Pickup' && t.scheduledShipDate && (
-          <div className="bg-amber-50 border border-amber-200 rounded-xl p-3">
-            <p className="text-[9px] font-black text-amber-600 uppercase tracking-widest">Terjadwal Kirim</p>
-            <p className="text-xs font-bold text-amber-900">{t.scheduledShipStore} · {new Date(t.scheduledShipDate).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })}</p>
-          </div>
-        )}
-        {readyAt && (
-          <div className={`rounded-xl p-3 border ${t.unclaimedOverdue ? 'bg-red-50 border-red-200' : daysLeft <= 7 ? 'bg-amber-50 border-amber-200' : 'bg-gray-50 border-gray-200'}`}>
-            <p className={`text-[9px] font-black uppercase tracking-widest ${t.unclaimedOverdue ? 'text-red-600' : daysLeft <= 7 ? 'text-amber-600' : 'text-gray-400'}`}>{t.unclaimedOverdue ? `Melewati Batas ${UNCLAIMED_DAYS} Hari` : 'Batas Pengambilan Unit'}</p>
-            <p className="text-xs font-bold text-gray-800">
-              {t.unclaimedOverdue
-                ? `Siap diambil sejak ${formatDateID(readyAt)} — catat keputusan akhirnya.`
-                : `${formatDeadlineID(unclaimedDeadline(readyAt))} · ${daysLeft === 0 ? 'hari terakhir' : `${daysLeft} hari lagi`}${t.unclaimedReminderAt ? ' · pengingat terkirim' : ''}`}
-            </p>
-          </div>
-        )}
-        {flow.primary && renderFlowButton(flow.primary, true)}
-        {flow.secondary.map(a => renderFlowButton(a, false))}
-        {!flow.primary && flow.secondary.length === 0 && t.status !== 'Cancel Perbaikan' && <div className={disabledClass}><Wrench size={14}/> Sedang Ditangani Teknisi</div>}
-      </div>
-    );
-  };
 
-  const infoPanel = (
-    <div className="p-4 space-y-3 bg-gray-50/60">
-      {!readOnly ? (
-        <section className="bg-white border border-gray-200/80 rounded-2xl p-4">
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Aksi</h3>
-            <span className="text-[9px] font-black text-gray-500 uppercase tracking-wider bg-gray-100 px-2 py-0.5 rounded">{selectedTicket.status}</span>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-3">
+            <div>
+              <p className="text-[11px] font-medium text-gray-400">Ticket ID</p>
+              <p className="text-xs font-mono font-bold text-gray-900 mt-0.5 select-all">{selectedTicket.id.replace(/-/g, '')}</p>
+            </div>
+            <div>
+              <p className="text-[11px] font-medium text-gray-400">Tracking PIN</p>
+              <p className="inline-block text-xs font-mono font-bold text-rose-700 bg-rose-50 border border-rose-100 px-2 py-0.5 rounded-md mt-0.5">
+                {selectedTicket.trackingPin || 'N/A'}
+              </p>
+            </div>
+
+            {(selectedTicket.location || selectedTicket.origin === 'walk_in' || !selectedTicket.ticketType || selectedTicket.ticketType === 'CUSTOMER') && (
+              <div>
+                <div className="flex items-center justify-between mb-0.5">
+                  <p className="text-[11px] font-medium text-gray-400">Cabang Asal</p>
+                  {canEdit && !editingLocation && (
+                    <button type="button" aria-label="Edit Cabang Asal" onClick={() => { setLocationDraft(selectedTicket.location || ''); setEditingLocation(true); }} className="text-gray-400 hover:text-black transition">
+                      <Pencil size={11} />
+                    </button>
+                  )}
+                </div>
+                {editingLocation ? (
+                  <div className="mt-1 space-y-1.5">
+                    <select
+                      value={locationDraft}
+                      onChange={(e) => setLocationDraft(e.target.value)}
+                      className="w-full text-xs font-bold border border-gray-300 rounded-xl p-2 outline-none focus:border-black bg-white"
+                    >
+                      <option value="">-- Pilih Cabang --</option>
+                      {stores.map(s => <option key={s.id} value={s.id}>{s.name || s.id}</option>)}
+                    </select>
+                    <div className="flex gap-1.5">
+                      <button type="button" onClick={handleSaveLocation} disabled={isSavingLocation} className="text-[11px] font-bold bg-black text-white px-2.5 py-1 rounded-lg disabled:opacity-50">Simpan</button>
+                      <button type="button" onClick={() => setEditingLocation(false)} className="text-[11px] font-bold text-gray-500 px-2.5 py-1 rounded-lg border border-gray-200">Batal</button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <p className="text-xs font-bold text-gray-900">
+                      {selectedTicket.location ? getStoreName(selectedTicket.location) : <span className="text-gray-400 italic font-normal">Belum diatur</span>}
+                    </p>
+                    {selectedTicket.mark && getMark(selectedTicket.mark) && (
+                      <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${MARK_COLORS[getMark(selectedTicket.mark)?.color] || MARK_COLORS.gray}`}>
+                        {getMark(selectedTicket.mark)?.name}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="col-span-2">
+              <div className="flex items-center justify-between mb-0.5">
+                <p className="text-[11px] font-medium text-gray-400">Nama Produk</p>
+                {canEdit && !editingProduct && (
+                  <button type="button" aria-label="Edit nama produk" onClick={() => { setProductDraft(selectedTicket.productName || ''); setEditingProduct(true); }} className="text-gray-400 hover:text-black transition">
+                    <Pencil size={11} />
+                  </button>
+                )}
+              </div>
+              {editingProduct ? (
+                <div className="mt-1">
+                  <ServiceProductAutocomplete
+                    strict
+                    products={masterProducts}
+                    value={productDraft}
+                    onChange={(v) => setProductDraft(v.toUpperCase())}
+                    placeholder="CARI & PILIH PRODUK DARI DATABASE..."
+                    inputClassName="w-full text-xs font-bold uppercase text-black border border-gray-300 rounded-xl p-2 outline-none focus:border-black"
+                    autoFocus
+                  />
+                  <div className="flex gap-2 mt-1.5">
+                    <button type="button" onClick={handleSaveProductName} className="flex items-center gap-1 text-xs font-bold bg-black text-white px-3 py-1.5 rounded-xl hover:bg-gray-800"><Check size={11} /> Simpan</button>
+                    <button type="button" onClick={() => setEditingProduct(false)} className="text-xs font-bold text-gray-500 px-3 py-1.5 rounded-xl border border-gray-200 hover:bg-gray-50">Batal</button>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs font-bold text-gray-900">{selectedTicket.productName || '-'}</p>
+              )}
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-0.5">
+                <p className="text-[11px] font-medium text-gray-400">Serial Number</p>
+                {canEdit && !editingSerialNumber && (
+                  <button
+                    type="button"
+                    aria-label="Edit serial number"
+                    onClick={() => {
+                      const cur = selectedTicket.serialNumber && selectedTicket.serialNumber !== '-' ? selectedTicket.serialNumber : (selectedTicket.snReference?.sn || '');
+                      setSerialNumberDraft(cur);
+                      setEditingSerialNumber(true);
+                    }}
+                    className="text-gray-400 hover:text-black transition"
+                  >
+                    <Pencil size={11} />
+                  </button>
+                )}
+              </div>
+              {editingSerialNumber ? (
+                <div className="mt-1 space-y-1.5">
+                  <input
+                    type="text"
+                    value={serialNumberDraft}
+                    onChange={(e) => setSerialNumberDraft(e.target.value.toUpperCase())}
+                    placeholder="Kosongkan jika pudar"
+                    className="w-full text-xs font-bold text-black font-mono border border-gray-300 rounded-xl p-2 outline-none focus:border-black"
+                    autoFocus
+                  />
+                  <div className="flex gap-1.5">
+                    <button type="button" onClick={handleSaveSerialNumber} className="text-[11px] font-bold bg-black text-white px-2.5 py-1 rounded-lg">Simpan</button>
+                    <button type="button" onClick={() => setEditingSerialNumber(false)} className="text-[11px] font-bold text-gray-500 px-2.5 py-1 rounded-lg border border-gray-200">Batal</button>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs font-mono font-bold text-gray-900 break-all">{ticketSn}</p>
+              )}
+            </div>
+
+            <div className="col-span-2 sm:col-span-3 pt-2.5 border-t border-gray-100">
+              <div className="flex items-center justify-between mb-0.5">
+                <p className="text-[11px] font-medium text-gray-400">Kelengkapan Unit</p>
+                {canEdit && !isEditingKelengkapan && (
+                  <button type="button" aria-label="Edit kelengkapan" onClick={() => { setKelengkapanDraft(selectedTicket.kelengkapan || ''); setIsEditingKelengkapan(true); }} className="text-gray-400 hover:text-black transition">
+                    <Pencil size={11} />
+                  </button>
+                )}
+              </div>
+              {isEditingKelengkapan ? (
+                <div className="mt-1">
+                  <textarea value={kelengkapanDraft} onChange={(e) => setKelengkapanDraft(e.target.value.toUpperCase())} rows={2} placeholder="CTH: UNIT, KABEL CHARGER, HARD CASE" className="w-full text-xs font-semibold uppercase text-gray-800 border border-gray-300 rounded-xl p-2 outline-none focus:border-black resize-none" />
+                  <div className="flex gap-2 mt-1.5">
+                    <button type="button" onClick={handleSaveKelengkapan} className="flex items-center gap-1 text-xs font-bold bg-black text-white px-3 py-1.5 rounded-xl"><Check size={11} /> Simpan</button>
+                    <button type="button" onClick={() => setIsEditingKelengkapan(false)} className="text-xs font-bold text-gray-500 px-3 py-1.5 rounded-xl border border-gray-200">Batal</button>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs font-semibold text-gray-900">{selectedTicket.kelengkapan || <span className="text-gray-400 italic font-normal">Belum diisi</span>}</p>
+              )}
+            </div>
           </div>
-          {isTechnician ? renderTechActions() : renderFrontDeskActions()}
-        </section>
-      ) : (
-        <div className="bg-gray-100 border border-gray-200 rounded-2xl px-4 py-3 flex items-center gap-2 text-gray-600">
-          <Eye size={14} className="shrink-0" />
-          <p className="text-[11px] font-bold">Mode lihat saja · Status: {selectedTicket.status}</p>
+
+          {canEdit && !isTechnician && !['Closed', 'Cancelled'].includes(selectedTicket.status) && (
+            <div className="mt-3 pt-3 border-t border-gray-100 flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold text-gray-800">Prioritas / Garansi</p>
+                <p className="text-[11px] text-gray-500">Didahulukan di antrean teknisi</p>
+              </div>
+              <button
+                type="button"
+                onClick={handleTogglePriorityWarranty}
+                className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${selectedTicket.isPriority ? 'bg-rose-500' : 'bg-gray-200'}`}
+                title={selectedTicket.isPriority ? 'Cabut tanda Prioritas/Garansi' : 'Tandai Prioritas/Garansi'}
+              >
+                <span className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform ${selectedTicket.isPriority ? 'translate-x-5' : ''}`} />
+              </button>
+            </div>
+          )}
         </div>
+      </section>
+
+      {canEdit && !isTechnician && (
+        <WarrantyCheckCard key={selectedTicket.id} ticket={selectedTicket} agent={agent} serial={ticketSn} />
       )}
 
-      {/* [+] Catatan Mandiri / Notes Internal untuk Teknisi & Service Center (Penanda mandiri, tidak masuk laporan / export) */}
-      <section className="bg-amber-50/70 border border-amber-200/90 rounded-2xl p-4 relative shadow-sm">
+      {/* 2. Data Utama: Keluhan, Diagnosa & Biaya */}
+      <section className="bg-white border border-gray-200/80 rounded-2xl p-4 shadow-2xs">
+        <div className="pb-2.5 mb-3 border-b border-gray-100">
+          <h3 className="text-xs font-extrabold text-gray-900 flex items-center gap-1.5">
+            <Wrench size={14} className="text-gray-400" />
+            <span>Keluhan, Diagnosa &amp; Biaya</span>
+          </h3>
+        </div>
+
+        <div className={variant === 'desk' ? 'grid grid-cols-1 sm:grid-cols-2 gap-4 items-start' : 'divide-y divide-gray-100 space-y-3'}>
+          <div className={variant === 'desk' ? 'space-y-3 sm:pr-4 sm:border-r sm:border-gray-100' : 'space-y-3'}>
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <p className="text-[11px] font-medium text-gray-400">Keluhan Pelanggan</p>
+                {canEdit && !editingIssue && (
+                  <button type="button" aria-label="Edit deskripsi keluhan" onClick={() => { setIssueDraft(selectedTicket.issueSummary || ''); setEditingIssue(true); }} className="text-gray-400 hover:text-black transition">
+                    <Pencil size={11} />
+                  </button>
+                )}
+              </div>
+              {editingIssue ? (
+                <div>
+                  <textarea value={issueDraft} onChange={(e) => setIssueDraft(e.target.value.toUpperCase())} rows={3} placeholder="TULIS DESKRIPSI KELUHAN UNIT DI SINI..." className="w-full text-xs font-semibold uppercase text-gray-800 leading-relaxed border border-gray-300 rounded-xl p-2.5 outline-none focus:border-black resize-none" />
+                  <div className="flex gap-2 mt-1.5">
+                    <button type="button" onClick={handleSaveIssueSummary} className="flex items-center gap-1 text-xs font-bold bg-black text-white px-3 py-1.5 rounded-xl"><Check size={11} /> Simpan</button>
+                    <button type="button" onClick={() => setEditingIssue(false)} className="text-xs font-bold text-gray-500 px-3 py-1.5 rounded-xl border border-gray-200">Batal</button>
+                  </div>
+                </div>
+              ) : selectedTicket.issueSummary ? (
+                <p className="text-xs font-semibold text-gray-800 leading-relaxed">{selectedTicket.issueSummary}</p>
+              ) : (
+                <p className="text-xs text-gray-400 italic">Belum diisi</p>
+              )}
+            </div>
+
+            <div className="pt-3 border-t border-gray-100">
+              <div className="flex items-center justify-between mb-1">
+                <p className="text-[11px] font-bold text-indigo-600">Diagnosa Teknisi</p>
+                {canEdit && !editingTechNotes && (
+                  <button type="button" aria-label="Edit / isi diagnosa perbaikan" onClick={() => { setTechNotesDraft(selectedTicket.techNotes || ''); setEditingTechNotes(true); }} className="text-gray-400 hover:text-black transition">
+                    <Pencil size={11} />
+                  </button>
+                )}
+              </div>
+              {editingTechNotes ? (
+                <div>
+                  <textarea value={techNotesDraft} onChange={(e) => setTechNotesDraft(e.target.value)} rows={3} placeholder="Tuliskan temuan diagnosa dan tindakan perbaikan di sini..." className="w-full text-xs font-semibold text-indigo-900 leading-relaxed border border-indigo-200 rounded-xl p-2.5 outline-none focus:border-black resize-none" />
+                  <div className="flex gap-2 mt-1.5">
+                    <button type="button" onClick={handleSaveTechNotes} className="flex items-center gap-1 text-xs font-bold bg-black text-white px-3 py-1.5 rounded-xl"><Check size={11} /> Simpan</button>
+                    <button type="button" onClick={() => setEditingTechNotes(false)} className="text-xs font-bold text-gray-500 px-3 py-1.5 rounded-xl border border-gray-200">Batal</button>
+                  </div>
+                </div>
+              ) : selectedTicket.techNotes ? (
+                <p className="text-xs font-semibold text-indigo-950 leading-relaxed bg-indigo-50/50 p-2.5 rounded-xl border border-indigo-100">{selectedTicket.techNotes}</p>
+              ) : (
+                <p className="text-xs text-gray-400 italic">Belum ada diagnosa teknisi</p>
+              )}
+
+              {/* Auto-matched Bose Principal Symptom Code (editable by Admin/Tech in 1 click) */}
+              {(() => {
+                const matched = matchBoseSymptomCode(selectedTicket);
+                return (
+                  <div className="mt-2.5 pt-2.5 border-t border-gray-100">
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <span className="text-[11px] font-bold text-gray-500">Symptom Principal (Export Excel)</span>
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                        matched.source === 'saved'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : matched.confidence === 'high'
+                          ? 'bg-blue-50 text-blue-700'
+                          : 'bg-amber-50 text-amber-800'
+                      }`}>
+                        {matched.source === 'saved' ? 'Tersimpan' : matched.confidence === 'high' ? 'Auto Akurat' : 'Saran Auto'}
+                      </span>
+                    </div>
+                    {canEdit ? (
+                      <select
+                        value={matched.code}
+                        onChange={async (e) => {
+                          const nextCode = e.target.value;
+                          try {
+                            await updateDoc(doc(db, 'tickets', selectedTicket.id), {
+                              principalSymptomCode: nextCode,
+                              updatedAt: serverTimestamp(),
+                            });
+                            toast.success(`Symptom Principal disimpan: ${nextCode}`);
+                          } catch {
+                            toast.error('Gagal menyimpan Symptom Code.');
+                          }
+                        }}
+                        className="w-full h-8 px-2.5 rounded-lg border border-gray-200 bg-gray-50/80 text-[11px] font-semibold text-gray-900 outline-none focus:border-black focus:bg-white"
+                      >
+                        {BOSE_SYMPTOM_CODES.map(opt => (
+                          <option key={opt.code} value={opt.code}>
+                            {opt.code} — {opt.labelId}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <p className="text-[11px] font-semibold text-gray-800">
+                        {matched.code} <span className="text-gray-400 font-normal">({matched.labelId})</span>
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+
+          <div className={variant === 'desk' ? '' : 'pt-3'}>
+            <div className="flex items-center justify-between mb-1.5">
+              <p className="text-[11px] font-medium text-gray-400">Biaya Perbaikan</p>
+              {canEdit && (
+                <button type="button" onClick={() => openCostEditor()} className="inline-flex items-center gap-1 text-[11px] font-bold text-gray-600 hover:text-black transition">
+                  <Pencil size={11} /> Edit Biaya
+                </button>
+              )}
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-extrabold text-gray-900">
+                {selectedTicket.isWarranty && ticketCostTotal === 0 ? 'GRATIS (Garansi)' : `Rp ${ticketCostTotal.toLocaleString('id-ID')}`}
+              </span>
+              <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                {selectedTicket.paymentConfirmed && Number(selectedTicket.paymentConfirmedAmount) > 0 ? (
+                  <span className="text-[11px] bg-emerald-600 text-white font-bold px-2.5 py-0.5 rounded-full">
+                    Lunas · {selectedTicket.paymentMethod || 'DOKU'}
+                  </span>
+                ) : selectedTicket.paymentPreference === 'PAY_AT_PICKUP' && selectedTicket.costStatus === 'Approved' && ticketCostTotal > 0 ? (
+                  <span className="text-[11px] bg-blue-100 text-blue-700 font-bold px-2.5 py-0.5 rounded-full">
+                    Bayar di Toko
+                  </span>
+                ) : selectedTicket.paymentStatus === 'PENDING_DOKU' && ticketCostTotal > 0 ? (
+                  <span className="text-[11px] bg-amber-100 text-amber-800 font-bold px-2.5 py-0.5 rounded-full">
+                    Tunggu DOKU
+                  </span>
+                ) : null}
+                {selectedTicket.costStatus === 'Approved' ? (
+                  <span className="text-[11px] bg-emerald-100 text-emerald-700 font-bold px-2.5 py-0.5 rounded-full">Disetujui</span>
+                ) : selectedTicket.costStatus === 'Awaiting Approval' ? (
+                  <span className="text-[11px] bg-amber-100 text-amber-700 font-bold px-2.5 py-0.5 rounded-full">Menunggu ACC</span>
+                ) : selectedTicket.costStatus === 'Needs Pricing' ? (
+                  <span className="text-[11px] bg-blue-100 text-blue-700 font-bold px-2.5 py-0.5 rounded-full">Perlu Harga</span>
+                ) : selectedTicket.costStatus === 'Offer Rejected' || selectedTicket.costStatus === 'Rejected' ? (
+                  <span className="text-[11px] bg-rose-100 text-rose-700 font-bold px-2.5 py-0.5 rounded-full">Ditolak</span>
+                ) : (
+                  <span className="text-[11px] bg-gray-100 text-gray-500 font-bold px-2.5 py-0.5 rounded-full">Belum Diatur</span>
+                )}
+              </div>
+            </div>
+            {selectedTicket.costDetails && selectedTicket.costDetails.length > 0 ? (
+              <div className="mt-2 space-y-1 bg-slate-50 p-2.5 rounded-xl border border-gray-100 text-[11px]">
+                {selectedTicket.costDetails.map((it: any, idx: number) => {
+                  const qty = Number(it.quantity || it.qty || 1);
+                  const lineTotal = it.isFree ? 0 : Number(it.price || 0) * qty;
+                  return (
+                    <div key={idx} className="flex justify-between items-center text-gray-700 gap-2">
+                      <span className="truncate">{it.name} {qty > 1 && <span className="text-gray-400 font-bold">({qty}x)</span>}</span>
+                      <span className={`font-bold shrink-0 ${it.isFree ? 'text-emerald-600' : 'text-gray-900'}`}>
+                        {it.isFree ? 'GRATIS' : `Rp ${lineTotal.toLocaleString('id-ID')}`}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-[11px] text-gray-400 italic mt-1">Belum ada rincian komponen/jasa.</p>
+            )}
+          </div>
+        </div>
+      </section>
+    </>
+  );
+
+  // Kolom kanan: Dokumen & Cetak paling atas, lalu info pendukung/sekunder yang tenang.
+  const secondaryInfoCards = (
+    <>
+      {!isTechnician && (
+        <section className="bg-white border border-gray-200/80 rounded-2xl p-4 shadow-2xs">
+          <div className="flex items-center justify-between gap-2 pb-2.5 mb-3 border-b border-gray-100">
+            <h3 className="text-xs font-extrabold text-gray-900 flex items-center gap-1.5">
+              <Printer size={14} className="text-gray-400" />
+              <span>Dokumen &amp; Cetak</span>
+            </h3>
+            {needsHandoverPrint(selectedTicket) && (
+              <span className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">Serah terima belum dicetak</span>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" onClick={handleDownloadInvoice} className="bg-white border border-gray-200 hover:border-black text-gray-800 py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5">
+              <FileText size={13} /> Download Invoice
+            </button>
+            {canEdit && (
+              <button type="button" onClick={handleSendInvoiceEmail} className="bg-gray-900 hover:bg-black text-white py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5">
+                <Send size={13} /> Kirim Invoice
+              </button>
+            )}
+            <button type="button" onClick={() => window.open(handoverUrl(selectedTicket), '_blank')} className={`bg-white border ${needsHandoverPrint(selectedTicket) ? 'border-amber-300 bg-amber-50/40 text-amber-900' : 'border-gray-200 text-gray-800'} hover:border-black py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5`}>
+              <Printer size={13} /> Surat Serah Terima
+            </button>
+            <button type="button" onClick={() => window.open(labelUrl(selectedTicket), '_blank')} className="bg-white border border-gray-200 hover:border-black text-gray-800 py-2.5 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5">
+              <Printer size={13} /> Label Unit
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Catatan Mandiri (Sekunder — ringkas jika kosong, aksen halus jika terisi) */}
+      <section className={`rounded-2xl p-4 shadow-2xs border ${selectedTicket.internalNotes ? 'bg-amber-50/50 border-amber-200/90' : 'bg-white border-gray-200/80'}`}>
         <div className="flex items-center justify-between mb-2">
           <div className="flex items-center gap-1.5">
-            <StickyNote size={13} className="text-amber-700 shrink-0" />
-            <h3 className="text-[10px] font-black text-amber-900 uppercase tracking-widest">Catatan Mandiri</h3>
+            <StickyNote size={13} className={selectedTicket.internalNotes ? 'text-amber-700 shrink-0' : 'text-gray-400 shrink-0'} />
+            <h3 className={`text-xs font-extrabold ${selectedTicket.internalNotes ? 'text-amber-900' : 'text-gray-700'}`}>Catatan Internal</h3>
           </div>
-          <span className="text-[8px] font-bold text-amber-800 bg-amber-100/90 px-2 py-0.5 rounded-full border border-amber-200/60">
-            Internal · Tidak Masuk Laporan
-          </span>
+          <span className="text-[10px] font-bold text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">Hanya Staf</span>
         </div>
 
         {editingInternalNotes ? (
@@ -1202,523 +1194,49 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
               value={internalNotesDraft}
               onChange={(e) => setInternalNotesDraft(e.target.value)}
               rows={3}
-              placeholder="Tulis catatan penanda mandiri di sini (cth: unit sudah dicek baut longgar, sparepart titipan mas Budi, customer minta dihubungi sebelum jam 3)..."
-              className="w-full text-xs font-medium text-gray-800 leading-relaxed border border-amber-300 rounded-xl p-2.5 outline-none focus:border-amber-500 bg-white resize-none shadow-sm"
+              placeholder="Tulis catatan penanda internal staf di sini..."
+              className="w-full text-xs font-medium text-gray-800 leading-relaxed border border-amber-300 rounded-xl p-2.5 outline-none focus:border-amber-500 bg-white resize-none"
               autoFocus
             />
-            <div className="flex items-center justify-between gap-2 pt-0.5">
-              <span className="text-[9px] text-amber-800/70 italic">Hanya teknisi &amp; CS yang bisa melihat</span>
-              <div className="flex gap-2">
-                <button
-                  onClick={handleSaveInternalNotes}
-                  disabled={isSavingInternalNotes}
-                  className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest bg-amber-700 text-white px-3 py-1.5 rounded-lg hover:bg-amber-800 transition disabled:opacity-50"
-                >
-                  <Check size={11} /> Simpan
-                </button>
-                <button
-                  onClick={() => setEditingInternalNotes(false)}
-                  className="text-[10px] font-bold uppercase tracking-widest text-gray-600 px-3 py-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 transition"
-                >
-                  Batal
-                </button>
-              </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={handleSaveInternalNotes} disabled={isSavingInternalNotes} className="flex items-center gap-1 text-xs font-bold bg-amber-700 text-white px-3 py-1.5 rounded-xl hover:bg-amber-800 disabled:opacity-50"><Check size={11} /> Simpan</button>
+              <button type="button" onClick={() => setEditingInternalNotes(false)} className="text-xs font-bold text-gray-600 px-3 py-1.5 rounded-xl border border-gray-200 bg-white">Batal</button>
             </div>
           </div>
         ) : (
           <div
-            onClick={() => {
-              if (canEdit) {
-                setInternalNotesDraft(selectedTicket.internalNotes || '');
-                setEditingInternalNotes(true);
-              }
-            }}
-            className={`group rounded-xl p-3 border transition ${
-              selectedTicket.internalNotes
-                ? 'bg-white border-amber-200/90 cursor-pointer hover:border-amber-400'
-                : 'bg-white/70 border-dashed border-amber-300 cursor-pointer hover:bg-white hover:border-amber-400'
-            }`}
+            onClick={() => { if (canEdit) { setInternalNotesDraft(selectedTicket.internalNotes || ''); setEditingInternalNotes(true); } }}
+            className={`group rounded-xl px-3 py-2 border transition ${selectedTicket.internalNotes ? 'bg-white border-amber-200/90 cursor-pointer hover:border-amber-400' : 'bg-slate-50/70 border-dashed border-gray-200 cursor-pointer hover:bg-white hover:border-gray-300'}`}
           >
             {selectedTicket.internalNotes ? (
               <div className="space-y-1.5">
-                <p className="text-xs font-medium text-gray-800 leading-relaxed whitespace-pre-wrap">
-                  {selectedTicket.internalNotes}
-                </p>
-                <div className="flex items-center justify-between pt-1.5 border-t border-amber-100 text-[9px] text-gray-400">
-                  <span className="text-gray-400">
-                    {selectedTicket.internalNotesUpdatedBy ? `Penanda: ${selectedTicket.internalNotesUpdatedBy}` : 'Tersimpan'}
-                  </span>
-                  {canEdit && (
-                    <span className="text-amber-700 font-bold opacity-0 group-hover:opacity-100 transition flex items-center gap-1">
-                      <Pencil size={10} /> Edit Catatan
-                    </span>
-                  )}
+                <p className="text-xs font-medium text-gray-800 leading-relaxed whitespace-pre-wrap">{selectedTicket.internalNotes}</p>
+                <div className="flex items-center justify-between pt-1.5 border-t border-amber-100 text-[10px] text-gray-400">
+                  <span>{selectedTicket.internalNotesUpdatedBy ? `Oleh: ${selectedTicket.internalNotesUpdatedBy}` : 'Tersimpan'}</span>
+                  {canEdit && <span className="text-amber-700 font-bold flex items-center gap-1"><Pencil size={10} /> Edit</span>}
                 </div>
               </div>
             ) : (
-              <div className="flex items-center justify-between text-gray-400 py-1">
-                <span className="text-xs italic text-amber-800/60">
-                  {canEdit ? '+ Tambah catatan mandiri / penanda tiket...' : 'Belum ada catatan mandiri.'}
-                </span>
-                {canEdit && <Pencil size={11} className="text-amber-600 opacity-60 group-hover:opacity-100" />}
+              <div className="flex items-center justify-between text-gray-400">
+                <span className="text-xs italic">{canEdit ? '+ Tambah catatan internal staf...' : 'Belum ada catatan internal.'}</span>
+                {canEdit && <Pencil size={11} className="opacity-70" />}
               </div>
             )}
           </div>
         )}
       </section>
-                       {canEdit && !isTechnician && selectedTicket.warrantyStatus === 'Pending' && (
-                         <div>
-                             <div className="bg-amber-50 border border-amber-200 p-4 rounded-xl relative overflow-hidden">
-                               <div className="absolute -right-4 -top-4 text-amber-500/10"><ShieldCheck size={80}/></div>
-                               <p className="text-[10px] font-bold text-amber-600 uppercase tracking-widest mb-2 relative z-10">Verifikasi Garansi Baru</p>
-                               
-                               {selectedTicket.invoiceUrl && (
-                                   <a href={selectedTicket.invoiceUrl} target="_blank" rel="noreferrer" className="flex items-center gap-2 text-xs font-bold text-blue-600 bg-white px-3 py-2 rounded-lg border border-blue-100 hover:bg-blue-50 transition w-max mb-3 relative z-10 ">
-                                     <FileText size={14}/> Lihat Bukti Invoice
-                                   </a>
-                               )}
-                               
-                               <div className="flex gap-2 relative z-10">
-                                   <button onClick={approveWarranty} className="flex-1 bg-green-500 text-white py-2.5 rounded-lg text-[10px] font-bold uppercase hover:bg-green-600 transition">Terima</button>
-                                   <button onClick={() => setRejectWarrantyModal({isOpen: true, notes: ''})} className="flex-1 bg-red-500 text-white py-2.5 rounded-lg text-[10px] font-bold uppercase hover:bg-red-600 transition">Tolak</button>
-                               </div>
-                             </div>
-                         </div>
-                       )}
-      <section className="bg-white border border-gray-200/80 rounded-2xl p-4 [&>*:last-child]:mb-0 [&>*:last-child]:pb-0 [&>*:last-child]:border-b-0">
-        <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-3">Pelanggan</h3>
-                       <div className="mb-4 pb-4 border-b border-gray-200">
-                          <div className="flex items-center justify-between mb-1">
-                            <p className="text-[9px] font-extrabold text-gray-400 uppercase tracking-widest">Info Pelanggan</p>
-                            {canEdit && !editingCustomerInfo && (
-                              <button
-                                onClick={() => { setCustomerInfoDraft({ name: selectedTicket.userName || '', email: selectedTicket.userEmail || '', phone: selectedTicket.phone || '' }); setEditingCustomerInfo(true); }}
-                                className="text-gray-400 hover:text-black transition"
-                                title="Edit nama / email / no. telepon — buat benerin salah ketik pas pengajuan"
-                              >
-                                <Pencil size={11} />
-                              </button>
-                            )}
-                          </div>
-                          {editingCustomerInfo ? (
-                            <div className="space-y-2">
-                              <input
-                                value={customerInfoDraft.name}
-                                onChange={(e) => setCustomerInfoDraft({ ...customerInfoDraft, name: e.target.value })}
-                                placeholder="Nama Lengkap"
-                                className="w-full text-xs font-bold text-gray-800 border border-gray-300 rounded-lg px-2 py-1.5 outline-none focus:border-black"
-                              />
-                              <input
-                                value={customerInfoDraft.email}
-                                onChange={(e) => setCustomerInfoDraft({ ...customerInfoDraft, email: e.target.value })}
-                                placeholder="Email"
-                                className="w-full text-xs font-bold text-gray-800 border border-gray-300 rounded-lg px-2 py-1.5 outline-none focus:border-black"
-                              />
-                              <input
-                                value={customerInfoDraft.phone}
-                                onChange={(e) => setCustomerInfoDraft({ ...customerInfoDraft, phone: e.target.value.replace(/[^0-9]/g, '') })}
-                                placeholder="No. Telepon / WhatsApp"
-                                className="w-full text-xs font-bold text-gray-800 border border-gray-300 rounded-lg px-2 py-1.5 outline-none focus:border-black"
-                              />
-                              <div className="flex gap-2 pt-0.5">
-                                <button onClick={handleSaveCustomerInfo} className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest bg-black text-white px-3 py-1.5 rounded-lg hover:bg-gray-800">
-                                  <Check size={11} /> Simpan
-                                </button>
-                                <button onClick={() => setEditingCustomerInfo(false)} className="text-[10px] font-bold uppercase tracking-widest text-gray-500 px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50">
-                                  Batal
-                                </button>
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="space-y-1">
-                              <p className="text-xs font-bold text-black tracking-wide">{selectedTicket.userName || <span className="text-gray-400 italic font-medium">Nama tidak tersedia</span>}</p>
-                              <p className="text-xs font-bold text-black tracking-wide truncate" title={selectedTicket.userEmail}>{selectedTicket.userEmail || <span className="text-gray-400 italic font-medium">Email tidak tersedia</span>}</p>
-                              <p className="text-xs font-bold text-black tracking-wide">{selectedTicket.phone || <span className="text-gray-400 italic font-medium">No. telepon tidak tersedia</span>}</p>
-                            </div>
-                          )}
-                       </div>
-                       {canEdit && !isTechnician && !['Closed', 'Cancelled'].includes(selectedTicket.status) && (
-                         <div className="mb-4 pb-4 border-b border-gray-200">
-                            <p className="text-[9px] font-extrabold text-gray-400 uppercase tracking-widest mb-2">Update Customer</p>
-                            {selectedTicket.phone ? (
-                              <a
-                                href={`https://wa.me/${normalizePhone(selectedTicket.phone)}?text=${encodeURIComponent(getWAReminderMessage(selectedTicket))}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="w-full bg-emerald-50 border border-emerald-200 text-emerald-700 py-2.5 rounded-xl text-[9px] font-bold uppercase tracking-widest hover:bg-emerald-100 transition flex items-center justify-center gap-1.5"
-                              >
-                                <MessageCircle size={12}/> Kirim WA ({selectedTicket.status})
-                              </a>
-                            ) : (
-                              <p className="text-[10px] text-gray-300 italic">Nomor HP customer belum ada.</p>
-                            )}
-                         </div>
-                       )}
+
+      {/* Riwayat Durasi (Referensi Sekunder — terlipat ringkas, klik untuk rincian) */}
+      <section className="bg-white border border-gray-200/80 rounded-2xl p-4 shadow-2xs">
+        <TicketStageTimes ticket={selectedTicket} collapsible />
       </section>
-      <section className="bg-white border border-gray-200/80 rounded-2xl p-4 [&>*:last-child]:mb-0 [&>*:last-child]:pb-0 [&>*:last-child]:border-b-0">
-        <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-3">Unit</h3>
-                       <div className="mb-4 pb-4 border-b border-gray-200 flex justify-between items-center">
-                          <div>
-                             <p className="text-[9px] font-extrabold text-gray-400 uppercase tracking-widest mb-1">Ticket ID</p>
-                             <p className="text-xs font-black text-black tracking-widest">{selectedTicket.id.replace(/-/g, '')}</p>
-                          </div>
-                          <div className="text-right">
-                             <p className="text-[9px] font-extrabold text-gray-400 uppercase tracking-widest mb-1">Tracking PIN</p>
-                             <p className="text-sm font-black text-red-600 tracking-widest bg-red-50 px-2 py-0.5 rounded-md border border-red-100">{selectedTicket.trackingPin || 'N/A'}</p>
-                          </div>
-                       </div>
-                       <div className="mb-4 pb-4 border-b border-gray-200">
-                         <p className="text-[9px] font-extrabold text-gray-400 uppercase tracking-widest mb-1.5">Brand</p>
-                         <div className="flex gap-2">
-                           {(['Bose', 'Breville'] as const).map((b) => (
-                             <button
-                               key={b}
-                               onClick={() => handleSaveBrand(b)}
-                               disabled={!canEdit}
-                               className={`flex-1 py-2 rounded-lg text-[10px] font-bold uppercase tracking-widest border transition ${(selectedTicket.brand || 'Bose') === b ? 'bg-black text-white border-black' : 'bg-white text-gray-500 border-gray-200 hover:border-gray-400'}`}
-                             >
-                               {b}
-                             </button>
-                           ))}
-                         </div>
-                       </div>
-                       <div className="mb-4 pb-4 border-b border-gray-200">
-                         <div className="flex items-center justify-between mb-1">
-                           <p className="text-[9px] font-extrabold text-gray-400 uppercase tracking-widest">Nama Produk</p>
-                           {canEdit && !editingProduct && (
-                             <button
-                               onClick={() => { setProductDraft(selectedTicket.productName || ''); setEditingProduct(true); }}
-                               className="text-gray-400 hover:text-black transition"
-                               title="Edit nama produk"
-                             >
-                               <Pencil size={11} />
-                             </button>
-                           )}
-                         </div>
-                         {editingProduct ? (
-                           <div>
-                             <ServiceProductAutocomplete
-                               products={masterProducts}
-                               value={productDraft}
-                               onChange={setProductDraft}
-                               placeholder="Ketik nama produk..."
-                               inputClassName="w-full text-xs font-black text-black border border-gray-300 rounded-lg p-2 outline-none focus:border-black"
-                               autoFocus
-                             />
-                             <div className="flex gap-2 mt-1.5">
-                               <button onClick={handleSaveProductName} className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest bg-black text-white px-3 py-1.5 rounded-lg hover:bg-gray-800">
-                                 <Check size={11} /> Simpan
-                               </button>
-                               <button onClick={() => setEditingProduct(false)} className="text-[10px] font-bold uppercase tracking-widest text-gray-500 px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50">
-                                 Batal
-                               </button>
-                             </div>
-                           </div>
-                         ) : (
-                           <p className="text-xs font-black text-black">{selectedTicket.productName || '-'}</p>
-                         )}
-                       </div>
-                        <div className="mb-4 pb-4 border-b border-gray-200">
-                          <div className="flex items-center justify-between mb-1">
-                            <p className="text-[9px] font-extrabold text-gray-400 uppercase tracking-widest">Serial Number (SN)</p>
-                            {canEdit && !editingSerialNumber && (
-                              <button
-                                onClick={() => {
-                                  const cur = selectedTicket.serialNumber && selectedTicket.serialNumber !== '-'
-                                    ? selectedTicket.serialNumber
-                                    : (selectedTicket.snReference?.sn || '');
-                                  setSerialNumberDraft(cur);
-                                  setEditingSerialNumber(true);
-                                }}
-                                className="text-gray-400 hover:text-black transition"
-                                title="Edit serial number"
-                              >
-                                <Pencil size={11} />
-                              </button>
-                            )}
-                          </div>
-                          {editingSerialNumber ? (
-                            <div>
-                              <input
-                                type="text"
-                                value={serialNumberDraft}
-                                onChange={(e) => setSerialNumberDraft(e.target.value.toUpperCase())}
-                                placeholder="Kosongkan jika pudar/hilang"
-                                className="w-full text-xs font-black text-black tracking-widest font-mono border border-gray-300 rounded-lg p-2 outline-none focus:border-black"
-                                autoFocus
-                              />
-                              <div className="flex gap-2 mt-1.5">
-                                <button onClick={handleSaveSerialNumber} className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest bg-black text-white px-3 py-1.5 rounded-lg hover:bg-gray-800">
-                                  <Check size={11} /> Simpan
-                                </button>
-                                <button onClick={() => setEditingSerialNumber(false)} className="text-[10px] font-bold uppercase tracking-widest text-gray-500 px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50">
-                                  Batal
-                                </button>
-                              </div>
-                            </div>
-                          ) : (
-                            <p className="text-xs font-black text-black tracking-widest font-mono">
-                              {selectedTicket.serialNumber && selectedTicket.serialNumber !== '-'
-                                ? selectedTicket.serialNumber
-                                : (selectedTicket.snReference?.sn || '-')}
-                            </p>
-                          )}
-                        </div>
-                       {(selectedTicket.location || selectedTicket.origin === 'walk_in' || !selectedTicket.ticketType || selectedTicket.ticketType === 'CUSTOMER') && (
-                         <div className="mb-4 pb-4 border-b border-gray-200">
-                          <div className="flex items-center justify-between mb-1">
-                            <p className="text-[9px] font-extrabold text-gray-400 uppercase tracking-widest">Cabang Asal (Walk-In)</p>
-                            {canEdit && !editingLocation && (
-                              <button
-                                onClick={() => {
-                                  setLocationDraft(selectedTicket.location || '');
-                                  setEditingLocation(true);
-                                }}
-                                className="text-gray-400 hover:text-black transition"
-                                title="Edit Cabang Asal"
-                              >
-                                <Pencil size={11} />
-                              </button>
-                            )}
-                          </div>
-                          {editingLocation ? (
-                            <div className="space-y-2 mt-1">
-                              <select
-                                value={locationDraft}
-                                onChange={(e) => setLocationDraft(e.target.value)}
-                                className="w-full text-xs font-bold border border-gray-300 rounded-lg p-2 outline-none focus:border-black bg-white"
-                              >
-                                <option value="">-- Pilih Cabang Toko --</option>
-                                {stores.map(s => (
-                                  <option key={s.id} value={s.id}>{s.name || s.id}</option>
-                                ))}
-                              </select>
-                              <div className="flex gap-2">
-                                <button
-                                  onClick={handleSaveLocation}
-                                  disabled={isSavingLocation}
-                                  className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest bg-black text-white px-3 py-1.5 rounded-lg hover:bg-gray-800 disabled:opacity-50"
-                                >
-                                  {isSavingLocation ? <div className="w-2.5 h-2.5 border-2 border-white border-t-transparent rounded-full animate-spin inline-block" /> : <Check size={11} />} Simpan
-                                </button>
-                                <button
-                                  onClick={() => setEditingLocation(false)}
-                                  className="text-[10px] font-bold uppercase tracking-widest text-gray-500 px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50"
-                                >
-                                  Batal
-                                </button>
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="flex items-center gap-2">
-                              <p className="text-xs font-bold text-black">
-                                📍 {selectedTicket.location ? getStoreName(selectedTicket.location) : <span className="text-gray-400 italic font-medium">Belum diatur</span>}
-                              </p>
-                              {selectedTicket.mark && getMark(selectedTicket.mark) && (
-                                <span className={`text-[9px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded border ${MARK_COLORS[getMark(selectedTicket.mark)?.color] || MARK_COLORS.gray}`}>{getMark(selectedTicket.mark)?.name}</span>
-                              )}
-                            </div>
-                          )}
-                         </div>
-                       )}
-                       <div className="mb-4 pb-4 border-b border-gray-200">
-                          <div className="flex items-center justify-between mb-1">
-                            <p className="text-[9px] font-extrabold text-gray-400 uppercase tracking-widest">Kelengkapan</p>
-                            {canEdit && !isEditingKelengkapan && (
-                              <button onClick={() => { setKelengkapanDraft(selectedTicket.kelengkapan || ''); setIsEditingKelengkapan(true); }} className="text-gray-400 hover:text-black transition" title="Edit kelengkapan"><Pencil size={11} /></button>
-                            )}
-                          </div>
-                          {isEditingKelengkapan ? (
-                            <div>
-                              <textarea value={kelengkapanDraft} onChange={(e) => setKelengkapanDraft(e.target.value)} rows={2} placeholder="Cth: Unit, kabel charger, hard case" className="w-full text-xs font-semibold text-gray-800 border border-gray-300 rounded-lg p-2 outline-none focus:border-black resize-none" />
-                              <div className="flex gap-2 mt-1.5">
-                                <button onClick={handleSaveKelengkapan} className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest bg-black text-white px-3 py-1.5 rounded-lg hover:bg-gray-800"><Check size={11} /> Simpan</button>
-                                <button onClick={() => setIsEditingKelengkapan(false)} className="text-[10px] font-bold uppercase tracking-widest text-gray-500 px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50">Batal</button>
-                              </div>
-                            </div>
-                          ) : (
-                            <p className="text-xs font-bold text-black">{selectedTicket.kelengkapan || <span className="text-gray-400 italic font-medium">Belum diisi</span>}</p>
-                          )}
-                       </div>
-      </section>
-      <section className="bg-white border border-gray-200/80 rounded-2xl p-4 [&>*:last-child]:mb-0 [&>*:last-child]:pb-0 [&>*:last-child]:border-b-0">
-        <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-3">Keluhan &amp; Diagnosa</h3>
-                       <div className="flex items-center justify-between mb-1">
-                         <p className="text-[9px] font-extrabold text-gray-400 uppercase tracking-widest">Deskripsi Keluhan:</p>
-                         {canEdit && !editingIssue && (
-                           <button
-                             onClick={() => { setIssueDraft(selectedTicket.issueSummary || ''); setEditingIssue(true); }}
-                             className="text-gray-400 hover:text-black transition"
-                             title="Edit deskripsi keluhan"
-                           >
-                             <Pencil size={11} />
-                           </button>
-                         )}
-                       </div>
-                       {editingIssue ? (
-                         <div>
-                           <textarea
-                             value={issueDraft}
-                             onChange={(e) => setIssueDraft(e.target.value)}
-                             rows={3}
-                             placeholder="Tulis deskripsi keluhan unit di sini..."
-                             className="w-full text-xs font-semibold text-gray-800 leading-relaxed border border-gray-300 rounded-lg p-2 outline-none focus:border-black resize-none"
-                           />
-                           <div className="flex gap-2 mt-1.5">
-                             <button onClick={handleSaveIssueSummary} className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest bg-black text-white px-3 py-1.5 rounded-lg hover:bg-gray-800">
-                               <Check size={11} /> Simpan
-                             </button>
-                             <button onClick={() => setEditingIssue(false)} className="text-[10px] font-bold uppercase tracking-widest text-gray-500 px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50">
-                               Batal
-                             </button>
-                           </div>
-                         </div>
-                       ) : selectedTicket.issueSummary ? (
-                         <p className="text-xs font-semibold text-gray-800 leading-relaxed">"{selectedTicket.issueSummary}"</p>
-                       ) : (
-                         <p className="text-xs text-gray-400 italic">Belum diisi — klik ikon pensil untuk menambahkan.</p>
-                       )}
-                       <div className="mt-4 pt-4 border-t border-gray-200">
-                          <div className="flex items-center justify-between mb-1.5">
-                            <p className="text-[9px] font-extrabold text-indigo-500 uppercase tracking-widest">Diagnosa Teknisi:</p>
-                            {canEdit && !editingTechNotes && (
-                              <button
-                                onClick={() => { setTechNotesDraft(selectedTicket.techNotes || ''); setEditingTechNotes(true); }}
-                                className="text-gray-400 hover:text-black transition"
-                                title="Edit / isi diagnosa perbaikan"
-                              >
-                                <Pencil size={11} />
-                              </button>
-                            )}
-                          </div>
-                          {editingTechNotes ? (
-                            <div>
-                              <textarea
-                                value={techNotesDraft}
-                                onChange={(e) => setTechNotesDraft(e.target.value)}
-                                rows={3}
-                                placeholder="Tuliskan temuan diagnosa dan tindakan perbaikan di sini..."
-                                className="w-full text-xs font-semibold text-indigo-900 leading-relaxed border border-indigo-200 rounded-lg p-2 outline-none focus:border-black resize-none"
-                              />
-                              <div className="flex gap-2 mt-1.5">
-                                <button onClick={handleSaveTechNotes} className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-widest bg-black text-white px-3 py-1.5 rounded-lg hover:bg-gray-800">
-                                  <Check size={11} /> Simpan
-                                </button>
-                                <button onClick={() => setEditingTechNotes(false)} className="text-[10px] font-bold uppercase tracking-widest text-gray-500 px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50">
-                                  Batal
-                                </button>
-                              </div>
-                            </div>
-                          ) : selectedTicket.techNotes ? (
-                            <p className="text-xs font-semibold text-indigo-900 leading-relaxed italic bg-indigo-50/50 p-2 rounded-xl border border-indigo-100">"{selectedTicket.techNotes}"</p>
-                          ) : (
-                            <p className="text-xs text-red-500 font-bold italic">⚠️ Belum ada diagnosa — klik ikon pensil untuk menambahkan.</p>
-                          )}
-                       </div>
-      </section>
-      <section className="bg-white border border-gray-200/80 rounded-2xl p-4 [&>*:last-child]:mb-0 [&>*:last-child]:pb-0 [&>*:last-child]:border-b-0">
-        <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-3">Biaya</h3>
-                        <div className="mb-4 pb-4 border-b border-gray-200">
-                          <div className="flex items-center justify-between mb-2">
-                            <p className="text-[9px] font-extrabold text-gray-400 uppercase tracking-widest">Biaya Perbaikan</p>
-                            {canEdit && <button
-                              onClick={() => openCostEditor(selectedTicket)}
-                              className="inline-flex items-center gap-1 text-[10px] font-bold text-gray-500 hover:text-black transition"
-                              title="Edit / Atur Biaya Perbaikan"
-                            >
-                              <Pencil size={11} />
-                              <span>Edit Biaya</span>
-                            </button>}
-                          </div>
-                          {(() => {
-                            const hasItems = selectedTicket.costDetails && selectedTicket.costDetails.length > 0;
-                            const totalAmount = Number(selectedTicket.totalCost ?? selectedTicket.repairCost ?? 0);
-                            return (
-                              <div className="space-y-2">
-                                <div className="flex items-center justify-between">
-                                  <span className="text-sm font-black text-black">
-                                    {selectedTicket.isWarranty && totalAmount === 0 ? 'GRATIS (Garansi)' : `Rp ${totalAmount.toLocaleString('id-ID')}`}
-                                  </span>
-                                  {selectedTicket.costStatus === 'Approved' ? (
-                                    <span className="text-[8px] bg-emerald-100 text-emerald-700 font-bold uppercase tracking-widest px-2 py-0.5 rounded">Disetujui</span>
-                                  ) : selectedTicket.costStatus === 'Awaiting Approval' ? (
-                                    <span className="text-[8px] bg-amber-100 text-amber-700 font-bold uppercase tracking-widest px-2 py-0.5 rounded">Menunggu ACC</span>
-                                  ) : selectedTicket.costStatus === 'Needs Pricing' ? (
-                                    <span className="text-[8px] bg-blue-100 text-blue-700 font-bold uppercase tracking-widest px-2 py-0.5 rounded">Perlu Harga</span>
-                                  ) : (
-                                    <span className="text-[8px] bg-gray-100 text-gray-500 font-bold uppercase tracking-widest px-2 py-0.5 rounded">Belum Diatur</span>
-                                  )}
-                                </div>
-                                {hasItems ? (
-                                  <div className="space-y-1 bg-gray-50 p-2.5 rounded-xl border border-gray-100 text-[11px]">
-                                    {selectedTicket.costDetails.map((it: any, idx: number) => {
-                                      const qty = Number(it.quantity || it.qty || 1);
-                                      const lineTotal = it.isFree ? 0 : Number(it.price || 0) * qty;
-                                      return (
-                                        <div key={idx} className="flex justify-between items-center text-gray-600">
-                                          <span className="truncate pr-2">
-                                            {it.name} {qty > 1 && <span className="text-gray-400 font-bold">({qty}x)</span>}
-                                          </span>
-                                          <span className={`font-bold shrink-0 ${it.isFree ? 'text-emerald-600' : 'text-black'}`}>
-                                            {it.isFree ? 'GRATIS' : `Rp ${lineTotal.toLocaleString('id-ID')}`}
-                                          </span>
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                ) : (
-                                  <p className="text-[11px] text-gray-400 italic">Belum ada rincian komponen/jasa.</p>
-                                )}
-                              </div>
-                            );
-                          })()}
-                        </div>
-      </section>
-      <section className="bg-white border border-gray-200/80 rounded-2xl p-4 [&>*:last-child]:mb-0 [&>*:last-child]:pb-0 [&>*:last-child]:border-b-0">
-        <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-3">Dokumen</h3>
-                       {!isTechnician && (
-                         <div className="mb-4 pb-4 border-b border-gray-200">
-                            <p className="text-[9px] font-extrabold text-gray-400 uppercase tracking-widest mb-2">Invoice</p>
-                            <div className="flex gap-2">
-                               <button onClick={handleDownloadInvoice} className="flex-1 bg-white border border-gray-200 text-gray-700 py-2.5 rounded-xl text-[9px] font-bold uppercase tracking-widest hover:border-black hover:text-black transition flex items-center justify-center gap-1.5"><FileText size={12}/> Download</button>
-                               {canEdit && <button onClick={handleSendInvoiceEmail} className="flex-1 bg-black text-white py-2.5 rounded-xl text-[9px] font-bold uppercase tracking-widest hover:bg-gray-800 transition flex items-center justify-center gap-1.5"><Send size={12}/> Kirim Invoice</button>}
-                            </div>
-                         </div>
-                       )}
-                       {!isTechnician && (
-                         <div className="mb-4 pb-4 border-b border-gray-200">
-                            <p className="text-[9px] font-extrabold text-gray-400 uppercase tracking-widest mb-2">Cetak Ulang</p>
-                            {needsHandoverPrint(selectedTicket) && <p className="text-[10px] font-bold text-amber-700 mb-1.5">Surat serah terima belum tercetak</p>}
-                            <button onClick={() => window.open(handoverUrl(selectedTicket), '_blank')} className="w-full bg-white border border-gray-200 text-gray-700 py-2.5 rounded-xl text-[9px] font-bold uppercase tracking-widest hover:border-black hover:text-black transition flex items-center justify-center gap-1.5"><Printer size={12}/> Surat Serah Terima</button>
-                            <button onClick={() => window.open(labelUrl(selectedTicket), '_blank')} className="mt-1.5 w-full bg-white border border-gray-200 text-gray-700 py-2.5 rounded-xl text-[9px] font-bold uppercase tracking-widest hover:border-black hover:text-black transition flex items-center justify-center gap-1.5"><Printer size={12}/> Label Unit</button>
-                         </div>
-                       )}
-      </section>
-      <section className="bg-white border border-gray-200/80 rounded-2xl p-4 [&>*:last-child]:mb-0 [&>*:last-child]:pb-0 [&>*:last-child]:border-b-0">
-        <h3 className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-3">Waktu</h3>
-                       <div className="mb-4 pb-4 border-b border-gray-200">
-                          <TicketStageTimes ticket={selectedTicket} />
-                       </div>
-                       <div className="mb-4 pb-4 border-b border-gray-200">
-                          <p className="text-[9px] font-extrabold text-gray-400 uppercase tracking-widest mb-1">Tiket Dibuat Pada</p>
-                          <p className="text-xs font-bold text-black">{getFullDate(selectedTicket.createdAt)}</p>
-                       </div>
-      </section>
-                       {canEdit && !isTechnician && !['Closed', 'Cancelled'].includes(selectedTicket.status) && (
-                         <div className="bg-white border border-gray-200/80 rounded-2xl p-4 flex items-center justify-between gap-3">
-                            <div>
-                               <p className="text-[9px] font-extrabold text-gray-400 uppercase tracking-widest mb-1">Prioritas / Garansi</p>
-                               <p className="text-xs font-bold text-gray-500">Didahulukan di antrean. Biaya tetap dari rincian per item.</p>
-                            </div>
-                            <button
-                              onClick={handleTogglePriorityWarranty}
-                              className={`relative w-11 h-6 rounded-full transition-colors shrink-0 ${selectedTicket.isPriority ? 'bg-red-500' : 'bg-gray-200'}`}
-                              title={selectedTicket.isPriority ? 'Cabut tanda Prioritas/Garansi' : 'Tandai Prioritas/Garansi'}
-                            >
-                              <span className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform ${selectedTicket.isPriority ? 'translate-x-5' : ''}`}/>
-                            </button>
-                         </div>
-                       )}
+    </>
+  );
+
+  const infoPanel = (
+    <div className="p-4 space-y-3.5 bg-[#F8FAFC]">
+      {primaryInfoCards}
+      {secondaryInfoCards}
     </div>
   );
 
@@ -1729,213 +1247,91 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
     : selectedTicket?.unclaimedPolicyAcceptedVia === 'online_form' ? { label: 'Customer setuju lewat form online', tone: 'green' }
     : { label: 'Customer belum menjawab', tone: 'amber' };
 
+  // Dibuka dari menu ⋯ kartu: langsung tampilkan form edit yang dipilih.
+  const initialEditApplied = useRef(false);
+  useEffect(() => {
+    if (!initialEdit || initialEditApplied.current || !selectedTicket || readOnly) return;
+    initialEditApplied.current = true;
+    const t = selectedTicket;
+    if (initialEdit === 'customer') { setCustomerInfoDraft({ name: t.userName || '', email: t.userEmail || '', phone: t.phone || '' }); setEditingCustomerInfo(true); }
+    else if (initialEdit === 'product') { setProductDraft(t.productName || ''); setEditingProduct(true); }
+    else if (initialEdit === 'sn') { setSerialNumberDraft(t.serialNumber && t.serialNumber !== '-' ? t.serialNumber : (t.snReference?.sn || '')); setEditingSerialNumber(true); }
+    else if (initialEdit === 'issue') { setIssueDraft(t.issueSummary || ''); setEditingIssue(true); }
+    else if (initialEdit === 'diagnosis') { setTechNotesDraft(t.techNotes || ''); setEditingTechNotes(true); }
+    else if (initialEdit === 'notes') { setInternalNotesDraft(t.internalNotes || ''); setEditingInternalNotes(true); }
+  }, [initialEdit, selectedTicket, readOnly]);
+
   const tabClass = (active: boolean, activeClass: string) =>
-    `px-3.5 py-2 rounded-full text-[10px] font-extrabold uppercase tracking-widest transition flex items-center gap-1.5 shrink-0 ${active ? activeClass : 'text-gray-500 hover:bg-gray-100'}`;
+    `px-3.5 py-2 rounded-full text-xs font-bold transition flex items-center gap-1.5 shrink-0 min-h-[36px] ${active ? activeClass : 'text-gray-500 hover:bg-gray-100'}`;
 
   if (!selectedTicket) return null;
 
   return (
     <div className="h-full min-h-0 flex flex-col bg-[#F8FAFC]">
       {ticketActions.modals}
-      {typeof document !== 'undefined' && createPortal(<>
-      {reportModal.isOpen && (
-        <div className="svc-mobile fixed inset-0 z-[200] bg-black/60 backdrop-blur-sm flex items-end md:items-center justify-center md:p-4">
-          <div className="bg-white p-8 max-md:p-5 max-md:pb-[calc(1.25rem+env(safe-area-inset-bottom))] rounded-3xl max-md:rounded-b-none max-md:max-w-none max-md:max-h-[92dvh] max-md:overflow-y-auto max-w-md w-full shadow-2xl relative">
-            <button onClick={() => setReportModal({isOpen: false, techNotes: '', parts: []})} className="absolute top-5 right-5 text-gray-400 hover:text-black"><X size={20} /></button>
-            <div className="w-16 h-16 bg-orange-50 text-orange-600 rounded-full flex items-center justify-center mx-auto mb-4"><Package size={32}/></div>
-            <h3 className="text-xl font-extrabold mb-2 uppercase tracking-widest text-center text-black">Butuh Sparepart</h3>
-            <p className="text-gray-500 mb-2 text-sm text-center">Unit belum bisa dibenerin sekarang — tulis sparepart yang dibutuhkan untuk dibaca Admin.</p>
-            <div className="space-y-4 mb-8 mt-4">
-              <textarea
-                rows={4}
-                placeholder="Contoh: Baterai kembung, butuh ganti unit Baterai..."
-                value={reportModal.techNotes}
-                onChange={(e) => setReportModal({...reportModal, techNotes: e.target.value})}
-                className="w-full px-5 py-4 bg-gray-50 border border-gray-200 rounded-2xl text-sm font-medium focus:outline-none focus:border-black resize-none"
-              ></textarea>
-              <div>
-                <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 mb-1.5 block">Tag Sparepart (Opsional)</label>
-                <SparepartTagPicker
-                  tags={reportModal.parts}
-                  onChange={(parts) => setReportModal({ ...reportModal, parts })}
-                  spareparts={spareparts}
-                />
-              </div>
-            </div>
-            <div className="flex gap-3">
-               <button onClick={() => setReportModal({isOpen: false, techNotes: '', parts: []})} className="flex-1 py-3.5 bg-gray-100 text-gray-600 text-[10px] font-bold uppercase tracking-widest rounded-xl hover:bg-gray-200 transition">Batal</button>
-               <button onClick={submitTechReport} disabled={!reportModal.techNotes.trim()} className="flex-1 py-3.5 bg-blue-600 text-white text-[10px] font-bold uppercase tracking-widest rounded-xl hover:bg-blue-700 transition disabled:opacity-50">Kirim ke Admin</button>
-            </div>
-          </div>
-        </div>
+      {localProcessModalOpen && (
+        <ProcessTicketModal
+          ticket={selectedTicket}
+          agent={agent}
+          workspaceScope={workspaceScope}
+          readOnly={readOnly}
+          onClose={() => setLocalProcessModalOpen(false)}
+          onOpenInfo={() => setChatTab('info')}
+          onOpenChat={() => setChatTab(isTechnician ? 'internal' : 'customer')}
+        />
       )}
 
-      {rejectWarrantyModal.isOpen && (
-        <div className="svc-mobile fixed inset-0 z-[200] bg-black/60 backdrop-blur-sm flex items-end md:items-center justify-center md:p-4">
-          <div className="bg-white p-8 max-md:p-5 max-md:pb-[calc(1.25rem+env(safe-area-inset-bottom))] rounded-3xl max-md:rounded-b-none max-md:max-w-none max-md:max-h-[92dvh] max-md:overflow-y-auto max-w-sm w-full shadow-2xl relative">
-            <button onClick={() => setRejectWarrantyModal({isOpen: false, notes: ''})} className="absolute top-5 right-5 text-gray-400 hover:text-black"><X size={20} /></button>
-            <div className="w-16 h-16 bg-red-50 text-red-600 rounded-full flex items-center justify-center mx-auto mb-4"><ShieldAlert size={32}/></div>
-            <h3 className="text-xl font-extrabold mb-2 uppercase tracking-widest text-center text-black">Tolak Garansi</h3>
-            <div className="mb-6 mt-4">
-              <textarea rows={3} placeholder="Alasan penolakan..." value={rejectWarrantyModal.notes} onChange={(e) => setRejectWarrantyModal({...rejectWarrantyModal, notes: e.target.value})} className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-sm font-medium focus:outline-none focus:border-red-500 resize-none"></textarea>
-            </div>
-            <div className="flex gap-3">
-               <button onClick={() => setRejectWarrantyModal({isOpen: false, notes: ''})} className="flex-1 py-3 bg-gray-100 text-gray-600 text-[10px] font-bold uppercase tracking-widest rounded-xl hover:bg-gray-200 transition">Batal</button>
-               <button onClick={submitRejectWarranty} className="flex-1 py-3 bg-red-600 text-white text-[10px] font-bold uppercase tracking-widest rounded-xl hover:bg-red-700 transition ">Tolak</button>
-            </div>
-          </div>
-        </div>
-      )}
-      {/* MODAL PILIHAN METODE PENGAMBILAN (Repair Selesai / Void / Part Discontinued) */}
-      {pickupModal.isOpen && (() => {
-        const hidesDifficulty = pickupModal.outcome === 'VOID' || pickupModal.outcome === 'PART_DISCONTINUED';
-        const isValidForOutcome =
-          (pickupModal.outcome === 'VOID' && !!pickupModal.voidReason.trim()) ||
-          (pickupModal.outcome === 'NEEDS_PRICING' && !!pickupModal.diagnosisNotes.trim() && !!selectedDifficulty) ||
-          (pickupModal.outcome === 'PART_DISCONTINUED') ||
-          (pickupModal.outcome === 'REPAIR' && !!selectedDifficulty && !!pickupModal.diagnosisNotes.trim());
-        const closeModal = () => { setPickupModal({ isOpen: false, outcome: 'REPAIR', partNote: '', voidReason: '', diagnosisNotes: '', parts: [] }); setSelectedDifficulty(null); };
-        return (
-        <div className="svc-mobile fixed inset-0 z-[200] bg-black/60 backdrop-blur-sm flex items-end md:items-center justify-center md:p-4">
-          <div className="bg-white p-8 max-md:p-5 max-md:pb-[calc(1.25rem+env(safe-area-inset-bottom))] rounded-3xl max-md:rounded-b-none max-md:max-w-none max-md:max-h-[92dvh] max-md:overflow-y-auto max-w-sm w-full shadow-2xl relative">
-            <button onClick={closeModal} className="absolute top-5 right-5 text-gray-400 hover:text-black"><X size={20} /></button>
-            <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 ${pickupModal.outcome === 'VOID' ? 'bg-gray-100 text-gray-500' : pickupModal.outcome === 'PART_DISCONTINUED' ? 'bg-orange-50 text-orange-500' : pickupModal.outcome === 'NEEDS_PRICING' ? 'bg-blue-50 text-blue-600' : 'bg-green-50 text-green-600'}`}>
-              {pickupModal.outcome === 'VOID' ? <Ban size={32}/> : pickupModal.outcome === 'PART_DISCONTINUED' ? <ShieldAlert size={32}/> : pickupModal.outcome === 'NEEDS_PRICING' ? <FileText size={32}/> : <CheckCircle2 size={32}/>}
-            </div>
-            <h3 className="text-xl font-extrabold mb-1 uppercase tracking-widest text-center text-black">{pickupModal.outcome === 'VOID' ? 'Tandai Void' : pickupModal.outcome === 'PART_DISCONTINUED' ? 'Part Discontinued' : pickupModal.outcome === 'NEEDS_PRICING' ? 'Lapor Diagnosa' : 'Repair Selesai!'}</h3>
-            {pickupModal.outcome === 'VOID' ? (
-              <p className="text-[10px] font-bold text-gray-600 text-center mb-4 bg-gray-100 border border-gray-200 rounded-xl px-3 py-2">
-                Kategori otomatis <b>1 · Gampang</b>. Isi hasil pemeriksaan di bawah — ini yang bakal muncul di invoice, jadi tulis temuan aslinya (bukan cuma &quot;tidak ada kerusakan&quot;).
-              </p>
-            ) : pickupModal.outcome === 'PART_DISCONTINUED' ? (
-              <p className="text-[10px] font-bold text-orange-700 text-center mb-4 bg-orange-50 border border-orange-200 rounded-xl px-3 py-2">
-                Sparepart yang dibutuhkan sudah tidak diproduksi/tidak tersedia — perbaikan tidak bisa dilakukan. Kategori otomatis <b>1 · Gampang</b>.
-              </p>
-            ) : pickupModal.outcome === 'NEEDS_PRICING' ? (
-              <p className="text-[10px] font-bold text-blue-700 text-center mb-4 bg-blue-50 border border-blue-100 rounded-xl px-3 py-2">
-                Unit sudah diperbaiki — tulis diagnosa & sparepart yang dipakai buat Admin ajukan harga ke pelanggan.
-              </p>
-            ) : (
-              <p className="text-[10px] font-bold text-emerald-700 text-center mb-4 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
-                Unit selesai diperbaiki & siap dikembalikan. Wajib tulis diagnosa/tindakan pengerjaan di bawah.
-              </p>
-            )}
-
-            {pickupModal.outcome === 'VOID' && (
-              <div className="mb-4">
-                <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 mb-1.5 block">Alasan / Hasil Pemeriksaan</label>
-                <textarea
-                  value={pickupModal.voidReason}
-                  onChange={e => setPickupModal(prev => ({ ...prev, voidReason: e.target.value }))}
-                  rows={3}
-                  placeholder="Cth: Sudah dicek menyeluruh, konektor charging sempat kotor debu — dibersihkan, tidak ada kerusakan komponen."
-                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-xs font-bold outline-none focus:border-gray-400 resize-none"
-                />
-              </div>
-            )}
-
-            {pickupModal.outcome === 'PART_DISCONTINUED' && (
-              <div className="mb-4">
-                <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 mb-1.5 block">Nama Part (Opsional)</label>
-                <input
-                  type="text"
-                  value={pickupModal.partNote}
-                  onChange={e => setPickupModal(prev => ({ ...prev, partNote: e.target.value }))}
-                  placeholder="Cth: Driver Unit Kiri"
-                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-xs font-bold outline-none focus:border-orange-400"
-                />
-              </div>
-            )}
-
-            {pickupModal.outcome === 'NEEDS_PRICING' && (
-              <div className="mb-4">
-                <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 mb-1.5 block">Catatan Teknisi / Sparepart</label>
-                <textarea
-                  value={pickupModal.diagnosisNotes}
-                  onChange={e => setPickupModal(prev => ({ ...prev, diagnosisNotes: e.target.value }))}
-                  rows={3}
-                  placeholder="Contoh: Baterai kembung, sudah diganti unit Baterai baru..."
-                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-xs font-bold outline-none focus:border-blue-400 resize-none"
-                />
-              </div>
-            )}
-
-            {pickupModal.outcome === 'REPAIR' && (
-              <div className="mb-4">
-                <label className="text-[10px] font-black uppercase tracking-widest text-gray-700 mb-1.5 flex items-center justify-between">
-                  <span>Diagnosa / Tindakan Perbaikan <span className="text-red-500">*</span></span>
-                  <span className="text-[9px] text-red-500 font-bold uppercase">Wajib Diisi</span>
-                </label>
-                <textarea
-                  value={pickupModal.diagnosisNotes}
-                  onChange={e => setPickupModal(prev => ({ ...prev, diagnosisNotes: e.target.value }))}
-                  rows={3}
-                  placeholder="Tuliskan temuan diagnosa dan tindakan perbaikan yang telah dilakukan..."
-                  className="w-full border-2 border-emerald-200 rounded-xl px-3 py-2.5 text-xs font-bold outline-none focus:border-emerald-500 resize-none bg-emerald-50/20"
-                />
-              </div>
-            )}
-
-            {(pickupModal.outcome === 'NEEDS_PRICING' || pickupModal.outcome === 'REPAIR') && (
-              <div className="mb-4">
-                <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 mb-1.5 block">Tag Sparepart yang Dipakai (Opsional)</label>
-                <SparepartTagPicker
-                  tags={pickupModal.parts}
-                  onChange={(parts) => setPickupModal(prev => ({ ...prev, parts }))}
-                  spareparts={spareparts}
-                />
-              </div>
-            )}
-
-            {!hidesDifficulty && (
-              <div className="mb-6">
-                <span className="text-[10px] font-black uppercase tracking-widest text-gray-500 mb-2 block">Kategori Kesulitan</span>
-                <div className="grid grid-cols-3 gap-2">
-                  {DIFFICULTY_OPTIONS.map(opt => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => setSelectedDifficulty(opt.value)}
-                      className={`py-2.5 rounded-xl text-[11px] font-bold uppercase tracking-widest border-2 transition ${selectedDifficulty === opt.value ? 'bg-black text-white border-black' : 'bg-white text-gray-500 border-gray-200 hover:border-gray-400'}`}
-                    >
-                      {opt.value} · {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <button
-              onClick={handleSubmitOutcome}
-              disabled={!isValidForOutcome}
-              className="w-full py-4 bg-black text-white font-black text-sm uppercase tracking-widest rounded-2xl hover:bg-gray-800 transition disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              <Send size={16} /> Kirim ke Front Desk
-            </button>
-            <p className="text-[9px] text-gray-400 text-center mt-3">Pelanggan belum dikabari — Front Desk yang akan konfirmasi, pilih ambil/kirim ke toko, &amp; set Ready.</p>
-            <button onClick={closeModal} className="w-full py-3 bg-gray-100 text-gray-600 text-[10px] font-bold uppercase tracking-widest rounded-xl hover:bg-gray-200 transition mt-4">Batal</button>
-          </div>
-        </div>
-        );
-      })()}
-      </>, document.body)}
-
-      <header className={`bg-white border-b border-gray-100 flex items-start justify-between gap-3 shrink-0 ${layout === 'drawer' ? 'p-4' : 'p-4 lg:px-6'}`}>
-        <div className="flex items-start gap-2 min-w-0">
+      <header className={`bg-white border-b ${variant === 'desk' ? 'border-gray-200 px-5 py-3 max-md:px-3' : `border-gray-100 ${layout === 'drawer' ? 'p-4' : 'p-4 lg:px-6'}`} flex items-start justify-between gap-3 shrink-0`}>
+        <div className="flex items-start gap-2.5 min-w-0">
           {onBack && <button onClick={onBack} aria-label="Kembali" className="md:hidden p-1.5 -ml-1.5 text-gray-400 hover:text-black rounded-lg transition shrink-0"><ChevronLeft size={22} /></button>}
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 flex-wrap mb-1">
-              <span className="text-[10px] font-mono font-black text-gray-400 tracking-wider" title={`Dibuat: ${getFullDate(selectedTicket.createdAt)}`}>#{selectedTicket.id}</span>
-              <span className="bg-black text-white text-[8px] px-2 py-0.5 rounded-full font-bold uppercase tracking-widest">{selectedTicket.status}</span>
-              {selectedTicket.isExchange && <span className="bg-amber-500 text-white text-[8px] px-2 py-0.5 rounded-full font-bold uppercase tracking-widest">Tukar Baru</span>}
-              {selectedTicket.isPriority && <span className="bg-red-50 text-red-600 border border-red-100 text-[8px] px-2 py-0.5 rounded-full font-black uppercase tracking-widest">Prioritas</span>}
-              {selectedTicket.mark && getMark(selectedTicket.mark) && <span className={`text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full border ${MARK_COLORS[getMark(selectedTicket.mark)?.color] || MARK_COLORS.gray}`}>{getMark(selectedTicket.mark)?.name}</span>}
+          {variant === 'desk' ? (
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-sm font-extrabold text-gray-900 truncate">{selectedTicket.productName || 'Perangkat Servis'}</h2>
+                <span className="bg-gray-900 text-white text-[11px] px-2.5 py-0.5 rounded-full font-bold shrink-0">{selectedTicket.status}</span>
+                {selectedTicket.voidCheck && <span className="bg-slate-900 text-white text-[10px] px-1.5 py-0.5 rounded font-bold shrink-0">VOID</span>}
+                {selectedTicket.partDiscontinued && <span className="bg-rose-600 text-white text-[10px] px-1.5 py-0.5 rounded font-bold shrink-0">DISCONT</span>}
+                {selectedTicket.noFaultFound && <span className="bg-teal-600 text-white text-[10px] px-1.5 py-0.5 rounded font-bold shrink-0">UNIT AMAN</span>}
+                {selectedTicket.isExchange && <span className="bg-amber-500 text-white text-[10px] px-2 py-0.5 rounded-full font-bold shrink-0">Tukar Baru</span>}
+                {selectedTicket.isPriority && <span className="bg-rose-50 text-rose-700 border border-rose-200 text-[10px] px-2 py-0.5 rounded-full font-bold shrink-0">Prioritas</span>}
+              </div>
+              <p className="text-xs text-gray-500 truncate">
+                <span className="font-mono text-gray-400" title={`Dibuat: ${getFullDate(selectedTicket.createdAt)}`}>#{selectedTicket.id}</span>
+                {' · '}
+                <span className="font-semibold text-gray-700">{selectedTicket.userName || 'Pelanggan'}</span>
+                {selectedTicket.phone ? ` · ${selectedTicket.phone}` : ''}
+                {selectedTicket.location ? ` · ${getStoreName(selectedTicket.location)}` : ''}
+              </p>
             </div>
-            <h2 className="text-sm font-black text-black truncate">{selectedTicket.userName || 'Pelanggan'}</h2>
-            <p className="text-[11px] font-semibold text-gray-500 truncate">{selectedTicket.productName}{selectedTicket.location ? ` · ${getStoreName(selectedTicket.location)}` : ''}</p>
-          </div>
+          ) : (
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap mb-1">
+                <span className="text-[10px] font-mono font-bold text-gray-400 tracking-wider" title={`Dibuat: ${getFullDate(selectedTicket.createdAt)}`}>#{selectedTicket.id}</span>
+                <span className="bg-black text-white text-xs px-2 py-0.5 rounded-full font-bold">{selectedTicket.status}</span>
+                {selectedTicket.isExchange && <span className="bg-amber-500 text-white text-xs px-2 py-0.5 rounded-full font-bold">Tukar Baru</span>}
+                {selectedTicket.isPriority && <span className="bg-red-50 text-red-600 border border-red-100 text-xs px-2 py-0.5 rounded-full font-bold">Prioritas</span>}
+                {selectedTicket.mark && getMark(selectedTicket.mark) && <span className={`text-xs font-bold px-2 py-0.5 rounded-full border ${MARK_COLORS[getMark(selectedTicket.mark)?.color] || MARK_COLORS.gray}`}>{getMark(selectedTicket.mark)?.name}</span>}
+              </div>
+              <h2 className="text-sm font-bold text-black truncate">{selectedTicket.userName || 'Pelanggan'}</h2>
+              <p className="text-[11px] font-semibold text-gray-500 truncate">{selectedTicket.productName}{selectedTicket.location ? ` · ${getStoreName(selectedTicket.location)}` : ''}</p>
+            </div>
+          )}
         </div>
         <div className="flex items-center gap-1 shrink-0">
+          {headerExtra}
+          {layout === 'drawer' && canEdit && (
+            <button
+              type="button"
+              onClick={() => (onOpenProcess ? onOpenProcess() : setLocalProcessModalOpen(true))}
+              className={`mr-1 px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+                hasUnreadHandoff ? 'bg-gray-900 hover:bg-black text-white shadow-xs' : 'bg-gray-100 hover:bg-gray-200 text-gray-800'
+              }`}
+              title="Buka popup proses perubahan status di tengah"
+            >
+              <ArrowRightCircle size={13} />
+              <span>Proses</span>
+            </button>
+          )}
           {canEdit && selectedTicket.userEmail && (
             <button onClick={handleResendEmail} title="Kirim ulang email notifikasi status ke pelanggan" aria-label="Kirim ulang email" className="p-2 rounded-lg text-gray-400 hover:text-black hover:bg-gray-100 transition"><Send size={15} /></button>
           )}
@@ -1950,32 +1346,148 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
 
       <div className="flex-1 flex overflow-hidden min-h-0">
         <div className="flex-1 flex flex-col overflow-hidden min-w-0">
-          <div className="bg-white/60 backdrop-blur-md border-b border-gray-100 p-2 flex gap-1 overflow-x-auto custom-scrollbar shrink-0 md:justify-center">
-            {!isTechnician && (
-              <button onClick={() => setChatTab('customer')} className={tabClass(chatTab === 'customer', 'bg-black text-white')}><Headphones size={13}/> Pelanggan</button>
-            )}
-            <button onClick={() => setChatTab('internal')} className={tabClass(chatTab === 'internal', 'bg-indigo-600 text-white')}><Wrench size={13}/> Teknisi</button>
-            <button onClick={() => setChatTab('logs')} className={tabClass(chatTab === 'logs', 'bg-gray-200 text-black')}><Activity size={13}/> Logs</button>
-            <button onClick={() => setChatTab('info')} className={`${tabClass(chatTab === 'info', 'bg-black text-white')} ${layout === 'page' ? 'xl:hidden' : ''}`}><HelpCircle size={13}/> Info &amp; Aksi</button>
-          </div>
+          {variant === 'desk' ? (
+            <div className="bg-white border-b border-gray-200 px-5 max-md:px-3 flex items-center gap-5 overflow-x-auto no-scrollbar shrink-0">
+              {([
+                { id: 'process' as const, label: 'Proses Status', dot: hasUnreadHandoff ? 'bg-amber-500' : '' },
+                { id: 'info' as const, label: 'Info & Cetak', dot: '' },
+                ...(!isTechnician ? [{ id: 'customer' as const, label: 'Pelanggan', dot: selectedTicket.unreadAdmin ? 'bg-rose-500' : '' }] : []),
+                { id: 'internal' as const, label: 'Teknisi', dot: selectedTicket.unreadAdminInternal ? 'bg-indigo-500' : '' },
+                { id: 'logs' as const, label: 'Logs', dot: '' },
+              ]).map(tb => (
+                <button
+                  key={tb.id}
+                  type="button"
+                  onClick={() => setChatTab(tb.id)}
+                  className={`py-2.5 text-xs font-bold border-b-2 transition flex items-center gap-1.5 shrink-0 ${
+                    chatTab === tb.id
+                      ? 'border-black text-black'
+                      : 'border-transparent text-gray-500 hover:text-gray-900'
+                  }`}
+                >
+                  <span>{tb.label}</span>
+                  {tb.dot && chatTab !== tb.id && <span className={`w-1.5 h-1.5 rounded-full ${tb.dot} shrink-0`} />}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="bg-white border-b border-gray-100 px-3 py-2 flex gap-1.5 overflow-x-auto custom-scrollbar shrink-0 md:justify-center">
+              {layout === 'page' && (
+                <button onClick={() => setChatTab('process')} className={`${tabClass(chatTab === 'process', 'bg-black text-white')} xl:hidden`}>
+                  <ArrowRightCircle size={13} />
+                  <span>Proses</span>
+                  {hasUnreadHandoff && chatTab !== 'process' && <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />}
+                </button>
+              )}
+              <button onClick={() => setChatTab('info')} className={`${tabClass(chatTab === 'info', 'bg-black text-white')} ${layout === 'page' ? 'xl:hidden' : ''}`}>
+                <SlidersHorizontal size={13} />
+                <span>Info</span>
+              </button>
+              {!isTechnician && (
+                <button onClick={() => setChatTab('customer')} className={tabClass(chatTab === 'customer', 'bg-black text-white')}>
+                  <Headphones size={13} />
+                  <span>Pelanggan</span>
+                  {selectedTicket.unreadAdmin && chatTab !== 'customer' && <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />}
+                </button>
+              )}
+              <button onClick={() => setChatTab('internal')} className={tabClass(chatTab === 'internal', 'bg-indigo-600 text-white')}>
+                <Wrench size={13} />
+                <span>Teknisi</span>
+                {selectedTicket.unreadAdminInternal && chatTab !== 'internal' && <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 shrink-0" />}
+              </button>
+              <button onClick={() => setChatTab('logs')} className={tabClass(chatTab === 'logs', 'bg-gray-200 text-black')}>
+                <Activity size={13} />
+                <span>Logs</span>
+              </button>
+            </div>
+          )}
 
-          {chatTab === 'info' ? (
-            <div className="flex-1 overflow-y-auto custom-scrollbar">{infoPanel}</div>
+          {chatTab === 'process' && variant === 'desk' ? (
+            <div className="flex-1 overflow-y-auto custom-scrollbar bg-[#F8FAFC] p-4 lg:p-5">
+              <div className="max-w-4xl mx-auto">
+                <TicketProcessView
+                  ticket={selectedTicket}
+                  agent={agent}
+                  stores={stores}
+                  spareparts={spareparts}
+                  queueTickets={tickets}
+                  workspaceScope={workspaceScope}
+                  readOnly={readOnly}
+                  layoutMode="split"
+                  onOpenInfo={() => setChatTab('info')}
+                  onOpenChat={() => setChatTab(isTechnician ? 'internal' : 'customer')}
+                />
+              </div>
+            </div>
+          ) : chatTab === 'process' && layout === 'page' ? (
+            <div className="flex-1 overflow-y-auto custom-scrollbar">{processPanel}</div>
+          ) : chatTab === 'info' ? (
+            variant === 'desk' ? (
+              <div className="flex-1 overflow-y-auto custom-scrollbar bg-[#F8FAFC] p-4 lg:p-5">
+                <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                  <div className="lg:col-span-7 space-y-3.5">{primaryInfoCards}</div>
+                  <div className="lg:col-span-5 space-y-3.5">{secondaryInfoCards}</div>
+                </div>
+              </div>
+            ) : (
+              <div className="flex-1 overflow-y-auto custom-scrollbar">{infoPanel}</div>
+            )
           ) : (
             <>
                   <div className="flex-1 overflow-y-auto p-5 max-md:p-3.5 lg:p-8 space-y-6 max-md:space-y-4 custom-scrollbar bg-slate-50/50" ref={scrollRef}>
                     {/* Selalu kelihatan, termasuk di tiket lama yang pesan otomatisnya belum memuat ketentuan. */}
-                    {chatTab === 'customer' && (
-                      <div className={`rounded-2xl border px-4 py-3 ${customerPolicy.tone === 'red' ? 'bg-red-50 border-red-300' : customerPolicy.tone === 'green' ? 'bg-white border-gray-200' : 'bg-amber-50 border-amber-300'}`}>
-                        <p className={`text-[10px] font-black uppercase tracking-widest ${customerPolicy.tone === 'red' ? 'text-red-700' : customerPolicy.tone === 'green' ? 'text-emerald-700' : 'text-amber-800'}`}>
-                          Ketentuan {UNCLAIMED_DAYS} Hari · {customerPolicy.label}
-                        </p>
-                        {selectedTicket.unclaimedPolicyAcceptedVia && selectedTicket.unclaimedPolicyAcceptedVia !== 'online_form' && (
-                          <p className="text-[10px] font-bold text-gray-500 mt-1">Dikonfirmasi staf{selectedTicket.unclaimedPolicyAcceptedBy ? ` (${selectedTicket.unclaimedPolicyAcceptedBy})` : ''} saat serah terima.</p>
-                        )}
-                        <p className="text-[11px] font-medium text-gray-600 leading-relaxed mt-1">{unclaimedPolicyShort()}</p>
-                      </div>
-                    )}
+                    {chatTab === 'customer' && (() => {
+                      const replyPriority = getHumanReplyBadge(selectedTicket);
+                      return (
+                        <>
+                          {replyPriority.active && (
+                            <div className={`rounded-2xl border px-4 py-3 flex items-start justify-between gap-3 ${
+                              replyPriority.level === 'customer_pushed'
+                                ? 'bg-rose-50 border-rose-300 text-rose-950'
+                                : 'bg-amber-50 border-amber-300 text-amber-950'
+                            }`}>
+                              <div className="min-w-0">
+                                <p className="text-xs font-black uppercase tracking-wider">
+                                  {replyPriority.level === 'customer_pushed' ? '🙋 Customer Minta Dijawab Staf' : '🟠 Wajib Dijawab Tim'}
+                                </p>
+                                {replyPriority.reason && (
+                                  <p className="text-[11px] font-semibold mt-0.5 leading-snug">Topik: {replyPriority.reason}</p>
+                                )}
+                                <p className="text-[10px] opacity-80 mt-0.5">Penanda ini otomatis hilang setelah Anda mengirim balasan ke pelanggan.</p>
+                              </div>
+                              {replyPriority.hoursWaiting >= 1 && (
+                                <span className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                                  replyPriority.overdue24h
+                                    ? 'bg-rose-600 text-white'
+                                    : replyPriority.overdue4h
+                                      ? 'bg-amber-500 text-white'
+                                      : 'bg-white/80 text-gray-700 border border-black/10'
+                                }`}>
+                                  Menunggu {replyPriority.hoursWaiting}j
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          {selectedTicket.duplicateHintTicketId && !selectedTicket.mergedIntoTicketId && (
+                            <div className="rounded-2xl border border-fuchsia-300 bg-fuchsia-50 px-4 py-3 text-fuchsia-950">
+                              <p className="text-xs font-black uppercase tracking-wider">🔗 Kemungkinan Tiket Dobel</p>
+                              <p className="text-[11px] font-medium mt-0.5 leading-snug">
+                                Customer &amp; unit yang sama tercatat memiliki tiket aktif <b>#{selectedTicket.duplicateHintTicketId}</b>. Pertimbangkan untuk menggabungkannya lewat tombol <b>Tiket Dobel</b> di Ticket Manager agar chat tidak terpecah dua.
+                              </p>
+                            </div>
+                          )}
+                          <div className={`rounded-2xl border px-4 py-3 ${customerPolicy.tone === 'red' ? 'bg-red-50 border-red-300' : customerPolicy.tone === 'green' ? 'bg-white border-gray-200' : 'bg-amber-50 border-amber-300'}`}>
+                            <p className={`text-xs font-bold ${customerPolicy.tone === 'red' ? 'text-red-700' : customerPolicy.tone === 'green' ? 'text-emerald-700' : 'text-amber-800'}`}>
+                              Ketentuan {UNCLAIMED_DAYS} Hari · {customerPolicy.label}
+                            </p>
+                            {selectedTicket.unclaimedPolicyAcceptedVia && selectedTicket.unclaimedPolicyAcceptedVia !== 'online_form' && (
+                              <p className="text-[10px] font-bold text-gray-500 mt-1">Dikonfirmasi staf{selectedTicket.unclaimedPolicyAcceptedBy ? ` (${selectedTicket.unclaimedPolicyAcceptedBy})` : ''} saat serah terima.</p>
+                            )}
+                            <p className="text-[11px] font-medium text-gray-600 leading-relaxed mt-1">{unclaimedPolicyShort()}</p>
+                          </div>
+                        </>
+                      );
+                    })()}
 
                     {chatTab === 'logs' && (
                       <div>
@@ -1996,24 +1508,24 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
                               </div>
                               <div className={`flex-1 ${isLastLog ? 'pb-1' : 'pb-6'} ${isChatAudit ? `rounded-xl border p-3 ${isChatEdit ? 'bg-amber-50/60 border-amber-200' : 'bg-red-50/60 border-red-200'}` : ''}`}>
                                 {isChatAudit && (
-                                  <span className={`inline-block text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded mb-1.5 ${isChatEdit ? 'bg-amber-100 text-amber-700' : 'bg-red-100 text-red-700'}`}>
+                                  <span className={`inline-block text-xs font-bold px-2 py-0.5 rounded mb-1.5 ${isChatEdit ? 'bg-amber-100 text-amber-700' : 'bg-red-100 text-red-700'}`}>
                                     {isChatEdit ? 'Pesan Diedit' : 'Pesan Dihapus'}
                                   </span>
                                 )}
                                 <p className={`text-xs font-semibold leading-relaxed whitespace-pre-wrap ${isChatEdit ? 'text-amber-900' : isChatDelete ? 'text-red-900' : 'text-gray-700'}`}>{msg.text}</p>
                                 <div className="flex items-center gap-2 mt-1.5 flex-wrap">
-                                  <span className="text-[9px] font-bold text-gray-400 uppercase tracking-widest">
+                                  <span className="text-xs font-bold text-gray-400">
                                     {msg.createdAt && typeof msg.createdAt.toDate === 'function' ? msg.createdAt.toDate().toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Baru saja'}
                                   </span>
                                   {durationSincePrev && (
-                                    <span className="text-[9px] font-bold text-blue-600 bg-blue-50 border border-blue-100 px-1.5 py-0.5 rounded">+{durationSincePrev} dari langkah sebelumnya</span>
+                                    <span className="text-[10px] font-bold text-blue-600 bg-blue-50 border border-blue-100 px-1.5 py-0.5 rounded">+{durationSincePrev} dari langkah sebelumnya</span>
                                   )}
                                 </div>
                               </div>
                             </div>
                           );
                         })}
-                        {logs.length === 0 && <p className="text-center text-[10px] font-bold text-gray-400 uppercase tracking-widest py-8">Belum ada riwayat.</p>}
+                        {logs.length === 0 && <p className="text-center text-xs font-bold text-gray-400 py-8">Belum ada riwayat.</p>}
                       </div>
                     )}
 
@@ -2028,9 +1540,9 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
 
                       if (isSystem) return (
                           <div key={msg.id} className="flex flex-col items-center gap-2 my-6">
-                            <div className="bg-gray-100 text-gray-500 px-5 py-2.5 rounded-full text-[10px] font-bold uppercase tracking-widest border border-gray-200 flex items-center gap-2 max-w-[80%] text-center leading-relaxed"><ShieldCheck size={12} className="shrink-0 text-blue-500"/> {msg.text}</div>
+                            <div className="bg-gray-100 text-gray-500 px-5 py-2.5 rounded-full text-xs font-bold border border-gray-200 flex items-center gap-2 max-w-[80%] text-center leading-relaxed"><ShieldCheck size={12} className="shrink-0 text-blue-500"/> {msg.text}</div>
                             {msg.actionUrl && (
-                              <a href={msg.actionUrl} target="_blank" rel="noreferrer" className="bg-black text-white hover:bg-gray-800 px-4 py-2 rounded-full text-[9px] font-bold uppercase tracking-widest transition">
+                              <a href={msg.actionUrl} target="_blank" rel="noreferrer" className="bg-black text-white hover:bg-gray-800 px-4 py-2 rounded-full text-xs font-bold transition">
                                 {msg.actionLabel || 'Buka'}
                               </a>
                             )}
@@ -2041,9 +1553,9 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
 
                       return (
                         <div key={msg.id} className={`flex gap-3 max-w-[85%] group ${isMe ? 'ml-auto flex-row-reverse' : ''}`}>
-                          <div className="shrink-0 pt-1">{showAvatar ? <div className={`w-8 h-8 rounded-full flex items-center justify-center text-[10px] font-black uppercase border ${isMe ? (chatTab === 'internal' ? (isMsgFromTech ? 'bg-indigo-100 border-indigo-200 text-indigo-700' : 'bg-blue-100 border-blue-200 text-blue-700') : 'bg-black border-black text-white') : 'bg-white border-gray-200 text-gray-600 '}`}>{isMe ? (chatTab === 'internal' ? (isMsgFromTech ? 'TK' : 'CS') : (isTechnician ? 'TK' : 'CS')) : 'PL'}</div> : <div className="w-8 h-8"></div>}</div>
+                          <div className="shrink-0 pt-1">{showAvatar ? <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold border ${isMe ? (msg.isBot ? 'bg-indigo-600 border-indigo-600 text-white' : chatTab === 'internal' ? (isMsgFromTech ? 'bg-indigo-100 border-indigo-200 text-indigo-700' : 'bg-blue-100 border-blue-200 text-blue-700') : 'bg-black border-black text-white') : 'bg-white border-gray-200 text-gray-600 '}`}>{isMe ? (msg.isBot ? 'BOT' : chatTab === 'internal' ? (isMsgFromTech ? 'TK' : 'CS') : (isTechnician ? 'TK' : 'CS')) : 'PL'}</div> : <div className="w-8 h-8"></div>}</div>
                           <div className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
-                             {showAvatar && <span className="text-[9px] font-bold text-gray-400 uppercase tracking-widest mb-1.5 px-1">{msg.senderName}</span>}
+                             {showAvatar && <span className="text-xs font-bold text-gray-400 mb-1.5 px-1">{msg.senderName}{msg.isBot ? ' · Otomatis' : ''}</span>}
 
                              {isEditingThis ? (
                                <div className="w-64">
@@ -2055,8 +1567,8 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
                                    className="w-full p-3 rounded-2xl text-sm border-2 border-black outline-none resize-none"
                                  />
                                  <div className="flex gap-2 mt-1.5 justify-end">
-                                   <button onClick={() => { setEditingMessageId(null); setEditMessageDraft(''); }} className="text-[9px] font-bold uppercase tracking-widest text-gray-400 hover:text-black px-2 py-1">Batal</button>
-                                   <button onClick={handleSaveEditedMessage} className="flex items-center gap-1 text-[9px] font-bold uppercase tracking-widest bg-black text-white px-3 py-1.5 rounded-lg hover:bg-gray-800"><Check size={11}/> Simpan</button>
+                                   <button onClick={() => { setEditingMessageId(null); setEditMessageDraft(''); }} className="text-xs font-bold text-gray-400 hover:text-black px-2 py-1">Batal</button>
+                                   <button onClick={handleSaveEditedMessage} className="flex items-center gap-1 text-xs font-bold bg-black text-white px-3 py-1.5 rounded-lg hover:bg-gray-800"><Check size={11}/> Simpan</button>
                                  </div>
                                </div>
                              ) : (
@@ -2064,7 +1576,7 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
                                  <div className={`p-4 rounded-[1.5rem] text-sm whitespace-pre-wrap leading-relaxed ${msg.deleted ? 'italic text-gray-400 bg-gray-50 border border-gray-100' : isMe ? (chatTab === 'internal' ? (isMsgFromTech ? 'bg-indigo-600 text-white rounded-tr-sm ' : 'bg-blue-600 text-white rounded-tr-sm ') : 'bg-black text-white rounded-tr-sm ') : 'bg-white text-gray-800 rounded-tl-sm border border-gray-100'}`}>
                                     {msg.deleted ? 'Pesan ini telah dihapus' : (msg.fileUrl || msg.imageUrl || msg.image) ? (
                                       <div className="flex flex-col gap-2">
-                                        {msg.text && <span className="mb-1">{msg.text}</span>}
+                                        {msg.text && <span className="mb-1"><FormattedChatText text={msg.text} /></span>}
                                         {(() => {
                                           const mediaUrl = msg.fileUrl || msg.imageUrl || msg.image;
                                           const isVideo = msg.fileType?.startsWith('video/') || isVideoUrl(mediaUrl, msg.fileType);
@@ -2102,18 +1614,18 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
                                           );
                                         })()}
                                       </div>
-                                    ) : (msg.text)}
+                                    ) : (<FormattedChatText text={msg.text} />)}
                                  </div>
                                  {canEdit && isMe && !msg.deleted && !msg.fileUrl && !msg.imageUrl && !msg.image && (
                                    <div className="opacity-0 group-hover:opacity-100 transition flex gap-1 shrink-0">
-                                     <button onClick={() => handleStartEditMessage(msg)} title="Edit pesan" className="w-6 h-6 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 hover:text-black flex items-center justify-center"><Pencil size={11}/></button>
-                                     <button onClick={() => handleDeleteMessage(msg)} title="Hapus pesan" className="w-6 h-6 rounded-full bg-gray-100 hover:bg-red-100 text-gray-500 hover:text-red-600 flex items-center justify-center"><Trash2 size={11}/></button>
+                                     <button aria-label="Edit pesan" onClick={() => handleStartEditMessage(msg)} title="Edit pesan" className="w-6 h-6 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 hover:text-black flex items-center justify-center"><Pencil size={11}/></button>
+                                     <button aria-label="Hapus pesan" onClick={() => handleDeleteMessage(msg)} title="Hapus pesan" className="w-6 h-6 rounded-full bg-gray-100 hover:bg-red-100 text-gray-500 hover:text-red-600 flex items-center justify-center"><Trash2 size={11}/></button>
                                    </div>
                                  )}
                                </div>
                              )}
 
-                             <span className="text-[9px] font-extrabold text-gray-400 uppercase mt-2 px-1">
+                             <span className="text-xs font-bold text-gray-400 mt-2 px-1">
                                 {msg.createdAt && typeof msg.createdAt.toDate === 'function'
                                   ? `${msg.createdAt.toDate().toLocaleDateString('id-ID', {day: '2-digit', month: 'short'})}, ${msg.createdAt.toDate().toLocaleTimeString('id-ID', {hour: '2-digit', minute:'2-digit'})}`
                                   : 'Baru saja'}
@@ -2134,12 +1646,12 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
                       </div>
                     )}
                     {readOnly ? (
-                      <div className="text-center py-4 bg-gray-50 rounded-2xl border border-gray-100"><p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Mode lihat saja — tidak bisa membalas</p></div>
+                      <div className="text-center py-4 bg-gray-50 rounded-2xl border border-gray-100"><p className="text-xs font-bold text-gray-400">Mode lihat saja — tidak bisa membalas</p></div>
                     ) : chatTab === 'logs' ? (
-                      <div className="text-center py-4 bg-gray-50 rounded-2xl border border-gray-100"><p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Logs sistem tidak dapat dibalas</p></div>
+                      <div className="text-center py-4 bg-gray-50 rounded-2xl border border-gray-100"><p className="text-xs font-bold text-gray-400">Logs sistem tidak dapat dibalas</p></div>
                     ) : (
                       <div className="flex items-end gap-3 max-md:gap-2 relative">
-                        <button type="button" onClick={() => fileInputRef.current?.click()} className="w-12 h-12 rounded-full bg-gray-50 border border-gray-200 flex items-center justify-center text-gray-500 hover:bg-gray-100 hover:text-black transition shrink-0" title="Lampirkan File, Gambar, atau Video"><Paperclip size={18} /></button>
+                        <button aria-label="Lampirkan File, Gambar, atau Video" type="button" onClick={() => fileInputRef.current?.click()} className="w-12 h-12 rounded-full bg-gray-50 border border-gray-200 flex items-center justify-center text-gray-500 hover:bg-gray-100 hover:text-black transition shrink-0" title="Lampirkan File, Gambar, atau Video"><Paperclip size={18} /></button>
                         <input type="file" ref={fileInputRef} onChange={handleFileUpload} className="hidden" accept="image/*,video/*,.pdf,.doc,.docx" />
 
                         {/* [+] Dropdown pilihan template chat — muncul begitu diketik "/" (belum
@@ -2153,7 +1665,7 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
                                 onClick={() => handleSelectCommand(cmd)}
                                 className="w-full text-left px-4 py-3 hover:bg-gray-50 transition border-b border-gray-50 last:border-0 flex flex-col gap-0.5"
                               >
-                                <span className="text-xs font-black text-rose-600">{cmd.shortcut}</span>
+                                <span className="text-xs font-bold text-rose-600">{cmd.shortcut}</span>
                                 <span className="text-[11px] text-gray-500 font-medium line-clamp-1">{cmd.text}</span>
                               </button>
                             ))}
@@ -2185,8 +1697,31 @@ export default function TicketWorkspace({ ticket, agent, layout, initialTab, rea
           )}
         </div>
 
-        {layout === 'page' && (
-          <aside className="hidden xl:block w-[380px] shrink-0 border-l border-gray-200 overflow-y-auto custom-scrollbar">{infoPanel}</aside>
+        {layout === 'page' && variant !== 'desk' && (
+          <aside className="hidden xl:flex flex-col w-[380px] shrink-0 border-l border-gray-200 bg-[#F8FAFC] overflow-hidden">
+            <div className="bg-white border-b border-gray-100 p-2 grid grid-cols-2 gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSideTab('process')}
+                className={`py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 ${sideTab === 'process' ? 'bg-black text-white shadow-2xs' : 'text-gray-500 hover:bg-gray-100'}`}
+              >
+                <ArrowRightCircle size={13} />
+                <span>Proses</span>
+                {hasUnreadHandoff && sideTab !== 'process' && <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSideTab('info')}
+                className={`py-2 px-3 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 ${sideTab === 'info' ? 'bg-black text-white shadow-2xs' : 'text-gray-500 hover:bg-gray-100'}`}
+              >
+                <SlidersHorizontal size={13} />
+                <span>Info &amp; Cetak</span>
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto custom-scrollbar">
+              {sideTab === 'process' ? processPanel : infoPanel}
+            </div>
+          </aside>
         )}
       </div>
     </div>

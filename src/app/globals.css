@@ -320,3 +320,16 @@ body:not(:has(.admin-shell)) [class*="rounded-"]:not([class*="rounded-full"]):no
   body:has(.kr-buybar) .livechat-fab { bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 60; }
   body:has(.kr-buybar) .livechat-panel { bottom: calc(132px + env(safe-area-inset-bottom)); z-index: 60; }
 }
+
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* Halaman akun di HP: tombol & sapaan live chat naik di atas navbar bawah. */
+@media (max-width: 767px) {
+  body:has(.acct-tabbar) .livechat-fab { bottom: calc(76px + env(safe-area-inset-bottom)); }
+  body:has(.acct-tabbar) .livechat-greet { bottom: calc(76px + env(safe-area-inset-bottom)); }
+  body:has(.acct-tabbar) .livechat-panel { bottom: calc(132px + env(safe-area-inset-bottom)); }
+}
+
+/* Halaman admin setinggi layar (POS) dikurangi navbar atas 56px. */
+.admin-fit .h-screen { height: calc(100dvh - 56px); }

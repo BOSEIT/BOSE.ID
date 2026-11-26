@@ -15,13 +15,13 @@ if (!getApps().length) {
   });
 }
 
-const CRON_SECRET = process.env.CRON_SECRET || 'bose-cron-secret';
+const CRON_SECRET = process.env.CRON_SECRET; // wajib di-set; tanpa default supaya tidak bisa ditebak
 const MAX_HISTORY_POINTS = 90;
 const RATING_DROP_ALERT_THRESHOLD = 0.2; // alert kalau rating turun >= 0.2 poin dari refresh sebelumnya
 
 export async function GET(request: Request) {
   const authHeader = request.headers.get('authorization');
-  if (authHeader !== `Bearer ${CRON_SECRET}`) {
+  if (!CRON_SECRET || authHeader !== `Bearer ${CRON_SECRET}`) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 

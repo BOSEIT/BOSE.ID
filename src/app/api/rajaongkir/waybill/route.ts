@@ -1,53 +1,49 @@
 import { NextResponse } from 'next/server';
 
+// Lacak resi lewat RajaOngkir (Komerce) — memakai RAJAONGKIR_API_KEY yang sama dengan ongkir.
+// Format balasan RajaOngkir sudah sama dengan yang dipakai TrackingTimeline
+// (delivery_status + manifest), jadi diteruskan apa adanya.
 export async function POST(request: Request) {
   try {
-    const { waybill, courier } = await request.json();
+    const { waybill, courier, lastPhone } = await request.json();
 
     if (!waybill || !courier) {
       return NextResponse.json({ error: 'Nomor resi dan kurir wajib dikirim' }, { status: 400 });
     }
 
-    // 1. MENGGUNAKAN URL ENDPOINT KOMERCE TERBARU
-    const apiUrl = `https://api.collaborator.komerce.id/order/api/v1/orders/history-airway-bill?shipping=${courier.toLowerCase()}&airway_bill=${waybill}`;
-
-    // 2. FETCH KE KOMERCE
-    const response = await fetch(apiUrl, {
-      method: 'GET',
-      headers: {
-        'x-api-key': process.env.RAJAONGKIR_API_KEY || '' // Komerce pakai x-api-key
-      }
-    });
-
-    const data = await response.json();
-
-    // 3. MAPPING RESPONSE KOMERCE KE FORMAT FRONTEND KITA
-    if (data.meta && data.meta.code === 200) {
-      const mappedData = {
-        delivery_status: { status: data.data.last_status },
-        manifest: data.data.history.map((item: any) => {
-           // Komerce ngirim "YYYY-MM-DD HH:MM:SS", kita pecah jadi tgl & jam
-           const [datePart, timePart] = item.date.split(' ');
-           return {
-             manifest_code: item.code,
-             manifest_description: item.desc,
-             city_name: item.status, 
-             manifest_date: datePart,
-             manifest_time: timePart
-           }
-        })
-      };
-      
-      return NextResponse.json(mappedData);
-    } else {
-      return NextResponse.json(
-        { error: data.meta?.message || 'Gagal melacak resi di Komerce' }, 
-        { status: 400 }
-      );
+    const apiKey = process.env.RAJAONGKIR_API_KEY;
+    if (!apiKey) {
+      return NextResponse.json({ error: 'Layanan lacak resi belum dikonfigurasi' }, { status: 503 });
     }
 
+    const params = new URLSearchParams({
+      awb: String(waybill).trim(),
+      courier: String(courier).toLowerCase(),
+    });
+    // Sebagian kurir (mis. JNE) meminta 5 digit terakhir HP penerima.
+    const last5 = String(lastPhone || '').replace(/\D/g, '').slice(-5);
+    if (last5.length === 5) params.set('last_phone_number', last5);
+
+    const response = await fetch(`https://rajaongkir.komerce.id/api/v1/track/waybill?${params.toString()}`, {
+      method: 'POST',
+      headers: { Key: apiKey },
+    });
+    const data = await response.json().catch(() => null);
+
+    if (data?.meta?.code === 200 && data.data) {
+      return NextResponse.json({
+        delivery_status: data.data.delivery_status || { status: data.data.summary?.status || '-' },
+        manifest: Array.isArray(data.data.manifest) ? data.data.manifest : [],
+      });
+    }
+
+    const notFound = data?.meta?.code === 404;
+    return NextResponse.json(
+      { error: notFound ? 'Nomor resi belum ditemukan di sistem kurir.' : (data?.meta?.message || 'Gagal melacak resi') },
+      { status: notFound ? 404 : 502 }
+    );
   } catch (error: any) {
-    console.error("❌ [API KOMERCE ERROR]:", error);
+    console.error('[API WAYBILL ERROR]:', error?.message);
     return NextResponse.json({ error: 'Terjadi kesalahan server internal' }, { status: 500 });
   }
 }

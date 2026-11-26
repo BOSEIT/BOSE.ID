@@ -73,7 +73,7 @@ export default function KrAuthPage({ mode, redirect, orderFlow = false, initialT
     try {
       const snap = await getDoc(doc(db, 'users', uid));
       const role = snap.exists() ? snap.data().role : null;
-      return role !== 'ADMIN' && role !== 'SUPERADMIN';
+      return !['ADMIN', 'SUPERADMIN', 'AFTER_SALES', 'TECH', 'SALES', 'CASHIER'].includes(role);
     } catch (e) {
       console.error('Cek role gagal, dianggap pelanggan:', e);
       return true;

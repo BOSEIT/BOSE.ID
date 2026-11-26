@@ -3,6 +3,7 @@ import { doc, updateDoc, addDoc, collection, serverTimestamp } from 'firebase/fi
 import toast from 'react-hot-toast';
 import { PremiumConfirm } from '@/lib/premiumAlert';
 import { canRestoreCancel, restoreFields, restorePreviousStatus, queueStatusFor, type RestoreTarget } from '@/lib/ticketCancel';
+import { buildHandoffSignal } from '@/lib/ticketHandoff';
 
 export { canRestoreCancel };
 
@@ -57,7 +58,19 @@ export async function promptRestoreCancelledTicket(t: any, byName: string): Prom
   try {
     const fields = restoreFields(t, target);
     const msg = customerMessage[target];
-    await updateDoc(doc(db, 'tickets', t.id), { ...fields, unreadCustomer: true, lastMessage: msg });
+    const techRestore = ['In Queue', 'Approved - Ready to Repair', 'On Check', 'In Repair'].includes(String(fields.status || ''));
+    await updateDoc(doc(db, 'tickets', t.id), {
+      ...fields,
+      ...(techRestore ? buildHandoffSignal({
+        target: 'TECH',
+        byRole: 'ADMIN',
+        byName,
+        note: 'Tiket dipulihkan · Kembali ke teknisi',
+        timestampValue: serverTimestamp(),
+      }) : {}),
+      unreadCustomer: true,
+      lastMessage: msg,
+    });
     await addDoc(collection(db, `tickets/${t.id}/messages`), {
       text: msg, senderId: 'system', senderName: 'System Update', isSystem: true, createdAt: serverTimestamp(),
     });

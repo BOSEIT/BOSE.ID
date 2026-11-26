@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { PremiumAlert, PremiumConfirm } from '@/lib/premiumAlert';
 import { useRouter } from 'next/navigation';
 import { auth, db } from '@/lib/firebase';
-import { createUserWithEmailAndPassword, onAuthStateChanged } from 'firebase/auth';
+import { createUserWithEmailAndPassword, onAuthStateChanged, signOut } from 'firebase/auth';
 import { doc, setDoc, getDocs, collection } from 'firebase/firestore';
 
 export default function AdminRegister() {
@@ -55,7 +55,9 @@ export default function AdminRegister() {
         html: `Akun staf berstatus <b>Pending</b> — menunggu persetujuan SUPERADMIN sebelum bisa login.<br><br><b>PIN RETAIL POS: <span style="font-size:1.4em;letter-spacing:0.2em;background:#f4f4f5;padding:2px 8px;border-radius:4px">${generatedPin}</span></b><br><br>Simpan PIN ini sekarang.`,
         icon: 'success',
       });
-      router.push('/admin9726');
+      // Akun masih PENDING: akhiri sesi dulu, jangan dibawa masuk ke dashboard.
+      await signOut(auth);
+      router.push('/admin9726/login');
     } catch (error: any) {
       const msg =
         error.code === 'auth/email-already-in-use' ? 'Email ini sudah terdaftar.' :

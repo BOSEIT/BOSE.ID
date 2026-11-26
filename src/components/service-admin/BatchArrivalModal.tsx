@@ -6,6 +6,8 @@ import { doc, updateDoc, serverTimestamp, addDoc, collection, query, where, getD
 import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { X, Package, CheckCircle2, AlertTriangle, Search, Barcode, Store, Upload, CheckSquare, Square, FileText, Calendar, Clock, ArrowDownUp } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { PremiumConfirm } from '@/lib/premiumAlert';
+import { buildHandoffSignal } from '@/lib/ticketHandoff';
 
 interface BatchArrivalModalProps {
   isOpen: boolean;
@@ -185,10 +187,14 @@ export default function BatchArrivalModal({
 
     // Peringatan jika ada selisih unit dalam toko yang sama (anti barang hilang)
     if (uncheckedInFilter.length > 0 && selectedStore !== 'ALL') {
-      const confirmDiscrepancy = window.confirm(
-        `PERINGATAN SELISIH PAKET:\nAda ${uncheckedInFilter.length} unit dari cabang ini yang BELUM dicentang.\n\nApakah paket memang kurang / ada barang yang belum sampai?\nUnit yang tidak dicentang akan tetap berada dalam status "In Transit to Center".`
-      );
-      if (!confirmDiscrepancy) return;
+      const res = await PremiumConfirm.fire({
+        title: 'Ada selisih paket',
+        html: `Ada <b>${uncheckedInFilter.length} unit</b> dari cabang ini yang belum dicentang.<br/><br/>Apakah paket memang kurang atau ada barang yang belum sampai? Unit yang tidak dicentang tetap berstatus "In Transit to Center".`,
+        icon: 'warning',
+        confirmButtonText: 'Ya, lanjutkan',
+        cancelButtonText: 'Kembali',
+      });
+      if (!res.isConfirmed) return;
     }
 
     setIsSubmitting(true);
@@ -219,6 +225,13 @@ export default function BatchArrivalModal({
           receivedBy: receiverName,
           arrivalNote: note || null,
           arrivalPhotoUrl: photoUrl || null,
+          ...buildHandoffSignal({
+            target: 'TECH',
+            byRole: 'ADMIN',
+            byName: receiverName,
+            note: 'Paket cabang tiba · Masuk antrean',
+            timestampValue: serverTimestamp(),
+          }),
           updatedAt: serverTimestamp(),
           unreadCustomer: true,
           lastMessage: `Perangkat Anda (${t.productName}) telah diterima di Service Center Pusat dan menunggu antrean pengecekan teknisi.`
@@ -341,7 +354,7 @@ export default function BatchArrivalModal({
               </p>
             </div>
           </div>
-          <button
+          <button aria-label="Tutup"
             type="button"
             onClick={onClose}
             className="w-9 h-9 rounded-xl hover:bg-gray-200/60 text-gray-400 hover:text-black flex items-center justify-center transition"

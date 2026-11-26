@@ -3,6 +3,15 @@
 import { useState } from 'react';
 import { Package, Truck, MapPin, CheckCircle } from 'lucide-react';
 
+const COURIER_TRACK_URL: Record<string, string> = {
+  jne: 'https://www.jne.co.id/tracking-package',
+  sicepat: 'https://www.sicepat.com/checkAwb',
+  jnt: 'https://www.jet.co.id/track',
+  anteraja: 'https://anteraja.id/tracking',
+  tiki: 'https://tiki.id/id/tracking',
+  pos: 'https://www.posindonesia.co.id/id/tracking',
+};
+
 export default function TrackingTimeline({ waybill, courier = 'jne' }: { waybill: string, courier?: string }) {
   const [trackingData, setTrackingData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
@@ -24,7 +33,11 @@ export default function TrackingTimeline({ waybill, courier = 'jne' }: { waybill
       if (!response.ok) throw new Error(data.error || 'Gagal melacak resi');
       setTrackingData(data);
     } catch (err: any) {
-      setError(err.message);
+      // Jangan tampilkan pesan teknis (mis. "Invalid Api Key") ke pelanggan.
+      console.error('Lacak resi gagal:', err?.message);
+      setError(/belum ditemukan/i.test(err?.message || '')
+        ? 'Nomor resi belum ditemukan di sistem kurir. Resi baru biasanya baru terbaca beberapa jam setelah paket diserahkan ke kurir.'
+        : 'Riwayat perjalanan paket belum bisa ditampilkan saat ini. Silakan cek nomor resi di situs resmi kurir.');
     } finally {
       setLoading(false);
     }
@@ -48,7 +61,10 @@ export default function TrackingTimeline({ waybill, courier = 'jne' }: { waybill
 
       {error && (
         <div className="bg-red-50 text-red-600 p-3 rounded-md text-sm font-medium mb-4">
-          ❌ {error}
+          {error}
+          {COURIER_TRACK_URL[courier.toLowerCase()] && (
+            <a href={COURIER_TRACK_URL[courier.toLowerCase()]} target="_blank" rel="noopener noreferrer" className="block mt-2 underline font-semibold">Buka situs {courier.toUpperCase()}</a>
+          )}
         </div>
       )}
 

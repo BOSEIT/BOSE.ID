@@ -1,27 +1,32 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo, useDeferredValue, useCallback } from 'react';
+import { useState, useEffect, useRef, useMemo, useDeferredValue, useCallback, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { db, auth, storage } from "@/lib/firebase";
 import { collection, query, onSnapshot, doc, updateDoc, serverTimestamp, addDoc, getDocs, where, getDoc, writeBatch, limit } from 'firebase/firestore';
 import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { MessageSquare, Wrench, Package, ChevronRight, ChevronLeft, ChevronDown, X, CheckCircle2, DollarSign, LayoutList, Kanban, RotateCcw, GripHorizontal, Activity, ShieldCheck, ShieldAlert, Flame, Ban, Plus, Search, UserCheck, Upload, Calendar, Download, AlertTriangle, Eye, Send, Info, Pencil, Archive, Glasses, MoreVertical, Copy, Barcode, Store, Clock, ExternalLink, Zap, Printer, FileText, Mail, Palette } from 'lucide-react';
+import { SlidersHorizontal } from 'lucide-react';
+import { MessageSquare, Wrench, Package, ChevronRight, ChevronLeft, ChevronDown, X, CheckCircle2, DollarSign, LayoutList, Kanban, RotateCcw, GripHorizontal, Activity, ShieldCheck, ShieldAlert, Flame, Ban, Plus, Search, UserCheck, Upload, Calendar, AlertTriangle, AlertCircle, Eye, Send, Info, Pencil, Archive, Glasses, MoreVertical, Copy, Barcode, Store, Clock, ExternalLink, Zap, Printer, FileText, Mail, Palette, Bell, Sparkles } from 'lucide-react';
 import TicketDrawer from './TicketDrawer';
+import ProcessTicketModal from './ProcessTicketModal';
+import EnterpriseServiceDesk from './EnterpriseServiceDesk';
+import type { TicketWorkspaceEdit, TicketWorkspaceTab } from './TicketWorkspace';
+import ColumnGuideModal, { type ColumnGuide } from './ColumnGuideModal';
 import { TicketActionIcon, useTicketActions } from './useTicketActions';
 import { MARK_COLORS } from '@/lib/ticketMarks';
 import { getTicketFlowActions, type TicketAction } from '@/lib/ticketActions';
 import { sendRepairInvoiceEmail, togglePriorityWarranty } from '@/lib/ticketOps';
 import { canOpenChatRoom } from '@/lib/serviceRoles';
 import ColumnFilterChips from './ColumnFilterChips';
+import { Dropdown, MenuItem, MenuLabel, MenuDivider, Chevron } from './ui';
 import { useBoardSwipe, MobileStageTabs, MobileSearchBar, MobileChip, MobileSheet, SheetField, SheetSegmented, SheetToggle } from './MobileBoard';
 import BatchArrivalModal from './BatchArrivalModal';
 import toast from 'react-hot-toast';
 import { isPartApprovalPending } from '@/lib/partApproval';
+import { hasAnyChatNotification, isTicketWaitingHumanReply } from '@/lib/ticketReplyPriority';
 import { PremiumAlert, PremiumConfirm } from '@/lib/premiumAlert';
 import { createClient } from 'next-sanity';
 import ServiceProductAutocomplete from '@/components/ServiceProductAutocomplete';
-import * as XLSX from 'xlsx';
-import { exportUnifiedTicketsExcel } from '@/lib/ticketExportHelper';
 import { normalizePhone } from '@/lib/phone';
 import { UNCLAIMED_DAYS, UNCLAIMED_POLICY_VERSION, unclaimedPolicyShort } from '@/lib/unclaimedPolicy';
 import { handoverUrl, labelUrl, markHandoverPrinted, needsHandoverPrint } from '@/lib/serviceHandover';
@@ -32,6 +37,13 @@ import { AWAITING_UNIT_STATUSES, findActiveTicketsForCustomer, findDuplicatePair
 import { getWAWalkInCreatedMessage } from '@/lib/waMessage';
 import { buildStageTimeFields } from '@/lib/ticketTiming';
 import { outstandingCancelFee } from '@/lib/ticketCancel';
+import { buildHandoffSignal, formatHandoffAgo, getAdminHandoff, handoffTimestampMs, isAdminCompletedReadyTicket, isCostApprovedTicket, isCostPendingTicket, isNoRepairOutcome, isUnreadHandoffFor } from '@/lib/ticketHandoff';
+import { triggerTicketWa } from '@/lib/ticketWaClient';
+import { getTicketAgeDays } from '@/lib/slaCheck';
+import { createViewModeStore, type ServiceViewMode } from '@/lib/serviceDeskHelpers';
+import { isTicketPendingPart } from '@/lib/serviceSummaryMetrics';
+
+const adminViewModeStore = createViewModeStore('admin_ticket_view_mode_v1', 'admin-ticket-view-change', 'kanban');
 
 const sanityClient = createClient({
   projectId: process.env.NEXT_PUBLIC_SANITY_PROJECT_ID || '',
@@ -55,69 +67,112 @@ interface TicketManagementProps {
 type CardAction = { label: string; sublabel?: string; icon: React.ReactNode; variant?: 'danger' | 'warning' | 'accent'; onClick: () => void };
 type CardActionSection = { title: string; items: CardAction[] };
 
+// Label status yang terbaca Front Desk — kolom papan menggabungkan beberapa status, jadi kartu wajib menyebutnya.
+const STATUS_LABELS: Record<string, string> = {
+  'Consultation': 'Konsultasi',
+  'Awaiting Device': 'Menunggu unit',
+  'In Transit to Center': 'Dikirim ke pusat',
+  'In Queue': 'Antre teknisi',
+  'On Check': 'Sedang dicek',
+  'Waiting Pricing': 'Menunggu harga',
+  'Waiting Sparepart': 'Tunggu sparepart',
+  'Waiting Approval': 'Tunggu ACC pelanggan',
+  'Approved - Ready to Repair': 'Siap diperbaiki',
+  'In Repair': 'Sedang diperbaiki',
+  'Cancel Perbaikan': 'Copot part',
+  'Void': 'Void',
+  'Completed': 'Selesai service',
+  'Ready to Pickup': 'Siap diambil',
+  'Ready to Ship': 'Siap dikirim',
+  'Shipped to Store': 'Dikirim ke toko',
+  'Arrived at Store': 'Tiba di toko',
+  'Shipped to Customer': 'Dikirim ke pelanggan',
+  'Waiting Cancel': 'Menunggu batal',
+  'Cancelled - Pending Payment': 'Batal - Tunggu bayar',
+  'Closed': 'Diarsipkan',
+  'Cancelled': 'Dibatalkan',
+};
+const statusLabel = (t: any) => (t.costStatus === 'Offer Rejected' && !['Cancel Perbaikan'].includes(t.status)) ? 'Negosiasi biaya' : (STATUS_LABELS[t.status] || t.status);
+
+type ChipTone = 'neutral' | 'danger' | 'warn' | 'success' | 'info';
+const CHIP_TONES: Record<ChipTone, string> = {
+  neutral: 'bg-gray-100 text-gray-600',
+  danger: 'bg-rose-50 text-rose-700',
+  warn: 'bg-amber-50 text-amber-700',
+  success: 'bg-emerald-50 text-emerald-700',
+  info: 'bg-violet-50 text-violet-700',
+};
+function Chip({ tone = 'neutral', onClick, children }: { tone?: ChipTone; onClick?: () => void; children: React.ReactNode }) {
+  const cls = `inline-flex items-center h-6 px-2 rounded-md text-xs font-semibold ${CHIP_TONES[tone]}`;
+  if (!onClick) return <span className={cls}>{children}</span>;
+  return <button type="button" onClick={(e) => { e.preventDefault(); e.stopPropagation(); onClick(); }} className={`${cls} hover:brightness-95`}>{children}</button>;
+}
+function FilterChip({ label, onClear }: { label: string; onClear: () => void }) {
+  return (
+    <span className="inline-flex items-center gap-1 h-7 pl-2.5 pr-1 rounded-full bg-gray-100 text-xs font-semibold text-gray-700">
+      {label}
+      <button type="button" onClick={onClear} aria-label={`Hapus filter ${label}`} className="w-5 h-5 rounded-full hover:bg-gray-200 flex items-center justify-center"><X size={12} /></button>
+    </span>
+  );
+}
+const DOT_BY_COLUMN: Record<string, string> = {
+  'Consultation': 'bg-blue-400', 'Awaiting Device': 'bg-orange-400', 'Tech Check': 'bg-sky-500',
+  'Cost Approval': 'bg-purple-500', 'Completed': 'bg-emerald-500', 'Void': 'bg-slate-600', 'Ready': 'bg-teal-500', 'Delivery': 'bg-indigo-500',
+};
+const needsReply = hasAnyChatNotification;
+const toMillis = (ts: any): number => {
+  if (!ts) return 0;
+  if (ts.toMillis) return ts.toMillis();
+  if (ts.toDate) return ts.toDate().getTime();
+  const n = new Date(ts).getTime();
+  return isNaN(n) ? 0 : n;
+};
+
+
 export default function TicketManagement({ agent, activeBrandFilter, setActiveTab, setSelectedChatTicketId, readOnly = false }: TicketManagementProps) {
   const [tickets, setTickets] = useState<any[]>([]);
   const [stores, setStores] = useState<any[]>([]); // [+] Buat resolve kode cabang jadi nama toko
   const [marks, setMarks] = useState<any[]>([]); // [+] Mark/label kustom buat tiket Walk-In, dikelola dari System Settings
-  const [viewMode, setViewMode] = useState('kanban');
+  const viewMode = useSyncExternalStore(adminViewModeStore.subscribe, adminViewModeStore.getSnapshot, adminViewModeStore.getServerSnapshot);
+  const setViewMode = (mode: ServiceViewMode) => adminViewModeStore.setMode(mode);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [duplicateModalOpen, setDuplicateModalOpen] = useState(false);
   const [checkInIds, setCheckInIds] = useState<string[]>([]);
   const [legacyInvoiceNumber, setLegacyInvoiceNumber] = useState('');
-  // Panel tiket: tab Info buat lihat detail, tab Pelanggan buat chat.
-  const [panelTicket, setPanelTicket] = useState<{ ticket: any; tab: 'customer' | 'info' } | null>(null);
+  // Center popup khusus PROSES perubahan status (terpisah dari side drawer Info/Pelanggan/Logs).
+  const [processModalTicket, setProcessModalTicket] = useState<any | null>(null);
+  // Panel samping kanan (Drawer): khusus Detail & Dokumen (Info), Chat (Pelanggan), Teknisi, Logs.
+  const [panelTicket, setPanelTicket] = useState<{ ticket: any; tab: TicketWorkspaceTab; edit?: TicketWorkspaceEdit } | null>(null);
+  const [activeColumnGuide, setActiveColumnGuide] = useState<ColumnGuide | null>(null);
+  const setProcessTicket = (ticket: any) => setProcessModalTicket(ticket);
   const setDetailTicket = (ticket: any) => setPanelTicket({ ticket, tab: 'info' });
   const setQuickChatTicket = (ticket: any) => setPanelTicket({ ticket, tab: 'customer' });
+  const openTicketEdit = (ticket: any, edit: TicketWorkspaceEdit) => setPanelTicket({ ticket, tab: 'info', edit });
   const [onlyUnreadFilter, setOnlyUnreadFilter] = useState(false); // [+] Filter tiket dengan pesan pelanggan baru
+  const [focusFilter, setFocusFilter] = useState<'ALL' | 'NEEDS_ADMIN' | 'NEEDS_REPLY' | 'FROM_TECH' | 'COST_APPROVED' | 'COST_PENDING' | 'STALE_30D'>('ALL');
   const [colQuickFilter, setColQuickFilter] = useState<Record<string, string>>({}); // Filter cepat per kolom (Konfirmasi Biaya / Selesai Service)
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 15; 
 
-  // [+] Mode Nyaman / Penglihatan Mata Minus (kartu & tulisan lebih besar, sembunyikan info sekunder)
+  // Kepadatan tampilan: Standar / Nyaman (tulisan & tombol lebih besar). Tersimpan per perangkat.
   const [comfortMode, setComfortMode] = useState(false);
   useEffect(() => {
-    const saved = localStorage.getItem('kanban_comfort_mode');
-    if (saved !== null) setComfortMode(saved === 'true');
+    try { const saved = localStorage.getItem('kanban_comfort_mode'); if (saved !== null) setComfortMode(saved === 'true'); } catch {}
   }, []);
-
   const toggleComfortMode = () => {
     setComfortMode(prev => {
       const next = !prev;
-      localStorage.setItem('kanban_comfort_mode', String(next));
-      return next;
-    });
-  }; 
-
-  // [+] Mode Lite (UI Super Ringan & Cepat: matikan backdrop-blur, ambient orbs, dan bayangan berat)
-  const [liteMode, setLiteMode] = useState(false);
-  useEffect(() => {
-    const saved = localStorage.getItem('kanban_lite_mode');
-    if (saved !== null) setLiteMode(saved === 'true');
-  }, []);
-
-  const toggleLiteMode = () => {
-    setLiteMode(prev => {
-      const next = !prev;
-      localStorage.setItem('kanban_lite_mode', String(next));
+      try { localStorage.setItem('kanban_comfort_mode', String(next)); } catch {}
       return next;
     });
   };
-
-  // [+] Mode Kalem: warna kanban diringkas jadi netral (hitam/abu) + satu aksen merah
-  // khusus yang butuh perhatian (chat baru, ditolak, overdue). Default nyala.
-  const [calmMode, setCalmMode] = useState(true);
+  const [listLimit, setListLimit] = useState(50);
+  // Urutan kartu: prioritas/garansi selalu paling atas, lalu sesuai pilihan ini.
+  const [sortMode, setSortMode] = useState<'oldest' | 'newest' | 'activity'>('oldest');
   useEffect(() => {
-    const saved = localStorage.getItem('kanban_calm_mode');
-    if (saved !== null) setCalmMode(saved === 'true');
+    try { const v = localStorage.getItem('kanban_sort_mode'); if (v === 'oldest' || v === 'newest' || v === 'activity') setSortMode(v); } catch {}
   }, []);
-
-  const toggleCalmMode = () => {
-    setCalmMode(prev => {
-      const next = !prev;
-      localStorage.setItem('kanban_calm_mode', String(next));
-      return next;
-    });
-  };
+  const changeSortMode = (v: 'oldest' | 'newest' | 'activity') => { setSortMode(v); try { localStorage.setItem('kanban_sort_mode', v); } catch {} };
 
   const [searchQuery, setSearchQuery] = useState('');
   const deferredSearch = useDeferredValue(searchQuery);
@@ -173,13 +228,16 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
   }, [actionMenuState]);
 
   const [listStatusFilter, setListStatusFilter] = useState('All'); // [+] Filter kategori khusus tampilan List
-  const [slaBreachOnly, setSlaBreachOnly] = useState(false); // [+] Toggle: tampilkan cuma tiket yang breach SLA
   // STATE WALK-IN TICKET
   const [walkInModal, setWalkInModal] = useState(false);
   const [isSubmittingWalkIn, setIsSubmittingWalkIn] = useState(false);
   // Staff wajib konfirmasi sudah menginformasikan ketentuan unit tidak diambil
   // (lib/unclaimedPolicy) — ini bukti persetujuan pelanggan yang tercatat di tiket.
   const [walkInPolicyAck, setWalkInPolicyAck] = useState(false);
+  // Langkah form Walk-In: 0 Pelanggan, 1 Unit, 2 Garansi, 3 Konfirmasi.
+  const [walkInStep, setWalkInStep] = useState(0);
+  // Dari langkah Unit: pengguna memilih "tambah unit lain" — garansi unit ini diisi dulu, lalu disimpan ke antrean.
+  const [walkInAddAfterWarranty, setWalkInAddAfterWarranty] = useState(false);
   // State untuk Modal Preview Label & Slip Tracking tepat setelah Generate Ticket
   const [createdLabelModal, setCreatedLabelModal] = useState<{
     isOpen: boolean;
@@ -314,36 +372,39 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [walkInForm.product]);
 
+  // Hanya update kategori untuk produk yang SUDAH terdaftar di Master Produk (jangan pernah auto-insert input bebas dari Walk-In).
   const syncProductCategories = (units: { name: string; category: ProductCategory }[]) => {
-    const brand = walkInBrand;
     const seen = new Set<string>();
     units.forEach(({ name, category }) => {
       const key = name.trim().toLowerCase();
       if (!key || !category || seen.has(key)) return;
       seen.add(key);
       const existing = masterProducts.find(p => p.id && p.name.toLowerCase() === key);
-      const write = existing
-        ? (existing.category === category ? null : updateDoc(doc(db, 'service_products', existing.id), { category }))
-        : addDoc(collection(db, 'service_products'), { brand, name: name.trim(), category, createdAt: serverTimestamp() }).then(ref => ref.id);
-      if (!write) return;
-      write.then(newId => {
-        setMasterProducts(prev => {
-          const others = prev.filter(p => p.name.toLowerCase() !== key);
-          const id = typeof newId === 'string' ? newId : existing?.id;
-          return [...others, { ...(existing || { name: name.trim() }), id, category }].sort((a, b) => a.name.localeCompare(b.name));
-        });
-      }).catch(err => console.warn('Gagal simpan kategori ke Master Produk:', err));
+      if (!existing || !existing.id || existing.category === category) return;
+      updateDoc(doc(db, 'service_products', existing.id), { category })
+        .then(() => {
+          setMasterProducts(prev =>
+            prev.map(p => (p.id === existing.id ? { ...p, category } : p))
+          );
+        })
+        .catch(err => console.warn('Gagal simpan kategori ke Master Produk:', err));
     });
+  };
+
+  const isRegisteredMasterProduct = (name: string) => {
+    const key = String(name || '').trim().toLowerCase();
+    return !!key && masterProducts.some(p => p.name.trim().toLowerCase() === key);
   };
 
   // Ganti produk = kategori lama nggak berlaku lagi, biar nggak kebawa ke produk lain.
   const setWalkInProduct = (product: string, sn?: string) => {
     setCategoryAutoFilled(false);
-    setWalkInForm(prev => ({ ...prev, product, productCategory: '', ...(sn !== undefined && { sn }) }));
+    setWalkInForm(prev => ({ ...prev, product: product.toUpperCase(), productCategory: '', ...(sn !== undefined && { sn: sn.toUpperCase() }) }));
   };
 
   const isFirstSnapshot = useRef(true);
   const unreadIdsRef = useRef<Set<string>>(new Set());
+  const adminHandoffIdsRef = useRef<Set<string>>(new Set());
   const knownTicketIdsRef = useRef<Set<string>>(new Set());
   const mountTimeRef = useRef(Date.now());
   const initialLoadedRef = useRef(false);
@@ -353,31 +414,6 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
   // tanpa Shift, jadi orang kepaksa zoom out browser. Ini alternatifnya.
   const boardScrollRef = useRef<HTMLDivElement>(null);
   const { activeIndex, goToColumn, handleBoardScroll } = useBoardSwipe(boardScrollRef);
-  const isPanning = useRef(false);
-  const panStartX = useRef(0);
-  const panScrollLeft = useRef(0);
-  const handleBoardMouseDown = (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest('[draggable="true"]')) return;
-    if (!boardScrollRef.current) return;
-    isPanning.current = true;
-    panStartX.current = e.pageX;
-    panScrollLeft.current = boardScrollRef.current.scrollLeft;
-    boardScrollRef.current.style.cursor = 'grabbing';
-  };
-  const handleBoardMouseMove = (e: React.MouseEvent) => {
-    if (!isPanning.current || !boardScrollRef.current) return;
-    e.preventDefault();
-    boardScrollRef.current.scrollLeft = panScrollLeft.current - (e.pageX - panStartX.current);
-  };
-  const stopBoardPan = () => {
-    isPanning.current = false;
-    if (boardScrollRef.current) boardScrollRef.current.style.cursor = 'grab';
-  };
-  // Tombol panah buat geser papan — pelengkap drag-to-pan, biar nggak harus
-  // ngejar scrollbar tipis di pojok bawah layar.
-  const scrollBoard = (dir: 1 | -1) => {
-    boardScrollRef.current?.scrollBy({ left: dir * 380, behavior: 'smooth' });
-  };
 
   useEffect(() => {
     if (!agent) return;
@@ -405,7 +441,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
       const now = Date.now();
       const isGracePeriod = (now - mountTimeRef.current) < 3000;
 
-      if (initialLoadedRef.current && !isGracePeriod) {
+      if (initialLoadedRef.current && !isGracePeriod && adminViewModeStore.getSnapshot() !== 'desk') {
         snapshot.docChanges().forEach(change => {
           const t: any = { id: change.doc.id, ...change.doc.data() };
           if (change.type === 'added') {
@@ -419,6 +455,9 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
             if (t.unreadAdmin && !unreadIdsRef.current.has(t.id)) {
               playNewTicketSound();
               toast(`💬 Chat Baru: ${t.userName || 'Pelanggan'} (${t.productName || ''})`, { icon: '💬', duration: 5000 });
+            } else if (isUnreadHandoffFor(t, 'ADMIN') && !adminHandoffIdsRef.current.has(t.id)) {
+              playNewTicketSound();
+              toast(`Update ${t.lastHandoffNote || t.status}: ${t.productName || t.userName || t.id}`, { icon: '🔔', duration: 6000 });
             }
           }
         });
@@ -427,6 +466,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
       // Catat semua ID tiket yang sudah ada di memori agar tidak pernah dianggap 'tiket baru' lagi saat reload
       snapshot.docs.forEach(d => knownTicketIdsRef.current.add(d.id));
       unreadIdsRef.current = new Set(snapshot.docs.filter(d => d.data().unreadAdmin).map(d => d.id));
+      adminHandoffIdsRef.current = new Set(snapshot.docs.filter(d => isUnreadHandoffFor({ id: d.id, ...d.data() }, 'ADMIN')).map(d => d.id));
       initialLoadedRef.current = true;
       isFirstSnapshot.current = false;
     }, (err) => console.warn("Tickets sync error:", err.message));
@@ -476,7 +516,9 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
       try {
         const qWarehouse = query(collection(db, "service_products"), where("brand", "==", walkInBrand));
         const warehouseSnap = await getDocs(qWarehouse);
-        const warehouseProducts = warehouseSnap.docs.map(d => ({ id: d.id, name: d.data().name as string, category: (d.data().category || '') as string }));
+        const warehouseProducts = warehouseSnap.docs
+          .filter(d => !d.data().isPartBom)
+          .map(d => ({ id: d.id, name: d.data().name as string, sku: (d.data().sku || '') as string, category: (d.data().category || '') as string }));
 
         let sanityProducts: string[] = [];
         if (walkInBrand === 'Bose') {
@@ -485,7 +527,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
         }
 
         // Entry master (punya id + kategori) menang atas nama dari Sanity yang sama.
-        const byName = new Map<string, { id?: string; name: string; category?: string }>();
+        const byName = new Map<string, { id?: string; name: string; sku?: string; category?: string }>();
         sanityProducts.forEach(name => { if (name) byName.set(name.toLowerCase(), { name }); });
         warehouseProducts.forEach(p => { if (p.name) byName.set(p.name.toLowerCase(), p); });
         const merged = Array.from(byName.values());
@@ -523,9 +565,9 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
           setFoundUnits(units);
           setWalkInForm(prev => ({
             ...prev,
-            name: userData.fullName || userData.firstName || prev.name,
+            name: String(userData.fullName || userData.firstName || prev.name).toUpperCase(),
             phone: userData.mobile || prev.phone,
-            product: units.length > 0 ? units[0].productName : '',
+            product: units.length > 0 ? String(units[0].productName || '').toUpperCase() : '',
           }));
           toast.success("Akun kustomer ditemukan!");
           return;
@@ -552,9 +594,9 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
         setFoundUnits(units);
         setWalkInForm(prev => ({
           ...prev,
-          name: latest.userName || prev.name,
+          name: String(latest.userName || prev.name).toUpperCase(),
           phone: latest.phone || prev.phone,
-          product: units.length > 0 ? units[0].productName : (latest.productName || ''),
+          product: units.length > 0 ? String(units[0].productName || '').toUpperCase() : String(latest.productName || '').toUpperCase(),
         }));
         toast.success(`Riwayat kustomer ditemukan (${sorted.length} tiket sebelumnya)!`);
         return;
@@ -577,7 +619,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
     if (!orderIdInput.trim()) return toast.error("Masukkan Order ID terlebih dahulu.");
     setCheckingWarranty(true);
     try {
-      const res = await fetch(`/api/orders/lookup?orderId=${encodeURIComponent(orderIdInput.trim())}`);
+      const res = await fetch(`/api/orders/lookup?orderId=${encodeURIComponent(orderIdInput.trim())}`, { headers: { Authorization: `Bearer ${await auth.currentUser?.getIdToken()}` } });
       if (!res.ok) {
         setWarrantyInfo({ found: false, inWarranty: false, pendingActivation: false, expiryDate: null, orderId: null, productName: null });
         toast.error("Order ID tidak ditemukan.");
@@ -589,7 +631,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
       const inWarranty = expiryDate ? new Date(expiryDate) > new Date() : false;
       setWarrantyInfo({ found: true, inWarranty, pendingActivation, expiryDate, orderId: order.orderId, productName: order.items?.[0]?.name || null });
       // Auto-fill nama & email dari data order
-      if (order.customerName && !walkInForm.name) setWalkInForm(prev => ({ ...prev, name: order.customerName }));
+      if (order.customerName && !walkInForm.name) setWalkInForm(prev => ({ ...prev, name: String(order.customerName).toUpperCase() }));
       if (order.customerEmail && !walkInForm.email) setWalkInForm(prev => ({ ...prev, email: order.customerEmail }));
     } catch {
       toast.error("Gagal menghubungi server.");
@@ -630,14 +672,44 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
   // Satu PIN dipakai bareng buat SEMUA unit dalam satu pengajuan Walk-In (batch).
   const generatePin = () => Math.floor(100000 + Math.random() * 900000).toString();
 
+  const goNextWalkInStep = () => {
+    if (walkInStep === 0 && !walkInForm.name.trim()) return toast.error('Nama pelanggan wajib diisi.');
+    if (walkInStep === 1) {
+      if (!walkInForm.product) return toast.error('Pilih produk dulu!');
+      if (!isRegisteredMasterProduct(walkInForm.product)) {
+        return toast.error('Produk belum terdaftar di database! Pilih dari daftar database atau tambahkan dulu di Pengaturan > Master Produk.');
+      }
+      if (!currentUnitCategory) return toast.error('Pilih kategori produk (CE / PRO) dulu!');
+      if (!walkInForm.issue.trim()) return toast.error('Isi keluhan dulu!');
+    }
+    if (walkInStep === 2 && warrantySource === 'LEGACY_RECEIPT' && (!purchaseDate || !warrantyProofUrl)) return toast.error('Nota lama wajib isi tanggal beli dan foto nota.');
+    setWalkInStep(v => Math.min(v + 1, 3));
+  };
+
+  // Tombol di langkah Unit: cek isian unit, lalu lanjut ke Garansi untuk unit yang sama sebelum masuk antrean.
+  const startAddAnotherUnit = () => {
+    if (!walkInForm.product) return toast.error('Pilih produk dulu!');
+    if (!isRegisteredMasterProduct(walkInForm.product)) {
+      return toast.error('Produk belum terdaftar di database! Pilih dari daftar database atau tambahkan dulu di Pengaturan > Master Produk.');
+    }
+    if (!currentUnitCategory) return toast.error('Pilih kategori produk (CE / PRO) dulu!');
+    if (!walkInForm.issue.trim()) return toast.error('Isi keluhan dulu!');
+    setWalkInAddAfterWarranty(true);
+    setWalkInStep(2);
+    toast('Isi garansi unit ini, lalu simpan dan tambah unit berikutnya.', { icon: '➕' });
+  };
+
   const handleAddAnotherWalkInUnit = () => {
     if (!walkInForm.product) return toast.error("Pilih produk dulu!");
+    if (!isRegisteredMasterProduct(walkInForm.product)) {
+      return toast.error('Produk belum terdaftar di database! Pilih dari daftar database atau tambahkan dulu di Pengaturan > Master Produk.');
+    }
     if (!walkInForm.issue) return toast.error("Isi kendala dulu!");
     if (!currentUnitCategory) return toast.error("Pilih kategori produk (CE / PRO) dulu!");
     if (warrantySource === 'LEGACY_RECEIPT' && (!purchaseDate || !warrantyProofUrl)) return toast.error("Nota lama wajib isi tanggal beli dan foto nota.");
     setWalkInUnits(prev => [...prev, {
-      productName: walkInForm.product, productCategory: currentUnitCategory, sn: walkInForm.sn, issue: walkInForm.issue, kelengkapan: walkInForm.kelengkapan, unitOrigin: walkInForm.unitOrigin,
-      warrantySource, warrantyInfo, purchaseDate, warrantyProofUrl, legacyInvoiceNumber,
+      productName: walkInForm.product.trim().toUpperCase(), productCategory: currentUnitCategory, sn: walkInForm.sn.trim().toUpperCase(), issue: walkInForm.issue.trim().toUpperCase(), kelengkapan: walkInForm.kelengkapan.trim().toUpperCase(), unitOrigin: walkInForm.unitOrigin,
+      warrantySource, warrantyInfo, purchaseDate, warrantyProofUrl, legacyInvoiceNumber: legacyInvoiceNumber.trim().toUpperCase(),
     }]);
     setWalkInForm(prev => ({ ...prev, product: '', productCategory: '', sn: '', issue: '', kelengkapan: '', unitOrigin: 'DN' }));
     setUseManualProduct(false);
@@ -647,7 +719,9 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
     setPurchaseDate('');
     setWarrantyProofUrl('');
     setLegacyInvoiceNumber('');
-    toast.success("Unit ditambahkan ke antrean.");
+    setWalkInAddAfterWarranty(false);
+    setWalkInStep(1);
+    toast.success("Unit ditambahkan ke antrean. Isi unit berikutnya.");
   };
 
   const handleRemoveQueuedWalkInUnit = (index: number) => {
@@ -683,7 +757,57 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
   const walkInAwaitingTickets = walkInActiveTickets.filter(t => AWAITING_UNIT_STATUSES.includes(t.status));
   const duplicateCount = useMemo(() => findDuplicatePairs(tickets).filter(p => p.strong).length, [tickets]);
 
+  // Draf otomatis: isian Walk-In disimpan di browser supaya tidak hilang saat reload / tab tertutup.
+  const WALKIN_DRAFT_KEY = 'walkin-draft-v1';
+  const draftRestoredRef = useRef(false);
+  useEffect(() => {
+    if (!walkInModal || draftRestoredRef.current) return;
+    draftRestoredRef.current = true;
+    try {
+      const raw = localStorage.getItem(WALKIN_DRAFT_KEY);
+      if (!raw) return;
+      const d = JSON.parse(raw);
+      if (!d || Date.now() - (d.savedAt || 0) > 3 * 24 * 3600 * 1000) { localStorage.removeItem(WALKIN_DRAFT_KEY); return; }
+      if (d.walkInBrand) setWalkInBrand(d.walkInBrand);
+      if (d.walkInForm) setWalkInForm(f => ({
+        ...f,
+        ...d.walkInForm,
+        name: String(d.walkInForm.name || '').toUpperCase(),
+        product: String(d.walkInForm.product || '').toUpperCase(),
+        sn: String(d.walkInForm.sn || '').toUpperCase(),
+        issue: String(d.walkInForm.issue || '').toUpperCase(),
+        kelengkapan: String(d.walkInForm.kelengkapan || '').toUpperCase(),
+      }));
+      if (Array.isArray(d.walkInUnits)) setWalkInUnits(d.walkInUnits);
+      if (d.warrantySource) setWarrantySource(d.warrantySource);
+      setOrderIdInput(String(d.orderIdInput || '').toUpperCase());
+      setPurchaseDate(d.purchaseDate || '');
+      setWarrantyProofUrl(d.warrantyProofUrl || '');
+      setLegacyInvoiceNumber(String(d.legacyInvoiceNumber || '').toUpperCase());
+      setWalkInStep(Math.min(Math.max(d.walkInStep || 0, 0), 3));
+      toast('Draf Walk-In sebelumnya dipulihkan.', { icon: '📝' });
+    } catch { /* storage tidak tersedia / draf rusak: abaikan */ }
+  }, [walkInModal]);
+  useEffect(() => {
+    if (!walkInModal || !draftRestoredRef.current) return;
+    const dirty = !!(walkInForm.name || walkInForm.email || walkInForm.phone || walkInForm.product || walkInForm.sn || walkInForm.issue || walkInUnits.length);
+    const t = setTimeout(() => {
+      try {
+        if (!dirty) { localStorage.removeItem(WALKIN_DRAFT_KEY); return; }
+        localStorage.setItem(WALKIN_DRAFT_KEY, JSON.stringify({ savedAt: Date.now(), walkInBrand, walkInForm, walkInUnits, warrantySource, orderIdInput, purchaseDate, warrantyProofUrl, legacyInvoiceNumber, walkInStep }));
+      } catch { /* abaikan */ }
+    }, 400);
+    return () => clearTimeout(t);
+  }, [walkInModal, walkInBrand, walkInForm, walkInUnits, warrantySource, orderIdInput, purchaseDate, warrantyProofUrl, legacyInvoiceNumber, walkInStep]);
+  const clearWalkInDraft = () => {
+    draftRestoredRef.current = false;
+    setWalkInStep(0);
+    setWalkInAddAfterWarranty(false);
+    try { localStorage.removeItem(WALKIN_DRAFT_KEY); } catch { /* abaikan */ }
+  };
+
   const resetWalkInForm = () => {
+    clearWalkInDraft();
     setCheckInIds([]);
     setLegacyInvoiceNumber('');
     setWalkInModal(false);
@@ -767,6 +891,13 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
 
       const first = existing[0];
       const customerName = first.userName || first.guestName || 'Kak';
+      if (first.phone && !first.createdWaSentAt) {
+        triggerTicketWa({
+          event: 'TICKET_CREATED',
+          ticketId: first.id,
+          ticketIds: existing.map(t => t.id),
+        }).catch(err => console.warn('Gagal kirim auto WA tiket lama:', err));
+      }
       resetWalkInForm();
       setAutoPrint({});
       setCreatedLabelModal({
@@ -793,6 +924,9 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
     e.preventDefault();
     if (!walkInForm.name || !walkInForm.product || !walkInForm.issue) {
       return toast.error("Nama kustomer, produk, dan kendala wajib diisi!");
+    }
+    if (!isRegisteredMasterProduct(walkInForm.product)) {
+      return toast.error("Nama produk tidak ada di database! Pilih dari daftar produk resmi atau tambahkan dulu di Pengaturan > Master Produk.");
     }
     if (!currentUnitCategory) {
       return toast.error("Pilih kategori produk (CE / PRO) dulu!");
@@ -828,17 +962,25 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
       const isAtServiceCenter = !!originStore?.isServiceCenter;
       const initialStatus = isAtServiceCenter ? 'In Queue' : 'In Transit to Center';
 
+      const upperCustomerName = walkInForm.name.trim().toUpperCase();
       // Semua unit yang di-antre + unit yang lagi diisi sekarang — jadi tiket TERPISAH
       // per unit, tapi berbagi 1 PIN & batchId biar cukup lacak/print sekali buat semuanya.
       const allUnits = [...walkInUnits, {
         productName: walkInForm.product, productCategory: currentUnitCategory, sn: walkInForm.sn, issue: walkInForm.issue, kelengkapan: walkInForm.kelengkapan, unitOrigin: walkInForm.unitOrigin,
         warrantySource, warrantyInfo, purchaseDate, warrantyProofUrl, legacyInvoiceNumber,
-      }];
+      }].map(u => ({
+        ...u,
+        productName: String(u.productName || '').trim().toUpperCase(),
+        sn: String(u.sn || '').trim().toUpperCase(),
+        issue: String(u.issue || '').trim().toUpperCase(),
+        kelengkapan: String(u.kelengkapan || '').trim().toUpperCase(),
+        legacyInvoiceNumber: String(u.legacyInvoiceNumber || '').trim().toUpperCase(),
+      }));
       // Customer yang masih punya tiket aktif tetap 1 PIN, walau unitnya beda dan datangnya
       // nggak barengan. Batch tetap baru biar surat & label cuma memuat unit hari ini.
       const pin = sharedPinFor(walkInActiveTickets) || generatePin();
       const batchId = `BATCH-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-      const createdTickets: { id: string; productName: string }[] = [];
+      const createdTickets: { id: string; productName: string; issueSummary: string }[] = [];
 
       // Semua unit ditulis lewat 1 writeBatch — commit-nya all-or-nothing. Sebelumnya
       // tiap unit di-await satu-satu di luar batch: kalau unit ke-3 dari 5 gagal, unit
@@ -855,14 +997,14 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
         const customId = ticketIds[unitIndex];
 
         // Daftarkan unit ke customer_units jika belum ada
-        const isExistingUnit = foundUnits.some(u => u.productName === unit.productName);
+        const isExistingUnit = foundUnits.some(u => String(u.productName || '').toUpperCase() === unit.productName);
         if (!isExistingUnit) {
           step = 'customer_units';
           batch.set(doc(collection(db, "customer_units")), {
             userId: finalUserId,
             pin: pin,
             productName: unit.productName,
-            sn: unit.sn.trim() || '',
+            sn: unit.sn || '',
             createdAt: serverTimestamp()
           });
         }
@@ -890,7 +1032,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
         step = 'tickets (buat tiket utama)';
         batch.set(doc(db, "tickets", customId), {
           userId: finalUserId,
-          userName: walkInForm.name,
+          userName: upperCustomerName,
           userEmail: walkInForm.email.toLowerCase() || 'walkin@store.local',
           phone: walkInForm.phone ? normalizePhone(walkInForm.phone) : '',
           productName: unit.productName,
@@ -919,11 +1061,25 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
           ...(initialStatus === 'In Queue' && {
             techQueuedAt: serverTimestamp(),
             deviceArrivedAt: serverTimestamp(),
-            deviceReceivedBy: agent?.name || 'Front Desk'
+            deviceReceivedBy: agent?.name || 'Front Desk',
+            ...buildHandoffSignal({
+              target: 'TECH',
+              byRole: 'ADMIN',
+              byName: agent?.name || agent?.email || 'Front Desk',
+              note: 'Walk-In masuk antrean servis',
+              timestampValue: serverTimestamp(),
+            }),
           }),
           ...(initialStatus === 'In Transit to Center' && {
             deviceShippedAt: serverTimestamp(),
             inTransitAt: serverTimestamp(),
+            ...buildHandoffSignal({
+              target: 'ADMIN',
+              byRole: 'ADMIN',
+              byName: agent?.name || agent?.email || 'Cabang',
+              note: 'Unit cabang dikirim ke Pusat',
+              timestampValue: serverTimestamp(),
+            }),
           }),
           totalCost: 0,
           unreadAdmin: false,
@@ -941,8 +1097,8 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
         step = 'tickets/messages (pesan pembuka)';
         batch.set(doc(collection(db, `tickets/${customId}/messages`)), {
           text: `${isAtServiceCenter
-            ? `📦 Halo ${walkInForm.name}! Perangkat ${unit.productName} Anda telah kami terima di Service Center dan langsung masuk ke antrean teknisi kami.`
-            : `📦 Halo ${walkInForm.name}! Perangkat ${unit.productName} Anda telah kami terima di Front Desk. Saat ini perangkat sedang dalam proses pengiriman internal menuju Service Center Pusat kami.`} Ketentuan: ${unclaimedPolicyShort()}`,
+            ? `📦 Halo ${upperCustomerName}! Perangkat ${unit.productName} Anda telah kami terima di Service Center dan langsung masuk ke antrean teknisi kami.`
+            : `📦 Halo ${upperCustomerName}! Perangkat ${unit.productName} Anda telah kami terima di Front Desk. Saat ini perangkat sedang dalam proses pengiriman internal menuju Service Center Pusat kami.`} Ketentuan: ${unclaimedPolicyShort()}`,
           senderId: 'system',
           senderName: conciergeName,
           isSystem: true,
@@ -966,13 +1122,11 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
           createdAt: serverTimestamp()
         });
 
-        createdTickets.push({ id: customId, productName: unit.productName });
+        createdTickets.push({ id: customId, productName: unit.productName, issueSummary: unit.issue });
       }
 
       step = 'commit batch';
       await batch.commit();
-
-      toast.success(`${createdTickets.length} tiket berhasil dibuat!`, { id: toastId });
 
       // Tulis balik kategori CE/PRO ke Master Produk (buat baru kalau produknya belum
       // ada di master, mis. nama dari katalog Sanity). Di luar batch & nggak di-await
@@ -990,7 +1144,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
             email: walkInForm.email.trim(),
             ticketId: batchId,
             action: 'WALKIN_CREATED',
-            customerName: walkInForm.name,
+            customerName: upperCustomerName,
             brand: walkInBrand,
             pin,
             units: allUnits.map((u, i) => ({
@@ -1003,9 +1157,17 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
         }).catch(emailErr => console.warn("Gagal mengirim email konfirmasi Walk-In:", emailErr));
       }
 
-      const waCustomerName = walkInForm.name || 'Kak';
+      const waCustomerName = upperCustomerName || 'KAK';
       const waPhone = walkInForm.phone ? normalizePhone(walkInForm.phone) : '';
       const waMessage = getWAWalkInCreatedMessage(waCustomerName, walkInBrand, pin, createdTickets);
+
+      if (waPhone && createdTickets.length > 0) {
+        triggerTicketWa({
+          event: 'TICKET_CREATED',
+          ticketId: createdTickets[0].id,
+          ticketIds: createdTickets.map(t => t.id),
+        }).catch(err => console.warn('Gagal kirim auto WA Walk-In:', err));
+      }
 
       resetWalkInForm();
 
@@ -1055,46 +1217,6 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
     setActiveActionMenuTicketId(ticket.id);
   };
 
-  const handleDragStart = (e: any, ticketId: string) => {
-    e.dataTransfer.setData("ticketId", ticketId);
-  };
-
-  const handleDrop = (e: any, targetColId: string) => {
-    e.preventDefault();
-    if (readOnly) return;
-    const ticketId = e.dataTransfer.getData("ticketId");
-    if (!ticketId) return;
-
-    const ticket = tickets.find(t => t.id === ticketId);
-    if (!ticket) return;
-
-    let action = '';
-    let message = '';
-    let autoMessage = '';
-
-    if (ticket.status === 'Consultation' && targetColId === 'Awaiting Device') {
-       action = 'Awaiting Device';
-       message = 'Terbitkan tiket untuk menunggu kedatangan perangkat?';
-       autoMessage = `🛎️ Tiket perbaikan diterbitkan. Silakan kirimkan perangkat Anda.`;
-    } else if (ticket.status === 'Awaiting Device' && ticket.origin === 'walk_in' && (targetColId === 'Tech Check' || targetColId === 'Area Service')) {
-       // Walk-in dari cabang wajib lewat tombol "Kirim ke Service Center" dulu — nggak
-       // bisa langsung digeser ke Area Teknisi, biar tetap ketrack unit ada di transit.
-       toast.error("Unit Walk-In ini harus dikirim dulu ke Service Center. Pakai tombol 'Kirim ke Service Center' di kartu.");
-       return;
-    } else if (ticket.status === 'Awaiting Device' && (targetColId === 'Tech Check' || targetColId === 'Area Service')) {
-       action = 'In Queue';
-       message = 'Terima unit & teruskan ke antrean teknisi di Area Service?';
-       autoMessage = `📦 Halo ${ticket.userName || 'Pelanggan'}! Perangkat Anda (${ticket.productName}) telah diterima di Service Center Pusat dan saat ini berada di Area Service (menunggu antrean pengecekan teknisi).`;
-    } else if (ticket.status === 'In Transit to Center' && (targetColId === 'Tech Check' || targetColId === 'Area Service')) {
-       action = 'In Queue';
-       message = 'Konfirmasi unit sudah diterima di Service Center Pusat dan masuk ke antrean teknisi?';
-       autoMessage = `📦 Halo ${ticket.userName || 'Pelanggan'}! Perangkat Anda (${ticket.productName}) telah tiba di Service Center Pusat dan saat ini berada di Area Service (menunggu antrean pengecekan teknisi). Kami akan segera mengabarkan perkembangan diagnosanya!`;
-    }
-
-    if (action) ticketActions.run(ticket, { effect: { kind: 'status', action, title: 'Konfirmasi', message, autoMessage } });
-    else toast.error("Geser kartu hanya untuk alur Consultation -> Awaiting Device -> Pengecekan.");
-  };
-
   const getTimeElapsed = (timestamp: any) => {
     if (!timestamp) return '';
     const ms = typeof timestamp === 'string' ? new Date(timestamp).getTime() : (timestamp.toDate ? timestamp.toDate().getTime() : new Date(timestamp).getTime());
@@ -1123,15 +1245,23 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
     };
   };
 
-  // Prioritas/garansi tetap didahulukan; aktivitas terbaru (updatedAt) cuma jadi
-  // tie-breaker DI ANTARA tiket dengan level prioritas yang sama — biar kartu yang
-  // baru ada chat/catatan teknisi naik ke atas tanpa nyerobot tiket prioritas lain.
+  // Update baru dari Teknisi/Customer selalu paling atas agar tidak tenggelam di antrean;
+  // lalu prioritas/garansi dan urutan FIFO/pilihan admin.
   const sortByPriority = (arr: any[]) =>
     [...arr].sort((a, b) => {
+      const unreadDiff = (isUnreadHandoffFor(b, 'ADMIN') ? 1 : 0) - (isUnreadHandoffFor(a, 'ADMIN') ? 1 : 0);
+      if (unreadDiff !== 0) return unreadDiff;
+      if (isUnreadHandoffFor(a, 'ADMIN') && isUnreadHandoffFor(b, 'ADMIN')) {
+        const handoffDiff = handoffTimestampMs(b.lastHandoffAt) - handoffTimestampMs(a.lastHandoffAt);
+        if (handoffDiff !== 0) return handoffDiff;
+      }
       const score = (t: any) => (t.isWarranty ? 2 : 0) + (t.isPriority ? 1 : 0);
       const scoreDiff = score(b) - score(a);
       if (scoreDiff !== 0) return scoreDiff;
-      return (b.updatedAt?.toMillis() || 0) - (a.updatedAt?.toMillis() || 0);
+      const created = (t: any) => toMillis(t.createdAt) || toMillis(t.updatedAt);
+      if (sortMode === 'newest') return created(b) - created(a);
+      if (sortMode === 'activity') return (toMillis(b.updatedAt) || created(b)) - (toMillis(a.updatedAt) || created(a));
+      return created(a) - created(b);
     });
 
   const getSLAInfo = (ticket: any) => {
@@ -1197,24 +1327,124 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
   const columns = [
     { id: 'Consultation', title: 'Konsultasi', statuses: ['Consultation'], icon: MessageSquare, badge: 'bg-blue-100 text-blue-700', border: 'border-blue-200' },
     { id: 'Awaiting Device', title: 'Menunggu Unit', statuses: ['Awaiting Device', 'In Transit to Center'], icon: Package, badge: 'bg-orange-100 text-orange-700', border: 'border-orange-200' },
-    { id: 'Tech Check', title: 'Pengerjaan Teknisi', statuses: ['In Queue', 'On Check', 'Waiting Sparepart', 'Cancel Perbaikan', 'Approved - Ready to Repair', 'In Repair'], icon: Wrench, badge: 'bg-sky-100 text-sky-700', border: 'border-sky-200' },
+    { id: 'Tech Check', title: 'Area Teknisi', statuses: ['In Queue', 'On Check', 'Waiting Sparepart', 'Cancel Perbaikan', 'Approved - Ready to Repair', 'In Repair'], icon: Wrench, badge: 'bg-sky-100 text-sky-700', border: 'border-sky-200' },
     { id: 'Cost Approval', title: 'Konfirmasi Biaya', statuses: ['Waiting Pricing', 'Waiting Approval', 'Waiting Cancel'], icon: DollarSign, badge: 'bg-purple-100 text-purple-700', border: 'border-purple-200' },
-    { id: 'Completed', title: 'Selesai Service', statuses: ['Completed'], icon: CheckCircle2, badge: 'bg-green-100 text-green-700', border: 'border-green-200' },
-    { id: 'Pickup', title: 'Pickup / Pengiriman', statuses: ['Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store', 'Shipped to Customer', 'Cancelled - Pending Payment'], icon: Send, badge: 'bg-teal-100 text-teal-700', border: 'border-teal-200' }
+    { id: 'Completed', title: 'Selesai · Set Ready', statuses: ['Completed'], icon: CheckCircle2, badge: 'bg-emerald-100 text-emerald-700', border: 'border-emerald-200' },
+    { id: 'Void', title: 'Void', statuses: ['Void'], icon: Ban, badge: 'bg-slate-200 text-slate-800', border: 'border-slate-300' },
+    { id: 'Ready', title: 'Siap di Pusat', statuses: ['Ready to Pickup', 'Ready to Ship', 'Cancelled - Pending Payment'], icon: CheckCircle2, badge: 'bg-teal-100 text-teal-700', border: 'border-teal-200' },
+    { id: 'Delivery', title: 'Cabang & Ekspedisi', statuses: ['Shipped to Store', 'Arrived at Store', 'Shipped to Customer'], icon: Send, badge: 'bg-indigo-100 text-indigo-700', border: 'border-indigo-200' },
   ];
 
-  // Helper untuk memetakan tiket ke kolom kanban & list filter admin:
-  // Tiket yang biayanya butuh pricing / approval / negosiasi tolak harga tetap
-  // diposisikan di "Konfirmasi Biaya", meskipun teknisi sudah tandai Completed di meja kerja.
+  const ADMIN_COLUMN_GUIDES: Record<string, ColumnGuide> = {
+    Consultation: {
+      id: 'Consultation',
+      title: 'Konsultasi',
+      owner: 'After Sales & Pelanggan',
+      statuses: ['Consultation'],
+      summary: 'Tiket baru dari pengajuan web sebelum unit fisik diserahkan atau dikirim ke Service Center.',
+      items: [
+        { title: 'Cek Keluhan & Verifikasi Awal', description: 'Tanyakan kronologi kerusakan, pastikan unit sesuai, dan cek klaim garansi (jika ada).' },
+        { title: 'Terbitkan Tiket → Menunggu Unit', description: 'Klik Proses → Terbitkan Tiket setelah pelanggan sepakat mengirim atau membawa unit ke Service Center.' },
+        { title: 'Selesai Konsultasi (Tutup)', description: 'Jika keluhan terselesaikan lewat panduan chat tanpa perbaikan unit, langsung arsipkan ke Closed.' },
+      ],
+    },
+    'Awaiting Device': {
+      id: 'Awaiting Device',
+      title: 'Menunggu Unit',
+      owner: 'Pelanggan / Cabang & Admin Pusat',
+      statuses: ['Awaiting Device', 'In Transit to Center'],
+      summary: 'Tiket sudah terbit dan menunggu perangkat tiba secara fisik di Service Center Pusat.',
+      items: [
+        { title: 'Menunggu Pengiriman Pelanggan (Awaiting Device)', description: 'Pelanggan belum menyerahkan unit. Saat barang datang di Pusat, klik Terima Unit agar masuk ke Antrean Teknisi.' },
+        { title: 'Kirim Internal Cabang ke Pusat (In Transit to Center)', description: 'Unit Walk-In dari cabang sedang dikirim ke Pusat (target transit ≤ 3 hari). Gunakan Terima di Pusat atau Penerimaan Batch saat fisik tiba.' },
+      ],
+    },
+    'Tech Check': {
+      id: 'Tech Check',
+      title: 'Area Teknisi',
+      owner: 'Tim Teknisi (+ Gudang Sparepart)',
+      statuses: ['In Queue', 'On Check', 'Waiting Sparepart', 'Approved - Ready to Repair', 'In Repair', 'Cancel Perbaikan'],
+      summary: 'Unit sedang berada di area bengkel teknisi. Admin tetap dapat memantau SLA, mengedit biaya, atau membatalkan bila diminta pelanggan.',
+      items: [
+        { title: 'Antre & Pengecekan (In Queue / On Check)', description: 'Teknisi mengambil unit sesuai antrean FIFO / Prioritas lalu mendiagnosa kerusakan.' },
+        { title: 'Sudah ACC Biaya (Siap Repair / In Repair)', description: 'Pelanggan sudah menyetujui estimasi harga atau unit garansi — teknisi mengerjakan perbaikan hingga QC.' },
+        { title: 'Tunggu Part ACC & Copot Part (Cancel Perbaikan)', description: 'Tiket menunggu konfirmasi stok sparepart dari Gudang, atau teknisi sedang mencopot part akibat perbaikan dibatalkan.' },
+      ],
+    },
+    'Cost Approval': {
+      id: 'Cost Approval',
+      title: 'Konfirmasi Biaya',
+      owner: 'After Sales & Pelanggan',
+      statuses: ['Waiting Pricing', 'Waiting Approval', 'Waiting Cancel', 'Completed (Perlu Harga)'],
+      summary: 'Memisahkan tiket yang membutuhkan pengajuan harga, persetujuan biaya pelanggan, atau negosiasi penawaran ditolak.',
+      items: [
+        { title: 'Perlu Harga (Needs Pricing)', description: 'Teknisi sudah mengirim diagnosa atau daftar sparepart. After Sales wajib membuka Proses → Ajukan Harga agar penawaran terkirim ke pelanggan.' },
+        { title: 'Menunggu ACC Pelanggan (Waiting Approval)', description: 'Penawaran harga sudah dikirim ke halaman tracking. Pantau chat/WA atau lakukan Revisi / Tarik Pengajuan jika ada koreksi.' },
+        { title: 'Penawaran Ditolak (Offer Rejected)', description: 'Pelanggan menolak estimasi biaya. Negosiasi & Revisi Harga, proses Tukar Baru (jika garansi), atau klik Copot Part (Fix Batal) ke teknisi.' },
+      ],
+    },
+    Completed: {
+      id: 'Completed',
+      title: 'Selesai · Set Ready',
+      owner: 'After Sales (Lemparan Teknisi)',
+      statuses: ['Completed'],
+      summary: 'Hasil akhir pekerjaan teknisi (Selesai Repair, Unit Aman, maupun Part Discontinued) yang siap ditentukan jalur serah terimanya oleh After Sales.',
+      items: [
+        { title: 'Siap Diambil di Pusat (Ready to Pickup)', description: 'Unit diambil langsung di Service Center Pusat — otomatis mengirim Auto WA + info batas pengambilan 3 bulan / 90 hari.' },
+        { title: 'Kirim ke Toko Asal (Ready to Ship)', description: 'Untuk unit cabang agar disiapkan pengiriman balik ke toko asal — otomatis mengirim Auto WA ke pelanggan.' },
+        { title: 'Proses Tukar Baru / Arsipkan Tiket', description: 'Khusus klaim garansi/prioritas yang diganti unit baru, atau arsipkan langsung (Closed) bila serah terima sudah selesai.' },
+      ],
+    },
+    Void: {
+      id: 'Void',
+      title: 'Void',
+      owner: 'After Sales (Lemparan Teknisi / Admin)',
+      statuses: ['Void'],
+      summary: 'Tiket pemeriksaan Void (tidak ada perbaikan / batal tanpa biaya perbaikan) yang perlu diproses serah terimanya ke pelanggan.',
+      items: [
+        { title: 'Set Siap Ambil / Kirim ke Toko Asal', description: 'Atur pengembalian unit Void ke pelanggan di Pusat (Ready to Pickup) atau dikirim ke cabang asal (Ready to Ship).' },
+        { title: 'Tukar Baru / Arsipkan Tiket', description: 'Arsipkan (Closed) jika unit sudah diserahkan atau pengajuan selesai tanpa pengiriman.' },
+      ],
+    },
+    Ready: {
+      id: 'Ready',
+      title: 'Siap di Pusat',
+      owner: 'Front Desk / Kasir Pusat',
+      statuses: ['Ready to Pickup', 'Ready to Ship', 'Cancelled - Pending Payment'],
+      summary: 'Unit siap diserahkan ke pelanggan di Pusat atau dikemas untuk pengiriman. Timer batas pengambilan 90 hari aktif di tahap ini.',
+      items: [
+        { title: 'Diambil Pelanggan (Ready to Pickup)', description: 'Tunggu pelanggan datang ke Pusat. Klik Proses → Serah Terima / Ambil & Bayar untuk foto bukti & konfirmasi pembayaran.' },
+        { title: 'Siap Dikirim (Ready to Ship)', description: 'Klik Kirim ke Toko untuk unit cabang, atau Jadwalkan Kurir Toko / input resi pengiriman ke pelanggan.' },
+        { title: 'Pengembalian Unit Batal (Cancelled - Pending Payment)', description: 'Unit batal servis yang menunggu diambil atau diselesaikan cancel fee-nya sebelum masuk arsip Cancelled.' },
+      ],
+    },
+    Delivery: {
+      id: 'Delivery',
+      title: 'Cabang & Ekspedisi',
+      owner: 'Tim Cabang Toko & Kurir',
+      statuses: ['Shipped to Store', 'Arrived at Store', 'Shipped to Customer'],
+      summary: 'Memantau unit yang sedang dikirim balik ke toko cabang atau langsung melalui ekspedisi ke alamat pelanggan.',
+      items: [
+        { title: 'Dalam Pengiriman ke Toko (Shipped to Store)', description: 'Unit dikirim dari Pusat ke cabang asal. Staf cabang wajib klik Sampai Toko begitu paket diterima (otomatis kirim Auto WA).' },
+        { title: 'Tiba di Toko Cabang (Arrived at Store)', description: 'Unit berada di toko cabang menunggu diambil pelanggan. Lakukan Serah Terima / Ambil & Bayar di kasir cabang.' },
+        { title: 'Dikirim Kurir ke Pelanggan (Shipped to Customer)', description: 'Paket dalam perjalanan via ekspedisi; klik Tutup Tiket setelah konfirmasi diterima pelanggan.' },
+      ],
+    },
+  };
+
+  // Memetakan tiket ke kolom Admin secara tegas:
+  // - Tiket dengan biaya belum ACC / butuh harga / ditolak selalu masuk Konfirmasi Biaya (kecuali sudah di tahap final / Void / Discontinued).
+  // - Waiting Sparepart yang biayanya SUDAH ACC pindah ke Area Teknisi agar terpisah jelas dari yang belum ACC.
+  // - Selesai · Set Ready hanya menampung Completed yang sudah siap diserahkan/set Ready (bukan yang masih nunggu harga).
   const isTicketInAdminColumn = (ticket: any, columnId: string): boolean => {
     if (ticket.status === 'Closed' || ticket.status === 'Cancelled') return false;
 
-    const isCostPending = ['Needs Pricing', 'Awaiting Approval', 'Offer Rejected'].includes(ticket.costStatus);
+    const isCostPending = isCostPendingTicket(ticket);
     const isFinalStage = ['Cancel Perbaikan', 'Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store', 'Shipped to Customer', 'Cancelled - Pending Payment'].includes(ticket.status);
 
     if (columnId === 'Cost Approval') {
       if (isCostPending && !isFinalStage) return true;
-      return ['Waiting Pricing', 'Waiting Approval', 'Waiting Cancel'].includes(ticket.status);
+      return !isNoRepairOutcome(ticket) && ['Waiting Pricing', 'Waiting Approval', 'Waiting Cancel'].includes(ticket.status);
     }
 
     if (isCostPending && !isFinalStage) {
@@ -1224,40 +1454,64 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
     if (columnId === 'Consultation') return ticket.status === 'Consultation';
     if (columnId === 'Awaiting Device') return ['Awaiting Device', 'In Transit to Center'].includes(ticket.status);
     if (columnId === 'Tech Check') return ['In Queue', 'On Check', 'Waiting Sparepart', 'Cancel Perbaikan', 'Approved - Ready to Repair', 'In Repair'].includes(ticket.status);
-    if (columnId === 'Completed') return ticket.status === 'Completed';
-    if (columnId === 'Pickup') return ['Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store', 'Shipped to Customer', 'Cancelled - Pending Payment'].includes(ticket.status);
+    if (columnId === 'Completed') return isAdminCompletedReadyTicket(ticket);
+    if (columnId === 'Void') return ticket.status === 'Void' || (ticket.status === 'Completed' && !!ticket.voidCheck);
+    if (columnId === 'Ready') return ['Ready to Pickup', 'Ready to Ship', 'Cancelled - Pending Payment'].includes(ticket.status);
+    if (columnId === 'Delivery') return ['Shipped to Store', 'Arrived at Store', 'Shipped to Customer'].includes(ticket.status);
 
     return false;
   };
 
-  // Filter cepat di bawah header kolom — tiap tiket masuk tepat satu kelompok.
+  // Filter cepat di bawah header kolom — setiap kolom relevan punya kelompok jelas.
   const COLUMN_QUICK_FILTERS: Record<string, { id: string; label: string; match: (t: any) => boolean }[]> = {
+    'Awaiting Device': [
+      { id: 'transit', label: 'Kirim Cabang', match: t => t.status === 'In Transit to Center' },
+      { id: 'waiting', label: 'Belum Dikirim', match: t => t.status === 'Awaiting Device' },
+    ],
+    'Tech Check': [
+      { id: 'part', label: 'Tunggu Part', match: t => isTicketPendingPart(t) },
+      { id: 'acc', label: 'Sudah ACC', match: t => isCostApprovedTicket(t) },
+      { id: 'cancelPart', label: 'Copot Part', match: t => t.status === 'Cancel Perbaikan' },
+      { id: 'queue', label: 'Antre / Dicek', match: t => ['In Queue', 'On Check', 'In Repair'].includes(t.status) && !isCostApprovedTicket(t) },
+    ],
     'Cost Approval': [
-      { id: 'rejected', label: 'Ditolak', match: t => t.costStatus === 'Offer Rejected' || t.costStatus === 'Rejected' || t.status === 'Waiting Cancel' },
-      { id: 'awaiting', label: 'Tunggu ACC', match: t => !(t.costStatus === 'Offer Rejected' || t.costStatus === 'Rejected' || t.status === 'Waiting Cancel') && (t.costStatus === 'Awaiting Approval' || t.status === 'Waiting Approval') },
       { id: 'pricing', label: 'Perlu Harga', match: t => !(t.costStatus === 'Offer Rejected' || t.costStatus === 'Rejected' || t.status === 'Waiting Cancel') && !(t.costStatus === 'Awaiting Approval' || t.status === 'Waiting Approval') },
+      { id: 'awaiting', label: 'Tunggu ACC', match: t => !(t.costStatus === 'Offer Rejected' || t.costStatus === 'Rejected' || t.status === 'Waiting Cancel') && (t.costStatus === 'Awaiting Approval' || t.status === 'Waiting Approval') },
+      { id: 'rejected', label: 'Ditolak', match: t => t.costStatus === 'Offer Rejected' || t.costStatus === 'Rejected' || t.status === 'Waiting Cancel' },
     ],
     'Completed': [
       { id: 'repair', label: 'Perbaikan', match: t => !t.isExchange && !t.voidCheck && !t.partDiscontinued },
-      { id: 'noRepair', label: 'Void / Part Habis', match: t => !t.isExchange && !!(t.voidCheck || t.partDiscontinued) },
+      { id: 'noRepair', label: 'Part Discontinued', match: t => !t.isExchange && !!t.partDiscontinued },
       { id: 'exchange', label: 'Tukar Baru', match: t => !!t.isExchange },
+    ],
+    'Ready': [
+      { id: 'pickup', label: 'Siap Ambil', match: t => t.status === 'Ready to Pickup' && !t.scheduledShipDate },
+      { id: 'ship', label: 'Siap Kirim / Jadwal', match: t => t.status === 'Ready to Ship' || !!t.scheduledShipDate },
+    ],
+    'Delivery': [
+      { id: 'arrived', label: 'Tiba di Toko', match: t => t.status === 'Arrived at Store' },
+      { id: 'storeShip', label: 'Kirim Toko', match: t => t.status === 'Shipped to Store' },
+      { id: 'custShip', label: 'Kurir Customer', match: t => t.status === 'Shipped to Customer' },
     ],
   };
 
   // [+] SLA Breach — tiket aktif yang total waktunya udah masuk zona merah (>= 48j) atau fase teknisi >= 24j.
-  // Dikecualikan: Closed/Cancelled (arsip) + Pickup / Pengiriman + Completed yang biayanya sudah ACC
+  // Dikecualikan: Closed/Cancelled (arsip) + Ready / Delivery + Completed yang biayanya sudah ACC
   const isSLABreached = (ticket: any) => {
-    const doneStatuses = ['Closed', 'Cancelled', ...columns.find(c => c.id === 'Pickup')!.statuses];
+    const readyStatuses = columns.find(c => c.id === 'Ready')?.statuses || [];
+    const deliveryStatuses = columns.find(c => c.id === 'Delivery')?.statuses || [];
+    const doneStatuses = ['Closed', 'Cancelled', 'Void', ...readyStatuses, ...deliveryStatuses];
     if (doneStatuses.includes(ticket.status)) return false;
     if (ticket.status === 'Completed' && ticket.costStatus === 'Approved') return false;
     const sla = getSLAInfo(ticket);
     return sla.totalClass.includes('red') || sla.techClass.includes('red');
   };
 
-  const filteredTickets = useMemo(() => {
+  const baseScopedTickets = useMemo(() => {
     return tickets.filter(t => {
+      if (t.status === 'Closed' || t.status === 'Cancelled') return false;
       if (activeBrandFilter !== 'All' && t.brand !== activeBrandFilter) return false;
-      if (onlyUnreadFilter && !(t.unreadAdmin || t.waitingReply || t.lastMessageSender === 'customer')) return false;
+      if (onlyUnreadFilter && !needsReply(t)) return false;
 
       if (ticketTypeFilter === 'CUSTOMER') {
         if (t.ticketType && t.ticketType !== 'CUSTOMER') return false;
@@ -1272,20 +1526,10 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
         if (t.location !== storeScopeFilter && t.originStore !== storeScopeFilter && t.createdByStoreId !== storeScopeFilter) return false;
       }
 
-      // [+] Filter kategori status — hanya berlaku di tampilan List (Papan sudah tersegmentasi lewat kolom)
-      if (viewMode === 'list' && listStatusFilter !== 'All') {
-        if (!isTicketInAdminColumn(t, listStatusFilter)) return false;
-      }
-
-      if (slaBreachOnly && !isSLABreached(t)) return false;
-
       if (deferredSearch.trim()) {
         const q = deferredSearch.toLowerCase().trim();
         const qNoDash = q.replace(/-/g, '');
         const inv = (t.invoiceNumber || '').toLowerCase();
-        // Cari berdasarkan nominal — buat After Sales yang nerima transferan customer
-        // tapi gak tau itu buat tiket yang mana (toko sering lupa infoin nomor tiketnya).
-        // Minimal 3 digit biar gak kebanyakan match nomor pendek yang gak berarti apa-apa.
         const digitsOnly = deferredSearch.replace(/\D/g, '');
         const matchAmount = digitsOnly.length >= 3 && [t.totalCost, t.repairCost, t.cost, t.paymentConfirmedAmount]
           .some(v => v != null && String(Math.round(Number(v))).includes(digitsOnly));
@@ -1308,7 +1552,42 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
       }
       return true;
     });
-  }, [tickets, activeBrandFilter, onlyUnreadFilter, storeScopeFilter, agent, ticketTypeFilter, viewMode, listStatusFilter, slaBreachOnly, deferredSearch]);
+  }, [tickets, activeBrandFilter, onlyUnreadFilter, storeScopeFilter, agent, ticketTypeFilter, deferredSearch]);
+
+  const matchesFocusFilter = (t: any): boolean => {
+    if (focusFilter === 'ALL') return true;
+    if (focusFilter === 'NEEDS_ADMIN') {
+      const h = getAdminHandoff(t);
+      return (h.owner === 'ADMIN' || h.owner === 'BRANCH') && h.actionNeeded;
+    }
+    if (focusFilter === 'NEEDS_REPLY') {
+      return isTicketWaitingHumanReply(t);
+    }
+    if (focusFilter === 'FROM_TECH') {
+      return t.status === 'Waiting Pricing' || t.status === 'Completed' || t.status === 'Void' || (t.status === 'Waiting Sparepart' && t.costStatus === 'Needs Pricing');
+    }
+    if (focusFilter === 'COST_APPROVED') {
+      return isCostApprovedTicket(t);
+    }
+    if (focusFilter === 'COST_PENDING') {
+      return isCostPendingTicket(t);
+    }
+    if (focusFilter === 'STALE_30D') {
+      return getTicketAgeDays(t) >= 30;
+    }
+    return true;
+  };
+
+  const filteredTickets = useMemo(() => {
+    return baseScopedTickets.filter(t => {
+      if (!matchesFocusFilter(t)) return false;
+      if (viewMode === 'list' && listStatusFilter !== 'All') {
+        if (!isTicketInAdminColumn(t, listStatusFilter)) return false;
+      }
+      return true;
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [baseScopedTickets, focusFilter, viewMode, listStatusFilter]);
 
   const columnTicketsMap = useMemo(() => {
     const map: Record<string, any[]> = {};
@@ -1316,29 +1595,109 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
       map[col.id] = sortByPriority(filteredTickets.filter(t => isTicketInAdminColumn(t, col.id)));
     });
     return map;
-  }, [filteredTickets]);
+  }, [filteredTickets, sortMode]);
 
-  // [+] Dihitung dari brand-scoped tickets (bukan filteredTickets) biar banner tetap kelihatan walau lagi difilter status/pencarian lain
-  const breachedTickets = useMemo(() => {
-    return tickets.filter(t => (activeBrandFilter === 'All' || t.brand === activeBrandFilter) && isSLABreached(t));
-  }, [tickets, activeBrandFilter]);
+  const replyCount = useMemo(() => tickets.filter(t => (activeBrandFilter === 'All' || t.brand === activeBrandFilter) && needsReply(t)).length, [tickets, activeBrandFilter]);
+  const inTransitCount = useMemo(() => tickets.filter(t => t.status === 'In Transit to Center').length, [tickets]);
+  const badgeToneCls = (tone: string) =>
+    tone === 'violet' ? 'bg-violet-50 text-violet-800 border-violet-200'
+    : tone === 'emerald' ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+    : tone === 'rose' ? 'bg-rose-50 text-rose-700 border-rose-200'
+    : tone === 'teal' ? 'bg-teal-50 text-teal-800 border-teal-200'
+    : tone === 'orange' ? 'bg-orange-50 text-orange-800 border-orange-200'
+    : tone === 'amber' ? 'bg-amber-50 text-amber-800 border-amber-200'
+    : tone === 'sky' ? 'bg-sky-50 text-sky-700 border-sky-200'
+    : 'bg-gray-100 text-gray-600 border-gray-200';
+  const activeFilterCount = (storeScopeFilter !== 'ALL' ? 1 : 0) + (ticketTypeFilter !== 'ALL' ? 1 : 0) + (onlyUnreadFilter ? 1 : 0) + (focusFilter !== 'ALL' ? 1 : 0);
+  const resetFilters = () => { setStoreScopeFilter('ALL'); setTicketTypeFilter('ALL'); setOnlyUnreadFilter(false); setFocusFilter('ALL'); setListStatusFilter('All'); };
+  const listTickets = useMemo(() => sortByPriority(filteredTickets), [filteredTickets, sortMode]);
 
-  const handleExportExcel = () => {
-    if (filteredTickets.length === 0) {
-      toast.error("Tidak ada data untuk diexport.");
-      return;
+  // Satu model per tiket: dipakai kartu Papan & baris List supaya tombol dan menunya selalu sama.
+  const getCardModel = (ticket: any) => {
+    const isInternal = ticket.ticketType === 'INTERNAL_STOCK_REPAIR';
+    const storeName = ticket.location ? getStoreName(ticket.location) : '';
+    const locStore = stores.find(s => s.id === ticket.location);
+    const fromBranch = !!locStore && !locStore.isServiceCenter;
+    const flow = getTicketFlowActions(ticket, { storeName, readOnly, canBatchArrival: true, fromBranch });
+    const pa: TicketAction | null = flow.primary;
+    const primary = pa ? { label: pa.label, icon: <TicketActionIcon name={pa.icon} size={13} />, onClick: () => ticketActions.run(ticket, pa) } : null;
+    const secondary: CardAction[] = flow.secondary.map(a => ({
+      label: a.label,
+      sublabel: a.sublabel,
+      icon: <TicketActionIcon name={a.icon} size={14} className={a.variant === 'danger' ? 'text-red-500' : undefined} />,
+      variant: a.variant,
+      onClick: () => ticketActions.run(ticket, a),
+    }));
+    const menuSections: CardActionSection[] = ([
+      ...(pa ? [{ title: 'Langkah berikutnya', items: [{ label: pa.label, sublabel: pa.sublabel, icon: <TicketActionIcon name={pa.icon} size={14} />, onClick: () => ticketActions.run(ticket, pa) }] }] : []),
+      { title: 'Langkah lain', items: secondary.filter(a => a.variant !== 'danger') },
+      { title: 'Tiket', items: [
+        { label: 'Buka detail tiket', icon: <Info size={14} />, onClick: () => setDetailTicket(ticket) },
+        ...(!readOnly ? [{ label: 'Chat pelanggan', sublabel: 'Buka di panel tiket', icon: <MessageSquare size={14} />, onClick: () => setQuickChatTicket(ticket) }] : []),
+        ...(canOpenChatRoom(agent) ? [{ label: 'Buka di Chat Room', icon: <ExternalLink size={14} />, onClick: () => { setSelectedChatTicketId(ticket.id); setActiveTab('admin_chat'); } }] : []),
+        { label: 'Salin update WhatsApp', icon: <Copy size={14} />, onClick: () => copyTicketWAUpdate(ticket) },
+        ...(!readOnly && !isInternal ? [{ label: ticket.isPriority ? 'Cabut prioritas & garansi' : 'Tandai prioritas & garansi', sublabel: 'Didahulukan di antrean teknisi', icon: <Flame size={14} />, onClick: () => togglePriorityWarranty(ticket, agent) }] : []),
+      ] },
+      { title: 'Dokumen', items: [
+        { label: 'Lihat invoice', icon: <FileText size={14} />, onClick: () => window.open(`/service-invoice/${ticket.id}`, '_blank') },
+        ...(!readOnly && ticket.userEmail ? [{ label: 'Kirim invoice ke email', sublabel: ticket.userEmail, icon: <Mail size={14} />, onClick: () => sendRepairInvoiceEmail(ticket) }] : []),
+        { label: 'Cetak surat serah terima', ...(needsHandoverPrint(ticket) ? { sublabel: 'Belum tercetak' } : {}), icon: <Printer size={14} />, onClick: () => window.open(handoverUrl(ticket), '_blank') },
+        { label: 'Cetak label unit', icon: <Printer size={14} />, onClick: () => window.open(labelUrl(ticket), '_blank') },
+      ] },
+      { title: '', items: secondary.filter(a => a.variant === 'danger') },
+    ] as CardActionSection[]).filter(sec => sec.items.length > 0);
+
+    const isUnread = !!ticket.unreadAdmin;
+    const isWaitingReply = !isUnread && needsReply(ticket);
+    const transitOverdue = isTransitOverdue(ticket);
+    const rejected = ticket.costStatus === 'Offer Rejected' || ticket.costStatus === 'Rejected' || ticket.status === 'Waiting Cancel';
+    const isVoid = !!(ticket.voidCheck || ticket.status === 'Void');
+    const isPartDiscontinued = !!ticket.partDiscontinued;
+    const isCancelled = !!(ticket.isCancelled || ticket.status === 'Cancelled' || ticket.status === 'Cancelled - Pending Payment' || ticket.status === 'Cancel Perbaikan');
+    const customMark = ticket.mark ? getMark(ticket.mark) : null;
+    const openChat = () => setQuickChatTicket(ticket);
+    const handoff = getAdminHandoff(ticket);
+    const chips: { text: string; tone: ChipTone; onClick?: () => void }[] = [];
+    if (transitOverdue) chips.push({ text: 'Transit > 3 hari', tone: 'danger' });
+    if (ticket.paymentConfirmed && Number(ticket.paymentConfirmedAmount) > 0) chips.push({ text: 'Lunas', tone: 'success' });
+    else if (ticket.paymentPreference === 'PAY_AT_PICKUP' && ticket.costStatus === 'Approved' && Number(ticket.totalCost || ticket.repairCost || 0) > 0) chips.push({ text: 'Bayar di Toko', tone: 'info' });
+    if (ticket.isExchange) chips.push({ text: 'Tukar baru', tone: 'warn' });
+    if (isTicketPendingPart(ticket)) {
+      chips.push({ text: ticket.partApproval?.status === 'OUT_OF_STOCK' ? 'Part Kosong' : 'Tunggu Part', tone: 'warn' });
     }
-    const fileName = `Dispatcher_Center_${activeBrandFilter}_${new Date().toISOString().slice(0, 10)}.xlsx`;
-    exportUnifiedTicketsExcel({
-      tickets: filteredTickets,
-      fileName,
-      sheetName: "Detail Tiket Aktif"
-    });
-    toast.success(`${filteredTickets.length} data tiket aktif berhasil diexport ke Excel!`);
+    if (ticket.isWarranty) chips.push({ text: 'Garansi', tone: 'warn' });
+    else if (ticket.isPriority) chips.push({ text: 'Prioritas', tone: 'danger' });
+    if (ticket.customerPolicyResponse?.accepted === false) chips.push({ text: 'Tolak 90 hari', tone: 'danger' });
+    if (isInternal) chips.push({ text: 'Stok internal', tone: 'neutral' });
+
+    const col = columns.find(c => isTicketInAdminColumn(ticket, c.id));
+    return {
+      primary,
+      menuSections,
+      handoff,
+      chips: chips.slice(0, 2),
+      isVoid,
+      isPartDiscontinued,
+      isCancelled,
+      customMark,
+      chat: (isUnread || isWaitingReply) ? { fresh: isUnread, text: String(ticket.lastMessage || '').trim(), onClick: openChat } : null,
+      needsAttention: isUnread || isWaitingReply || transitOverdue || rejected || handoff.actionNeeded,
+      dot: DOT_BY_COLUMN[col?.id || ''] || 'bg-gray-300',
+    };
+  };
+
+  const closeWalkIn = () => { clearWalkInDraft(); setWalkInModal(false); setWalkInPolicyAck(false); setWalkInUnits([]); setWalkInForm({ name: '', email: '', phone: '', product: '', productCategory: '', sn: '', issue: '', kelengkapan: '', originStore: agent.storeId || '', mark: '', unitOrigin: 'DN' }); setFoundUser(null); setFoundUnits([]); setUseManualProduct(false); setWarrantyInfo(null); setWarrantySource('UNKNOWN'); setOrderIdInput(''); setPurchaseDate(''); setWarrantyProofUrl(''); };
+  const requestCloseWalkIn = async () => {
+    const dirty = !!(walkInForm.name || walkInForm.email || walkInForm.phone || walkInForm.product || walkInForm.sn || walkInForm.issue || walkInUnits.length);
+    if (dirty) {
+      const r = await PremiumConfirm.fire({ title: 'Tutup form Walk-In?', text: 'Isian yang belum disimpan akan hilang.', icon: 'warning', confirmButtonText: 'Ya, tutup', cancelButtonText: 'Lanjut isi' });
+      if (!r.isConfirmed) return;
+    }
+    closeWalkIn();
   };
 
   return (
-    <div className="relative p-4 pb-2 max-md:p-0 max-md:bg-[#F8FAFC] h-full flex flex-col">
+    <div className={viewMode === 'desk' ? 'relative h-full flex flex-col bg-white overflow-hidden' : 'relative p-4 pb-2 max-md:p-0 max-md:bg-[#F8FAFC] h-full flex flex-col'}>
       {/* MODALS */}
       {ticketActions.modals}
 
@@ -1352,16 +1711,16 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-10 h-10 sm:w-11 sm:h-11 bg-blue-50 text-blue-600 rounded-xl flex items-center justify-center border border-blue-100 shrink-0"><Wrench size={20}/></div>
                 <div className="min-w-0">
-                  <h3 className="text-base sm:text-lg font-black uppercase tracking-tighter text-black leading-none truncate">Walk-In Ticket</h3>
-                  <p className="text-[9px] sm:text-[10px] font-bold text-gray-400 uppercase tracking-widest mt-1 truncate max-sm:hidden">Tiket servis unit yang dibawa langsung</p>
+                  <h3 className="text-lg font-bold text-black leading-none truncate">Walk-In Ticket</h3>
+                  <p className="text-xs text-gray-500 mt-1 truncate max-sm:hidden">Tiket servis unit yang dibawa langsung</p>
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <div className="bg-gray-100 p-1 rounded-xl flex gap-1 border border-gray-200">
-                  <button type="button" onClick={() => { setWalkInBrand('Bose'); setWalkInProduct(''); }} className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-[9px] sm:text-[10px] font-bold uppercase tracking-widest transition-all ${walkInBrand === 'Bose' ? 'bg-black text-white shadow-sm' : 'text-gray-500 hover:text-black'}`}>Bose</button>
-                  <button type="button" onClick={() => { setWalkInBrand('Breville'); setWalkInProduct(''); }} className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-[9px] sm:text-[10px] font-bold uppercase tracking-widest transition-all ${walkInBrand === 'Breville' ? 'bg-black text-white shadow-sm' : 'text-gray-500 hover:text-black'}`}>Breville</button>
+                  <button type="button" onClick={() => { setWalkInBrand('Bose'); setWalkInProduct(''); }} className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold  transition-all ${walkInBrand === 'Bose' ? 'bg-black text-white shadow-sm' : 'text-gray-500 hover:text-black'}`}>Bose</button>
+                  <button type="button" onClick={() => { setWalkInBrand('Breville'); setWalkInProduct(''); }} className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold  transition-all ${walkInBrand === 'Breville' ? 'bg-black text-white shadow-sm' : 'text-gray-500 hover:text-black'}`}>Breville</button>
                 </div>
-                <button onClick={() => { setWalkInModal(false); setWalkInPolicyAck(false); setWalkInUnits([]); setWalkInForm({ name: '', email: '', phone: '', product: '', productCategory: '', sn: '', issue: '', kelengkapan: '', originStore: agent.storeId || '', mark: '', unitOrigin: 'DN' }); setFoundUser(null); setFoundUnits([]); setUseManualProduct(false); setWarrantyInfo(null); setWarrantySource('UNKNOWN'); setOrderIdInput(''); setPurchaseDate(''); setWarrantyProofUrl(''); }} className="text-gray-400 hover:text-black transition-colors shrink-0"><X size={18} /></button>
+                <button onClick={requestCloseWalkIn} aria-label="Tutup form Walk-In" className="text-gray-400 hover:text-black transition-colors shrink-0 w-9 h-9 flex items-center justify-center"><X size={18} /></button>
               </div>
             </div>
 
@@ -1369,16 +1728,32 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
             <form id="walkInForm" onSubmit={handleWalkInSubmit} className="flex-1 overflow-y-auto custom-scrollbar px-4 sm:px-8 py-5 sm:py-6">
               {walkInUnits.length > 0 && (
                 <div className="bg-blue-50 border border-blue-100 rounded-xl p-3.5 mb-4 space-y-2">
-                  <p className="text-[10px] font-black text-blue-600 uppercase tracking-widest">{walkInUnits.length} Unit Siap Diajukan</p>
+                  <p className="text-xs font-bold text-blue-600 ">{walkInUnits.length} Unit Siap Diajukan</p>
                   {walkInUnits.map((u, i) => (
                     <div key={i} className="flex items-center justify-between bg-white rounded-lg px-3 py-2 border border-blue-100">
-                      <span className="text-xs font-bold text-black line-clamp-1">{u.productName} <span className="text-[9px] font-black text-blue-600">· {u.productCategory}</span></span>
-                      <button type="button" onClick={() => handleRemoveQueuedWalkInUnit(i)} className="text-[10px] font-bold text-red-400 hover:text-red-600 uppercase tracking-widest shrink-0 ml-2">Hapus</button>
+                      <span className="text-xs font-bold text-black line-clamp-1">{u.productName} <span className="text-xs font-bold text-blue-600">· {u.productCategory}</span></span>
+                      <button type="button" onClick={() => handleRemoveQueuedWalkInUnit(i)} className="text-xs font-bold text-red-400 hover:text-red-600  shrink-0 ml-2">Hapus</button>
                     </div>
                   ))}
                 </div>
               )}
-              <div className="mb-6">
+              <div className="max-w-2xl mx-auto">
+              {/* Indikator langkah */}
+              <ol className="flex items-center gap-2 mb-6" aria-label="Langkah form Walk-In">
+                {['Pelanggan', 'Unit', 'Garansi', 'Konfirmasi'].map((label, i) => (
+                  <li key={label} className="flex-1 min-w-0">
+                    <button type="button" onClick={() => { if (i <= walkInStep) setWalkInStep(i); }} aria-current={i === walkInStep ? 'step' : undefined} className="w-full text-left">
+                      <span className={`block h-1 rounded-full mb-1.5 ${i <= walkInStep ? 'bg-black' : 'bg-gray-200'}`} />
+                      <span className={`block text-xs truncate ${i === walkInStep ? 'font-bold text-black' : 'text-gray-500'}`}>{i + 1}. {label}</span>
+                    </button>
+                  </li>
+                ))}
+              </ol>
+              <div className="space-y-6">
+
+                {/* KOLOM KIRI: Data Kustomer & Produk */}
+                <div className={walkInStep === 0 ? 'space-y-5' : 'hidden'}>
+              <div className="mb-2">
                   <div>
                     <label className="text-xs font-semibold text-gray-700 mb-1.5 block">Toko Asal Barang</label>
                     <select
@@ -1395,7 +1770,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                         toko asalnya otomatis ngikutin akun sendiri, ngga bisa
                         diganti-ganti manual. Front Desk/CS full-access tetap bebas
                         pilih (kadang nginput titipan buat toko lain). */}
-                    <p className="text-[11px] text-gray-500 mt-1.5">
+                    <p className="text-xs text-gray-500 mt-1.5">
                       {readOnly
                         ? 'Otomatis mengikuti toko akun Anda.'
                         : 'Toko tempat unit secara fisik berada.'}
@@ -1403,32 +1778,28 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                   </div>
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-10 gap-y-6">
-
-                {/* KOLOM KIRI: Data Kustomer & Produk */}
-                <div className="space-y-5">
-                  <p className="text-[11px] font-black uppercase tracking-widest text-gray-900">1. Data Pelanggan</p>
+                  <p className="text-sm font-bold text-black">Data Pelanggan</p>
                   <div>
                     <label className="text-xs font-semibold text-gray-700 mb-1.5 block">Email</label>
                     <div className="flex gap-2">
                       <input type="email" inputMode="email" autoComplete="off" value={walkInForm.email} onChange={e => setWalkInForm({...walkInForm, email: e.target.value})} className="flex-1 min-w-0 border border-gray-200 rounded-lg p-3 sm:p-2.5 text-base sm:text-sm font-medium outline-none focus:border-blue-500" placeholder="email@domain.com" />
-                      <button type="button" onClick={() => handleSearchCustomer('email')} disabled={isSearchingEmail} className="bg-black text-white px-4 rounded-lg text-[10px] font-bold uppercase tracking-widest hover:bg-gray-800 disabled:opacity-50 flex items-center gap-1 shrink-0">
+                      <button type="button" onClick={() => handleSearchCustomer('email')} disabled={isSearchingEmail} className="bg-black text-white px-4 rounded-lg text-xs font-bold  hover:bg-gray-800 disabled:opacity-50 flex items-center gap-1 shrink-0">
                         <Search size={14}/> Cek
                       </button>
                     </div>
-                    {foundUser && <span className="inline-flex items-center gap-1 mt-2 text-[9px] font-black uppercase tracking-widest bg-green-100 text-green-700 px-2 py-0.5 rounded"><UserCheck size={12}/> Member Found</span>}
+                    {foundUser && <span className="inline-flex items-center gap-1 mt-2 text-xs font-bold  bg-green-100 text-green-700 px-2 py-0.5 rounded"><UserCheck size={12}/> Member Found</span>}
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="text-xs font-semibold text-gray-700 mb-1.5 block">Nama Kustomer</label>
-                      <input type="text" required value={walkInForm.name} onChange={e => setWalkInForm({...walkInForm, name: e.target.value})} className="w-full border border-gray-200 rounded-lg p-3 sm:p-2.5 text-base sm:text-sm font-bold outline-none focus:border-blue-500" placeholder="John Doe" />
+                      <input type="text" required value={walkInForm.name} onChange={e => setWalkInForm({...walkInForm, name: e.target.value.toUpperCase()})} className="w-full border border-gray-200 rounded-lg p-3 sm:p-2.5 text-base sm:text-sm font-bold uppercase outline-none focus:border-blue-500" placeholder="JOHN DOE" />
                     </div>
                     <div>
                       <label className="text-xs font-semibold text-gray-700 mb-1.5 block">No. WhatsApp</label>
                       <div className="flex gap-1.5">
                         <input type="tel" inputMode="numeric" autoComplete="off" value={walkInForm.phone} onChange={e => setWalkInForm({...walkInForm, phone: e.target.value.replace(/[^0-9]/g, '')})} className="flex-1 min-w-0 border border-gray-200 rounded-lg p-3 sm:p-2.5 text-base sm:text-sm font-bold outline-none focus:border-blue-500" placeholder="0812..." />
-                        <button type="button" onClick={() => handleSearchCustomer('phone')} disabled={isSearchingEmail} title="Cari kustomer by nomor HP — jalan meski dia belum pernah kasih email" className="bg-black text-white px-3 rounded-lg text-[10px] font-bold uppercase tracking-widest hover:bg-gray-800 disabled:opacity-50 shrink-0">
+                        <button aria-label="Cari kustomer by nomor HP — jalan meski dia belum pernah kasih email" type="button" onClick={() => handleSearchCustomer('phone')} disabled={isSearchingEmail} title="Cari kustomer by nomor HP — jalan meski dia belum pernah kasih email" className="bg-black text-white px-3 rounded-lg text-xs font-bold  hover:bg-gray-800 disabled:opacity-50 shrink-0">
                           <Search size={14}/>
                         </button>
                       </div>
@@ -1454,7 +1825,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                               )}
                               <span className="min-w-0">
                                 <span className="block text-sm font-bold text-gray-900 truncate">{t.productName || '-'}</span>
-                                <span className="block text-[11px] text-gray-500 truncate">{t.id} · {t.status}{awaiting ? '' : ' · unit sudah diterima'}</span>
+                                <span className="block text-xs text-gray-500 truncate">{t.id} · {t.status}{awaiting ? '' : ' · unit sudah diterima'}</span>
                               </span>
                             </label>
                           );
@@ -1465,16 +1836,18 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                           type="button"
                           disabled={isSubmittingWalkIn || (walkInAwaitingTickets.length > 1 && checkInIds.length === 0)}
                           onClick={() => handleUseExistingTickets(walkInAwaitingTickets.length === 1 ? walkInAwaitingTickets : walkInAwaitingTickets.filter(t => checkInIds.includes(t.id)))}
-                          className="w-full mt-3 py-3 bg-black hover:bg-gray-800 text-white rounded-lg text-xs font-black uppercase tracking-wider transition disabled:opacity-40 cursor-pointer"
+                          className="w-full mt-3 py-3 bg-black hover:bg-gray-800 text-white rounded-lg text-xs font-bold  transition disabled:opacity-40 cursor-pointer"
                         >
                           {walkInAwaitingTickets.length > 1 ? `Pakai Tiket Terpilih (${checkInIds.length})` : 'Pakai Tiket Ini'}
                         </button>
                       )}
-                      <p className="text-[11px] text-amber-900 mt-2">Unitnya berbeda? Lanjutkan isi form di bawah. Tiket barunya otomatis memakai PIN yang sama.</p>
+                      <p className="text-xs text-amber-900 mt-2">Unitnya berbeda? Lanjutkan isi form di bawah. Tiket barunya otomatis memakai PIN yang sama.</p>
                     </div>
                   )}
 
-                  <p className="text-[11px] font-black uppercase tracking-widest text-gray-900 pt-1">2. Unit</p>
+                </div>
+                <div className={walkInStep === 1 ? 'space-y-5' : 'hidden'}>
+                  <p className="text-sm font-bold text-black">Unit</p>
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="text-xs font-semibold text-gray-700 block">Produk / Model</label>
@@ -1482,33 +1855,44 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                         <button
                           type="button"
                           onClick={() => { setUseManualProduct(v => !v); setWalkInProduct(''); }}
-                          className="text-[9px] font-bold uppercase tracking-widest text-blue-600 hover:text-blue-800 transition"
+                          className="text-xs font-bold  text-blue-600 hover:text-blue-800 transition"
                         >
                           {useManualProduct ? '← Pilih dari unit terdaftar' : 'Produk lain? Cari manual'}
                         </button>
                       )}
                     </div>
                     {foundUser && foundUnits.length > 0 && !useManualProduct ? (
-                      <select
-                        required
-                        value={walkInForm.product}
-                        onChange={e => {
-                          const unit = foundUnits.find((u: any) => u.productName === e.target.value);
-                          setWalkInProduct(e.target.value, unit?.sn || walkInForm.sn);
-                        }}
-                        className="w-full border border-gray-200 rounded-lg p-3 sm:p-2.5 text-base sm:text-sm font-bold outline-none focus:border-blue-500 bg-white"
-                      >
-                        <option value="">-- Pilih Produk --</option>
-                        {foundUnits.map((u: any) => <option key={u.id} value={u.productName}>{u.productName}</option>)}
-                      </select>
+                      <>
+                        <select
+                          required
+                          value={walkInForm.product}
+                          onChange={e => {
+                            const unit = foundUnits.find((u: any) => String(u.productName || '').toUpperCase() === e.target.value);
+                            setWalkInProduct(e.target.value, unit?.sn || walkInForm.sn);
+                          }}
+                          className="w-full border border-gray-200 rounded-lg p-3 sm:p-2.5 text-base sm:text-sm font-bold uppercase outline-none focus:border-blue-500 bg-white"
+                        >
+                          <option value="">-- PILIH PRODUK --</option>
+                          {foundUnits.map((u: any) => {
+                            const upperProd = String(u.productName || '').toUpperCase();
+                            return <option key={u.id} value={upperProd}>{upperProd}</option>;
+                          })}
+                        </select>
+                        {walkInForm.product && !isRegisteredMasterProduct(walkInForm.product) && (
+                          <p className="mt-1 text-[11px] font-bold text-rose-600">
+                            ✕ Nama produk historis ini belum sesuai database. Klik &ldquo;Produk lain? Cari manual&rdquo; lalu pilih produk resmi dari database.
+                          </p>
+                        )}
+                      </>
                     ) : (
                       <ServiceProductAutocomplete
                         required
+                        strict
                         products={masterProducts}
                         value={walkInForm.product}
                         onChange={name => setWalkInProduct(name)}
-                        placeholder="Ketik nama produk... (belum tentu beli di kita)"
-                        inputClassName="w-full border border-gray-200 rounded-lg p-3 sm:p-2.5 text-base sm:text-sm font-bold outline-none focus:border-blue-500 bg-white"
+                        placeholder="CARI & PILIH PRODUK DARI DATABASE..."
+                        inputClassName="w-full border border-gray-200 rounded-lg p-3 sm:p-2.5 text-base sm:text-sm font-bold uppercase outline-none focus:border-blue-500 bg-white"
                       />
                     )}
                   </div>
@@ -1518,7 +1902,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                     {isBrevilleWalkIn ? (
                       <>
                         <div className="w-full border border-gray-200 rounded-lg p-3 sm:p-2.5 text-base sm:text-sm font-bold bg-gray-50 text-black">Breville</div>
-                        <p className="text-[11px] text-gray-500 mt-1.5">Otomatis — Breville cuma punya 1 kategori.</p>
+                        <p className="text-xs text-gray-500 mt-1.5">Otomatis — Breville cuma punya 1 kategori.</p>
                       </>
                     ) : (<>
                     <select
@@ -1531,7 +1915,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                       <option value="CE">CE (Consumer Electronics)</option>
                       <option value="PRO">PRO (Professional)</option>
                     </select>
-                    <p className="text-[11px] text-gray-500 mt-1.5">
+                    <p className="text-xs text-gray-500 mt-1.5">
                       {categoryAutoFilled
                         ? 'Otomatis dari Master Produk, ganti kalau keliru.'
                         : 'Wajib dipilih, lalu otomatis terisi untuk walk-in berikutnya.'}
@@ -1541,24 +1925,34 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
 
                   <div>
                     <label className="text-xs font-semibold text-gray-700 mb-1.5 block">Serial Number (opsional)</label>
-                    <input type="text" value={walkInForm.sn} onChange={e => setWalkInForm({...walkInForm, sn: e.target.value.toUpperCase()})} className="w-full border border-gray-200 rounded-lg p-3 sm:p-2.5 text-base sm:text-sm font-mono font-bold uppercase tracking-widest outline-none focus:border-blue-500" placeholder="Kosongkan jika pudar/hilang" />
+                    <input type="text" value={walkInForm.sn} onChange={e => setWalkInForm({...walkInForm, sn: e.target.value.toUpperCase()})} className="w-full border border-gray-200 rounded-lg p-3 sm:p-2.5 text-base sm:text-sm font-mono font-bold uppercase outline-none focus:border-blue-500" placeholder="KOSONGKAN JIKA PUDAR/HILANG" />
                   </div>
 
                   <div>
                     <label className="text-xs font-semibold text-gray-700 mb-1.5 block">Keluhan</label>
-                    <textarea required rows={3} value={walkInForm.issue} onChange={e => setWalkInForm({...walkInForm, issue: e.target.value})} className="w-full border border-gray-200 rounded-lg p-3 sm:p-2.5 text-base sm:text-sm font-medium outline-none focus:border-blue-500 resize-none" placeholder="Deskripsikan kondisi unit saat diserahkan..."></textarea>
+                    <textarea required rows={3} value={walkInForm.issue} onChange={e => setWalkInForm({...walkInForm, issue: e.target.value.toUpperCase()})} className="w-full border border-gray-200 rounded-lg p-3 sm:p-2.5 text-base sm:text-sm font-medium uppercase outline-none focus:border-blue-500 resize-none" placeholder="DESKRIPSIKAN KONDISI UNIT SAAT DISERAHKAN..."></textarea>
                   </div>
 
                   <div>
                     <label className="text-xs font-semibold text-gray-700 mb-1.5 block">Kelengkapan</label>
-                    <input type="text" value={walkInForm.kelengkapan} onChange={e => setWalkInForm({...walkInForm, kelengkapan: e.target.value})} className="w-full border border-gray-200 rounded-lg p-3 sm:p-2.5 text-base sm:text-sm font-medium outline-none focus:border-blue-500" placeholder="Cth: Charger, kabel USB-C, tanpa box" />
+                    <input type="text" value={walkInForm.kelengkapan} onChange={e => setWalkInForm({...walkInForm, kelengkapan: e.target.value.toUpperCase()})} className="w-full border border-gray-200 rounded-lg p-3 sm:p-2.5 text-base sm:text-sm font-medium uppercase outline-none focus:border-blue-500" placeholder="CTH: CHARGER, KABEL USB-C, TANPA BOX" />
                   </div>
+
+                  <button type="button" onClick={startAddAnotherUnit} className="w-full border border-dashed border-gray-300 text-gray-600 rounded-xl py-3 text-sm font-semibold hover:border-black hover:text-black transition">
+                    + Tambah unit lain
+                  </button>
                 </div>
 
                 {/* KOLOM KANAN: Toko Asal + Verifikasi Garansi */}
-                <div className="space-y-6 self-start">
+                <div className={walkInStep === 2 ? 'space-y-6' : 'hidden'}>
                 <div className="space-y-2.5">
-                  <p className="text-[11px] font-black uppercase tracking-widest text-gray-900">3. Garansi</p>
+                  <p className="text-sm font-bold text-black">Garansi</p>
+                  {walkInAddAfterWarranty && (
+                    <div className="rounded-xl bg-blue-50 border border-blue-100 px-3.5 py-2.5 text-xs text-blue-900 flex items-center justify-between gap-3">
+                      <span>Mengisi garansi untuk unit yang akan masuk antrean.</span>
+                      <button type="button" onClick={() => setWalkInAddAfterWarranty(false)} className="font-semibold underline shrink-0">Batal</button>
+                    </div>
+                  )}
 
                   {/* Option: Beli di website/kasir */}
                   <label className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-all ${warrantySource === 'OUR_ORDER' ? 'border-blue-400 bg-blue-50' : 'border-gray-200 bg-white hover:border-gray-300'}`}>
@@ -1568,14 +1962,14 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                       <p className="text-xs text-gray-500 mt-0.5">Cari dengan Order ID dari struk atau email</p>
                       {warrantySource === 'OUR_ORDER' && (
                         <div className="mt-2 flex gap-2">
-                          <input type="text" value={orderIdInput} onChange={e => { setOrderIdInput(e.target.value.toUpperCase()); setWarrantyInfo(null); }} placeholder="Contoh: BOS-20240724-XXXX" className="flex-1 min-w-0 border border-gray-200 rounded-lg px-3 py-2 text-xs font-mono outline-none focus:border-blue-500" />
-                          <button type="button" onClick={handleOrderLookup} disabled={checkingWarranty || !orderIdInput.trim()} className="bg-blue-600 text-white px-3 rounded-lg text-[9px] font-bold uppercase tracking-widest hover:bg-blue-700 disabled:opacity-40 shrink-0">
+                          <input type="text" value={orderIdInput} onChange={e => { setOrderIdInput(e.target.value.toUpperCase()); setWarrantyInfo(null); }} placeholder="CONTOH: BOS-20240724-XXXX" className="flex-1 min-w-0 border border-gray-200 rounded-lg px-3 py-2 text-xs font-mono uppercase outline-none focus:border-blue-500" />
+                          <button type="button" onClick={handleOrderLookup} disabled={checkingWarranty || !orderIdInput.trim()} className="bg-blue-600 text-white px-3 rounded-lg text-xs font-bold  hover:bg-blue-700 disabled:opacity-40 shrink-0">
                             {checkingWarranty ? '...' : 'Cari'}
                           </button>
                         </div>
                       )}
                       {warrantySource === 'OUR_ORDER' && warrantyInfo && (
-                        <div className={`mt-2 px-2.5 py-1.5 rounded-lg text-[10px] font-bold ${warrantyInfo.inWarranty ? 'bg-green-50 text-green-700 border border-green-200' : warrantyInfo.pendingActivation ? 'bg-blue-50 text-blue-700 border border-blue-200' : warrantyInfo.found ? 'bg-orange-50 text-orange-700 border border-orange-200' : 'bg-red-50 text-red-600 border border-red-200'}`}>
+                        <div className={`mt-2 px-2.5 py-1.5 rounded-lg text-xs font-bold ${warrantyInfo.inWarranty ? 'bg-green-50 text-green-700 border border-green-200' : warrantyInfo.pendingActivation ? 'bg-blue-50 text-blue-700 border border-blue-200' : warrantyInfo.found ? 'bg-orange-50 text-orange-700 border border-orange-200' : 'bg-red-50 text-red-600 border border-red-200'}`}>
                           {warrantyInfo.inWarranty
                             ? `✓ Dalam Garansi — s.d. ${new Date(warrantyInfo.expiryDate!).toLocaleDateString('id-ID')}`
                             : warrantyInfo.pendingActivation
@@ -1601,7 +1995,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                       <p className="text-xs text-gray-500 mt-0.5">Pembelian sebelum sistem ini berjalan. Wajib isi tanggal beli dan foto nota.</p>
                       {warrantySource === 'LEGACY_RECEIPT' && (
                         <div className="mt-2 space-y-2">
-                          <input type="text" value={legacyInvoiceNumber} onChange={e => setLegacyInvoiceNumber(e.target.value.toUpperCase())} placeholder="Nomor nota lama (opsional)" className="w-full border border-gray-200 rounded-lg p-3 sm:p-2.5 text-base sm:text-sm font-bold outline-none focus:border-blue-500 bg-white" />
+                          <input type="text" value={legacyInvoiceNumber} onChange={e => setLegacyInvoiceNumber(e.target.value.toUpperCase())} placeholder="NOMOR NOTA LAMA (OPSIONAL)" className="w-full border border-gray-200 rounded-lg p-3 sm:p-2.5 text-base sm:text-sm font-bold uppercase outline-none focus:border-blue-500 bg-white" />
                           {purchaseProofFields}
                         </div>
                       )}
@@ -1633,7 +2027,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                 <details className="rounded-xl border border-gray-200 group">
                   <summary className="cursor-pointer select-none p-4 text-sm font-bold text-gray-900">
                     Detail Tambahan
-                    <span className="block text-[11px] font-medium text-gray-500 mt-0.5">
+                    <span className="block text-xs font-medium text-gray-500 mt-0.5">
                       {walkInForm.unitOrigin === 'LN' ? 'Luar Negeri' : 'Dalam Negeri'}{walkInForm.mark ? ' · ada Mark' : ''}
                     </span>
                   </summary>
@@ -1645,19 +2039,19 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                       <button
                         type="button"
                         onClick={() => setWalkInForm({ ...walkInForm, unitOrigin: 'DN' })}
-                        className={`py-2 rounded-md text-[11px] font-bold uppercase tracking-widest transition-all ${walkInForm.unitOrigin === 'DN' ? 'bg-blue-600 text-white shadow-sm' : 'text-gray-500 hover:text-black'}`}
+                        className={`py-2 rounded-md text-xs font-bold  transition-all ${walkInForm.unitOrigin === 'DN' ? 'bg-blue-600 text-white shadow-sm' : 'text-gray-500 hover:text-black'}`}
                       >
                         Dalam Negeri
                       </button>
                       <button
                         type="button"
                         onClick={() => setWalkInForm({ ...walkInForm, unitOrigin: 'LN' })}
-                        className={`py-2 rounded-md text-[11px] font-bold uppercase tracking-widest transition-all ${walkInForm.unitOrigin === 'LN' ? 'bg-orange-600 text-white shadow-sm' : 'text-gray-500 hover:text-black'}`}
+                        className={`py-2 rounded-md text-xs font-bold  transition-all ${walkInForm.unitOrigin === 'LN' ? 'bg-orange-600 text-white shadow-sm' : 'text-gray-500 hover:text-black'}`}
                       >
                         Luar Negeri
                       </button>
                     </div>
-                    <p className="text-[11px] text-gray-500 mt-1.5">Teknisi memprioritaskan unit Dalam Negeri.</p>
+                    <p className="text-xs text-gray-500 mt-1.5">Teknisi memprioritaskan unit Dalam Negeri.</p>
                   </div>
 
                   {marks.length > 0 && (
@@ -1673,7 +2067,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                           <option key={m.id} value={m.id}>{m.name}</option>
                         ))}
                       </select>
-                      <p className="text-[11px] text-gray-500 mt-1.5">Penanda kustom dari System Settings.</p>
+                      <p className="text-xs text-gray-500 mt-1.5">Penanda kustom dari System Settings.</p>
                     </div>
                   )}
 
@@ -1683,24 +2077,49 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
 
               </div>
 
-              <button type="button" onClick={handleAddAnotherWalkInUnit} className="w-full mt-5 border-2 border-dashed border-gray-300 text-gray-500 rounded-xl py-3 text-[11px] font-bold uppercase tracking-widest hover:border-black hover:text-black transition">
-                + Tambah Unit Servis Lain
-              </button>
+              <div className={walkInStep === 3 ? 'space-y-4' : 'hidden'}>
+                <p className="text-sm font-bold text-black">Konfirmasi</p>
+                <dl className="rounded-xl border border-gray-200 divide-y divide-gray-100 text-sm">
+                  {[
+                    ['Pelanggan', [walkInForm.name.toUpperCase(), walkInForm.phone].filter(Boolean).join(' · ') || '-'],
+                    ['Toko asal', (stores.find(st => st.id === walkInForm.originStore)?.name || '-').toUpperCase()],
+                    ['Unit', [walkInForm.product.toUpperCase(), currentUnitCategory, walkInForm.sn ? `SN ${walkInForm.sn.toUpperCase()}` : ''].filter(Boolean).join(' · ') || '-'],
+                    ['Keluhan', walkInForm.issue ? walkInForm.issue.toUpperCase() : '-'],
+                    ['Kelengkapan', walkInForm.kelengkapan ? walkInForm.kelengkapan.toUpperCase() : '-'],
+                    ['Garansi', ({ OUR_ORDER: 'ORDER DI SISTEM', LEGACY_RECEIPT: 'NOTA LAMA', EXTERNAL: 'BELI DI TEMPAT LAIN', UNKNOWN: 'TANPA BUKTI BELI' } as Record<string, string>)[warrantySource] || '-'],
+                  ].map(([k, v]) => (
+                    <div key={k} className="flex gap-3 px-4 py-2.5">
+                      <dt className="w-24 shrink-0 text-gray-500">{k}</dt>
+                      <dd className="min-w-0 flex-1 font-semibold uppercase text-black break-words">{v}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <button type="button" onClick={handleAddAnotherWalkInUnit} className="w-full border border-dashed border-gray-300 text-gray-600 rounded-xl py-3 text-sm font-semibold hover:border-black hover:text-black transition">
+                  + Tambah unit servis lain
+                </button>
+                <label className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer select-none transition ${walkInPolicyAck ? 'border-green-300 bg-green-50' : 'border-amber-300 bg-amber-50'}`}>
+                  <input type="checkbox" checked={walkInPolicyAck} onChange={e => setWalkInPolicyAck(e.target.checked)} className="accent-green-600 w-4 h-4 mt-0.5 shrink-0" />
+                  <span className="text-xs leading-relaxed text-gray-700">
+                    <b>Pelanggan sudah diinformasikan &amp; setuju:</b> {unclaimedPolicyShort()}
+                  </span>
+                </label>
+              </div>
+              </div>
             </form>
 
             {/* Footer (sticky) */}
             <div className="px-4 sm:px-8 py-3 sm:py-4 border-t border-gray-100 flex flex-col gap-3 shrink-0 bg-white">
-              <label className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer select-none transition ${walkInPolicyAck ? 'border-green-300 bg-green-50' : 'border-amber-300 bg-amber-50'}`}>
-                <input type="checkbox" checked={walkInPolicyAck} onChange={e => setWalkInPolicyAck(e.target.checked)} className="accent-green-600 w-4 h-4 mt-0.5 shrink-0" />
-                <span className="text-[10px] leading-relaxed text-gray-700">
-                  <b className="uppercase tracking-widest">Pelanggan sudah diinformasikan &amp; setuju:</b> {unclaimedPolicyShort()}
-                </span>
-              </label>
               <div className="flex gap-3">
-                <button type="button" onClick={() => { setWalkInModal(false); setWalkInUnits([]); setWalkInForm({ name: '', email: '', phone: '', product: '', productCategory: '', sn: '', issue: '', kelengkapan: '', originStore: agent.storeId || '', mark: '', unitOrigin: 'DN' }); setFoundUser(null); setFoundUnits([]); setUseManualProduct(false); setWarrantyInfo(null); setWarrantySource('UNKNOWN'); setOrderIdInput(''); setPurchaseDate(''); setWarrantyProofUrl(''); }} className="w-full py-3 sm:py-3.5 bg-gray-100 font-bold rounded-xl text-[11px] uppercase tracking-widest hover:bg-gray-200 transition text-gray-600">Batal</button>
-                <button type="button" onClick={() => handleWalkInSubmit({ preventDefault: () => {} } as React.FormEvent)} disabled={isSubmittingWalkIn} className="w-full py-3 sm:py-3.5 bg-blue-600 text-white font-bold rounded-xl text-[11px] uppercase tracking-widest hover:bg-blue-700 transition disabled:opacity-50 flex justify-center items-center gap-2 shadow-md">
+                <button type="button" onClick={walkInStep === 0 ? requestCloseWalkIn : () => setWalkInStep(walkInStep - 1)} className="w-full py-3 sm:py-3.5 bg-gray-100 font-semibold rounded-xl text-sm hover:bg-gray-200 transition text-gray-600">{walkInStep === 0 ? 'Batal' : 'Kembali'}</button>
+                {walkInStep === 2 && walkInAddAfterWarranty ? (
+                  <button type="button" onClick={handleAddAnotherWalkInUnit} className="w-full py-3 sm:py-3.5 bg-black text-white font-semibold rounded-xl text-sm hover:bg-gray-800 transition shadow-md">Simpan unit &amp; tambah lain</button>
+                ) : walkInStep < 3 ? (
+                  <button type="button" onClick={goNextWalkInStep} className="w-full py-3 sm:py-3.5 bg-black text-white font-semibold rounded-xl text-sm hover:bg-gray-800 transition shadow-md">Lanjut</button>
+                ) : (
+                <button type="button" onClick={() => handleWalkInSubmit({ preventDefault: () => {} } as React.FormEvent)} disabled={isSubmittingWalkIn || !walkInPolicyAck} className="w-full py-3 sm:py-3.5 bg-blue-600 text-white font-semibold rounded-xl text-sm hover:bg-blue-700 transition disabled:opacity-50 flex justify-center items-center gap-2 shadow-md">
                   {isSubmittingWalkIn ? 'Menyimpan...' : walkInUnits.length > 0 ? `Generate ${walkInUnits.length + 1} Ticket` : 'Generate Ticket'}
                 </button>
+                )}
               </div>
             </div>
           </div>
@@ -1724,15 +2143,15 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                   ✓
                 </div>
                 <div>
-                  <h3 className="text-sm font-black uppercase tracking-tight text-[#131317]">
+                  <h3 className="text-sm font-bold  tracking-tight text-[#131317]">
                     Tiket Berhasil Dibuat!
                   </h3>
-                  <p className="text-[11px] text-gray-500 font-medium">
+                  <p className="text-xs text-gray-500 font-medium">
                     Surat Serah Terima &amp; Label Unit
                   </p>
                 </div>
               </div>
-              <button
+              <button aria-label="Tutup"
                 onClick={closeCreatedLabelModal}
                 className="w-8 h-8 rounded-xl bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-500 hover:text-black transition cursor-pointer"
               >
@@ -1744,17 +2163,17 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
             <div className="p-6 overflow-y-auto flex-1 bg-gray-100 flex flex-col items-center gap-4">
               {/* Status surat — dibaca live, begitu staf konfirmasi di tab cetak langsung berubah */}
               <div className={`w-full rounded-2xl border p-4 ${createdHandoverPrinted ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-200'}`}>
-                <p className={`text-xs font-black uppercase tracking-wider ${createdHandoverPrinted ? 'text-emerald-800' : 'text-amber-900'}`}>
+                <p className={`text-xs font-bold  ${createdHandoverPrinted ? 'text-emerald-800' : 'text-amber-900'}`}>
                   {createdHandoverPrinted ? '✓ Surat Serah Terima Tercetak' : 'Surat Serah Terima Belum Tercetak'}
                 </p>
-                <p className="text-[11px] text-gray-600 mt-1 leading-relaxed">
+                <p className="text-xs text-gray-600 mt-1 leading-relaxed">
                   1 lembar A4 — minta tanda tangan customer, lalu suratnya dibawa customer.
                 </p>
                 {autoPrint.a4 === 'sent' && !createdHandoverPrinted && (
                   <button
                     onClick={confirmCreatedHandover}
                     disabled={confirmingHandover}
-                    className="mt-3 w-full py-2.5 bg-[#131317] hover:bg-black text-white font-black text-xs uppercase tracking-wider rounded-xl transition disabled:opacity-50 cursor-pointer"
+                    className="mt-3 w-full py-2.5 bg-[#131317] hover:bg-black text-white font-bold text-xs  rounded-xl transition disabled:opacity-50 cursor-pointer"
                   >
                     {confirmingHandover ? 'Menyimpan...' : 'Sudah Keluar, Tandai Tercetak'}
                   </button>
@@ -1764,7 +2183,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
               {(autoPrint.label || autoPrint.a4) && (
                 <div className="w-full rounded-2xl border border-gray-200 bg-white p-4 space-y-1">
                   {(['label', 'a4'] as PrintKind[]).filter(kind => autoPrint[kind]).map(kind => (
-                    <p key={kind} className={`text-[11px] font-semibold ${autoPrint[kind] === 'failed' ? 'text-red-600' : 'text-gray-700'}`}>
+                    <p key={kind} className={`text-xs font-semibold ${autoPrint[kind] === 'failed' ? 'text-red-600' : 'text-gray-700'}`}>
                       {kind === 'label' ? 'Label' : 'Surat A4'}:{' '}
                       {autoPrint[kind] === 'sending' ? 'mengirim ke printer...'
                         : autoPrint[kind] === 'sent' ? `terkirim ke ${getSavedPrinter(kind)}`
@@ -1782,17 +2201,17 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                 >
                   <div className="shrink-0">
                     <div className="flex justify-between items-baseline gap-2">
-                      <p className="text-[12px] font-bold tracking-wider uppercase leading-none truncate min-w-0">{t.id}</p>
-                      <p className="text-[15px] font-black leading-none shrink-0">PIN {createdLabelModal.pin}</p>
+                      <p className="text-[12px] font-bold  leading-none truncate min-w-0">{t.id}</p>
+                      <p className="text-[15px] font-bold leading-none shrink-0">PIN {createdLabelModal.pin}</p>
                     </div>
-                    <p className="text-[15px] font-black uppercase leading-tight mt-1 line-clamp-1">
+                    <p className="text-[15px] font-bold uppercase leading-tight mt-1 line-clamp-1">
                       {createdLabelModal.customerName}
                     </p>
                   </div>
-                  <p className="text-[11px] leading-snug line-clamp-4 flex-1 mt-1 text-gray-800">
+                  <p className="text-xs uppercase leading-snug line-clamp-4 flex-1 mt-1 text-gray-800">
                     {t.issueSummary || t.issue || '-'}
                   </p>
-                  <div className="shrink-0 flex justify-between items-end text-[10px] font-bold uppercase border-t border-black pt-1 leading-none">
+                  <div className="shrink-0 flex justify-between items-end text-xs font-bold  border-t border-black pt-1 leading-none">
                     <span className="truncate max-w-[60%]">{createdLabelModal.storeName || '-'}</span>
                     <span className="shrink-0">{new Date().toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
                   </div>
@@ -1806,18 +2225,18 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                   dipakai, jadi surat A4 gampang nyasar ke printer label dan jadi sekecil stiker. */}
               <button
                 onClick={() => window.open(`/label/service-batch/${createdLabelModal.batchId}`, '_blank')}
-                className="w-full sm:flex-1 py-3 bg-white border border-gray-300 hover:bg-gray-50 text-gray-800 font-black text-xs uppercase tracking-wider rounded-xl transition flex flex-col items-center justify-center gap-0.5 cursor-pointer"
+                className="w-full sm:flex-1 py-3 bg-white border border-gray-300 hover:bg-gray-50 text-gray-800 font-bold text-xs  rounded-xl transition flex flex-col items-center justify-center gap-0.5 cursor-pointer"
               >
                 <span className="flex items-center gap-2"><Printer size={15} /> Cetak Label</span>
-                <span className="text-[9px] font-semibold normal-case tracking-normal opacity-70">{getSavedPrinter('label') || 'Pilih printer label'}</span>
+                <span className="text-xs font-semibold normal-case tracking-normal opacity-70">{getSavedPrinter('label') || 'Pilih printer label'}</span>
               </button>
 
               <button
                 onClick={() => window.open(`/serah-terima/${createdLabelModal.batchId}`, '_blank')}
-                className="w-full sm:flex-1 py-3 bg-[#131317] hover:bg-black text-white shadow-md font-black text-xs uppercase tracking-wider rounded-xl transition flex flex-col items-center justify-center gap-0.5 cursor-pointer"
+                className="w-full sm:flex-1 py-3 bg-[#131317] hover:bg-black text-white shadow-md font-bold text-xs  rounded-xl transition flex flex-col items-center justify-center gap-0.5 cursor-pointer"
               >
                 <span className="flex items-center gap-2"><Printer size={15} /> Cetak Surat A4</span>
-                <span className="text-[9px] font-semibold normal-case tracking-normal opacity-70">{getSavedPrinter('a4') || 'Pilih printer A4'}</span>
+                <span className="text-xs font-semibold normal-case tracking-normal opacity-70">{getSavedPrinter('a4') || 'Pilih printer A4'}</span>
               </button>
 
               {createdLabelModal.customerPhone ? (
@@ -1825,15 +2244,16 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                   href={`https://wa.me/${createdLabelModal.customerPhone}?text=${encodeURIComponent(createdLabelModal.waMessage)}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="w-full sm:flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs uppercase tracking-wider rounded-xl transition shadow-md flex items-center justify-center gap-2 text-center cursor-pointer"
+                  className="w-full sm:flex-1 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl transition shadow-md flex flex-col items-center justify-center gap-0.5 text-center cursor-pointer"
                 >
-                  💬 Kirim WhatsApp
+                  <span>💬 WA Manual (Cadangan)</span>
+                  <span className="text-[10px] font-medium opacity-85">Auto-WA diproses otomatis</span>
                 </a>
               ) : null}
 
               <button
                 onClick={closeCreatedLabelModal}
-                className="w-full sm:w-auto px-5 py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-xs uppercase tracking-wider rounded-xl transition cursor-pointer"
+                className="w-full sm:w-auto px-5 py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-xs  rounded-xl transition cursor-pointer"
               >
                 Selesai
               </button>
@@ -1842,20 +2262,31 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
         </div>
       )}
 
+      {viewMode === 'desk' ? (
+        <EnterpriseServiceDesk
+          agent={agent}
+          activeBrandFilter={activeBrandFilter}
+          setActiveTab={setActiveTab}
+          setSelectedChatTicketId={setSelectedChatTicketId}
+          readOnly={readOnly}
+          onSwitchMode={setViewMode}
+          onOpenWalkIn={() => { setWalkInForm(f => ({ ...f, originStore: agent.storeId || '' })); setWalkInModal(true); }}
+          onOpenDuplicate={() => setDuplicateModalOpen(true)}
+          duplicateCount={duplicateCount}
+        />
+      ) : (
+        <>
       {/* HEADER HP: cari + filter, aksi cepat, lalu tab tahap */}
       <MobileSearchBar
         value={searchQuery}
         onChange={setSearchQuery}
         placeholder="Cari ID, invoice, nama, SN..."
-        activeFilters={(storeScopeFilter !== 'ALL' ? 1 : 0) + (ticketTypeFilter !== 'ALL' ? 1 : 0)}
+        activeFilters={activeFilterCount}
         onOpenFilters={() => setMobileFiltersOpen(true)}
       >
         {readOnly && <span className="shrink-0 h-9 px-3 rounded-full bg-gray-100 text-gray-600 text-[13px] font-semibold flex items-center gap-1.5"><Eye size={14}/> Lihat Saja</span>}
-        {(() => {
-          const unreadCount = tickets.filter(t => t.unreadAdmin).length;
-          return unreadCount > 0 ? <MobileChip label="Chat baru" count={unreadCount} tone={onlyUnreadFilter ? 'active' : 'alert'} onClick={() => setOnlyUnreadFilter(v => !v)} /> : null;
-        })()}
-        <MobileChip icon={<Package size={15}/>} label="Paket Cabang" count={tickets.filter(t => t.status === 'In Transit to Center').length} onClick={() => setBatchArrivalModalOpen(true)} />
+        {(replyCount > 0 || onlyUnreadFilter) && <MobileChip label="Chat menunggu" count={replyCount} tone={onlyUnreadFilter ? 'active' : 'alert'} onClick={() => setOnlyUnreadFilter(v => !v)} />}
+        <MobileChip icon={<Package size={15}/>} label="Paket Cabang" count={inTransitCount} onClick={() => setBatchArrivalModalOpen(true)} />
         <MobileChip icon={<Copy size={15}/>} label="Cek Dobel" count={duplicateCount} onClick={() => setDuplicateModalOpen(true)} />
       </MobileSearchBar>
 
@@ -1865,7 +2296,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
           onSelect={goToColumn}
           tabs={columns.map(col => {
             const colTickets = columnTicketsMap[col.id] || [];
-            return { id: col.id, title: col.title, icon: col.icon, count: colTickets.length, unread: colTickets.filter(t => t.unreadAdmin).length };
+            return { id: col.id, title: col.title, icon: col.icon, count: colTickets.length, unread: colTickets.filter(needsReply).length };
           })}
         />
       )}
@@ -1898,210 +2329,228 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
             <SheetSegmented value={ticketTypeFilter} onChange={(v) => setTicketTypeFilter(v as typeof ticketTypeFilter)} options={[{ id: 'ALL', label: 'Semua' }, { id: 'CUSTOMER', label: 'Pelanggan' }, { id: 'INTERNAL', label: 'Stok' }]} />
           </SheetField>
           <SheetField label="Tampilan">
-            <SheetSegmented value={viewMode} onChange={setViewMode} options={[{ id: 'kanban', label: 'Papan' }, { id: 'list', label: 'List' }]} />
+            <SheetSegmented value={viewMode} onChange={(v) => setViewMode(v as ServiceViewMode)} options={[{ id: 'kanban', label: 'Papan' }, { id: 'list', label: 'List' }, { id: 'desk', label: 'Flow Baru' }]} />
           </SheetField>
           <div className="divide-y divide-gray-100">
             <SheetToggle label="Mode Nyaman" hint="Tulisan dan tombol lebih besar" checked={comfortMode} onChange={toggleComfortMode} />
-            <SheetToggle label="Mode Kalem" hint="Warna minimal, merah hanya untuk yang penting" checked={calmMode} onChange={toggleCalmMode} />
-            <SheetToggle label="Mode Lite" hint="Matikan efek visual agar lebih ringan" checked={liteMode} onChange={toggleLiteMode} />
           </div>
         </MobileSheet>
       )}
 
-      {/* HEADER ULTRA-SLEEK & COMPACT (RAMPING & TIDAK TEBAL) */}
-      <div className={`max-md:hidden flex flex-wrap items-center justify-between mb-2 gap-2 shrink-0 p-2 sm:p-2.5 rounded-2xl shadow-xs border ${
-        liteMode
-          ? 'bg-white border-slate-200'
-          : 'bg-white/70 backdrop-blur-xl border-white/80'
-      }`}>
-        {/* Left: Brand Identity + Fast Actions */}
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="flex items-center gap-2 mr-1">
-            <h1 className="text-sm sm:text-base font-black uppercase tracking-wider text-gray-900 flex items-center gap-1.5">
-              <Activity size={16} className="text-blue-600"/> Dispatcher Center
-            </h1>
-            {readOnly && (
-              <span className="flex items-center gap-1 bg-gray-100 text-gray-500 border border-gray-200 px-1.5 py-0.2 rounded-md text-[8px] font-black uppercase tracking-widest">
-                <Eye size={10}/> Lihat Saja
-              </span>
+      {/* ── TOOLBAR DESKTOP: Clean single-container command bar (Linear/Stripe style) ── */}
+      <div className="max-md:hidden shrink-0 mb-3 bg-white border border-gray-200/80 rounded-2xl px-3.5 py-2.5 shadow-2xs space-y-2.5">
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0 mr-1">
+            <h1 className="text-base font-extrabold text-gray-900 tracking-tight">Ticket Manager</h1>
+            <span className="px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 text-[11px] font-bold tabular-nums">
+              {baseScopedTickets.length} open
+            </span>
+          </div>
+          {readOnly && (
+            <span className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-gray-100 text-gray-600 text-xs font-semibold shrink-0"><Eye size={13}/> Lihat saja</span>
+          )}
+
+          <div className="relative flex-1 max-w-md">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cari ID, invoice, nama, SN, HP…"
+              className="w-full h-9 pl-9 pr-8 bg-gray-50/80 border border-gray-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:bg-white focus:border-black transition"
+            />
+            {searchQuery && (
+              <button type="button" onClick={() => setSearchQuery('')} aria-label="Hapus pencarian" className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full text-gray-400 hover:text-black hover:bg-gray-200/60 flex items-center justify-center"><X size={13}/></button>
             )}
           </div>
 
-          {/* Board navigation buttons (inline) */}
-          {viewMode === 'kanban' && (
-            <div className="flex items-center gap-0.5 shrink-0">
-              <button type="button" onClick={(e) => { e.stopPropagation(); scrollBoard(-1); }} title="Geser papan ke kiri" className="w-6 h-6 rounded-lg bg-white/80 hover:bg-white shadow-2xs border border-gray-200 flex items-center justify-center text-gray-500 hover:text-black transition">
-                <ChevronLeft size={13}/>
-              </button>
-              <button type="button" onClick={(e) => { e.stopPropagation(); scrollBoard(1); }} title="Geser papan ke kanan" className="w-6 h-6 rounded-lg bg-white/80 hover:bg-white shadow-2xs border border-gray-200 flex items-center justify-center text-gray-500 hover:text-black transition">
-                <ChevronRight size={13}/>
+          {/* FILTER */}
+          <Dropdown
+            label="Filter tiket"
+            align="left"
+            panelClassName="w-[300px] p-3"
+            triggerClassName={`flex items-center gap-1.5 h-9 px-3 rounded-xl border text-xs font-semibold transition ${activeFilterCount > 0 ? 'border-black bg-black text-white' : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'}`}
+            trigger={(open) => (<><SlidersHorizontal size={14} /><span>Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span><Chevron open={open} /></>)}
+          >
+            {() => (
+              <div className="space-y-3">
+                {stores.length > 0 && (
+                  <label className="block text-xs font-semibold text-gray-500">
+                    Cabang
+                    <select value={storeScopeFilter} onChange={(e) => setStoreScopeFilter(e.target.value)} className="mt-1 w-full h-10 px-2.5 border border-gray-200 bg-white text-sm font-medium text-gray-800 outline-none focus:border-black">
+                      <option value="ALL">Semua cabang</option>
+                      {agent?.storeId && <option value="MY_STORE">Cabang saya</option>}
+                      {stores.map(s => <option key={s.id} value={s.id}>{s.name || s.id}</option>)}
+                    </select>
+                  </label>
+                )}
+                <div>
+                  <p className="text-xs font-semibold text-gray-500 mb-1">Tipe tiket</p>
+                  <div className="grid grid-cols-3 gap-1 bg-gray-100 p-1 rounded-xl">
+                    {([['ALL', 'Semua'], ['CUSTOMER', 'Pelanggan'], ['INTERNAL', 'Stok']] as const).map(([id, label]) => (
+                      <button key={id} type="button" onClick={() => setTicketTypeFilter(id)} className={`h-8 rounded-lg text-xs font-semibold transition ${ticketTypeFilter === id ? 'bg-white shadow-xs text-black' : 'text-gray-500 hover:text-black'}`}>{label}</button>
+                    ))}
+                  </div>
+                </div>
+                <label className="block text-xs font-semibold text-gray-500">
+                  Urutkan (prioritas/garansi selalu di atas)
+                  <select value={sortMode} onChange={(e) => changeSortMode(e.target.value as 'oldest' | 'newest' | 'activity')} className="mt-1 w-full h-10 px-2.5 border border-gray-200 bg-white text-sm font-medium text-gray-800 outline-none focus:border-black">
+                    <option value="oldest">Terlama dulu (antrean)</option>
+                    <option value="newest">Terbaru dulu</option>
+                    <option value="activity">Aktivitas terbaru</option>
+                  </select>
+                </label>
+                <label className="flex items-center justify-between gap-3 text-sm font-medium text-gray-800 cursor-pointer">
+                  <span>Hanya chat belum dibalas <span className="text-gray-400">({replyCount})</span></span>
+                  <input type="checkbox" checked={onlyUnreadFilter} onChange={(e) => setOnlyUnreadFilter(e.target.checked)} className="w-4 h-4 accent-black" />
+                </label>
+                {activeFilterCount > 0 && (
+                  <button type="button" onClick={resetFilters} className="w-full h-9 rounded-xl border border-gray-200 text-sm font-semibold text-gray-700 hover:bg-gray-50">Reset semua filter</button>
+                )}
+              </div>
+            )}
+          </Dropdown>
+
+          <div className="ml-auto flex items-center gap-2 shrink-0">
+            {/* Papan / List / Flow Baru */}
+            <div className="flex bg-gray-100 p-0.5 rounded-xl border border-gray-200/60" role="group" aria-label="Tampilan">
+              {([['kanban', 'Papan'], ['list', 'List']] as const).map(([id, label]) => (
+                <button key={id} type="button" onClick={() => setViewMode(id)} aria-pressed={viewMode === id} className={`h-8 px-2.5 rounded-[10px] text-xs font-bold transition ${viewMode === id ? 'bg-white shadow-2xs text-black' : 'text-gray-500 hover:text-black'}`}>{label}</button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setViewMode('desk')}
+                aria-pressed={false}
+                className="h-8 px-2.5 rounded-[10px] text-xs font-bold transition flex items-center gap-1 text-gray-600 hover:text-indigo-700 hover:bg-white/80"
+                title="Ubah ke tampilan Enterprise Flow Baru (bisa balik kapan saja)"
+              >
+                <Sparkles size={12} className="text-indigo-600" />
+                <span>Flow Baru</span>
               </button>
             </div>
-          )}
 
-          {/* Action Button: + Walk-In */}
-          <button 
-            type="button" 
-            onClick={() => { setWalkInForm(f => ({ ...f, originStore: agent.storeId || '' })); setWalkInModal(true); }} 
-            className="bg-blue-600 hover:bg-blue-700 text-white px-2.5 py-1 max-md:px-4 max-md:py-2 max-md:text-xs rounded-xl text-[10px] font-black uppercase tracking-wider transition shadow-xs flex items-center gap-1 shrink-0"
-          >
-            <Plus size={12} /> Walk-In
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setDuplicateModalOpen(true)}
-            title="Cari tiket aktif dari customer yang sama"
-            className="px-2.5 py-1 max-md:py-2 rounded-xl text-[10px] font-bold transition flex items-center gap-1.5 border shadow-2xs shrink-0 bg-white/80 text-gray-700 border-gray-200 hover:bg-white"
-          >
-            <Copy size={12} className="text-gray-500" />
-            <span>Cek Dobel</span>
-            {duplicateCount > 0 && <span className="bg-red-600 text-white text-[9px] font-black px-1.5 rounded-full">{duplicateCount}</span>}
-          </button>
-
-          {/* Action Button: Penerimaan Paket Cabang / Ekspedisi */}
-          {(() => {
-            const inTransitCount = tickets.filter(t => t.status === 'In Transit to Center').length;
-            return (
-              <button
-                type="button"
-                onClick={() => setBatchArrivalModalOpen(true)}
-                className={`px-2.5 py-1 rounded-xl text-[10px] font-bold transition flex items-center gap-1.5 border shadow-2xs shrink-0 ${
-                  inTransitCount > 0
-                    ? 'bg-indigo-600 text-white border-indigo-600 hover:bg-indigo-700 shadow-indigo-600/20'
-                    : 'bg-white/80 text-gray-700 border-gray-200 hover:bg-white'
-                }`}
-                title="Penerimaan unit yang dikirim oleh cabang toko / kurir"
-              >
-                <Package size={12} className={inTransitCount > 0 ? 'text-white' : 'text-indigo-600'} />
-                <span>Paket Cabang</span>
-                {inTransitCount > 0 && (
-                  <span className="bg-white text-indigo-700 text-[9px] font-black px-1.5 py-0.2 rounded-full">
-                    {inTransitCount}
-                  </span>
-                )}
-              </button>
-            );
-          })()}
-
-          {/* Action Button: Chat Masuk Belum Dibalas */}
-          {(() => {
-            const unreadCount = tickets.filter(t => t.unreadAdmin).length;
-            if (unreadCount === 0) return null;
-            return (
-              <button
-                type="button"
-                onClick={() => setOnlyUnreadFilter(v => !v)}
-                className={`px-2.5 py-1 rounded-xl text-[10px] font-bold transition flex items-center gap-1.5 border shadow-2xs shrink-0 ${onlyUnreadFilter ? 'bg-rose-600 text-white border-rose-600' : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'}`}
-              >
-                <span className={`w-1.5 h-1.5 rounded-full ${onlyUnreadFilter ? 'bg-white' : 'bg-rose-500'}`} />
-                <span>{unreadCount} Chat</span>
-              </button>
-            );
-          })()}
-        </div>
-
-        {/* Right: Search + Filters + Mode Toggles */}
-        <div className="flex items-center gap-1.5 flex-wrap shrink-0 max-md:w-full">
-          {/* Pencarian */}
-          <div className="relative max-md:w-full w-36 sm:w-44 lg:w-48 shrink-0">
-            <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
-            <input
-              type="text"
-              placeholder="Cari ID/Inv/Nama/SN..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-7 pr-2.5 py-1 max-md:py-2.5 max-md:text-base bg-white/90 border border-gray-200 rounded-xl text-xs font-medium focus:outline-none focus:border-black transition"
-            />
-          </div>
-
-          {/* Filter Cabang */}
-          {stores.length > 0 && (
-            <select
-              value={storeScopeFilter === 'MY_STORE' ? agent?.storeId || 'ALL' : storeScopeFilter}
-              onChange={(e) => setStoreScopeFilter(e.target.value)}
-              className="px-2 py-1 bg-white/90 border border-gray-200 rounded-xl text-[11px] font-bold text-gray-700 focus:outline-none focus:border-black transition max-w-[125px] truncate shrink-0"
-              title="Filter Cabang"
+            {/* AKSI */}
+            <Dropdown
+              label="Aksi"
+              panelClassName="w-[280px]"
+              triggerClassName="relative flex items-center gap-1.5 h-9 px-3 rounded-xl border border-gray-200 bg-white text-xs font-semibold text-gray-700 hover:bg-gray-50 transition"
+              trigger={(open) => (
+                <>
+                  <span>Aksi</span><Chevron open={open} />
+                  {(inTransitCount > 0 || duplicateCount > 0) && <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white" />}
+                </>
+              )}
             >
-              <option value="ALL">Semua Cabang</option>
-              {agent?.storeId && <option value="MY_STORE">📍 Cabang Saya</option>}
-              {stores.map(s => (
-                <option key={s.id} value={s.id}>{s.name || s.id}</option>
-              ))}
-            </select>
-          )}
+              {(close) => (
+                <>
+                  <MenuLabel>Penerimaan & pengecekan</MenuLabel>
+                  <MenuItem icon={Package} label="Paket cabang" hint="Terima unit kiriman cabang / kurir" badge={inTransitCount} onClick={() => { setBatchArrivalModalOpen(true); close(); }} />
+                  <MenuItem icon={Copy} label="Cek tiket dobel" hint="Tiket aktif dari pelanggan yang sama" badge={duplicateCount} onClick={() => { setDuplicateModalOpen(true); close(); }} />
+                  <MenuDivider />
+                  <MenuLabel>Kepadatan tampilan</MenuLabel>
+                  <MenuItem icon={Glasses} label="Mode nyaman" hint="Tulisan dan tombol lebih besar" active={comfortMode} onClick={() => { toggleComfortMode(); close(); }} />
+                </>
+              )}
+            </Dropdown>
 
-          {/* Tipe Tiket: Semua / Pelanggan / Stok */}
-          <div className="bg-gray-100/90 p-0.5 rounded-xl flex gap-0.5 border border-gray-200/80 shrink-0">
-            <button onClick={() => setTicketTypeFilter('ALL')} className={`px-2 py-0.5 rounded-lg text-[9px] font-bold uppercase tracking-wider transition-all ${ticketTypeFilter === 'ALL' ? 'bg-white shadow-2xs text-black' : 'text-gray-500 hover:text-black'}`}>Semua</button>
-            <button onClick={() => setTicketTypeFilter('CUSTOMER')} className={`px-2 py-0.5 rounded-lg text-[9px] font-bold uppercase tracking-wider transition-all ${ticketTypeFilter === 'CUSTOMER' ? 'bg-white shadow-2xs text-black' : 'text-gray-500 hover:text-black'}`}>Pelanggan</button>
-            <button onClick={() => setTicketTypeFilter('INTERNAL')} className={`px-2 py-0.5 rounded-lg text-[9px] font-bold uppercase tracking-wider transition-all ${ticketTypeFilter === 'INTERNAL' ? 'bg-white text-red-600 shadow-2xs font-black' : 'text-gray-500 hover:text-black'}`}>Stok</button>
-          </div>
-
-          {/* Switcher Tampilan: Papan / List */}
-          <div className="bg-gray-100/90 p-0.5 rounded-xl flex gap-0.5 border border-gray-200/80 shrink-0">
-            <button onClick={() => setViewMode('kanban')} className={`px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-all ${viewMode === 'kanban' ? 'bg-white shadow-2xs text-black' : 'text-gray-500 hover:text-black'}`}><Kanban size={11} className="inline mr-1"/> Papan</button>
-            <button onClick={() => setViewMode('list')} className={`px-2 py-0.5 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-all ${viewMode === 'list' ? 'bg-white shadow-2xs text-black' : 'text-gray-500 hover:text-black'}`}><LayoutList size={11} className="inline mr-1"/> List</button>
-          </div>
-
-          {/* Mode Nyaman Icon Button */}
-          {viewMode === 'kanban' && (
             <button
               type="button"
-              onClick={toggleComfortMode}
-              title={comfortMode ? 'Matikan Mode Mata Minus / Nyaman' : 'Aktifkan Mode Mata Minus (Teks & tombol lebih besar)'}
-              className={`p-1.5 rounded-xl text-xs font-bold transition-all border shrink-0 ${
-                comfortMode
-                  ? (calmMode ? 'bg-black text-white border-black shadow-2xs' : 'bg-blue-600 text-white border-blue-600 shadow-2xs')
-                  : 'bg-white/80 text-gray-700 border-gray-200 hover:bg-white'
-              }`}
+              onClick={() => { setWalkInForm(f => ({ ...f, originStore: agent.storeId || '' })); setWalkInModal(true); }}
+              className="flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-black hover:bg-gray-800 text-white text-xs font-bold transition active:scale-95 shrink-0"
             >
-              <Glasses size={14} className={comfortMode ? 'text-white' : calmMode ? 'text-gray-500' : 'text-blue-600'} />
+              <Plus size={14} /> Walk-In
             </button>
-          )}
-
-          {/* Tombol Mode Lite (UI Super Ringan & Cepat) */}
-          <button
-            type="button"
-            onClick={toggleLiteMode}
-            title={liteMode ? 'Mode Lite Aktif (UI Super Ringan). Klik untuk mode visual standar.' : 'Aktifkan Mode Lite (Matikan blur, ambient orb & efek bayangan berat agar kinerja maksimal & ringan)'}
-            className={`px-2 py-1 rounded-xl text-[10px] font-bold uppercase tracking-wider transition-all border flex items-center gap-1 shrink-0 ${
-              liteMode
-                ? (calmMode ? 'bg-black text-white border-black shadow-2xs font-black' : 'bg-amber-400 text-amber-950 border-amber-400 shadow-2xs font-black')
-                : 'bg-white/80 text-gray-700 border-gray-200 hover:bg-white'
-            }`}
-          >
-            <Zap size={12} className={liteMode ? (calmMode ? 'fill-white text-white' : 'fill-amber-950 text-amber-950') : calmMode ? 'text-gray-500' : 'text-amber-500'} />
-            <span>Lite</span>
-            {liteMode && <span className={`w-1.5 h-1.5 rounded-full ${calmMode ? 'bg-white' : 'bg-amber-950'}`} />}
-          </button>
-
-          {/* Tombol Mode Kalem (warna minimal) */}
-          <button
-            type="button"
-            onClick={toggleCalmMode}
-            title={calmMode ? 'Mode Kalem aktif (warna minimal). Klik untuk warna penuh.' : 'Aktifkan Mode Kalem — warna diringkas jadi hitam/abu, merah cuma untuk yang butuh perhatian'}
-            className={`px-2 py-1 rounded-xl text-[10px] font-bold uppercase tracking-wider transition-all border flex items-center gap-1 shrink-0 ${
-              calmMode
-                ? 'bg-black text-white border-black shadow-2xs font-black'
-                : 'bg-white/80 text-gray-700 border-gray-200 hover:bg-white'
-            }`}
-          >
-            <Palette size={12} className={calmMode ? 'text-white' : 'text-gray-500'} />
-            <span>Kalem</span>
-          </button>
+          </div>
         </div>
+
+        {/* Saved Views Strip (Linear style: minimal chrome, dot status indicators, & quick chat alert) */}
+        {(() => {
+          const needsAdminCount = baseScopedTickets.filter(t => { const h = getAdminHandoff(t); return (h.owner === 'ADMIN' || h.owner === 'BRANCH') && h.actionNeeded; }).length;
+          const needsHumanReplyCount = baseScopedTickets.filter(isTicketWaitingHumanReply).length;
+          const fromTechCount = baseScopedTickets.filter(t => t.status === 'Waiting Pricing' || t.status === 'Completed' || t.status === 'Void' || (t.status === 'Waiting Sparepart' && t.costStatus === 'Needs Pricing')).length;
+          const approvedCount = baseScopedTickets.filter(isCostApprovedTicket).length;
+          const pendingCostCount = baseScopedTickets.filter(isCostPendingTicket).length;
+          const stale30Count = baseScopedTickets.filter(t => getTicketAgeDays(t) >= 30).length;
+
+          const focusTabs: Array<{ id: typeof focusFilter; label: string; count: number; dotColor?: string; show?: boolean }> = [
+            { id: 'ALL', label: 'Semua', count: baseScopedTickets.length, show: true },
+            { id: 'NEEDS_REPLY', label: 'Wajib Dijawab', count: needsHumanReplyCount, dotColor: 'bg-rose-500', show: true },
+            { id: 'NEEDS_ADMIN', label: 'Perlu Aksi Admin', count: needsAdminCount, dotColor: 'bg-indigo-500', show: true },
+            { id: 'FROM_TECH', label: 'Dari Teknisi', count: fromTechCount, dotColor: 'bg-violet-500', show: true },
+            { id: 'COST_PENDING', label: 'Belum ACC Biaya', count: pendingCostCount, dotColor: 'bg-purple-500', show: true },
+            { id: 'COST_APPROVED', label: 'Sudah ACC · Teknisi', count: approvedCount, dotColor: 'bg-emerald-500', show: true },
+            { id: 'STALE_30D', label: '>30 Hari', count: stale30Count, dotColor: 'bg-amber-500', show: stale30Count > 0 },
+          ];
+
+          return (
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-100 flex-wrap">
+              <div className="flex items-center gap-1 flex-wrap">
+                {focusTabs.filter(tab => tab.show).map(tab => {
+                  const active = focusFilter === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setFocusFilter(f => (tab.id !== 'ALL' && f === tab.id ? 'ALL' : tab.id))}
+                      className={`h-7 px-2.5 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 ${
+                        active
+                          ? 'bg-gray-900 text-white shadow-2xs'
+                          : 'text-gray-600 hover:text-black hover:bg-gray-100/80'
+                      }`}
+                    >
+                      {tab.dotColor && (
+                        <span className={`w-1.5 h-1.5 rounded-full ${active ? 'bg-white' : tab.dotColor}`} />
+                      )}
+                      <span>{tab.label}</span>
+                      <span className={`tabular-nums text-[11px] font-bold ${active ? 'text-gray-300' : 'text-gray-400'}`}>
+                        {tab.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {(replyCount > 0 || onlyUnreadFilter) && (
+                <button
+                  type="button"
+                  onClick={() => setOnlyUnreadFilter(v => !v)}
+                  aria-pressed={onlyUnreadFilter}
+                  className={`flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-bold transition ${
+                    onlyUnreadFilter
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-rose-50 text-rose-700 hover:bg-rose-100'
+                  }`}
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full ${onlyUnreadFilter ? 'bg-white' : 'bg-rose-500'}`} />
+                  {replyCount} chat menunggu
+                </button>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* Chip filter aktif */}
+        {activeFilterCount > 0 && (
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs font-semibold text-gray-400">Filter aktif:</span>
+            {storeScopeFilter !== 'ALL' && <FilterChip label={`Cabang: ${storeScopeFilter === 'MY_STORE' ? 'saya' : getStoreName(storeScopeFilter)}`} onClear={() => setStoreScopeFilter('ALL')} />}
+            {ticketTypeFilter !== 'ALL' && <FilterChip label={`Tipe: ${ticketTypeFilter === 'CUSTOMER' ? 'Pelanggan' : 'Stok'}`} onClear={() => setTicketTypeFilter('ALL')} />}
+            {onlyUnreadFilter && <FilterChip label="Chat belum dibalas" onClear={() => setOnlyUnreadFilter(false)} />}
+            {activeBrandFilter !== 'All' && <span className="text-xs text-gray-400">· Brand: {activeBrandFilter} (ubah di bar atas)</span>}
+            <button type="button" onClick={resetFilters} className="text-xs font-semibold text-gray-500 hover:text-black underline underline-offset-2">Reset</button>
+          </div>
+        )}
       </div>
 
-      {/* [+] Filter kategori status — cuma muncul di tampilan List, di Papan sudah kepisah lewat kolom */}
+      {/* Kategori status — hanya List (Papan sudah terpisah lewat kolom) */}
       {viewMode === 'list' && (
-        <div className="flex gap-2 overflow-x-auto pb-3 custom-scrollbar shrink-0 max-md:bg-white max-md:px-3 max-md:pb-2.5">
-          <button onClick={() => setListStatusFilter('All')} className={`px-4 py-2 rounded-full text-[10px] font-extrabold uppercase tracking-widest flex-shrink-0 transition-colors border ${listStatusFilter === 'All' ? 'bg-black text-white border-black' : 'bg-white text-gray-500 border-gray-200 hover:border-gray-400'}`}>
-            Semua Kategori
+        <div className="flex gap-2 overflow-x-auto pb-3 no-scrollbar shrink-0 max-md:bg-white max-md:px-3 max-md:pb-2.5">
+          <button onClick={() => setListStatusFilter('All')} className={`h-9 px-4 rounded-full text-sm font-semibold flex-shrink-0 transition-colors border ${listStatusFilter === 'All' ? 'bg-black text-white border-black' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-400'}`}>
+            Semua
           </button>
           {columns.map(col => (
-            <button key={col.id} onClick={() => setListStatusFilter(col.id)} className={`px-4 py-2 rounded-full text-[10px] font-extrabold uppercase tracking-widest flex-shrink-0 flex items-center gap-2 transition-colors border ${listStatusFilter === col.id ? `${col.badge} border-transparent` : 'bg-white text-gray-500 border-gray-200 hover:border-gray-400'}`}>
-              <col.icon size={12}/> {col.title}
+            <button key={col.id} onClick={() => setListStatusFilter(col.id)} className={`h-9 px-4 rounded-full text-sm font-semibold flex-shrink-0 flex items-center gap-2 transition-colors border ${listStatusFilter === col.id ? 'bg-black text-white border-black' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-400'}`}>
+              <col.icon size={14}/> {col.title}
             </button>
           ))}
         </div>
@@ -2111,33 +2560,16 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
         <div
           ref={boardScrollRef}
           onScroll={handleBoardScroll}
-          onMouseDown={handleBoardMouseDown}
-          onMouseMove={handleBoardMouseMove}
-          onMouseUp={stopBoardPan}
-          onMouseLeave={stopBoardPan}
-          className={`relative flex gap-4 overflow-x-auto pb-4 custom-scrollbar flex-1 min-h-0 cursor-grab select-none scroll-smooth p-2.5 rounded-3xl max-md:gap-0 max-md:p-0 max-md:rounded-none max-md:snap-x max-md:snap-mandatory max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden ${
-            liteMode
-              ? 'bg-slate-100 border border-slate-200'
-              : calmMode ? 'bg-slate-100/80' : 'bg-gradient-to-br from-slate-100 via-sky-50/50 via-slate-100 to-indigo-50/40'
-          }`}
+          className="relative flex gap-3 overflow-x-auto pb-3 custom-scrollbar flex-1 min-h-0 scroll-smooth p-2.5 rounded-2xl bg-slate-100 max-md:gap-0 max-md:p-0 max-md:rounded-none max-md:bg-transparent max-md:snap-x max-md:snap-mandatory max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden"
         >
-          {/* Ambient Lighting Orbs for True iOS Glass Refraction (Dimatikan di Mode Lite untuk efisiensi GPU) */}
-          {!liteMode && !calmMode && (
-            <div className="max-md:hidden">
-              <div className="absolute -top-12 left-1/4 w-96 h-96 bg-blue-400/25 rounded-full blur-3xl pointer-events-none" />
-              <div className="absolute top-1/3 left-2/3 w-96 h-96 bg-indigo-400/25 rounded-full blur-3xl pointer-events-none" />
-              <div className="absolute -bottom-12 left-1/2 w-96 h-96 bg-purple-400/25 rounded-full blur-3xl pointer-events-none" />
-            </div>
-          )}
-
           {columns.map(col => {
             const allColTickets = columnTicketsMap[col.id] || [];
             const quickFilters = COLUMN_QUICK_FILTERS[col.id];
             const activeQuick = quickFilters?.find(f => f.id === colQuickFilter[col.id]);
             const colTickets = activeQuick ? allColTickets.filter(activeQuick.match) : allColTickets;
-            const unreadColCount = colTickets.filter(t => t.unreadAdmin || t.waitingReply || t.lastMessageSender === 'customer').length;
+            const unreadColCount = colTickets.filter(needsReply).length;
 
-            // [+] Progressive Loading: Tampilkan 10 kartu awal per kolom, muat 10 lagi saat scroll (Tokopedia style)
+            // Progressive loading: 10 kartu awal per kolom, muat 10 lagi saat scroll
             const isSearching = deferredSearch.trim().length > 0;
             const currentLimit = columnCardLimits[col.id] || INITIAL_COL_LIMIT;
             const visibleTickets = isSearching ? colTickets : colTickets.slice(0, currentLimit);
@@ -2145,42 +2577,48 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
             const remainingCount = colTickets.length - currentLimit;
 
             return (
-              <div
+              <section
                 key={col.id}
-                className={`${comfortMode ? 'w-[420px]' : 'w-[320px]'} max-md:w-full max-md:snap-start max-md:snap-always max-md:!rounded-none max-md:!border-0 max-md:!shadow-none max-md:!bg-transparent max-md:!backdrop-blur-none shrink-0 flex flex-col rounded-3xl border overflow-hidden ${
-                  liteMode
-                    ? 'border-slate-300 bg-slate-100 shadow-2xs'
-                    : 'border-white/60 shadow-[0_4px_30px_rgba(0,0,0,0.04)] bg-slate-200/30 backdrop-blur-xl'
-                }`}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => handleDrop(e, col.id)}
+                aria-label={col.title}
+                className={`${comfortMode ? 'w-[400px]' : 'w-[320px]'} max-md:w-full max-md:snap-start max-md:snap-always shrink-0 flex flex-col rounded-2xl bg-slate-50 border border-slate-200 overflow-hidden max-md:!rounded-none max-md:!border-0 max-md:!bg-transparent`}
               >
-                {/* Column header */}
-                <div className={`max-md:hidden px-3.5 py-2.5 flex justify-between items-center border-b shrink-0 ${
-                  liteMode
-                    ? 'border-slate-200 bg-white'
-                    : 'border-white/40 bg-white/35 backdrop-blur-xl'
-                }`}>
-                  <h2 className={`${comfortMode ? 'text-sm sm:text-base' : 'text-[11px]'} font-black uppercase tracking-wider text-gray-700 flex items-center gap-1.5`}>
-                    <col.icon size={comfortMode ? 17 : 13}/> {col.title}
-                  </h2>
+                <div className="max-md:hidden px-4 py-3 flex justify-between items-center border-b border-slate-200 bg-white shrink-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <col.icon size={comfortMode ? 18 : 15} className="text-gray-400 shrink-0" />
+                    <h2 className={`${comfortMode ? 'text-base' : 'text-sm'} font-bold text-gray-800 truncate`}>
+                      {col.title}
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); setActiveColumnGuide(ADMIN_COLUMN_GUIDES[col.id] || null); }}
+                      aria-label={`Panduan kolom ${col.title}`}
+                      title={`Penjelasan fungsi & flow ${col.title}`}
+                      className="p-1 rounded-full text-gray-400 hover:text-amber-600 hover:bg-amber-50 transition shrink-0"
+                    >
+                      <AlertCircle size={14} />
+                    </button>
+                  </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     {unreadColCount > 0 && (
-                      <span className={`text-[9px] font-black px-2 py-0.5 rounded-full bg-rose-500 text-white flex items-center gap-1`}>
-                        💬 {unreadColCount}
-                      </span>
+                      <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-rose-500 text-white" title="Chat menunggu balasan">{unreadColCount}</span>
                     )}
-                    <span className={`text-[10px] font-black px-2 py-0.5 rounded-md border ${calmMode ? 'bg-white text-gray-700 border-gray-200' : `${col.badge} ${col.border}`}`}>
+                    <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
                       {!isSearching && colTickets.length > currentLimit ? `${visibleTickets.length}/${allColTickets.length}` : allColTickets.length}
                     </span>
                   </div>
                 </div>
+                <div className="md:hidden px-3 pt-2.5 flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-gray-600 truncate">{col.title}</span>
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); setActiveColumnGuide(ADMIN_COLUMN_GUIDES[col.id] || null); }}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-white border border-gray-200 text-[11px] font-bold text-gray-600 hover:text-amber-700"
+                  >
+                    <AlertCircle size={12} /> Info Status
+                  </button>
+                </div>
                 {quickFilters && (
-                  <div className={`max-md:px-3 max-md:!bg-transparent max-md:!border-0 max-md:!backdrop-blur-none px-2.5 pt-2 border-b pb-2 shrink-0 ${
-                    liteMode
-                      ? 'bg-slate-50 border-slate-200'
-                      : 'bg-white/25 backdrop-blur-xl border-white/30'
-                  }`}>
+                  <div className="px-3 py-2 border-b border-slate-200 bg-white shrink-0 max-md:px-3 max-md:!bg-transparent max-md:!border-0">
                     <ColumnFilterChips
                       comfort={comfortMode}
                       value={activeQuick?.id || 'all'}
@@ -2193,453 +2631,255 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                   </div>
                 )}
 
-                {/* Cards Container with Infinite Scroll */}
                 <div
-                  className="flex-1 overflow-y-auto p-2.5 max-md:p-3 max-md:pb-24 space-y-2.5 max-md:space-y-3 custom-scrollbar"
+                  className="flex-1 overflow-y-auto p-2.5 max-md:p-3 max-md:pb-24 space-y-2.5 custom-scrollbar"
                   onScroll={(e) => {
                     const el = e.currentTarget;
                     if (hasMore && el.scrollTop + el.clientHeight >= el.scrollHeight - 160) {
-                      setColumnCardLimits(prev => ({
-                        ...prev,
-                        [col.id]: (prev[col.id] || INITIAL_COL_LIMIT) + 10
-                      }));
+                      setColumnCardLimits(prev => ({ ...prev, [col.id]: (prev[col.id] || INITIAL_COL_LIMIT) + 10 }));
                     }
                   }}
                 >
                   {colTickets.length === 0 && (
-                    <div className="text-center py-8">
-                      <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                        {activeQuick ? `Tidak ada tiket "${activeQuick.label}"` : isSearching || onlyUnreadFilter ? 'Tidak ada kecocokan' : 'Kosong'}
+                    <div className="text-center py-10 px-4">
+                      <col.icon size={22} className="mx-auto text-gray-300 mb-2" />
+                      <p className="text-sm text-gray-400">
+                        {activeQuick ? `Tidak ada tiket "${activeQuick.label}"` : isSearching || activeFilterCount > 0 ? 'Tidak ada tiket yang cocok' : 'Belum ada tiket'}
                       </p>
+                      {activeFilterCount > 0 && !isSearching && (
+                        <button type="button" onClick={resetFilters} className="mt-2 text-xs font-semibold text-gray-600 underline underline-offset-2 hover:text-black">Reset filter</button>
+                      )}
                     </div>
                   )}
+
                   {visibleTickets.map(ticket => {
-                    const isInternal = ticket.ticketType === 'INTERNAL_STOCK_REPAIR';
-                    const isUnread = !!ticket.unreadAdmin;
-                    const isWaitingReply = !isUnread && (ticket.waitingReply === true || ticket.lastMessageSender === 'customer');
-                    const transitOverdue = isTransitOverdue(ticket);
-                    const isZeroCost = ticket.isCancelled ? outstandingCancelFee(ticket) === 0 : (ticket.voidCheck || ticket.partDiscontinued || (!ticket.totalCost && !ticket.repairCost && !ticket.cost));
+                    const m = getCardModel(ticket);
                     const sla = getSLAInfo(ticket);
-
-                    // Palet warna kartu Admin — Mode Lite (Flat & Ringan) vs Standar (iOS Glass Effect)
-                    // Mode Kalem: kartu netral, cuma yang butuh perhatian dikasih aksen merah.
-                    const needsAttention = isUnread || transitOverdue || ticket.costStatus === 'Offer Rejected' || ticket.costStatus === 'Rejected' || ticket.status === 'Waiting Cancel';
-                    const chipCls = (colored: string, urgent = false) =>
-                      !calmMode ? colored : urgent ? 'bg-rose-600 text-white' : 'bg-gray-100 text-gray-600 border border-gray-200';
-                    const slaCls = (c: string) => !calmMode || !c ? c : c.includes('red') ? 'bg-rose-50 text-rose-600' : 'bg-gray-100 text-gray-500';
-
-                    const glassCardTheme = calmMode
-                      ? (liteMode
-                        ? `bg-white shadow-2xs ${needsAttention ? 'border-rose-300 hover:border-rose-400' : 'border-gray-200 hover:border-gray-300'}`
-                        : `backdrop-blur-xl backdrop-saturate-150 bg-white/70 hover:bg-white/85 shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.95),0_10px_30px_rgba(0,0,0,0.06)] ${needsAttention ? 'border-rose-300/80' : 'border-white/80 hover:border-white'}`)
-                      : liteMode
-                      ? (
-                        isUnread ? 'bg-rose-50 border-rose-300 hover:border-rose-400 shadow-2xs' :
-                        isWaitingReply ? 'bg-amber-50 border-amber-300 hover:border-amber-400 shadow-2xs' :
-                        ticket.costStatus === 'Offer Rejected' ? 'bg-red-50 border-red-300 hover:border-red-400 shadow-2xs' :
-                        ticket.status === 'Cancel Perbaikan' ? 'bg-red-50/80 border-red-300 hover:border-red-400 shadow-2xs' :
-                        ticket.costStatus === 'Approved' ? 'bg-emerald-50 border-emerald-300 hover:border-emerald-400 shadow-2xs' :
-                        (ticket.costStatus === 'Awaiting Approval' || ticket.status === 'Waiting Approval') ? 'bg-amber-50 border-amber-300 hover:border-amber-400 shadow-2xs' :
-                        (ticket.costStatus === 'Rejected' || ticket.status === 'Waiting Cancel') ? 'bg-red-50 border-red-300 hover:border-red-400 shadow-2xs' :
-                        ticket.costStatus === 'Needs Pricing' ? 'bg-purple-50 border-purple-300 hover:border-purple-400 shadow-2xs' :
-                        ticket.isExchange ? 'bg-amber-50 border-amber-300 hover:border-amber-400 shadow-2xs' :
-                        isInternal ? 'bg-white border-red-300 hover:border-red-400 shadow-2xs' :
-                        'bg-white border-slate-200 hover:border-slate-300 shadow-2xs'
-                      )
-                      : (
-                        isUnread ? 'backdrop-blur-xl backdrop-saturate-150 bg-rose-50/50 hover:bg-rose-50/65 border-rose-200/80 ring-2 ring-rose-400/40 shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.95),0_8px_25px_rgba(244,63,94,0.12)]' :
-                        isWaitingReply ? 'backdrop-blur-xl backdrop-saturate-150 bg-amber-50/50 hover:bg-amber-50/65 border-amber-200/80 ring-2 ring-amber-400/30 shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.95),0_8px_25px_rgba(245,158,11,0.12)]' :
-                        ticket.costStatus === 'Offer Rejected' ? 'backdrop-blur-xl backdrop-saturate-150 bg-red-50/55 hover:bg-red-50/70 border-red-300/80 shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.95),0_8px_25px_rgba(239,68,68,0.12)]' :
-                        ticket.status === 'Cancel Perbaikan' ? 'backdrop-blur-xl backdrop-saturate-150 bg-red-50/45 hover:bg-red-50/60 border-red-300/70 shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.95),0_8px_25px_rgba(239,68,68,0.08)]' :
-                        ticket.costStatus === 'Approved' ? 'backdrop-blur-xl backdrop-saturate-150 bg-emerald-50/50 hover:bg-emerald-50/65 border-emerald-300/80 shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.95),0_8px_25px_rgba(16,185,129,0.12)]' :
-                        (ticket.costStatus === 'Awaiting Approval' || ticket.status === 'Waiting Approval') ? 'backdrop-blur-xl backdrop-saturate-150 bg-amber-50/50 hover:bg-amber-50/65 border-amber-300/80 shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.95),0_8px_25px_rgba(245,158,11,0.12)]' :
-                        (ticket.costStatus === 'Rejected' || ticket.status === 'Waiting Cancel') ? 'backdrop-blur-xl backdrop-saturate-150 bg-red-50/50 hover:bg-red-50/65 border-red-300/80 shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.95),0_8px_25px_rgba(239,68,68,0.12)]' :
-                        ticket.costStatus === 'Needs Pricing' ? 'backdrop-blur-xl backdrop-saturate-150 bg-purple-50/50 hover:bg-purple-50/65 border-purple-300/80 shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.95),0_8px_25px_rgba(168,85,247,0.12)]' :
-                        ticket.isExchange ? 'backdrop-blur-xl backdrop-saturate-150 bg-amber-50/50 hover:bg-amber-50/65 border-amber-300/80 shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.95),0_8px_25px_rgba(245,158,11,0.12)]' :
-                        isInternal ? 'backdrop-blur-xl backdrop-saturate-150 bg-white/45 hover:bg-white/60 border-red-200/80 hover:border-red-300 shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.95),0_10px_30px_rgba(0,0,0,0.06)]' :
-                        'backdrop-blur-xl backdrop-saturate-150 bg-white/45 hover:bg-white/60 border-white/80 hover:border-white shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.95),0_10px_30px_rgba(0,0,0,0.06)]'
-                      );
-
-                    // Warna garis aksen atas
-                    const topStripeColor = calmMode
-                      ? (needsAttention ? 'bg-rose-500' : isWaitingReply ? 'bg-gray-900' : 'bg-gray-200') :
-                      isUnread ? 'bg-rose-500' :
-                      isWaitingReply ? 'bg-amber-500' :
-                      ticket.costStatus === 'Offer Rejected' ? 'bg-red-600' :
-                      ticket.status === 'Cancel Perbaikan' ? 'bg-red-500' :
-                      ticket.costStatus === 'Approved' ? 'bg-emerald-500' :
-                      (ticket.costStatus === 'Awaiting Approval' || ticket.status === 'Waiting Approval') ? 'bg-amber-500' :
-                      (ticket.costStatus === 'Rejected' || ticket.status === 'Waiting Cancel') ? 'bg-red-500' :
-                      ticket.costStatus === 'Needs Pricing' ? 'bg-purple-500' :
-                      isInternal ? 'bg-red-400' :
-                      ticket.isExchange ? 'bg-amber-500' :
-                      ticket.isWarranty ? 'bg-amber-400' :
-                      ticket.isPriority ? 'bg-rose-500' : 'bg-gray-200';
-
-                    const storeName = ticket.location ? getStoreName(ticket.location) : '';
-                    const flow = getTicketFlowActions(ticket, { storeName, readOnly, canBatchArrival: true });
-                    const primaryAction: TicketAction | null = flow.primary;
-                    const actions: {
-                      primary: { label: string; icon: React.ReactNode; bgClass: string; onClick: () => void };
-                      secondary: CardAction[];
-                    } = {
-                      primary: primaryAction ? {
-                        label: primaryAction.label,
-                        icon: <TicketActionIcon name={primaryAction.icon} size={11} />,
-                        bgClass: 'bg-black hover:bg-gray-800 text-white',
-                        onClick: () => ticketActions.run(ticket, primaryAction),
-                      } : {
-                        label: 'Detail',
-                        icon: <Info size={11} />,
-                        bgClass: 'bg-gray-100 hover:bg-gray-200 !text-gray-800',
-                        onClick: () => setDetailTicket(ticket),
-                      },
-                      secondary: flow.secondary.map(a => ({
-                        label: a.label,
-                        sublabel: a.sublabel,
-                        icon: <TicketActionIcon name={a.icon} size={13} className={a.variant === 'danger' ? 'text-red-500' : undefined} />,
-                        variant: a.variant,
-                        onClick: () => ticketActions.run(ticket, a),
-                      })),
-                    };
-
-                    const menuSections: CardActionSection[] = ([
-                      { title: 'Aksi', items: actions.secondary.filter(a => a.variant !== 'danger') },
-                      { title: 'Tiket', items: [
-                        { label: 'Info & Aksi Tiket', icon: <Info size={13} />, onClick: () => setDetailTicket(ticket) },
-                        ...(!readOnly ? [
-                          { label: 'Chat', sublabel: 'Buka chat pelanggan di panel tiket', icon: <MessageSquare size={13} />, onClick: () => setQuickChatTicket(ticket) },
-                          ] : []),
-                        ...(canOpenChatRoom(agent) ? [{ label: 'Buka di Chat Room', icon: <ExternalLink size={13} />, onClick: () => { setSelectedChatTicketId(ticket.id); setActiveTab('admin_chat'); } }] : []),
-                        { label: 'Salin Format WhatsApp', icon: <Copy size={13} />, onClick: () => copyTicketWAUpdate(ticket) },
-                        ...(!readOnly && !isInternal ? [{ label: ticket.isPriority ? 'Cabut Prioritas & Garansi' : 'Tandai Prioritas & Garansi', sublabel: 'Didahulukan di antrean teknisi', icon: <Flame size={13} />, onClick: () => togglePriorityWarranty(ticket, agent) }] : []),
-                      ] },
-                      { title: 'Dokumen', items: [
-                        { label: 'Lihat Invoice', icon: <FileText size={13} />, onClick: () => window.open(`/service-invoice/${ticket.id}`, '_blank') },
-                        ...(!readOnly && ticket.userEmail ? [{ label: 'Kirim Invoice ke Email', sublabel: ticket.userEmail, icon: <Mail size={13} />, onClick: () => sendRepairInvoiceEmail(ticket) }] : []),
-                        { label: 'Cetak Surat Serah Terima', ...(needsHandoverPrint(ticket) ? { sublabel: 'Belum tercetak' } : {}), icon: <Printer size={13} />, onClick: () => window.open(handoverUrl(ticket), '_blank') },
-                        { label: 'Cetak Label Unit', icon: <Printer size={13} />, onClick: () => window.open(labelUrl(ticket), '_blank') },
-                      ] },
-                      { title: '', items: actions.secondary.filter(a => a.variant === 'danger') },
-                    ] as CardActionSection[]).filter(sec => sec.items.length > 0);
-
-                    const isDetailFallback = actions.primary.label === 'Detail';
-                    const primaryClass = calmMode && !isDetailFallback ? 'bg-black hover:bg-gray-800 text-white' : actions.primary.bgClass;
-
+                    const h = m.handoff;
+                    const unreadHandoff = isUnreadHandoffFor(ticket, 'ADMIN');
+                    const ctaStrong = h.actionNeeded || !!m.chat?.fresh || unreadHandoff || isTransitOverdue(ticket);
                     return (
-                      <div
+                      <article
                         key={ticket.id}
-                        draggable={!readOnly && ['Consultation', 'Awaiting Device', 'In Transit to Center'].includes(ticket.status)}
-                        onDragStart={(e) => handleDragStart(e, ticket.id)}
-                        className={`relative rounded-2xl border ${liteMode ? 'transition-none' : 'transition-all duration-150'} group ${
-                          !readOnly && ['Consultation', 'Awaiting Device', 'In Transit to Center'].includes(ticket.status)
-                            ? 'cursor-grab active:cursor-grabbing hover:shadow-md'
-                            : 'cursor-default'
-                        } ${glassCardTheme} ${activeActionMenuTicketId === ticket.id ? 'z-40 ring-2 ring-black/20' : 'z-10'}`}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setProcessTicket(ticket)}
+                        onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) setProcessTicket(ticket); }}
+                        className={`relative rounded-2xl border border-l-4 ${h.accentBorder} bg-white cursor-pointer transition hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-black/30 ${
+                          m.chat?.fresh ? 'border-rose-300 ring-1 ring-rose-200' : unreadHandoff ? 'border-amber-300 ring-1 ring-amber-200/70' : 'border-gray-200 hover:border-gray-300'
+                        } ${activeActionMenuTicketId === ticket.id ? 'z-40 ring-2 ring-black/20' : ''}`}
                       >
-                        {/* iOS Specular glass reflection highlight overlay (Dimatikan di Mode Lite) */}
-                        {!liteMode && (
-                          <div className="absolute inset-0 rounded-2xl bg-gradient-to-br from-white/60 via-white/10 to-transparent pointer-events-none" />
-                        )}
-
-                        {/* Top accent stripe */}
-                        <div className={`relative h-1 w-full rounded-t-2xl ${topStripeColor} opacity-90`} />
-
-                        <div className={`relative ${comfortMode ? "p-4 space-y-2.5" : "p-3 max-md:p-3.5 space-y-2 max-md:space-y-2.5"}`}>
-                          {/* Row 1: Header (ID + Brand + Status Chips + Time + Action Menu) */}
-                          <div className="flex items-center justify-between gap-1.5">
-                            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                              <span className={`${comfortMode ? 'text-xs' : 'text-[10px]'} font-black uppercase tracking-wider text-gray-400 font-mono shrink-0`}>
-                                #{ticket.id.slice(0, 12)}
+                        <div className={`${comfortMode ? 'p-4 space-y-3' : 'p-3.5 space-y-2.5'}`}>
+                          {unreadHandoff && (
+                            <div className="flex items-center justify-between gap-1.5 rounded-xl bg-amber-50 border border-amber-200 px-2.5 py-1 text-[11px] font-bold text-amber-900">
+                              <span className="flex items-center gap-1 min-w-0">
+                                <Bell size={11} className="text-amber-600 shrink-0" />
+                                <span className="truncate">BARU{ticket.lastHandoffNote ? `: ${ticket.lastHandoffNote}` : ''}</span>
                               </span>
-                              {ticket.customerPolicyResponse?.accepted === false && <span className="text-[8px] font-black uppercase bg-red-600 text-white px-1.5 py-0.5 rounded">Tolak 90 Hari</span>}
-                              {ticket.invoiceNumber && (
-                                <span className="text-[9px] font-bold font-mono text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-1.5 py-0.5 rounded shrink-0" title="No. Invoice">
-                                  {ticket.invoiceNumber}
-                                </span>
-                              )}
-                              
-                              {/* Chat status pill (compact & clickable) */}
-                              {isUnread ? (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    setQuickChatTicket(ticket);
-                                  }}
-                                  title={`Chat baru: "${ticket.lastMessage || 'Pesan masuk'}"`}
-                                  className="px-2 py-0.5 rounded-full text-[9px] font-black bg-rose-600 text-white flex items-center gap-1 hover:bg-rose-700 shadow-xs shrink-0"
-                                >
-                                  💬 Chat Baru
-                                </button>
-                              ) : isWaitingReply ? (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    setQuickChatTicket(ticket);
-                                  }}
-                                  title="Menunggu jawaban front desk"
-                                  className={`px-2 py-0.5 rounded-full text-[9px] font-black text-white flex items-center gap-1 shadow-xs shrink-0 ${calmMode ? 'bg-gray-900 hover:bg-black' : 'bg-amber-500 hover:bg-amber-600'}`}
-                                >
-                                  💬 Balas
-                                </button>
-                              ) : null}
-
-                              {/* Overdue Transit Badge */}
-                              {transitOverdue && (
-                                <span className="px-1.5 py-0.5 rounded text-[8px] font-black bg-rose-600 text-white shrink-0">
-                                  ⚠️ Transit &gt; 3 Hari
-                                </span>
-                              )}
-
-                              {/* Critical status badge (maksimal 1-2 yang paling penting) */}
-                              {ticket.costStatus === 'Offer Rejected' ? (
-                                <span className={`px-1.5 py-0.5 rounded text-[8px] font-black ${chipCls('bg-red-600 text-white', true)} shrink-0`}>
-                                  DITOLAK
-                                </span>
-                              ) : ticket.costStatus === 'Approved' ? (
-                                <span className={`px-1.5 py-0.5 rounded text-[8px] font-black ${chipCls('bg-emerald-100 text-emerald-800 border border-emerald-300')} shrink-0`}>
-                                  ACC
-                                </span>
-                              ) : (ticket.costStatus === 'Awaiting Approval' || ticket.status === 'Waiting Approval') ? (
-                                <span className={`px-1.5 py-0.5 rounded text-[8px] font-black ${chipCls('bg-amber-100 text-amber-800 border border-amber-300')} shrink-0`}>
-                                  TUNGGU ACC
-                                </span>
-                              ) : ticket.costStatus === 'Needs Pricing' ? (
-                                <span className={`px-1.5 py-0.5 rounded text-[8px] font-black ${chipCls('bg-purple-100 text-purple-800 border border-purple-300')} shrink-0`}>
-                                  PERLU HARGA
-                                </span>
-                              ) : ticket.status === 'Cancel Perbaikan' ? (
-                                <span className={`px-1.5 py-0.5 rounded text-[8px] font-black ${chipCls('bg-red-100 text-red-800 border border-red-300')} shrink-0`}>
-                                  COPOT PART
-                                </span>
-                              ) : ticket.isExchange ? (
-                                <span className={`px-1.5 py-0.5 rounded text-[8px] font-black ${chipCls('bg-amber-100 text-amber-800 border border-amber-300')} shrink-0`}>
-                                  TUKAR
-                                </span>
-                              ) : ticket.isWarranty ? (
-                                <span className={`px-1 py-0.5 rounded text-[8px] font-black ${chipCls('bg-amber-50 text-amber-600 border border-amber-200')} shrink-0`}>
-                                  GARANSI
-                                </span>
-                              ) : ticket.isPriority ? (
-                                <span className={`px-1 py-0.5 rounded text-[8px] font-black ${chipCls('bg-rose-50 text-rose-600 border border-rose-200')} shrink-0`}>
-                                  PRIORITAS
-                                </span>
-                              ) : null}
-                            </div>
-
-                            <div className="flex items-center gap-1 shrink-0">
-                              <span className="text-[9px] font-semibold text-gray-400" title={getFullDate(ticket.createdAt)}>
-                                {getTimeElapsed(ticket.createdAt)}
-                              </span>
-
-                              {/* Menu titik 3: satu-satunya tempat semua aksi tiket */}
-                              <button
-                                type="button"
-                                data-action-menu
-                                onClick={(e) => {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  openCardMenu(e, ticket, menuSections);
-                                }}
-                                className={`w-7 h-7 max-md:w-10 max-md:h-10 max-md:-my-1.5 max-md:-mr-1.5 rounded-lg flex items-center justify-center transition ${activeActionMenuTicketId === ticket.id ? 'bg-black text-white' : 'text-gray-400 hover:bg-gray-100 hover:text-black'}`}
-                                title="Semua Aksi"
-                              >
-                                <MoreVertical size={14} />
-                              </button>
-                            </div>
-                          </div>
-
-                          {/* Row 2: Product Name (Single bold line, clean) */}
-                          <div>
-                            <h4 onClick={() => setDetailTicket(ticket)} className={`font-black ${comfortMode ? 'text-sm sm:text-base leading-tight' : 'text-xs sm:text-[13px] leading-snug'} max-md:text-[15px] max-md:font-bold max-md:cursor-pointer md:pointer-events-none text-gray-900 truncate`}>
-                              {ticket.productName}
-                            </h4>
-                            <div className="flex items-center gap-1.5 text-[10px] text-gray-500 font-medium truncate mt-0.5">
-                              <span className="font-bold text-gray-800">{ticket.userName || 'Walk-In'}</span>
-                              <span>·</span>
-                              <span>📍 {getStoreName(ticket.location || ticket.originStore)}</span>
-                              {ticket.serialNumber && ticket.serialNumber !== '-' && (
-                                <>
-                                  <span>·</span>
-                                  <span className="font-mono text-gray-400 truncate max-w-[110px]" title={ticket.serialNumber}>
-                                    SN: {ticket.serialNumber}
-                                  </span>
-                                </>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Row 3: SLA & Timers (Minimalist) */}
-                          {(sla.total || sla.tech) && (
-                            <div className="flex items-center gap-2 text-[9px] font-bold text-gray-400">
-                              {sla.total && <span className={`px-1.5 py-0.2 rounded ${slaCls(sla.totalClass)}`}>⏱ {sla.total}</span>}
-                              {sla.tech && <span className={`px-1.5 py-0.2 rounded ${slaCls(sla.techClass)}`}>🔧 {sla.tech}</span>}
+                              {ticket.lastHandoffAt && <span className="text-[10px] text-amber-700 shrink-0">{formatHandoffAgo(ticket.lastHandoffAt)}</span>}
                             </div>
                           )}
 
-                          {/* Row 4: Card Footer & Primary Action Button */}
-                          <div className="pt-2 border-t border-gray-100/80 flex items-center justify-between gap-1.5">
-                            {/* Left: Assignee or Cost Badge */}
-                            <div className="min-w-0 flex items-center gap-1.5">
-                              {ticket.agentEmail ? (
-                                <div className={`flex items-center gap-1 text-[9px] font-bold truncate max-w-[100px] ${calmMode ? 'text-gray-700' : 'text-indigo-600'}`} title={ticket.agentEmail}>
-                                  <span className={`w-4 h-4 rounded-full flex items-center justify-center font-black text-[8px] shrink-0 ${calmMode ? 'bg-gray-900 text-white' : 'bg-indigo-100 text-indigo-700'}`}>
-                                    {ticket.agentEmail[0].toUpperCase()}
-                                  </span>
-                                  <span className="truncate">{ticket.agentName || ticket.agentEmail.split('@')[0]}</span>
-                                </div>
-                              ) : ticket.totalCost > 0 ? (
-                                <span className="text-[10px] font-bold text-gray-700">
-                                  Rp {Number(ticket.totalCost).toLocaleString('id-ID')}
-                                </span>
-                              ) : (
-                                <span className="text-[9px] font-semibold text-gray-400">
-                                  {ticket.location ? getStoreName(ticket.location) : '-'}
+                          {/* Chat pelanggan belum dibalas — tipis & jelas */}
+                          {m.chat && (
+                            <button
+                              type="button"
+                              onClick={(e) => { e.stopPropagation(); m.chat!.onClick(); }}
+                              className={`w-full flex items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-left transition border ${m.chat.fresh ? 'bg-rose-50 border-rose-200 hover:bg-rose-100 text-rose-700' : 'bg-amber-50 border-amber-200 hover:bg-amber-100 text-amber-800'}`}
+                            >
+                              <span className="flex items-center gap-1.5 min-w-0 text-xs font-bold">
+                                <MessageSquare size={13} className="shrink-0" />
+                                <span className="truncate">{m.chat.fresh ? 'Chat baru:' : 'Belum dibalas:'} {m.chat.text || 'Pesan pelanggan'}</span>
+                              </span>
+                              <span className="text-[11px] font-bold shrink-0">Balas</span>
+                            </button>
+                          )}
+
+                          {/* Tier 1: Pemicu Bola / Status + Umur + Menu */}
+                          <div className="flex items-center justify-between gap-2">
+                            <span className={`inline-flex items-center gap-1.5 min-w-0 px-2 py-0.5 rounded-full border ${comfortMode ? 'text-xs' : 'text-[11px]'} font-bold truncate ${badgeToneCls(h.badgeTone)}`}>
+                              {(h.justUpdatedFromOther || unreadHandoff) && <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0" />}
+                              <span className="truncate">{h.badgeLabel}</span>
+                            </span>
+                            <span className="flex items-center gap-1 shrink-0">
+                              <span className="text-[11px] text-gray-400 font-medium" title={getFullDate(ticket.createdAt)}>{getTimeElapsed(ticket.createdAt)}</span>
+                              <button
+                                type="button"
+                                data-action-menu
+                                onClick={(e) => { e.preventDefault(); e.stopPropagation(); openCardMenu(e, ticket, m.menuSections); }}
+                                aria-label="Menu pintas"
+                                aria-haspopup="menu"
+                                className={`w-7 h-7 max-md:w-9 max-md:h-9 -mr-1 rounded-lg flex items-center justify-center transition ${activeActionMenuTicketId === ticket.id ? 'bg-black text-white' : 'text-gray-400 hover:bg-gray-100 hover:text-black'}`}
+                              >
+                                <MoreVertical size={15} />
+                              </button>
+                            </span>
+                          </div>
+
+                          {/* Tier 2: Produk + Pelanggan · Toko · #ID */}
+                          <div className="select-text">
+                            <h3 className={`font-bold text-gray-900 truncate leading-snug ${comfortMode ? 'text-base' : 'text-sm'} max-md:text-[15px]`}>
+                              {ticket.productName}
+                            </h3>
+                            <p className={`${comfortMode ? 'text-xs' : 'text-[11px]'} text-gray-500 truncate mt-0.5`}>
+                              <span className="font-medium text-gray-700">{ticket.userName || 'Walk-In'}</span>
+                              <span> · {getStoreName(ticket.location || ticket.originStore)}</span>
+                              <span className="font-mono text-gray-400"> · #{ticket.id.slice(0, 10)}</span>
+                            </p>
+                          </div>
+
+                          {/* Penanda kritis maksimal 2 agar kartu tetap lega */}
+                          {(m.isVoid || m.isPartDiscontinued || (!m.isVoid && m.isCancelled) || m.customMark || m.chips.length > 0) && (
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {m.isVoid && <span className="inline-flex items-center h-5 px-1.5 rounded bg-slate-900 text-white text-[10px] font-bold tracking-wider">VOID</span>}
+                              {m.isPartDiscontinued && <span className="inline-flex items-center h-5 px-1.5 rounded bg-rose-600 text-white text-[10px] font-bold tracking-wider">DISCONT</span>}
+                              {!m.isVoid && m.isCancelled && (
+                                <span className="inline-flex items-center h-5 px-1.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">
+                                  {ticket.status === 'Cancel Perbaikan' ? 'COPOT PART' : 'BATAL'}
                                 </span>
                               )}
+                              {m.customMark && (
+                                <span className={`inline-flex items-center h-5 px-2 rounded-md text-[10px] font-bold border ${MARK_COLORS[m.customMark.color] || MARK_COLORS.gray}`}>
+                                  {m.customMark.name}
+                                </span>
+                              )}
+                              {m.chips.map((c, i) => <Chip key={i} tone={c.tone} onClick={c.onClick}>{c.text}</Chip>)}
                             </div>
+                          )}
 
-                            {/* Right: Quick WA Copy + Split Action Button with Dropdown of Pruned Actions */}
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  copyTicketWAUpdate(ticket);
-                                }}
-                                title="Salin update pesan WhatsApp"
-                                className="w-6 h-6 max-md:w-10 max-md:h-10 rounded-lg max-md:rounded-xl bg-white/60 hover:bg-emerald-50 hover:text-emerald-600 text-gray-500 border border-gray-200/60 flex items-center justify-center transition shadow-xs"
-                              >
-                                <Copy size={11} />
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={actions.primary.onClick}
-                                className={`px-2.5 py-1 max-md:h-10 max-md:px-4 rounded-xl text-[9px] sm:text-[10px] max-md:!text-[13px] font-black uppercase max-md:normal-case max-md:font-bold tracking-wider max-md:tracking-normal flex items-center gap-1 max-md:gap-1.5 transition shadow-xs ${primaryClass}`}
-                              >
-                                {actions.primary.icon}
-                                <span>{actions.primary.label}</span>
-                              </button>
+                          {/* Tier 3: Biaya / PIC · SLA + 1 Tombol "Proses" */}
+                          <div className="pt-2.5 border-t border-gray-100 flex items-center justify-between gap-2">
+                            <div className="min-w-0 text-[11px] text-gray-500 space-y-0.5">
+                              {ticket.totalCost > 0 ? (
+                                <p className="font-bold text-gray-800 truncate">Rp {Number(ticket.totalCost).toLocaleString('id-ID')}</p>
+                              ) : ticket.agentEmail ? (
+                                <p className="truncate"><span className="text-gray-400">Tech</span> <span className="font-semibold text-gray-700">{ticket.agentName || ticket.agentEmail.split('@')[0]}</span></p>
+                              ) : null}
+                              {(sla.total || sla.tech) && (
+                                <p className="truncate" title="Total umur tiket · waktu di teknisi">
+                                  {sla.total && <span className={sla.totalClass.includes('red') ? 'text-rose-600 font-bold' : sla.totalClass.includes('amber') ? 'text-amber-600 font-semibold' : ''}>Total {sla.total}</span>}
+                                  {sla.tech && <span className={sla.techClass.includes('red') ? 'text-rose-600 font-bold' : sla.techClass.includes('amber') ? 'text-amber-600 font-semibold' : ''}>{sla.total ? ' · ' : ''}Tech {sla.tech}</span>}
+                                </p>
+                              )}
                             </div>
+                            <button
+                              type="button"
+                              onClick={(e) => { e.stopPropagation(); setProcessTicket(ticket); }}
+                              className={`shrink-0 flex items-center gap-1 rounded-xl font-bold transition active:scale-95 ${
+                                ctaStrong
+                                  ? 'bg-gray-900 hover:bg-black text-white shadow-xs'
+                                  : 'bg-white border border-gray-300 hover:border-black text-gray-800'
+                              } ${comfortMode ? 'h-10 px-4 text-xs sm:text-sm' : 'h-8 px-3.5 text-xs'}`}
+                            >
+                              <span>Proses</span>
+                              <ChevronRight size={13} />
+                            </button>
                           </div>
                         </div>
-                      </div>
+                      </article>
                     );
                   })}
 
-                  {/* Progressive Loading Footer (Tokopedia Style) */}
                   {hasMore && (
-                    <div className="pt-2 pb-1 text-center shrink-0">
+                    <div className="pt-1 text-center shrink-0">
                       <button
                         type="button"
                         onClick={() => setColumnCardLimits(prev => ({ ...prev, [col.id]: (prev[col.id] || INITIAL_COL_LIMIT) + 10 }))}
-                        className="w-full py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-gray-700 hover:text-black border border-slate-200 text-[10px] font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer active:scale-[0.99]"
+                        className="w-full h-10 rounded-xl bg-white hover:bg-gray-50 text-gray-700 border border-gray-200 text-sm font-semibold transition"
                       >
-                        <span>+10 Tiket Lagi</span>
-                        <span className="text-[9px] text-gray-400 font-bold">({remainingCount} tersisa)</span>
+                        Tampilkan 10 lagi <span className="text-gray-400 font-normal">({remainingCount} tersisa)</span>
                       </button>
-                      <p className="text-[8px] text-gray-400 mt-1 font-medium">Scroll ke bawah untuk memuat otomatis</p>
-                    </div>
-                  )}
-                  {!hasMore && colTickets.length > INITIAL_COL_LIMIT && (
-                    <div className="py-2 text-center text-[9px] text-gray-400 font-bold uppercase tracking-wider">
-                      Semua {colTickets.length} tiket telah dimuat ✓
                     </div>
                   )}
                 </div>
-              </div>
+              </section>
             );
           })}
         </div>
       )}
 
       {viewMode === 'list' && (
-        <div className="bg-white border border-gray-200 rounded-2xl max-md:rounded-none max-md:border-x-0 max-md:border-b-0 max-md:shadow-none flex-1 min-h-0 overflow-hidden shadow-sm flex flex-col">
-          <div className="hidden md:grid grid-cols-12 gap-4 p-4 bg-gray-50 border-b border-gray-100 text-[10px] font-black uppercase tracking-widest text-gray-500">
-            <div className="col-span-2">Ticket ID & User</div>
-            <div className="col-span-3">Perangkat & Keluhan</div>
+        <div className="bg-white border border-gray-200 rounded-2xl max-md:rounded-none max-md:border-x-0 max-md:border-b-0 flex-1 min-h-0 overflow-hidden flex flex-col">
+          <div className="hidden md:grid grid-cols-12 gap-4 px-4 py-3 bg-gray-50 border-b border-gray-100 text-xs font-semibold text-gray-500">
+            <div className="col-span-3">Tiket & pelanggan</div>
+            <div className="col-span-3">Perangkat & keluhan</div>
             <div className="col-span-2">Dibuat</div>
-            <div className="col-span-3">Status Saat Ini</div>
+            <div className="col-span-2">Status</div>
             <div className="col-span-2 text-right">Aksi</div>
           </div>
-          <div className="flex-1 overflow-y-auto max-md:pb-20">
-            {filteredTickets.map(ticket => (
-              <div key={ticket.id} className="grid grid-cols-1 md:grid-cols-12 gap-2 md:gap-4 p-4 border-b border-gray-100 md:border-gray-50 md:items-center hover:bg-gray-50/50 transition">
-                <div className="md:col-span-2">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <p className="text-[10px] font-black">{ticket.id.slice(0,14)}</p>
-                    {ticket.invoiceNumber && (
-                      <span className="text-[9px] font-bold font-mono text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded" title="No. Invoice">
-                        {ticket.invoiceNumber}
-                      </span>
-                    )}
-                    {ticket.ticketType === 'INTERNAL_STOCK_REPAIR' && (
-                      <span className="text-[8px] font-black uppercase bg-red-100 text-red-700 border border-red-200 px-1.5 py-0.5 rounded">INTERNAL</span>
-                    )}
-                  </div>
-                  <p className="text-[11px] font-bold mt-1 text-gray-600">{ticket.ticketType === 'INTERNAL_STOCK_REPAIR' ? (ticket.snReference?.sn || ticket.serialNumber || 'SN Internal') : (ticket.userName || 'Pelanggan')}</p>
-                  {ticket.ticketType !== 'INTERNAL_STOCK_REPAIR' && ticket.phone && <p className="text-[9px] font-semibold text-gray-400">📞 {ticket.phone}</p>}
-                  <div className="flex items-center gap-1 mt-1 flex-wrap">
-                    {ticket.isWarranty && <span className="text-[7px] font-black uppercase bg-amber-50 text-amber-600 border border-amber-200 px-1.5 py-0.5 rounded">⚑ GARANSI</span>}
-                    {ticket.customerPolicyResponse?.accepted === false && <span className="text-[7px] font-black uppercase bg-red-600 text-white px-1.5 py-0.5 rounded">Tolak 90 Hari</span>}
-                    {ticket.isPriority && <span className="text-[7px] font-black uppercase bg-red-50 text-red-600 border border-red-200 px-1.5 py-0.5 rounded">🔥 PRIORITAS</span>}
-                    {isPartApprovalPending(ticket) && <span className="text-[7px] font-black uppercase bg-amber-50 text-amber-700 border border-amber-200 px-1.5 py-0.5 rounded">{ticket.partApproval?.status === 'OUT_OF_STOCK' ? 'Part Kosong' : 'Tunggu ACC Part'}</span>}
-                    {ticket.ticketType !== 'INTERNAL_STOCK_REPAIR' && ticket.location && (
-                      <>
-                        <span className="text-[7px] font-black uppercase bg-blue-50 text-blue-600 border border-blue-200 px-1.5 py-0.5 rounded">📍 {getStoreName(ticket.location)}</span>
-                        {ticket.mark && getMark(ticket.mark) && <span className={`text-[7px] font-black uppercase px-1.5 py-0.5 rounded border ${MARK_COLORS[getMark(ticket.mark)?.color] || MARK_COLORS.gray}`}>{getMark(ticket.mark)?.name}</span>}
-                        {ticket.unitOrigin === 'LN' && <span className="text-[7px] font-black uppercase px-1.5 py-0.5 rounded border bg-orange-50 text-orange-600 border-orange-200">LN</span>}
-                      </>
-                    )}
-                    {ticket.costStatus === 'Approved' && <span className="text-[7px] font-black uppercase bg-emerald-100 text-emerald-800 border border-emerald-300 px-1.5 py-0.5 rounded">✅ BIAYA DI-ACC</span>}
-                    {(ticket.costStatus === 'Awaiting Approval' || ticket.status === 'Waiting Approval') && <span className="text-[7px] font-black uppercase bg-amber-100 text-amber-800 border border-amber-300 px-1.5 py-0.5 rounded">⏳ MENUNGGU ACC</span>}
-                    {(ticket.costStatus === 'Rejected' || ticket.status === 'Waiting Cancel') && <span className="text-[7px] font-black uppercase bg-red-100 text-red-800 border border-red-300 px-1.5 py-0.5 rounded">❌ BIAYA DITOLAK</span>}
-                    {ticket.costStatus === 'Needs Pricing' && <span className="text-[7px] font-black uppercase bg-purple-100 text-purple-800 border border-purple-300 px-1.5 py-0.5 rounded">⚡ BUTUH HARGA</span>}
-                  </div>
-                </div>
-                <div className="md:col-span-3">
-                  <p className="text-sm md:text-xs font-bold line-clamp-1">{ticket.productName}</p>
-                  <p className="text-[10px] text-gray-500 line-clamp-1 mt-0.5">{ticket.issueSummary}</p>
-                </div>
-                <div className="md:col-span-2 flex md:block gap-1.5">
-                  <p className="text-[10px] font-bold text-gray-700">{getShortDateTime(ticket.createdAt).date}</p>
-                  <p className="text-[10px] text-gray-400 mt-0.5">{getShortDateTime(ticket.createdAt).time} WIB</p>
-                </div>
-                <div className="md:col-span-3">
-                  <span className="text-[9px] font-bold uppercase bg-gray-100 px-2 py-1 rounded border border-gray-200">{ticket.status}</span>
-                </div>
-                <div className="md:col-span-2 md:text-right flex items-center justify-end gap-1.5">
-                  <button
-                    onClick={() => setDetailTicket(ticket)}
-                    title="Lihat detail tiket"
-                    className="text-gray-300 hover:text-black hover:bg-gray-100 rounded-full p-1.5 transition shrink-0"
-                  >
-                    <Info size={14} />
-                  </button>
-                  {ticket.ticketType === 'INTERNAL_STOCK_REPAIR' ? (
-                    <span className="text-[9px] font-bold text-gray-400 uppercase">📍 {(ticket.location || ticket.snReference?.storeId || '-').toUpperCase()}</span>
-                  ) : readOnly ? (
-                    <span className="text-[9px] font-bold text-gray-400 uppercase">Mode Lihat Saja</span>
-                  ) : (
-                    <button 
-                      onClick={() => setQuickChatTicket(ticket)} 
-                      className={`px-3 py-1.5 max-md:px-4 max-md:py-2.5 max-md:text-[11px] rounded-lg text-[9px] font-bold uppercase tracking-widest transition flex items-center gap-1.5 ${ticket.unreadAdmin ? 'bg-rose-500 text-white hover:bg-rose-600' : 'bg-black text-white hover:bg-gray-800'}`}
-                    >
-                      <MessageSquare size={12} />
-                      {ticket.unreadAdmin ? '● Chat Baru' : 'Chat'}
-                    </button>
-                  )}
-                </div>
+          <div className="flex-1 overflow-y-auto custom-scrollbar max-md:pb-20">
+            {listTickets.length === 0 && (
+              <div className="text-center py-16 text-sm text-gray-400">
+                Tidak ada tiket yang cocok.
+                {activeFilterCount > 0 && <button type="button" onClick={resetFilters} className="ml-2 font-semibold text-gray-600 underline underline-offset-2 hover:text-black">Reset filter</button>}
               </div>
-            ))}
+            )}
+            {listTickets.slice(0, listLimit).map(ticket => {
+              const m = getCardModel(ticket);
+              const created = getShortDateTime(ticket.createdAt);
+              const isInternal = ticket.ticketType === 'INTERNAL_STOCK_REPAIR';
+              return (
+                <div
+                  key={ticket.id}
+                  onClick={() => setProcessTicket(ticket)}
+                  className="grid grid-cols-1 md:grid-cols-12 gap-2 md:gap-4 px-4 py-3.5 border-b border-gray-100 md:items-center hover:bg-gray-50 transition cursor-pointer"
+                >
+                  <div className="md:col-span-3 min-w-0 select-text">
+                    <p className="text-sm font-semibold text-gray-900 truncate">{isInternal ? (ticket.snReference?.sn || ticket.serialNumber || 'SN Internal') : (ticket.userName || 'Pelanggan')}</p>
+                    <p className="text-xs text-gray-400 font-mono truncate">#{ticket.id.slice(0, 14)}{ticket.invoiceNumber ? ` · ${ticket.invoiceNumber}` : ''}</p>
+                    {!isInternal && ticket.phone && <p className="text-xs text-gray-500">{ticket.phone}</p>}
+                  </div>
+                  <div className="md:col-span-3 min-w-0">
+                    <p className="text-sm font-medium text-gray-800 truncate">{ticket.productName}</p>
+                    <p className="text-xs text-gray-500 line-clamp-1 mt-0.5">{ticket.issueSummary}</p>
+                    <p className="text-xs text-gray-400 truncate mt-0.5">{getStoreName(ticket.location || ticket.originStore)}{ticket.mark && getMark(ticket.mark) ? ` · ${getMark(ticket.mark)?.name}` : ''}{ticket.unitOrigin === 'LN' ? ' · LN' : ''}</p>
+                  </div>
+                  <div className="md:col-span-2 text-xs text-gray-500">
+                    <p className="font-medium text-gray-700">{created.date}</p>
+                    <p className="text-gray-400">{created.time} WIB · {getTimeElapsed(ticket.createdAt)}</p>
+                  </div>
+                  <div className="md:col-span-2 space-y-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-700"><span className={`w-2 h-2 rounded-full ${m.dot}`} />{statusLabel(ticket)}</span>
+                      {m.isVoid && <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-900 text-white text-[10px] font-bold tracking-wider">VOID</span>}
+                      {m.isPartDiscontinued && <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold tracking-wider">DISCONTINUED</span>}
+                      {!m.isVoid && m.isCancelled && <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold">{ticket.status === 'Cancel Perbaikan' ? 'COPOT PART' : 'BATAL'}</span>}
+                    </div>
+                    {m.chips.length > 0 && <div className="flex flex-wrap gap-1">{m.chips.slice(0, 3).map((c, i) => <Chip key={i} tone={c.tone}>{c.text}</Chip>)}</div>}
+                  </div>
+                  <div className="md:col-span-2 flex items-center justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); setProcessTicket(ticket); }}
+                      className={`h-9 px-3.5 rounded-xl text-xs font-bold flex items-center gap-1 transition active:scale-95 max-md:h-10 ${m.handoff.actionNeeded ? 'bg-gray-900 hover:bg-black text-white' : 'bg-white border border-gray-300 hover:border-black text-gray-800'}`}
+                    >
+                      <span>Proses</span>
+                      <ChevronRight size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      data-action-menu
+                      onClick={(e) => { e.preventDefault(); e.stopPropagation(); openCardMenu(e, ticket, m.menuSections); }}
+                      aria-label="Semua aksi tiket"
+                      className={`w-9 h-9 rounded-lg flex items-center justify-center transition ${activeActionMenuTicketId === ticket.id ? 'bg-black text-white' : 'text-gray-400 hover:bg-gray-100 hover:text-black'}`}
+                    >
+                      <MoreVertical size={16} />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+            {listTickets.length > listLimit && (
+              <div className="p-4 text-center">
+                <button type="button" onClick={() => setListLimit(l => l + 50)} className="h-10 px-5 rounded-xl border border-gray-200 text-sm font-semibold text-gray-700 hover:bg-gray-50">
+                  Tampilkan 50 lagi <span className="text-gray-400 font-normal">({listTickets.length - listLimit} tersisa)</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
+      )}
+        </>
       )}
 
       {duplicateModalOpen && (
@@ -2647,9 +2887,11 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
           tickets={tickets}
           agent={agent}
           onClose={() => setDuplicateModalOpen(false)}
-          onOpenTicket={(ticket) => { setDuplicateModalOpen(false); setDetailTicket(ticket); }}
+          onOpenTicket={(ticket) => { setDuplicateModalOpen(false); setProcessTicket(ticket); }}
         />
       )}
+
+      <ColumnGuideModal guide={activeColumnGuide} onClose={() => setActiveColumnGuide(null)} />
 
       <BatchArrivalModal
         isOpen={batchArrivalModalOpen}
@@ -2659,13 +2901,28 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
         agent={agent}
       />
 
+      <ProcessTicketModal
+        ticket={processModalTicket}
+        agent={agent}
+        readOnly={readOnly}
+        onClose={() => setProcessModalTicket(null)}
+        onOpenInfo={(tk) => setDetailTicket(tk)}
+        onOpenChat={(tk) => setQuickChatTicket(tk)}
+      />
+
       {panelTicket && (
         <TicketDrawer
           ticket={panelTicket.ticket}
           agent={agent}
           initialTab={panelTicket.tab}
+          initialEdit={panelTicket.edit}
           readOnly={readOnly}
           onClose={() => setPanelTicket(null)}
+          onOpenProcess={() => {
+            const tk = panelTicket.ticket;
+            setPanelTicket(null);
+            setProcessModalTicket(tk);
+          }}
           onOpenFullChat={canOpenChatRoom(agent) ? () => {
             setSelectedChatTicketId(panelTicket.ticket.id);
             setActiveTab('admin_chat');
@@ -2695,12 +2952,12 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
 
           <div className="relative z-10 px-2.5 pt-1 pb-1.5 border-b border-black/5 mb-1">
             <p className="text-[11px] font-black text-gray-900 truncate">{actionMenuState.ticketTitle}</p>
-            <p className="font-mono text-[9px] text-gray-400">#{actionMenuState.ticketId.slice(0, 12)}</p>
+            <p className="font-mono text-[10px] text-gray-400">#{actionMenuState.ticketId.slice(0, 12)}</p>
           </div>
           <div className="relative z-10 overflow-y-auto max-md:!max-h-[65dvh] custom-scrollbar divide-y divide-black/5" style={{ maxHeight: actionMenuState.maxHeight }}>
             {actionMenuState.sections.map((sec, sIdx) => (
               <div key={sIdx} className="py-1 space-y-0.5">
-                {sec.title && <p className="px-2.5 pt-0.5 pb-0.5 text-[8px] font-black uppercase tracking-widest text-gray-400">{sec.title}</p>}
+                {sec.title && <p className="px-2.5 pt-0.5 pb-0.5 text-[10px] font-black uppercase tracking-widest text-gray-400">{sec.title}</p>}
                 {sec.items.map((act, idx) => (
                   <button
                     key={idx}

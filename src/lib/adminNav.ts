@@ -1,0 +1,211 @@
+/**
+ * Satu-satunya sumber menu & hak akses panel admin. Dipakai penjaga rute, Beranda,
+ * panel Menu, navbar bawah, dan tab Service Center — jangan menyalin aturannya ke tempat lain.
+ * Ini hanya penjaga tampilan; perlindungan data tetap di firestore.rules & API route.
+ */
+export type AdminAgent = { role?: string; permissions?: Record<string, boolean> | null } | null | undefined;
+
+export function canAccessPath(role: string, permissions: Record<string, boolean> | null, pathname: string): boolean {
+  const seg = pathname.replace(/^\/admin9726\/?/, '').split('/')[0];
+  if (!seg || seg === 'ringkasan') return true; // Beranda & Ringkasan (isi Ringkasan menyesuaikan role)
+  const superOnly = ['stores', 'customers', 'staff'];
+  const adminLevel = ['orders', 'pos', 'promos', 'reviews', 'qna', 'inventory', 'store-reviews', 'analytics', 'po', 'stock-alerts'];
+  const service = ['service', 'printer', 'warranty'];
+  const isSuper = role === 'SUPERADMIN';
+  const isAdminLevel = isSuper || role === 'ADMIN';
+  if (superOnly.includes(seg)) return isSuper;
+  if (adminLevel.includes(seg)) return isAdminLevel;
+  if (seg === 'part-requests') return permissions ? !!permissions.partRequest : isAdminLevel;
+  if (service.includes(seg)) return isAdminLevel || role === 'AFTER_SALES' || role === 'TECH';
+  if (seg === 'chat') return isSuper || role === 'AFTER_SALES';
+  return isAdminLevel; // halaman lain yang belum dipetakan: default tertutup untuk non-admin
+}
+
+/** Hak akses di dalam Service Center. */
+export function getServiceAccess(agent: AdminAgent) {
+  const role = agent?.role ?? '';
+  const p = agent?.permissions;
+  const isTechnician = role === 'TECH';
+  const isAfterSales = role === 'AFTER_SALES' || role === 'SUPERADMIN';
+  const isRetailAdmin = role === 'ADMIN';
+  // Permission granular — fallback ke role jika permissions belum diset.
+  const canAccessSpareparts = p ? !!p.spareparts : ['SUPERADMIN', 'ADMIN', 'TECH'].includes(role);
+  const canAccessTechWorkspace = p ? !!p.techwork : isTechnician;
+  // Murni izin manual (Users & Staff); SUPERADMIN selalu punya.
+  const canAccessTeamPerformance = role === 'SUPERADMIN' || !!p?.teamPerformance;
+  const canAccessRequestApprovals = role === 'SUPERADMIN' || !!p?.requestApprovals;
+  const canAccessSparepartApproval = role === 'SUPERADMIN' || !!p?.sparepartApproval;
+  // Frontliner: Ticket Manager mode lihat saja, berlaku apa pun role dasarnya.
+  const canAccessFrontliner = !!p?.frontliner;
+  const frontDesk = isAfterSales || isRetailAdmin || canAccessFrontliner;
+  const techAccess = canAccessTechWorkspace || role === 'SUPERADMIN';
+  const warehouseAccess = canAccessSpareparts || canAccessSparepartApproval;
+  const canAccessReports = isAfterSales || isRetailAdmin || canAccessTeamPerformance || warehouseAccess;
+  return {
+    isTechnician, isAfterSales, isRetailAdmin, canAccessSpareparts, canAccessTechWorkspace, canAccessTeamPerformance,
+    canAccessRequestApprovals, canAccessSparepartApproval, canAccessFrontliner, frontDesk, techAccess, warehouseAccess, canAccessReports,
+  };
+}
+
+export type ServiceTab = { id: string; label: string; group: string; show: boolean; primary?: boolean };
+
+/** Tab Service Center yang boleh dibuka agent ini. */
+export function getServiceTabs(agent: AdminAgent): ServiceTab[] {
+  const a = getServiceAccess(agent);
+  const tabs: ServiceTab[] = [
+    { id: 'dashboard', label: 'Dashboard', group: 'Front Desk', show: a.isAfterSales || a.frontDesk || a.canAccessReports, primary: true },
+    { id: 'kanban', label: a.canAccessFrontliner ? 'Ticket Manager (Lihat)' : 'Ticket Manager', group: 'Front Desk', show: a.frontDesk, primary: true },
+    { id: 'admin_chat', label: 'Chat Room', group: 'Front Desk', show: a.isAfterSales && !a.canAccessFrontliner, primary: true },
+    { id: 'master_archive', label: 'Arsip', group: 'Front Desk', show: a.isAfterSales },
+    { id: 'warranty', label: 'Garansi', group: 'Front Desk', show: a.isAfterSales },
+    { id: 'cs_dashboard', label: a.techAccess ? 'Performa CS Saya' : 'Performa Saya', group: 'Front Desk', show: a.isAfterSales && !a.canAccessFrontliner },
+    { id: 'tech_kanban', label: 'Workspace', group: 'Teknisi', show: a.techAccess, primary: true },
+    { id: 'tech_dashboard', label: 'Performa Saya', group: 'Teknisi', show: a.techAccess },
+    { id: 'tech_archive', label: 'Arsip Saya', group: 'Teknisi', show: a.techAccess, primary: !a.isAfterSales },
+    { id: 'team_performance', label: 'Performa Tim', group: 'Lintas Tim', show: a.canAccessTeamPerformance },
+    { id: 'request_approvals', label: 'Approval Ambil Tiket', group: 'Lintas Tim', show: a.canAccessRequestApprovals },
+    { id: 'sparepart_approvals', label: 'ACC Sparepart', group: 'Lintas Tim', show: a.canAccessSparepartApproval },
+    { id: 'store_part_loans', label: 'Pinjaman Toko', group: 'Lintas Tim', show: a.warehouseAccess },
+    { id: 'warehouse_inventory', label: 'Katalog Sparepart', group: 'Lintas Tim', show: a.warehouseAccess },
+    { id: 'settings', label: 'Pengaturan', group: 'Sistem', show: a.isAfterSales },
+  ];
+  return tabs.filter((t) => t.show);
+}
+
+export type NavCounts = {
+  orders: number; stockAlerts: number; warranty: number; serviceChats: number;
+  requestTake: number; partApproval: number; partLoans: number;
+};
+
+export type NavLink = { id: string; label: string; desc: string; href: string; badge?: number };
+export type NavSection = { title: string; items: NavLink[] };
+/** Satu kotak di Beranda = satu fungsi kerja. `items` = semua menu di dalamnya (rata). */
+export type NavGroup = { id: string; label: string; desc: string; sections: NavSection[]; items: NavLink[] };
+
+/**
+ * Siapa yang memakai: menentukan URUTAN menu (kolom yang otomatis terbuka) dan navbar bawah.
+ * Tidak memberi atau mencabut akses apa pun — akses tetap dari aturan di atas.
+ */
+export type Persona = 'sales' | 'management' | 'aftersales' | 'teknisi' | 'gudang';
+
+export function getPersona(role: string, permissions: Record<string, boolean> | null): Persona {
+  if (role === 'SUPERADMIN') return 'management';
+  if (role === 'TECH') return 'teknisi';
+  if (role === 'AFTER_SALES') {
+    // Akun yang tugasnya gudang sparepart: punya ACC sparepart, tanpa front desk & workspace teknisi.
+    return permissions?.sparepartApproval && !permissions.frontdesk && !permissions.techwork ? 'gudang' : 'aftersales';
+  }
+  return 'sales'; // ADMIN (staff toko), SALES, CASHIER
+}
+
+export const PERSONA_LABEL: Record<Persona, string> = {
+  sales: 'Sales toko', management: 'Management', aftersales: 'After sales', teknisi: 'Teknisi', gudang: 'Gudang sparepart',
+};
+
+const GROUP_ORDER: Record<Persona, string[]> = {
+  sales: ['sales', 'service', 'gudang', 'it'],
+  management: ['sales', 'service', 'gudang', 'it'],
+  aftersales: ['service', 'gudang', 'sales', 'it'],
+  teknisi: ['service', 'gudang', 'sales', 'it'],
+  gudang: ['gudang', 'service', 'sales', 'it'],
+};
+
+/** Menu seluruh panel admin, sudah disaring sesuai hak akses & diurutkan per pemakai. Kelompok kosong dibuang. */
+export function getAdminGroups(role: string, permissions: Record<string, boolean> | null, counts: NavCounts): NavGroup[] {
+  const serviceTabs = new Map(
+    canAccessPath(role, permissions, '/admin9726/service') ? getServiceTabs({ role, permissions }).map((t) => [t.id, t]) : []
+  );
+  const isSuper = role === 'SUPERADMIN';
+  const isAdminLevel = isSuper || role === 'ADMIN';
+
+  const persona = getPersona(role, permissions);
+  const tab = (id: string, desc: string, label?: string, badge?: number): NavLink | null => {
+    const t = serviceTabs.get(id);
+    return t ? { id, label: label ?? t.label, desc, href: `/admin9726/service?tab=${id}`, badge } : null;
+  };
+  const page = (id: string, label: string, desc: string, path: string, show: boolean, badge?: number): NavLink | null =>
+    show && canAccessPath(role, permissions, path) ? { id, label, desc, href: path, badge } : null;
+  const readOnlyTickets = !!permissions?.frontliner;
+
+  type Raw = { id: string; label: string; desc: string; sections: [string, (NavLink | null)[]][] };
+  const groups: Raw[] = [
+    { id: 'sales', label: 'Sales', desc: 'Jualan di toko & website, stok, dan pelanggan', sections: [
+      ['Jualan', [
+        page('pos', 'Kasir Toko (POS)', 'Transaksi jual di toko', '/admin9726/pos', isAdminLevel),
+        page('orders', 'Order Web', 'Pesanan dari website: proses dan kirim', '/admin9726/orders', isAdminLevel, counts.orders),
+        page('promos', 'Voucher Campaign', 'Buat dan atur voucher', '/admin9726/promos', isAdminLevel),
+      ]],
+      ['Stok toko', [
+        page('inventory', 'Inventory', 'Stok produk per toko', '/admin9726/inventory', isAdminLevel, counts.stockAlerts),
+      ]],
+      ['Pelanggan', [
+        page('reviews', 'Reviews & Chat', 'Ulasan produk dan chat pelanggan', '/admin9726/reviews', isAdminLevel),
+        page('qna', 'Q&A Produk', 'Jawab pertanyaan soal produk', '/admin9726/qna', isAdminLevel),
+        page('store-reviews', 'Review Toko', 'Ulasan untuk toko', '/admin9726/store-reviews', isAdminLevel),
+      ]],
+      ['Laporan penjualan', [
+        page('ringkasan', 'Ringkasan Penjualan', 'Angka penjualan dan order', '/admin9726/ringkasan', true),
+        page('analytics', 'Analitik Web & Tag', 'Pengunjung dan tag website', '/admin9726/analytics', isAdminLevel),
+      ]],
+    ] },
+    { id: 'service', label: persona === 'sales' ? 'Servis Pelanggan' : 'Service Center', desc: 'Tiket servis, chat pelanggan, dan kerjaan teknisi', sections: [
+      ['Tiket & chat', [
+        tab('kanban', readOnlyTickets ? 'Lihat status tiket dan terima unit walk-in' : 'Daftar tiket, terima unit, ubah status', undefined, counts.serviceChats),
+        tab('admin_chat', 'Balas chat pelanggan servis'),
+        tab('warranty', 'Pengajuan dan verifikasi garansi', undefined, counts.warranty),
+        tab('dashboard', 'Ringkasan tiket dan pembayaran servis', 'Dashboard Service'),
+        tab('master_archive', 'Tiket yang sudah selesai', 'Arsip'),
+      ]],
+      ['Teknisi', [
+        tab('tech_kanban', 'Antrean dan pengerjaan unit', 'Workspace Teknisi'),
+        tab('tech_archive', 'Riwayat kerjaan teknisi', 'Arsip Saya (Teknisi)'),
+      ]],
+      ['Persetujuan', [
+        tab('request_approvals', 'ACC permintaan ambil tiket duluan', undefined, counts.requestTake),
+      ]],
+      ['Performa', [
+        tab('team_performance', 'Kinerja CS dan teknisi'),
+        tab('cs_dashboard', 'Kinerja saya di tiket pelanggan'),
+        tab('tech_dashboard', 'Kinerja saya sebagai teknisi', 'Performa Teknisi Saya'),
+      ]],
+      ['Aturan servis', [
+        tab('settings', 'Pengaturan alur dan data servis', 'Pengaturan Service'),
+      ]],
+    ] },
+    { id: 'gudang', label: 'Gudang & Sparepart', desc: 'Minta, setujui, dan pantau sparepart', sections: [
+      ['Persetujuan', [
+        tab('sparepart_approvals', 'ACC permintaan sparepart', undefined, counts.partApproval),
+      ]],
+      ['Sparepart', [
+        page('part-requests', 'Request Sparepart', 'Minta kiriman sparepart ke gudang', '/admin9726/part-requests', permissions ? !!permissions.partRequest : isAdminLevel),
+        tab('warehouse_inventory', 'Stok dan daftar sparepart'),
+        tab('store_part_loans', 'Sparepart yang dipinjam toko', undefined, counts.partLoans),
+      ]],
+    ] },
+    { id: 'it', label: 'IT & Pengaturan', desc: 'Akun, hak akses, cabang, dan printer', sections: [
+      ['Akun & akses', [
+        page('customers', 'User & Staf', 'Role dan hak akses tiap akun', '/admin9726/customers', isSuper),
+        page('register', 'Daftar Admin', 'Buat akun admin baru', '/admin9726/register', isSuper),
+      ]],
+      ['Sistem', [
+        page('stores', 'Cabang', 'Data toko dan cabang', '/admin9726/stores', isSuper),
+        page('printer', 'Printer', 'Pengaturan printer', '/admin9726/printer', canAccessPath(role, permissions, '/admin9726/printer')),
+      ]],
+    ] },
+  ];
+
+  const order = GROUP_ORDER[persona];
+  return groups
+    .map(({ sections, ...g }) => {
+      const kept = sections
+        .map(([title, list]) => ({ title, items: list.filter((i): i is NavLink => i !== null) }))
+        .filter((sec) => sec.items.length > 0);
+      // Teknisi: bagian teknisi (workspace-nya sendiri) paling atas.
+      if (persona === 'teknisi') kept.sort((a, b) => Number(b.title === 'Teknisi') - Number(a.title === 'Teknisi'));
+      return { ...g, sections: kept, items: kept.flatMap((sec) => sec.items) };
+    })
+    .filter((g) => g.items.length > 0)
+    .sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+}
+
+export const groupBadge = (g: NavGroup) => g.items.reduce((n, i) => n + (i.badge ?? 0), 0);

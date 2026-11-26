@@ -53,8 +53,8 @@ function withEnglishSummary(idBody: string, enSummary: string, footer: string): 
 }
 
 // Ketentuan 90 hari untuk pesan saat unit diterima — sama persis dengan surat serah terima.
-const pickupPolicyId = () => `\n\n*Batas Pengambilan Unit ${UNCLAIMED_DAYS} Hari*\n${unclaimedPolicyHandover().id}`;
-const pickupPolicyEn = () => `\n\n*${UNCLAIMED_DAYS}-Day Pickup Deadline*\n${unclaimedPolicyHandover().en}`;
+const pickupPolicyId = () => `\n\n*Batas Pengambilan Unit 3 Bulan (${UNCLAIMED_DAYS} Hari)*\n${unclaimedPolicyHandover().id}`;
+const pickupPolicyEn = () => `\n\n*3-Month (${UNCLAIMED_DAYS}-Day) Pickup Deadline*\n${unclaimedPolicyHandover().en}`;
 
 export function getWAWalkInCreatedMessage(name: string, brand: string, pin: string, units: { productName: string }[]): string {
   const trackUrl = brand === 'Breville'
@@ -163,22 +163,28 @@ export function getWAReminderMessage(t: any): string {
         `Repair cancelled as requested — please arrange pickup of your device.`,
         footer
       );
+    case 'Void':
+      return withEnglishSummary(
+        `Halo ${name}, pengecekan unit ${product} kamu sudah selesai (status Void / tidak dilakukan perbaikan tanpa biaya). Silakan cek info pengambilan/pengiriman di halaman tracking:\n${trackUrl}\n\n_Catatan: Unit yang sudah siap wajib diambil maksimal 3 bulan (${UNCLAIMED_DAYS} hari) atau akan didaur ulang._`,
+        `Device check completed (Void / no repair performed, no charge) — check pickup/shipping info at the link above. Unclaimed devices after 3 months (${UNCLAIMED_DAYS} days) will be recycled.`,
+        footer
+      );
     case 'Completed':
       return withEnglishSummary(
-        `Halo ${name}, kabar baik! Perbaikan ${product} sudah selesai. Silakan cek halaman tracking untuk info pengambilan/pengiriman:\n${trackUrl}`,
-        `Repair completed — check pickup/shipping info at the link above.`,
+        `Halo ${name}, kabar baik! Perbaikan ${product} sudah selesai. Silakan cek halaman tracking untuk info pengambilan/pengiriman:\n${trackUrl}\n\n_Catatan: Unit yang sudah siap wajib diambil maksimal 3 bulan (${UNCLAIMED_DAYS} hari) atau akan didaur ulang._`,
+        `Repair completed — check pickup/shipping info at the link above. Unclaimed devices after 3 months (${UNCLAIMED_DAYS} days) will be recycled.`,
         footer
       );
     case 'Ready to Pickup':
       return withEnglishSummary(
-        `Halo ${name}, unit ${product} sudah siap diambil di toko kami. Ditunggu kedatangannya ya!\n\n_Ketentuan: ${unclaimedPolicyShort()}_`,
+        `Halo ${name}, unit ${product} sudah siap diambil di toko kami. Ditunggu kedatangannya ya!\n\n_Ketentuan 3 bulan (${UNCLAIMED_DAYS} hari): ${unclaimedPolicyShort()}_`,
         `Your device is ready for pickup at our store. ${pickupWindowEn}`,
         footer
       );
     case 'Ready to Ship':
       return withEnglishSummary(
-        `Halo ${name}, unit ${product} sedang kami siapkan untuk pengiriman balik ke kamu. Akan segera kami kirim.`,
-        `Your device is being prepared for return shipping.`,
+        `Halo ${name}, unit ${product} sedang kami siapkan untuk pengiriman balik ke kamu. Akan segera kami kirim.\n\n_Ketentuan: Unit yang tidak diambil/konfirmasi pengiriman lewat 3 bulan (${UNCLAIMED_DAYS} hari) akan didaur ulang._`,
+        `Your device is being prepared for return shipping. Unclaimed devices after 3 months (${UNCLAIMED_DAYS} days) will be recycled.`,
         footer
       );
     case 'Shipped to Store':
@@ -189,7 +195,7 @@ export function getWAReminderMessage(t: any): string {
       );
     case 'Arrived at Store':
       return withEnglishSummary(
-        `Halo ${name}, unit ${product} sudah sampai di toko dan siap diambil. Ditunggu kedatangannya ya!\n\n_Ketentuan: ${unclaimedPolicyShort()}_`,
+        `Halo ${name}, unit ${product} sudah sampai di toko dan siap diambil. Ditunggu kedatangannya ya!\n\n_Ketentuan 3 bulan (${UNCLAIMED_DAYS} hari): ${unclaimedPolicyShort()}_`,
         `Your device has arrived at the store and is ready for pickup. ${pickupWindowEn}`,
         footer
       );

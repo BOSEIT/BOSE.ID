@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 
 // Sampul + baris tab "Layanan Pelanggan" (pola 고객지원 bose.co.kr) — dipakai bersama oleh
-// FAQ, Toko, Service, Hubungi Kami, Corporate Gifting, Lacak Pesanan, dan Cek Garansi.
+// FAQ, Toko, Tentang PAI, Service, Hubungi Kami, Corporate Gifting, Lacak Pesanan, Cek Garansi, dan Bose Apps.
 type SupportSettings = { hero?: string; title?: string; subtitle?: string; storeImages?: string[]; storePhotos?: { storeId?: string; url?: string }[]; openingHours?: string; serviceCenter?: { name?: string; address?: string; mapsUrl?: string } };
 let cached: SupportSettings | null = null;
 
@@ -23,6 +23,7 @@ export function useSupportSettings(): SupportSettings | null {
 export const SUPPORT_TABS = [
   { label: 'FAQ', href: '/faq' },
   { label: 'Toko Kami', href: '/stores' },
+  { label: 'Tentang PAI', href: '/about' },
   { label: 'Service Center', href: '/service' },
   { label: 'Hubungi Kami', href: '/contact-us' },
   { label: 'Corporate Gifting', href: '/corporate-gifting' },

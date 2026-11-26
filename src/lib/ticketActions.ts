@@ -20,6 +20,7 @@ export type TicketActionEffect =
   | { kind: 'cancel'; fee: string }
   | { kind: 'exchange'; fromCostApproval?: boolean }
   | { kind: 'finishExchange' }
+  | { kind: 'void' }
   | { kind: 'restore' }
   | { kind: 'unclaimed' }
   | { kind: 'batchArrival' }
@@ -45,6 +46,9 @@ export interface TicketActionContext {
   readOnly?: boolean;
   // Penerimaan batch cuma ada di Kanban (butuh daftar semua tiket).
   canBatchArrival?: boolean;
+  // Tiket berasal dari cabang toko (bukan Service Center): setelah selesai, jalur utamanya
+  // dikirim balik ke toko asal, bukan diambil di pusat.
+  fromBranch?: boolean;
 }
 
 const FRONTLINER_ACTION_IDS = new Set(['handover', 'shipping', 'confirm-shipment', 'arrived-at-store']);
@@ -55,17 +59,23 @@ const FINAL_STAGE = ['Cancel Perbaikan', 'Ready to Pickup', 'Ready to Ship', 'Sh
 export const canExchangeTicket = (t: any): boolean => !!(t?.isWarranty || t?.isPriority || t?.warrantyStatus === 'Approved');
 
 export const isZeroCostTicket = (t: any): boolean =>
-  t?.isCancelled ? outstandingCancelFee(t) === 0 : !!(t?.voidCheck || t?.partDiscontinued || (!t?.totalCost && !t?.repairCost && !t?.cost));
+  t?.isCancelled ? outstandingCancelFee(t) === 0 : !!(t?.voidCheck || t?.status === 'Void' || t?.partDiscontinued || (!t?.totalCost && !t?.repairCost && !t?.cost));
 
 export const isCostStageTicket = (t: any): boolean =>
-  !FINAL_STAGE.includes(t?.status) && (COST_PENDING.includes(t?.costStatus) || ['Waiting Pricing', 'Waiting Approval'].includes(t?.status));
+  !t?.voidCheck &&
+  t?.status !== 'Void' &&
+  !t?.partDiscontinued &&
+  !FINAL_STAGE.includes(t?.status) &&
+  (COST_PENDING.includes(t?.costStatus) || ['Waiting Pricing', 'Waiting Approval'].includes(t?.status));
 
 const handover = (t: any): TicketAction => {
   const fee = outstandingCancelFee(t);
+  const paidOnline = !!t?.paymentConfirmed && !isZeroCostTicket(t);
   return {
     id: 'handover', icon: 'check',
-    label: isZeroCostTicket(t) ? 'Serah Terima' : 'Ambil & Bayar',
+    label: isZeroCostTicket(t) ? 'Serah Terima' : paidOnline ? 'Serah Terima (Lunas)' : 'Ambil & Bayar',
     ...(t?.isCancelled && fee > 0 ? { sublabel: `Cancel fee Rp ${fee.toLocaleString('id-ID')}` } : {}),
+    ...(paidOnline && !t?.isCancelled ? { sublabel: `Sudah lunas via ${t.paymentMethod || 'DOKU'}` } : {}),
     effect: { kind: 'handover' },
   };
 };
@@ -79,9 +89,29 @@ const finishExchange: TicketAction = { id: 'finish-exchange', label: 'Selesai (A
 const exchange: TicketAction = {
   id: 'exchange', label: 'Proses Tukar Baru', sublabel: 'Penggantian unit baru (klaim garansi / prioritas)', icon: 'undo', variant: 'warning', effect: { kind: 'exchange' },
 };
-const backToCompleted = (from: string): TicketAction => ({
-  id: 'back-to-completed', label: `Batal ${from}`, sublabel: 'Kembalikan ke status Selesai', icon: 'x', variant: 'warning',
-  effect: { kind: 'status', action: 'Completed', title: 'Batalkan Status', message: `Batal status ${from}? Tiket kembali ke Selesai Service.`, autoMessage: '' },
+const markVoidAction: TicketAction = {
+  id: 'mark-void',
+  label: 'Tandai Void',
+  sublabel: 'Tutup pemeriksaan tanpa perbaikan (pindah ke kolom Void)',
+  icon: 'ban',
+  variant: 'warning',
+  effect: { kind: 'void' },
+};
+const backToCompleted = (from: string, isVoid?: boolean): TicketAction => ({
+  id: 'back-to-completed',
+  label: isVoid ? 'Kembali ke Void' : 'Kembali ke Selesai Service',
+  sublabel: `Batalkan status ${from}`,
+  icon: 'x',
+  variant: 'warning',
+  effect: {
+    kind: 'status',
+    action: isVoid ? 'Void' : 'Completed',
+    title: 'Batalkan Status',
+    message: isVoid
+      ? `Batal status ${from}? Tiket kembali ke kolom Void.`
+      : `Batal status ${from}? Tiket kembali ke Selesai Service.`,
+    autoMessage: '',
+  },
 });
 const toConsultation: TicketAction = {
   id: 'back-to-consultation', label: 'Mundur ke Konsultasi', icon: 'undo', variant: 'warning',
@@ -175,17 +205,20 @@ function buildActions(t: any, ctx: TicketActionContext): TicketFlowActions {
       : [];
     if (t?.costStatus === 'Offer Rejected') {
       return {
-        primary: openChat('Negosiasi'),
+        // Bola ada di tangan kita: pelanggan sudah menolak, jadi langkah berikutnya revisi harga (atau copot part).
+        // Chat tetap lewat pill di kartu / panel tiket.
+        primary: costEditor('Revisi Harga', 'Buat penawaran diskon / estimasi baru'),
         secondary: [
-          costEditor('Ajukan / Revisi Harga Baru', 'Buat penawaran diskon / estimasi baru'),
-          {
-            id: 'cancel-to-tech', label: 'Copot Part (Fix Batal)', sublabel: 'Kirim ke teknisi untuk copot komponen baru', icon: 'ban', variant: 'danger',
+          openChat('Chat Pelanggan'),
+          // Unit normal saat dicek (NO_FAULT) tidak memakai part — jika penawaran biaya cek ditolak, jangan lempar ke teknisi untuk copot part.
+          ...(t?.noFaultFound ? [] : [{
+            id: 'cancel-to-tech', label: 'Copot Part (Fix Batal)', sublabel: 'Kirim ke teknisi untuk copot komponen baru', icon: 'ban' as const, variant: 'danger' as const,
             effect: {
-              kind: 'status', action: 'Cancel Perbaikan', title: 'Lempar ke Teknisi', message: 'Fix batal perbaikan? Tiket dialihkan ke teknisi untuk mencopot sparepart dan mengembalikan unit ke kondisi awal.',
+              kind: 'status' as const, action: 'Cancel Perbaikan', title: 'Lempar ke Teknisi', message: 'Fix batal perbaikan? Tiket dialihkan ke teknisi untuk mencopot sparepart dan mengembalikan unit ke kondisi awal.',
               autoMessage: '⚠️ Penawaran biaya tidak disetujui pelanggan. Tiket dialihkan ke teknisi untuk pembatalan perbaikan & pencopotan sparepart.',
               extraFields: { cancelReason: 'Pelanggan menolak penawaran biaya' },
             },
-          },
+          }]),
           ...exchangeFromCost,
           ...cancelAction,
         ],
@@ -193,7 +226,8 @@ function buildActions(t: any, ctx: TicketActionContext): TicketFlowActions {
     }
     if (t?.costStatus === 'Awaiting Approval' || t?.status === 'Waiting Approval') {
       return {
-        primary: openChat('Follow-Up'),
+        // Menunggu keputusan pelanggan: langkah Front Desk adalah menindaklanjuti lewat chat.
+        primary: openChat('Chat Pelanggan'),
         secondary: [
           costEditor('Revisi Penawaran Biaya', 'Ubah biaya perbaikan yang diajukan'),
           { id: 'retract-cost', label: 'Tarik Pengajuan Harga', sublabel: 'Salah harga — ajukan ulang', icon: 'undo', variant: 'warning', effect: { kind: 'retractCost' } },
@@ -215,18 +249,20 @@ function buildActions(t: any, ctx: TicketActionContext): TicketFlowActions {
     };
   }
 
-  if (t?.status === 'Completed') {
+  if (t?.status === 'Completed' || t?.status === 'Void') {
     if (t?.isExchange) return { primary: finishExchange, secondary };
+    const pickup: TicketAction = {
+      id: 'ready-pickup', label: 'Siap Diambil', sublabel: 'Pelanggan ambil di Service Center', icon: 'check',
+      effect: { kind: 'status', action: 'Ready to Pickup', title: 'Siap Diambil', message: 'Tandai barang siap diambil?', autoMessage: readyAutoMessage(t, false, storeName) },
+    };
+    const ship: TicketAction = {
+      id: 'ready-ship', label: 'Kirim ke Toko Asal', sublabel: `Kirim unit balik ke cabang ${storeName || 'asal'}`, icon: 'send',
+      effect: { kind: 'status', action: 'Ready to Ship', title: 'Kirim ke Toko Asal', message: `Tandai barang siap dikirim ke toko asal${storeName ? ` (${storeName})` : ''}?`, autoMessage: readyAutoMessage(t, true, storeName) },
+    };
     return {
-      primary: {
-        id: 'ready-pickup', label: 'Siap Diambil', icon: 'check',
-        effect: { kind: 'status', action: 'Ready to Pickup', title: 'Siap Diambil', message: 'Tandai barang siap diambil?', autoMessage: readyAutoMessage(t, false, storeName) },
-      },
+      primary: ctx.fromBranch ? ship : pickup,
       secondary: [
-        {
-          id: 'ready-ship', label: 'Kirim ke Toko Asal', sublabel: `Kirim unit balik ke cabang ${storeName || 'asal'}`, icon: 'send',
-          effect: { kind: 'status', action: 'Ready to Ship', title: 'Kirim ke Toko Asal', message: `Tandai barang siap dikirim ke toko asal${storeName ? ` (${storeName})` : ''}?`, autoMessage: readyAutoMessage(t, true, storeName) },
-        },
+        ctx.fromBranch ? pickup : ship,
         ...(canExchangeTicket(t) ? [exchange] : []),
         {
           id: 'archive', label: 'Arsipkan Tiket', sublabel: 'Selesaikan dan simpan ke arsip', icon: 'archive',
@@ -246,7 +282,7 @@ function buildActions(t: any, ctx: TicketActionContext): TicketFlowActions {
       secondary: [
         shipping('Jadwalkan Kurir Toko', 'Isi detail ekspedisi / resi'),
         ...(canExchangeTicket(t) ? [exchange] : []),
-        ...(!t?.isCancelled ? [backToCompleted('Ready to Ship')] : []),
+        ...(!t?.isCancelled ? [backToCompleted('Ready to Ship', Boolean(t?.voidCheck || t?.status === 'Void'))] : []),
       ],
     };
   }
@@ -276,9 +312,9 @@ function buildActions(t: any, ctx: TicketActionContext): TicketFlowActions {
             autoMessage: t?.isCancelled ? `🚚 Unit Anda sedang dikemas untuk dikirim kembali ke ${storeName || 'toko asal Anda'}.` : readyAutoMessage(t, true, storeName),
           },
         },
-        shipping('Jadwalkan Kirim (Toko/Kurir)', 'Kirim lewat kurir ekspedisi atau toko'),
+        ...(ctx.readOnly ? [shipping('Jadwalkan Kirim (Toko/Kurir)', 'Kirim lewat kurir ekspedisi atau toko')] : []),
         ...(canExchangeTicket(t) ? [exchange] : []),
-        ...(!t?.isCancelled ? [backToCompleted('Ready to Pickup')] : []),
+        ...(!t?.isCancelled ? [backToCompleted('Ready to Pickup', Boolean(t?.voidCheck || t?.status === 'Void'))] : []),
         ...secondary,
       ],
     };
@@ -322,11 +358,18 @@ function buildActions(t: any, ctx: TicketActionContext): TicketFlowActions {
 
 export function getTicketFlowActions(t: any, ctx: TicketActionContext = {}): TicketFlowActions {
   const built = buildActions(t, ctx);
+  const canVoid =
+    !!t &&
+    ['In Transit to Center', 'In Queue', 'On Check', 'Waiting Pricing', 'Waiting Sparepart', 'Waiting Approval', 'Approved - Ready to Repair', 'In Repair', 'Cancel Perbaikan', 'Completed'].includes(t.status) &&
+    !t.isCancelled &&
+    !t.isExchange &&
+    !t.voidCheck;
+  const baseSecondary = canVoid ? [...built.secondary, markVoidAction] : built.secondary;
   // Tiket batal yang masih proses pengembalian unit: serah terima tetap jalan, pulihkan
   // jadi opsi tambahan (dulu di Chat Room malah nutup semua tombol lain).
   const secondary = t && !['Closed', 'Cancelled'].includes(t.status) && canRestoreCancel(t)
-    ? [...built.secondary, { id: 'restore', label: 'Pulihkan Tiket', sublabel: 'Batalkan pembatalan servis', icon: 'undo' as const, effect: { kind: 'restore' as const } }]
-    : built.secondary;
+    ? [...baseSecondary, { id: 'restore', label: 'Pulihkan Tiket', sublabel: 'Batalkan pembatalan servis', icon: 'undo' as const, effect: { kind: 'restore' as const } }]
+    : baseSecondary;
   if (!ctx.readOnly) return { primary: built.primary, secondary };
 
   const allowed = (a: TicketAction) => FRONTLINER_ACTION_IDS.has(a.id);

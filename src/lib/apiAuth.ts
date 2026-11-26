@@ -18,6 +18,7 @@ export async function verifyBearer(request: Request): Promise<AuthedUser | null>
 /** Peran staf dari dokumen users/{uid} (SUPERADMIN, ADMIN, AFTER_SALES, ...). Kosong bila bukan staf. */
 export async function getStaffRole(uid: string): Promise<string> {
   const snap = await dbAdmin.collection('users').doc(uid).get();
+  if (snap.data()?.isApproved === false) return ''; // staf PENDING / dicabut aksesnya
   return (snap.data()?.role as string) || '';
 }
 

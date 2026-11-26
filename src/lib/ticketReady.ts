@@ -1,3 +1,4 @@
+import { billedRepairAmount } from '@/lib/serviceBilling';
 import { unclaimedPolicyShort } from '@/lib/unclaimedPolicy';
 
 // "Set Ready" dari status Completed — Front Desk yang milih unitnya diambil di sini
@@ -22,10 +23,19 @@ export function readyAutoMessage(t: any, isShip: boolean, storeName: string): st
     const base = `⚠️ Sparepart yang dibutuhkan untuk perbaikan unit ini sudah tidak diproduksi/tidak tersedia.${t.partDiscontinuedNote ? ` (Part: ${t.partDiscontinuedNote})` : ''}`;
     return isShip ? `${base} Unit sedang dikemas untuk dikirim ke ${targetStore}.` : `${base} Unit siap diambil di ${pickupLocation}.${policy}`;
   }
-  if (t.voidCheck) {
+  if (t.voidCheck || t.status === 'Void') {
     return isShip
       ? `📋 Tiket di-Void (bebas biaya). ${voidNoteText} Sedang dikemas untuk dikirim ke ${targetStore}.`
       : `📋 Tiket di-Void (bebas biaya). ${voidNoteText} Unit siap diambil di ${pickupLocation}.${policy}`;
+  }
+  if (t.noFaultFound) {
+    const hasFee = billedRepairAmount(t) > 0;
+    const prefix = hasFee
+      ? `✅ Pengecekan selesai — unit dalam kondisi aman / normal.`
+      : `✅ Pengecekan selesai — unit dalam kondisi aman / normal (bebas biaya).`;
+    return isShip
+      ? `${prefix}${voidNoteText ? ` ${voidNoteText}` : ''} Unit sedang dikemas untuk dikirim ke ${targetStore}.`
+      : `${prefix}${voidNoteText ? ` ${voidNoteText}` : ''} Unit siap diambil di ${pickupLocation}.${policy}`;
   }
   return isShip
     ? `✨ Perbaikan selesai! Perangkat Anda sedang dikemas dan akan dikirimkan ke ${targetStore}.`

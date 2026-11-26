@@ -12,7 +12,7 @@ import { needsPolicyConfirmation, policyConfirmationFields } from '@/lib/ticketT
 import { unclaimedPolicyShort } from '@/lib/unclaimedPolicy';
 import type { TicketAction, TicketActionEffect, TicketActionIconName } from '@/lib/ticketActions';
 import {
-  cancelTicket, confirmScheduledShipment, finishExchange, markExchange, resolveUnclaimedUnit,
+  cancelTicket, confirmScheduledShipment, finishExchange, markExchange, markTicketVoid, resolveUnclaimedUnit,
   retractCostProposal, scheduleStoreShipment, shipToCustomer, transitionTicketStatus,
 } from '@/lib/ticketOps';
 import CostEditorModal from './CostEditorModal';
@@ -41,6 +41,7 @@ export function useTicketActions({ agent, stores, onOpenChat, onBatchArrival }: 
 }) {
   const [confirm, setConfirm] = useState<{ ticket: any; effect: StatusEffect } | null>(null);
   const [cancel, setCancel] = useState<{ ticket: any; fee: string } | null>(null);
+  const [voidModal, setVoidModal] = useState<{ ticket: any; reason: string } | null>(null);
   const [shipping, setShipping] = useState(EMPTY_SHIPPING);
   const [paymentTicket, setPaymentTicket] = useState<any>(null);
   const [costTicket, setCostTicket] = useState<any>(null);
@@ -62,6 +63,7 @@ export function useTicketActions({ agent, stores, onOpenChat, onBatchArrival }: 
       case 'cancel': setCancel({ ticket, fee: effect.fee }); break;
       case 'exchange': markExchange(ticket, agent, effect.fromCostApproval); break;
       case 'finishExchange': finishExchange(ticket, agent); break;
+      case 'void': setVoidModal({ ticket, reason: ticket?.voidReason || ticket?.techNotes || '' }); break;
       case 'restore': promptRestoreCancelledTicket(ticket, actor); break;
       case 'unclaimed': resolveUnclaimedUnit(ticket, agent); break;
       case 'batchArrival': onBatchArrival?.(); break;
@@ -84,6 +86,12 @@ export function useTicketActions({ agent, stores, onOpenChat, onBatchArrival }: 
     const { ticket, fee } = cancel;
     setCancel(null);
     await cancelTicket(ticket, fee, agent);
+  };
+
+  const executeVoid = async () => {
+    if (!voidModal) return;
+    const ok = await markTicketVoid(voidModal.ticket, voidModal.reason, agent);
+    if (ok) setVoidModal(null);
   };
 
   const executeShipping = async () => {
@@ -165,6 +173,32 @@ export function useTicketActions({ agent, stores, onOpenChat, onBatchArrival }: 
             <div className="flex gap-3 mt-6">
               <button onClick={() => setCancel(null)} className="flex-1 py-3 bg-gray-100 font-bold rounded-xl text-xs uppercase hover:bg-gray-200">Batal</button>
               <button onClick={executeCancel} className="flex-1 py-3 bg-red-600 text-white font-bold rounded-xl text-xs uppercase hover:bg-red-700">Proses Batal</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {voidModal && (
+        <div className="fixed inset-0 z-[200] bg-black/60 flex items-center justify-center p-4 backdrop-blur-sm">
+          <div className="bg-white p-7 max-md:p-5 max-md:pb-[calc(1.25rem+env(safe-area-inset-bottom))] rounded-3xl max-md:rounded-b-none max-md:max-w-none max-w-sm w-full shadow-2xl">
+            <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-700 flex items-center justify-center mx-auto mb-3">
+              <Ban size={24} />
+            </div>
+            <h3 className="text-base font-black uppercase tracking-widest text-center text-slate-900">Tandai Tiket Void</h3>
+            <p className="text-xs text-gray-500 text-center mt-1 leading-relaxed">
+              Tiket dipindahkan ke kolom <b>Void</b> di Teknisi &amp; After Sales tanpa biaya perbaikan.
+            </p>
+            <label className="text-[10px] font-bold text-gray-500 uppercase tracking-widest mt-4 block">Alasan / Catatan Void *</label>
+            <textarea
+              rows={3}
+              value={voidModal.reason}
+              onChange={e => setVoidModal({ ...voidModal, reason: e.target.value })}
+              placeholder="Contoh: Tidak ada kerusakan komponen / klaim batal / unit double tiket"
+              className="w-full bg-gray-50 border border-gray-200 rounded-xl p-3 text-xs font-medium mt-1.5 outline-none focus:border-slate-500 resize-none"
+            />
+            <div className="flex gap-3 mt-5">
+              <button type="button" onClick={() => setVoidModal(null)} className="flex-1 py-3 bg-gray-100 font-bold rounded-xl text-xs uppercase hover:bg-gray-200">Batal</button>
+              <button type="button" onClick={executeVoid} disabled={!voidModal.reason.trim()} className="flex-1 py-3 bg-slate-900 text-white font-bold rounded-xl text-xs uppercase hover:bg-black disabled:opacity-40">Simpan Void</button>
             </div>
           </div>
         </div>

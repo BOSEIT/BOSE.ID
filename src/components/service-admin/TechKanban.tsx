@@ -1,17 +1,29 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo, useDeferredValue } from 'react';
+import { useState, useEffect, useRef, useMemo, useDeferredValue, useSyncExternalStore } from 'react';
 import { db, auth } from "@/lib/firebase";
 import { collection, query, onSnapshot, doc, updateDoc, serverTimestamp, addDoc, getDoc, increment, where, runTransaction } from 'firebase/firestore';
-import { Wrench, Package, ChevronRight, ChevronLeft, ChevronDown, X, UserPlus, SendToBack, Search, Clock, CheckCircle2, Activity, LayoutList, Kanban, RotateCcw, GripHorizontal, FileText, ShieldAlert, Flame, ArrowUp, ArrowDown, Pencil, Ban, Info, MessageSquare, Glasses, Send, Zap } from 'lucide-react';
+import { Wrench, Package, ChevronRight, ChevronLeft, X, Search, Clock, CheckCircle2, Activity, LayoutList, Kanban, ShieldAlert, Flame, ArrowUp, ArrowDown, Pencil, Info, MessageSquare, Glasses, Send, AlertCircle, Bell, Sparkles, Ban } from 'lucide-react';
 import TicketDrawer from './TicketDrawer';
+import type { TicketWorkspaceTab } from './TicketWorkspace';
+import ColumnGuideModal, { type ColumnGuide } from './ColumnGuideModal';
+import ProcessTicketModal from './ProcessTicketModal';
+import TechWorkbench from './TechWorkbench';
+import { createViewModeStore, type ServiceViewMode } from '@/lib/serviceDeskHelpers';
+
+const techViewModeStore = createViewModeStore('tech_ticket_view_mode_v1', 'tech-ticket-view-change', 'kanban');
 import { SparepartTagPicker } from './SparepartTagPicker';
 import ColumnFilterChips from './ColumnFilterChips';
 import { useBoardSwipe, MobileStageTabs, MobileSearchBar, MobileChip, MobileSheet, SheetField, SheetSegmented, SheetToggle } from './MobileBoard';
 import { buildWaitingTimeFields } from '@/lib/ticketTiming';
 import { cancelFlagsForTransition } from '@/lib/ticketCancel';
+import { SLA_DONE_STATUSES } from '@/lib/slaCheck';
 import toast from 'react-hot-toast';
 import { partApprovalFieldsFor, partApprovalGate, isPartApprovalPending } from '@/lib/partApproval';
+import TechOutcomeModal, { type TechModalMode } from './TechOutcomeModal';
+import { buildHandoffSignal, clearHandoffUnreadFor, formatHandoffAgo, getTechHandoff, handoffTimestampMs, isTechReadyForRepair, isTechWaitingAdminTicket, isUnreadHandoffFor } from '@/lib/ticketHandoff';
+import { triggerTicketWa } from '@/lib/ticketWaClient';
+import { DIFFICULTY_OPTIONS } from '@/lib/techOutcome';
 
 interface TechKanbanProps {
   agent: any;
@@ -30,9 +42,13 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
   const INITIAL_COL_LIMIT = 10;
   const [columnCardLimits, setColumnCardLimits] = useState<Record<string, number>>({});
 
-  const [viewMode, setViewMode] = useState('kanban');
-  const [detailTicket, setDetailTicket] = useState<any>(null); // [+] Ticket buat quick-view modal (info doang, tanpa aksi)
-  const [quickChatTicket, setQuickChatTicket] = useState<any | null>(null); // [+] Ticket buat slide-over quick chat drawer
+  const viewMode = useSyncExternalStore(techViewModeStore.subscribe, techViewModeStore.getSnapshot, techViewModeStore.getServerSnapshot);
+  const setViewMode = (mode: ServiceViewMode) => techViewModeStore.setMode(mode);
+  const [processTicket, setProcessTicket] = useState<any | null>(null);
+  const [panelTicket, setPanelTicket] = useState<{ ticket: any; tab?: TicketWorkspaceTab } | null>(null);
+  const [activeColumnGuide, setActiveColumnGuide] = useState<ColumnGuide | null>(null);
+  const setDetailTicket = (ticket: any) => setPanelTicket({ ticket, tab: 'info' });
+  const setQuickChatTicket = (ticket: any) => setPanelTicket({ ticket });
   const [onlyUnreadFilter, setOnlyUnreadFilter] = useState(false); // [+] Toggle filter tiket dengan chat customer belum dibaca
   const [statusFilter, setStatusFilter] = useState('All'); 
   // [+] Mode Nyaman / Penglihatan Mata Minus (kartu & tulisan lebih besar, sembunyikan info sekunder)
@@ -46,21 +62,6 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
     setComfortMode(prev => {
       const next = !prev;
       localStorage.setItem('kanban_comfort_mode', String(next));
-      return next;
-    });
-  };
-
-  // [+] Mode Lite (UI Super Ringan & Cepat tanpa efek visual berat)
-  const [liteMode, setLiteMode] = useState(false);
-  useEffect(() => {
-    const saved = localStorage.getItem('kanban_lite_mode');
-    if (saved !== null) setLiteMode(saved === 'true');
-  }, []);
-
-  const toggleLiteMode = () => {
-    setLiteMode(prev => {
-      const next = !prev;
-      localStorage.setItem('kanban_lite_mode', String(next));
       return next;
     });
   };
@@ -94,13 +95,8 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
   const [reportModal, setReportModal] = useState<{ isOpen: boolean; ticketId: string; techNotes: string; isEditMode: boolean; parts: { sparepartId: string; name: string }[] }>({ isOpen: false, ticketId: '', techNotes: '', isEditMode: false, parts: [] });
   const [verdictModal, setVerdictModal] = useState<{ isOpen: boolean; ticket: any | null }>({ isOpen: false, ticket: null });
   const [submittingVerdict, setSubmittingVerdict] = useState(false);
-  // outcome VOID: tiket "dicek, ternyata nggak perlu diperbaiki". outcome PART_DISCONTINUED:
-  // butuh sparepart yang udah nggak diproduksi/nggak tersedia jadi nggak bisa diperbaiki.
-  // outcome NEEDS_PRICING: teknisi udah BENERIN unitnya pas cek (bengkel kerja gini —
-  // cek & benerin jadi satu), tapi butuh Admin ngajuin harga dulu ke customer. Ketiganya
-  // (kecuali NEEDS_PRICING) kategori kesulitan otomatis 1 (Gampang); NEEDS_PRICING tetap
-  // pakai picker kesulitan penuh kayak REPAIR biasa karena beneran ada kerjaan repair.
-  const [pickupModal, setPickupModal] = useState<{ isOpen: boolean; ticketId: string; outcome: 'REPAIR' | 'VOID' | 'PART_DISCONTINUED' | 'NEEDS_PRICING'; partNote: string; voidReason: string; diagnosisNotes: string; serialNumber: string; parts: { sparepartId: string; name: string }[] }>({ isOpen: false, ticketId: '', outcome: 'REPAIR', partNote: '', voidReason: '', diagnosisNotes: '', serialNumber: '', parts: [] });
+  const [techOutcomeModal, setTechOutcomeModal] = useState<{ isOpen: boolean; ticket: any | null; mode: TechModalMode }>({ isOpen: false, ticket: null, mode: 'REPAIR' });
+  const [focusFilter, setFocusFilter] = useState<'ALL' | 'NEEDS_ME' | 'APPROVED_READY'>('ALL');
   // Urutan kolom "Antrean Masuk" — true = terlama dulu (default, FIFO), false = terbaru dulu.
   const [queueSortAsc, setQueueSortAsc] = useState(true);
 
@@ -110,8 +106,6 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
   const boardScrollRef = useRef<HTMLDivElement>(null);
   const { activeIndex, goToColumn, handleBoardScroll } = useBoardSwipe(boardScrollRef);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
-  // Di HP aksi sekunder kartu dilipat biar kartu tetap ringkas.
-  const [expandedActionsId, setExpandedActionsId] = useState<string | null>(null);
   const isPanning = useRef(false);
   const panStartX = useRef(0);
   const panScrollLeft = useRef(0);
@@ -139,14 +133,8 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
     boardScrollRef.current?.scrollBy({ left: dir * 380, behavior: 'smooth' });
   };
 
-  // Kesulitan kasus (1=Gampang, 2=Sedang, 3=Lama) — wajib dipilih tiap kali teknisi
-  // menutup tiket, dipakai buat skor performa di My Performance.
+  // Kesulitan kasus (1=Gampang, 2=Sedang, 3=Lama) untuk internal repair verdict modal.
   const [selectedDifficulty, setSelectedDifficulty] = useState<1 | 2 | 3 | null>(null);
-  const DIFFICULTY_OPTIONS: { value: 1 | 2 | 3; label: string }[] = [
-    { value: 1, label: 'Gampang' },
-    { value: 2, label: 'Sedang' },
-    { value: 3, label: 'Lama' },
-  ];
 
   const [sparepartList, setSparepartList] = useState<any[]>([]);
   const [usedSpareparts, setUsedSpareparts] = useState<{ id: string; name: string; qty: number }[]>([]);
@@ -199,8 +187,8 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const newDocs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() as any }));
 
-      // Deteksi jika ada pesan chat baru dari pelanggan
-      if (!isFirstLoad.current) {
+      // Deteksi pesan chat baru ATAU handoff baru (hindari double toast saat Flow Baru aktif)
+      if (!isFirstLoad.current && techViewModeStore.getSnapshot() !== 'desk') {
         newDocs.forEach(t => {
           const prev = prevTicketsRef.current.find(p => p.id === t.id);
           if (t.unreadAdmin && (!prev || !prev.unreadAdmin)) {
@@ -208,6 +196,12 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
             toast(`💬 Chat Baru: ${t.userName || 'Pelanggan'} (${t.productName || ''})`, {
               icon: '💬',
               duration: 5000,
+            });
+          } else if (isUnreadHandoffFor(t, 'TECH') && (!prev || !prev.handoffUnreadForTech)) {
+            playChatChime();
+            toast(`🔔 Update After Sales: ${t.productName || t.id} — ${t.lastHandoffNote || t.status}`, {
+              icon: '🔔',
+              duration: 5500,
             });
           }
         });
@@ -224,9 +218,11 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
   }, [searchQuery, statusFilter, viewMode, activeBrandFilter]);
 
   const assignToMe = async (ticketId: string) => {
+    const myId = agent?.email || agent?.uid || '';
+    if (!myId) return toast.error('Identitas teknisi tidak terbaca.');
     // Hitung tiket yang masih di In Queue atau On Check — batas 2
     const activeTickets = tickets.filter(t =>
-      t.agentEmail === agent.email &&
+      t.agentEmail === myId &&
       ['In Queue', 'On Check'].includes(t.status)
     );
 
@@ -234,7 +230,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
       return toast.error("Batas 2 tiket di antrean/pengecekan. Majukan tiket yang ada ke tahap berikutnya sebelum mengambil tiket baru.");
     }
 
-    const agentName = agent.name || agent.email.split('@')[0];
+    const agentName = agent.name || (agent.email ? agent.email.split('@')[0] : 'Teknisi');
     const ticketRef = doc(db, "tickets", ticketId);
     // Ambil tiket = langsung mulai cek, satu aksi — sebelumnya ada step terpisah
     // "Mulai Pengecekan" yang berasa kayak konfirmasi dobel buat satu tindakan
@@ -250,12 +246,12 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
         const snap = await tx.get(ticketRef);
         if (!snap.exists()) throw new Error('NOT_FOUND');
         const data = snap.data();
-        if (data.agentEmail && data.agentEmail !== agent.email) throw new Error('ALREADY_TAKEN');
+        if (data.agentEmail && data.agentEmail !== myId) throw new Error('ALREADY_TAKEN');
         // Tiket yang request ambil duluan-nya lagi diproses/udah di-ACC buat teknisi lain
         // nggak boleh diserobot lewat jalur "tiket terlama".
-        if (data.requestTakeBy && data.requestTakeBy !== agent.email && ['Pending', 'Approved'].includes(data.requestTakeStatus)) throw new Error('RESERVED');
+        if (data.requestTakeBy && data.requestTakeBy !== myId && ['Pending', 'Approved'].includes(data.requestTakeStatus)) throw new Error('RESERVED');
         tx.update(ticketRef, {
-          agentEmail: agent.email,
+          agentEmail: myId,
           agentName: agentName,
           requestTakeBy: null,
           requestTakeName: null,
@@ -266,6 +262,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
           // sekarang karena beneran ngukur dari saat teknisi mulai pegang tiket.
           techQueuedAt: serverTimestamp(),
           assignedAt: serverTimestamp(),
+          ...clearHandoffUnreadFor('TECH'),
           unreadCustomer: true,
           lastMessage: autoMessage,
           updatedAt: serverTimestamp()
@@ -311,20 +308,26 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
     }
   };
 
+  const [requestingTakeId, setRequestingTakeId] = useState<string | null>(null);
+
   const requestTakeTicket = async (ticketId: string) => {
-    const agentName = agent.name || agent.email.split('@')[0];
-    const toastId = toast.loading("Mengirim request ke Admin...");
+    const myId = agent?.email || agent?.uid || '';
+    if (!myId || requestingTakeId === ticketId) return;
+    const agentName = agent.name || (agent.email ? agent.email.split('@')[0] : 'Teknisi');
+    setRequestingTakeId(ticketId);
+    const toastId = toast.loading("Mengirim request ambil duluan ke Admin...");
     const ticketRef = doc(db, "tickets", ticketId);
     try {
-      // Sama kayak assignToMe — transaksi biar 2 teknisi yang request nyaris
-      // bersamaan nggak saling nimpa request masing-masing secara diam-diam.
       await runTransaction(db, async (tx) => {
         const snap = await tx.get(ticketRef);
         if (!snap.exists()) throw new Error('NOT_FOUND');
         const data = snap.data();
-        if (data.requestTakeStatus === 'Pending' && data.requestTakeBy !== agent.email) throw new Error('ALREADY_REQUESTED');
+        if (data.agentEmail) throw new Error('ALREADY_TAKEN');
+        if (data.status !== 'In Queue') throw new Error('NOT_IN_QUEUE');
+        if (data.requestTakeStatus === 'Pending' && data.requestTakeBy !== myId) throw new Error('ALREADY_REQUESTED');
+        if (data.requestTakeStatus === 'Pending' && data.requestTakeBy === myId) throw new Error('ALREADY_MY_REQUEST');
         tx.update(ticketRef, {
-          requestTakeBy: agent.email,
+          requestTakeBy: myId,
           requestTakeName: agentName,
           requestTakeStatus: 'Pending',
           unreadAdminInternal: true,
@@ -333,31 +336,23 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
       });
 
       await addDoc(collection(db, `tickets/${ticketId}/internalMessages`), {
-        text: `[REQUEST AMBIL TIKET] Teknisi ${agentName} meminta izin untuk memproses tiket ini lebih dulu (Bypass Antrean). Mohon ACC di Kanban Admin.`,
-        senderId: auth.currentUser?.uid || 'tech',
-        senderName: 'System',
+        text: `[REQUEST AMBIL TIKET] Teknisi ${agentName} meminta izin untuk memproses tiket ini lebih dulu (Bypass Antrean). Mohon ACC di menu Approval Ambil Tiket.`,
+        senderId: auth.currentUser?.uid || agent?.uid || 'tech',
+        senderName: agentName,
+        senderRole: 'TECH',
         isAdmin: true,
         createdAt: serverTimestamp()
       });
-      toast.success("Request terkirim, tunggu ACC Admin.", { id: toastId });
+      toast.success("Request ambil duluan terkirim, menunggu ACC Admin.", { id: toastId });
     } catch (e: any) {
-      if (e?.message === 'ALREADY_REQUESTED') toast.error("Sudah ada teknisi lain yang request duluan.", { id: toastId });
-      else toast.error("Gagal mengirim request.", { id: toastId });
+      if (e?.message === 'ALREADY_TAKEN') toast.error("Tiket sudah keburu diambil teknisi lain.", { id: toastId });
+      else if (e?.message === 'NOT_IN_QUEUE') toast.error("Tiket sudah tidak berada di Antrean Masuk.", { id: toastId });
+      else if (e?.message === 'ALREADY_REQUESTED') toast.error("Sudah ada teknisi lain yang request duluan.", { id: toastId });
+      else if (e?.message === 'ALREADY_MY_REQUEST') toast.success("Request Anda sudah tercatat & menunggu ACC Admin.", { id: toastId });
+      else toast.error("Gagal mengirim request ambil duluan.", { id: toastId });
+    } finally {
+      setRequestingTakeId(null);
     }
-  };
-
-  const transferTicket = async (ticketId: string) => {
-    await updateDoc(doc(db, "tickets", ticketId), { 
-      agentEmail: null, 
-      agentName: null,
-      updatedAt: serverTimestamp() 
-    });
-    const agentName = agent.name || agent.email.split('@')[0];
-    await addDoc(collection(db, `tickets/${ticketId}/logs`), { 
-      text: `Teknisi ${agentName} melepas tiket ini ke antrean umum.`, 
-      createdAt: serverTimestamp() 
-    });
-    toast.success("Tiket dilepas ke antrean umum.");
   };
 
   const executeStatusUpdate = async () => {
@@ -367,7 +362,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
     const toastId = toast.loading("Memperbarui status...");
     try {
       const currentTicket = tickets.find(t => t.id === ticketId);
-      if (action === 'Completed' && !currentTicket?.techNotes?.trim() && !currentTicket?.voidCheck && !currentTicket?.partDiscontinued) {
+      if (action === 'Completed' && !currentTicket?.techNotes?.trim() && !currentTicket?.voidCheck && !currentTicket?.partDiscontinued && !currentTicket?.noFaultFound) {
         toast.error("Diagnosa teknisi wajib diisi sebelum menandai tiket selesai!", { id: toastId });
         setConfirmModal({ isOpen: false, ticketId: '', action: '', message: '', autoMessage: '' });
         return;
@@ -388,6 +383,16 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
         updatedAt: serverTimestamp(),
         ...buildWaitingTimeFields(currentTicket, action),
         ...cancelFlagsForTransition(currentTicket, action, agent?.name || agent?.email || 'Teknisi'),
+        ...(['In Queue', 'On Check', 'In Repair'].includes(action) && (currentTicket?.status === 'Void' || currentTicket?.voidCheck || currentTicket?.partDiscontinued || currentTicket?.noFaultFound)
+          ? { voidCheck: false, partDiscontinued: false, noFaultFound: false }
+          : {}),
+        ...(action === 'Completed'
+          ? buildHandoffSignal({ target: 'ADMIN', byRole: 'TECH', byName: agent?.name || agent?.email || 'Teknisi', note: 'Selesai di teknisi · Lempar After Sales', timestampValue: serverTimestamp() })
+          : action === 'Void'
+          ? buildHandoffSignal({ target: 'ADMIN', byRole: 'TECH', byName: agent?.name || agent?.email || 'Teknisi', note: 'Void · Diteruskan ke After Sales', timestampValue: serverTimestamp() })
+          : ['On Check', 'In Repair'].includes(action)
+          ? clearHandoffUnreadFor('TECH')
+          : {}),
         ...(silent ? {} : { unreadCustomer: true, lastMessage: autoMessage }),
         ...(leavingOnCheck ? { checkPhaseEndedAt: serverTimestamp() } : {})
       });
@@ -418,6 +423,10 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
       // kirim email lewat SMTP bisa makan beberapa detik dan itu jangan sampai bikin
       // staff nunggu cuma buat pindah status 1 tiket. Jalan di background.
       if (!silent) {
+        if (['Ready to Pickup', 'Ready to Ship'].includes(action)) {
+          triggerTicketWa({ event: 'TICKET_FINISHED', ticketId, targetStatus: action })
+            .catch(err => console.warn('Gagal kirim auto WA selesai:', err));
+        }
         (async () => {
           try {
              const tSnap = await getDoc(doc(db, "tickets", ticketId));
@@ -515,6 +524,13 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
         checkPhaseEndedAt: serverTimestamp(),
         unreadAdminInternal: true,
         ...buildWaitingTimeFields(currentTicket, 'Waiting Sparepart'),
+        ...buildHandoffSignal({
+          target: 'ADMIN',
+          byRole: 'TECH',
+          byName: agentName,
+          note: 'Butuh sparepart & pengajuan harga',
+          timestampValue: serverTimestamp(),
+        }),
         updatedAt: serverTimestamp()
       });
 
@@ -533,107 +549,6 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
       toast.error("Gagal mengirim laporan", { id: toastId });
     } finally {
       setReportModal({ isOpen: false, ticketId: '', techNotes: '', isEditMode: false, parts: [] });
-    }
-  };
-
-  // Teknisi cuma serah terima hasil kerja ke Front Desk — metode pengembalian unit
-  // (ambil di sini / kirim ke toko asal) diputusin Front Desk pas Set Ready.
-  const handleSubmitOutcome = async () => {
-    const { ticketId, outcome, partNote, voidReason, diagnosisNotes, serialNumber, parts } = pickupModal;
-    if (!ticketId) return;
-    if (outcome === 'VOID' && !voidReason.trim()) return toast.error('Isi alasan/hasil pemeriksaan dulu!');
-    if (outcome === 'NEEDS_PRICING' && !diagnosisNotes.trim()) return toast.error('Isi catatan diagnosa dulu!');
-    if (outcome === 'REPAIR' && !diagnosisNotes.trim()) return toast.error('Diagnosa / catatan hasil perbaikan teknisi wajib diisi!');
-    // Void/Part Discontinued otomatis kategori 1 (Gampang) — picker disembunyikan di mode ini.
-    // NEEDS_PRICING tetap butuh kategori penuh, sama kayak REPAIR biasa — beneran ada
-    // kerjaan repair, cuma nunggu Admin ngajuin harga ke customer.
-    const isNoRepairOutcome = outcome === 'VOID' || outcome === 'PART_DISCONTINUED';
-    const difficulty = isNoRepairOutcome ? 1 : selectedDifficulty;
-    if (!difficulty) return toast.error('Pilih kategori kesulitan dulu!');
-    const toastId = toast.loading('Memperbarui status...');
-    try {
-      const currentTicket = tickets.find(t => t.id === ticketId);
-      const trimmedSn = (serialNumber || '').trim().toUpperCase();
-      const prevSn = currentTicket?.serialNumber && currentTicket.serialNumber !== '-' ? currentTicket.serialNumber : '';
-      const snChanged = trimmedSn && trimmedSn !== prevSn;
-
-      // Berhenti di "Completed" — belum langsung Ready to Pickup/Ship. Pelanggan
-      // belum dikabari di sini; Front Desk yang akan set Ready Pickup/Ship setelah
-      // unit dicek/dikemas ulang, biar notifikasi cuma sekali dan nggak mendahului.
-      await updateDoc(doc(db, 'tickets', ticketId), {
-        status: 'Completed',
-        difficulty,
-        completedAt: serverTimestamp(),
-        checkPhaseEndedAt: serverTimestamp(),
-        ...buildWaitingTimeFields(currentTicket, 'Completed'),
-        // Simpan SN jika teknisi memperbarui saat proses repair/diagnosa
-        ...(trimmedSn ? { serialNumber: trimmedSn } : {}),
-        // Alasan Void ditulis ke techNotes yang sama dipakai diagnosa — biar otomatis
-        // kepakai di invoice (bagian "Hasil Analisa Teknisi") dan bisa disempurnakan
-        // front desk lewat panel Info & Aksi, bukan teks generik.
-        ...(outcome === 'VOID' ? { voidCheck: true, techNotes: voidReason.trim() } : {}),
-        ...(outcome === 'PART_DISCONTINUED' ? { partDiscontinued: true, partDiscontinuedNote: partNote.trim() || '' } : {}),
-        // NEEDS_PRICING: unit UDAH dibenerin (bengkel ini cek+benerin jadi satu), tapi
-        // masih butuh Admin ngajuin harga & customer ACC — costStatus jalan terpisah
-        // dari status, jadi tiket boleh tetap "Completed" sambil nunggu itu selesai.
-        ...(outcome === 'NEEDS_PRICING' ? { techNotes: diagnosisNotes.trim(), costStatus: 'Needs Pricing', unreadAdminInternal: true, neededSpareparts: parts } : {}),
-        ...(outcome === 'REPAIR' ? { techNotes: diagnosisNotes.trim(), neededSpareparts: parts } : {}),
-        // Void/Part Discontinued berarti nggak ada perbaikan yang beneran kejadian —
-        // bersihin proposal harga yang mungkin udah di-ACC sebelumnya (misal ternyata
-        // part-nya baru ketauan discontinued pas udah di tengah proses), biar invoice
-        // nggak salah nampilin tagihan yang udah nggak relevan.
-        ...(isNoRepairOutcome ? { costStatus: null, costDetails: [], totalCost: 0, repairCost: 0, costDiscount: 0 } : {}),
-        // Part yang ditag & belum di-ACC → minta ACC warehouse (Set Ready ditahan sampai ACC).
-        // Void/Part Discontinued nggak pakai part — permintaan yang masih jalan dibatalkan.
-        ...(isNoRepairOutcome
-          ? (isPartApprovalPending(currentTicket) ? { partApproval: null, partApprovalPending: false } : {})
-          : partApprovalFieldsFor(currentTicket, parts, agent)),
-        updatedAt: serverTimestamp(),
-      });
-
-      if (snChanged) {
-        await addDoc(collection(db, `tickets/${ticketId}/logs`), {
-          text: `Teknisi ${agent.name || agent.email} memperbarui Serial Number (SN) menjadi ${trimmedSn}.`,
-          createdAt: serverTimestamp()
-        });
-      }
-
-      const outcomeLog = outcome === 'VOID'
-        ? `Tiket di-Void — unit sudah dicek, tidak ada kerusakan yang perlu diperbaiki. Alasan: ${voidReason.trim()}`
-        : outcome === 'PART_DISCONTINUED'
-        ? `Tiket ditandai Part Discontinued — sparepart yang dibutuhkan sudah tidak diproduksi/tidak tersedia.${partNote.trim() ? ` Part: ${partNote.trim()}.` : ''}`
-        : outcome === 'NEEDS_PRICING'
-        ? `Unit sudah diperbaiki (kategori: ${DIFFICULTY_OPTIONS.find(d => d.value === difficulty)?.label}) — menunggu Admin mengajukan harga ke pelanggan.`
-        : `Repair selesai (kategori: ${DIFFICULTY_OPTIONS.find(d => d.value === difficulty)?.label}). Diagnosa: ${diagnosisNotes.trim()}`;
-      await addDoc(collection(db, `tickets/${ticketId}/logs`), {
-        text: `${outcomeLog} Menunggu Front Desk set Ready.`,
-        createdAt: serverTimestamp()
-      });
-      const taggedPartsLine = parts.length ? `\n\nSparepart yang ditag: ${parts.map(p => p.name).join(', ')}` : '';
-      if (outcome === 'NEEDS_PRICING') {
-        const agentName = agent.name || agent.email.split('@')[0];
-        await addDoc(collection(db, `tickets/${ticketId}/internalMessages`), {
-          text: `[DIAGNOSA TEKNISI]\nUnit sudah diperbaiki. Kendala & Sparepart yang dipakai:\n${diagnosisNotes.trim()}${taggedPartsLine}\n\nMohon Admin untuk meninjau dan mengajukan penawaran harga ke pelanggan.`,
-          senderId: auth.currentUser?.uid || 'tech', senderName: agentName, isAdmin: true, createdAt: serverTimestamp()
-        });
-      }
-      if (outcome === 'REPAIR') {
-        const agentName = agent.name || agent.email.split('@')[0];
-        await addDoc(collection(db, `tickets/${ticketId}/internalMessages`), {
-          text: `[DIAGNOSA & PENYELESAIAN TEKNISI]\nPerbaikan telah selesai (Kategori: ${DIFFICULTY_OPTIONS.find(d => d.value === difficulty)?.label}).\nDiagnosa & Tindakan:\n${diagnosisNotes.trim()}${taggedPartsLine}`,
-          senderId: auth.currentUser?.uid || 'tech', senderName: agentName, isAdmin: true, createdAt: serverTimestamp()
-        });
-      }
-      toast.success('Status diperbarui! Menunggu Front Desk set Ready.', { id: toastId });
-
-      // Invoice sekarang dikirim manual (tombol "Kirim Invoice" di panel Info & Aksi),
-      // bukan auto pas repair kelar — soalnya "Completed" belum tentu berarti tiketnya
-      // final, bisa aja masih ada koreksi/pembatalan sebelum unit bener-bener diambil.
-    } catch {
-      toast.error('Gagal memperbarui status.', { id: toastId });
-    } finally {
-      setPickupModal({ isOpen: false, ticketId: '', outcome: 'REPAIR', partNote: '', voidReason: '', diagnosisNotes: '', serialNumber: '', parts: [] });
-      setSelectedDifficulty(null);
     }
   };
 
@@ -744,19 +659,16 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
     let autoMessage = `Update: Status tiket Anda dipindahkan ke ${targetStatus}.`;
     let silent = false;
 
-    if (targetStatus === 'Completed') {
-      const currentSn = ticket.serialNumber && ticket.serialNumber !== '-' ? ticket.serialNumber : (ticket.snReference?.sn || '');
-      setPickupModal({
-        isOpen: true,
-        ticketId: ticket.id,
-        outcome: 'REPAIR',
-        partNote: '',
-        voidReason: '',
-        diagnosisNotes: ticket.techNotes || '',
-        serialNumber: currentSn,
-        parts: ticket.neededSpareparts || []
-      });
-      setSelectedDifficulty(ticket.difficulty || null);
+    if (targetStatus === 'Completed' || targetStatus === 'Done') {
+      setTechOutcomeModal({ isOpen: true, ticket, mode: 'REPAIR' });
+      return;
+    }
+    if (targetStatus === 'Void') {
+      setTechOutcomeModal({ isOpen: true, ticket, mode: 'VOID' });
+      return;
+    }
+    if (targetStatus === 'Waiting Admin') {
+      toast('Gunakan tombol Proses → Lapor Diagnosa untuk meneruskan ke Admin.', { icon: 'ℹ️' });
       return;
     }
 
@@ -767,6 +679,10 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
       message = 'Langsung mulai perbaikan?';
       autoMessage = '🔧 Perangkat Anda sedang dalam proses perbaikan oleh teknisi.';
     } else if (targetStatus === 'Waiting Sparepart') {
+      if (!ticket.techNotes) {
+        setReportModal({ isOpen: true, ticketId: ticket.id, techNotes: '', isEditMode: false, parts: ticket.neededSpareparts || [] });
+        return;
+      }
       message = 'Ubah ke status Menunggu Sparepart / ACC?';
       autoMessage = '⏳ Tiket sedang dalam status menunggu persetujuan harga atau ketersediaan sparepart.';
     } else if (targetStatus === 'Approved - Ready to Repair') {
@@ -790,7 +706,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
     // 'In Repair' cuma jalur pengecualian sparepart yang lebih jarang. Mundur ke
     // 'On Check' aman buat dua-duanya (nggak ada data yang hilang, teknisi
     // tinggal pencet ulang tombol yang sesuai).
-    if (status === 'Completed') return 'On Check';
+    if (status === 'Completed' || status === 'Void') return 'On Check';
     return null;
   };
 
@@ -829,12 +745,26 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
 
   const sortByPriority = (arr: any[]) =>
     [...arr].sort((a, b) => {
+      const aUnread = isUnreadHandoffFor(a, 'TECH') ? 1 : 0;
+      const bUnread = isUnreadHandoffFor(b, 'TECH') ? 1 : 0;
+      if (aUnread !== bUnread) return bUnread - aUnread;
+      if (aUnread && bUnread) {
+        const hDiff = handoffTimestampMs(b.lastHandoffAt) - handoffTimestampMs(a.lastHandoffAt);
+        if (hDiff !== 0) return hDiff;
+      }
       const urgencyDiff = getUrgencyScore(b) - getUrgencyScore(a);
       if (urgencyDiff !== 0) return urgencyDiff;
       // Unit Dalam Negeri (DN) diutamakan di atas Luar Negeri (LN) buat urgensi & prioritas yang sama.
       const score = (t: any) => (t.isWarranty ? 2 : 0) + (t.isPriority ? 1 : 0) + (t.unitOrigin === 'LN' ? -0.5 : 0);
       return score(b) - score(a);
     });
+
+  // Perbarui jam berjalan SLA tiap 1 menit tanpa re-fetch Firestore
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, []);
 
   const getSLAInfo = (ticket: any) => {
     const toMs = (ts: any): number | null => {
@@ -843,27 +773,98 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
       const d = new Date(ts);
       return isNaN(d.getTime()) ? null : d.getTime();
     };
-    const fmt = (ms: number) => {
-      const h = (Date.now() - ms) / 3600000;
-      if (h < 1) return `${Math.floor(h * 60)}m`;
+    const fmtHours = (h: number) => {
+      if (h < 1) return `${Math.max(1, Math.floor(h * 60))}m`;
       if (h < 24) return `${Math.floor(h)}j`;
       const days = Math.floor(h / 24);
       const rem = Math.floor(h % 24);
       return rem > 0 ? `${days}h ${rem}j` : `${days}h`;
     };
+    const fmtDeadline = (ms: number) => {
+      const d = new Date(ms);
+      const nowD = new Date(nowMs);
+      const dayKey = (x: Date) => `${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`;
+      const hm = d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false });
+      const tom = new Date(nowMs + 86_400_000);
+      if (dayKey(d) === dayKey(nowD)) return `Hari ini ${hm}`;
+      if (dayKey(d) === dayKey(tom)) return `Besok ${hm}`;
+      return `${d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' })} ${hm}`;
+    };
     const colorTotal = (h: number | null) =>
       h === null ? '' : h < 24 ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : h < 48 ? 'bg-amber-50 text-amber-600 border-amber-100' : 'bg-red-50 text-red-600 border-red-100';
     const colorTech = (h: number | null) =>
       h === null ? '' : h < 8 ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : h < 24 ? 'bg-amber-50 text-amber-600 border-amber-100' : 'bg-red-50 text-red-600 border-red-100';
+
     const createdMs = toMs(ticket.createdAt);
     const techMs = toMs(ticket.techQueuedAt) || toMs(ticket.assignedAt);
-    const totalHrs = createdMs ? (Date.now() - createdMs) / 3600000 : null;
-    const techHrs = techMs ? (Date.now() - techMs) / 3600000 : null;
+    // Selaras dengan slaCheck.ts: kurangi waktu tunggu keputusan customer (waitingApprovalMs + durasi berjalan).
+    const committedWaitMs = ticket.waitingApprovalMs || 0;
+    const approvalStart = ticket.status === 'Waiting Approval' ? toMs(ticket.waitingApprovalStartedAt) : null;
+    const waitMs = committedWaitMs + (approvalStart ? Math.max(0, nowMs - approvalStart) : 0);
+
+    const totalHrs = createdMs ? Math.max(0, nowMs - createdMs - waitMs) / 3600000 : null;
+    const techHrs = techMs ? Math.max(0, nowMs - techMs - waitMs) / 3600000 : null;
+    const isDone = SLA_DONE_STATUSES.includes(ticket.status);
+    const isPaused = ticket.status === 'Waiting Approval';
+
+    const techDeadlineMs = techMs !== null ? techMs + 24 * 3600000 + waitMs : null;
+    const totalDeadlineMs = createdMs !== null ? createdMs + 48 * 3600000 + waitMs : null;
+    const targetDeadlineMs =
+      techDeadlineMs !== null && totalDeadlineMs !== null
+        ? Math.min(techDeadlineMs, totalDeadlineMs)
+        : (techDeadlineMs ?? totalDeadlineMs);
+    const remainingHrs = targetDeadlineMs !== null ? (targetDeadlineMs - nowMs) / 3600000 : null;
+
+    const total = totalHrs !== null ? fmtHours(totalHrs) : null;
+    const tech = techHrs !== null ? fmtHours(techHrs) : null;
+    const elapsedLabel = tech && total ? `Teknisi ${tech} · Total ${total}` : total ? `Total ${total}` : tech ? `Teknisi ${tech}` : '';
+
+    let targetLabel = '';
+    let barClass = 'bg-slate-50 text-slate-600 border-slate-200';
+    let targetBadgeClass = 'bg-slate-100 text-slate-600 border-slate-200';
+    const deadlineText = targetDeadlineMs ? fmtDeadline(targetDeadlineMs) : '';
+
+    if (isDone) {
+      targetLabel = '✓ Selesai';
+      barClass = 'bg-emerald-50/60 text-emerald-700 border-emerald-200/80';
+      targetBadgeClass = barClass;
+    } else if (isPaused) {
+      targetLabel = 'Dijeda (Tunggu ACC)';
+      barClass = 'bg-amber-50/70 text-amber-800 border-amber-200';
+      targetBadgeClass = barClass;
+    } else if (remainingHrs !== null) {
+      if (remainingHrs <= 0) {
+        targetLabel = `Lewat ${fmtHours(-remainingHrs)} · ${deadlineText}`;
+        barClass = 'bg-rose-50 text-rose-700 border-rose-200';
+      } else if (remainingHrs <= 6) {
+        targetLabel = `Sisa ${fmtHours(remainingHrs)} · ${deadlineText}`;
+        barClass = 'bg-amber-50 text-amber-800 border-amber-200';
+      } else {
+        targetLabel = `Sisa ${fmtHours(remainingHrs)} · ${deadlineText}`;
+        barClass = 'bg-emerald-50/70 text-emerald-700 border-emerald-200/80';
+      }
+      targetBadgeClass = barClass;
+    }
+
+    const tooltip = isDone
+      ? `Tiket sudah selesai (${elapsedLabel})`
+      : isPaused
+      ? `Timer SLA dijeda menunggu persetujuan harga pelanggan (${elapsedLabel})`
+      : deadlineText
+      ? `${elapsedLabel} | Target wajib selesai sebelum SLA: ${deadlineText} (24j fase teknisi / 48j total, di luar waktu ACC customer)`
+      : elapsedLabel;
+
     return {
-      total: createdMs ? fmt(createdMs) : null,
-      tech: techMs ? fmt(techMs) : null,
+      show: Boolean(elapsedLabel),
+      total,
+      tech,
       totalClass: colorTotal(totalHrs),
-      techClass: colorTech(techHrs)
+      techClass: colorTech(techHrs),
+      elapsedLabel,
+      targetLabel,
+      barClass,
+      targetBadgeClass,
+      tooltip,
     };
   };
 
@@ -917,35 +918,143 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
     return remainHrs > 0 ? `${days}h ${remainHrs}j` : `${days} hari`;
   };
 
-  // Kolom Papan Kerja Teknisi:
-  // - "Sedang Dicek": fokus pada pemeriksaan awal unit.
-  // - "Siap Perbaikan": HANYA tiket yang sparepart-nya sudah siap / ACC (lemparan Admin).
-  // - "Selesai / Dioper": menampung tiket yang sudah selesai dicek & dioper ke Admin (menunggu
-  //   part/ACC) serta tiket yang sudah selesai diperbaiki (menunggu QC/pickup).
-  // Teknisi tidak terbebani tiket yang masih menunggu respon customer / inden.
+  // Kolom Papan Kerja Teknisi — memisahkan jelas:
+  // 1) Antrean Masuk, 2) Sedang Dicek / Copot Part, 3) Menunggu Part/ACC,
+  // 4) Siap Repair (ACC sudah masuk!), 5) Dioper ke Admin/ACC, 6) Selesai & Siap Pickup.
   const columns = [
     { id: 'In Queue', title: 'Antrean Masuk', statuses: ['In Queue'], icon: LayoutList, badge: 'bg-gray-100 text-gray-600', border: 'border-gray-200' },
     { id: 'On Check', title: 'Sedang Dicek', statuses: ['On Check', 'Cancel Perbaikan'], icon: Activity, badge: 'bg-blue-100 text-blue-700', border: 'border-blue-200' },
     { id: 'Waiting Sparepart', title: 'Menunggu Part', statuses: ['Waiting Sparepart'], icon: Clock, badge: 'bg-amber-100 text-amber-700', border: 'border-amber-200' },
-    { id: 'In Repair', title: 'Siap Perbaikan', statuses: ['Approved - Ready to Repair', 'In Repair'], icon: Wrench, badge: 'bg-purple-100 text-purple-700', border: 'border-purple-200' },
-    { id: 'Completed', title: 'Selesai / Dioper', statuses: ['Completed', 'Waiting Pricing', 'Waiting Approval', 'Waiting Cancel', 'Ready to Pickup', 'Ready to Ship'], icon: CheckCircle2, badge: 'bg-green-100 text-green-700', border: 'border-green-200' }
+    { id: 'In Repair', title: 'Siap Repair (ACC)', statuses: ['Approved - Ready to Repair', 'In Repair'], icon: Wrench, badge: 'bg-purple-100 text-purple-700', border: 'border-purple-200' },
+    { id: 'Waiting Admin', title: 'Dioper · Tunggu Admin', statuses: ['Waiting Pricing', 'Waiting Approval', 'Waiting Cancel'], icon: Send, badge: 'bg-violet-100 text-violet-700', border: 'border-violet-200' },
+    { id: 'Done', title: 'Selesai · Ke After Sales', statuses: ['Completed', 'Ready to Pickup', 'Ready to Ship'], icon: CheckCircle2, badge: 'bg-emerald-100 text-emerald-700', border: 'border-emerald-200' },
+    { id: 'Void', title: 'Void', statuses: ['Void'], icon: Ban, badge: 'bg-slate-200 text-slate-800', border: 'border-slate-300' }
   ];
 
-  const getStatusBadge = (status: string) => {
-    const col = columns.find(c => c.statuses.includes(status));
+  const TECH_COLUMN_GUIDES: Record<string, ColumnGuide> = {
+    'In Queue': {
+      id: 'In Queue',
+      title: 'Antrean Masuk',
+      owner: 'Tim Teknisi (Urutan FIFO)',
+      statuses: ['In Queue'],
+      summary: 'Unit yang sudah diterima fisik di Service Center Pusat dan menunggu giliran diambil teknisi.',
+      items: [
+        { title: 'Ambil & Cek Sesuai Antrean (FIFO / Prioritas)', description: 'Klik Ambil & Cek pada unit terlama di antrean atau unit bertanda Garansi / Prioritas (batas maksimal 2 tiket pengecekan aktif per teknisi).' },
+        { title: 'Request Ambil Duluan (Wajib ACC Admin)', description: 'Untuk memproses tiket di luar urutan antrean terlama, klik Request Ambil Duluan di kartu/baris (atau popup Proses) agar disetujui Admin.' },
+      ],
+    },
+    'On Check': {
+      id: 'On Check',
+      title: 'Sedang Dicek',
+      owner: 'Teknisi Pemegang Tiket',
+      statuses: ['On Check', 'Cancel Perbaikan'],
+      summary: 'Tahap pemeriksaan kerusakan unit serta penanganan unit batal perbaikan.',
+      items: [
+        { title: 'Pengecekan Unit (On Check)', description: 'Setelah cek, buka Proses dan pilih hasil: 1) Selesai · Lempar After Sales (garansi/tanpa biaya), 2) Lapor Diagnosa (Butuh Harga), 3) Butuh Sparepart, atau 4) Tidak Bisa Diperbaiki (Void / Part Habis).' },
+        { title: 'Copot Part Pembatalan (Cancel Perbaikan)', description: 'Jika perbaikan dibatalkan setelah part terpasang, lepas sparepart terpasang dan rakit ulang unit, lalu konfirmasi Part Dicopot.' },
+      ],
+    },
+    'Waiting Sparepart': {
+      id: 'Waiting Sparepart',
+      title: 'Menunggu Part',
+      owner: 'Warehouse & Admin / After Sales',
+      statuses: ['Waiting Sparepart'],
+      summary: 'Perbaikan ditahan sementara menunggu stok sparepart dari Gudang dan/atau konfirmasi biaya pelanggan.',
+      items: [
+        { title: 'Menunggu Konfirmasi Gudang / Stok Part', description: 'Tag sparepart yang dibutuhkan akan dicek ketersediaannya oleh tim Warehouse.' },
+        { title: 'Menunggu Pengajuan & ACC Biaya', description: 'Begitu part siap DAN pelanggan menyetujui biaya, tiket otomatis berpindah ke kolom Siap Repair (ACC).' },
+      ],
+    },
+    'In Repair': {
+      id: 'In Repair',
+      title: 'Siap Repair (ACC)',
+      owner: 'Teknisi Pemegang Tiket',
+      statuses: ['Approved - Ready to Repair', 'In Repair', 'Waiting Sparepart (ACC)'],
+      summary: 'Unit yang biayanya sudah disetujui pelanggan (ACC) dan sparepartnya siap dikerjakan.',
+      items: [
+        { title: 'Biaya ACC — Mulai Perbaikan', description: 'Untuk kartu berlabel Biaya ACC · Siap Repair, klik Proses → Mulai Perbaikan.' },
+        { title: 'Sedang Diperbaiki → Selesai Lulus QC', description: 'Setelah unit diperbaiki dan lulus QC, klik Proses → Selesai · Lempar After Sales (atau Tidak Bisa Diperbaiki jika ada kendala part).' },
+      ],
+    },
+    'Waiting Admin': {
+      id: 'Waiting Admin',
+      title: 'Dioper · Tunggu Admin',
+      owner: 'Admin / After Sales & Pelanggan',
+      statuses: ['Waiting Pricing', 'Waiting Approval', 'Completed (Perlu Harga)'],
+      summary: 'Tiket hasil diagnosa teknisi yang sedang menunggu proses harga atau persetujuan pelanggan.',
+      items: [
+        { title: 'Menunggu Pengajuan Harga (Needs Pricing)', description: 'Diagnosa teknisi sudah masuk ke After Sales; Admin sedang menyusun penawaran harga.' },
+        { title: 'Menunggu ACC Pelanggan (Waiting Approval)', description: 'Penawaran harga sedang dikonfirmasi ke pelanggan. Jika disetujui, tiket masuk kembali ke Siap Repair (ACC) atau Selesai.' },
+      ],
+    },
+    Done: {
+      id: 'Done',
+      title: 'Selesai · Ke After Sales',
+      owner: 'After Sales (Pantau Teknisi)',
+      statuses: ['Completed', 'Ready to Pickup', 'Ready to Ship'],
+      summary: 'Hasil kerja teknisi sudah beres dan diteruskan ke tim After Sales untuk proses serah terima ke pelanggan.',
+      items: [
+        { title: 'Baru Selesai dari Teknisi (Completed)', description: 'Termasuk hasil Repair, Unit Aman, maupun Part Discontinued. Tim After Sales yang memilih Siap Diambil, Kirim ke Toko Asal, Tukar Baru, atau Arsip + Auto WA.' },
+        { title: 'Sudah Siap Ambil / Siap Kirim (Ready)', description: 'After Sales telah memproses status akhir dan menghubungi pelanggan; tampil di sini hanya sebagai pemantauan teknisi.' },
+      ],
+    },
+    Void: {
+      id: 'Void',
+      title: 'Void',
+      owner: 'Teknisi → After Sales',
+      statuses: ['Void'],
+      summary: 'Unit yang diperiksa dan ditandai Void (tidak dilakukan perbaikan / bebas biaya), dipisahkan agar tidak bercampur dengan unit selesai perbaikan.',
+      items: [
+        { title: 'Seret ke Kolom Void atau Pilih dari Proses', description: 'Saat unit ditandai Void, wajib mengisi alasan agar jelas bagi After Sales.' },
+        { title: 'Tindak Lanjut After Sales', description: 'Tim After Sales memproses pengembalian unit (Siap Diambil / Kirim ke Toko Asal / Arsip) ke pelanggan.' },
+      ],
+    },
+  };
+
+  const isVoidTechTicket = (t: any): boolean =>
+    t.status === 'Void' || (!!t.voidCheck && ['Completed', 'Ready to Pickup', 'Ready to Ship'].includes(t.status));
+
+  const isTicketInTechColumn = (t: any, colId: string): boolean => {
+    if (colId === 'In Queue') return t.status === 'In Queue';
+    if (colId === 'On Check') return ['On Check', 'Cancel Perbaikan'].includes(t.status);
+    if (colId === 'Waiting Sparepart') {
+      return (t.status === 'Waiting Sparepart' && !isTechReadyForRepair(t))
+        || (t.status === 'Approved - Ready to Repair' && !!t.partApprovalPending);
+    }
+    if (colId === 'In Repair') {
+      return t.status === 'In Repair'
+        || (t.status === 'Approved - Ready to Repair' && !t.partApprovalPending)
+        || (t.status === 'Waiting Sparepart' && isTechReadyForRepair(t));
+    }
+    if (colId === 'Waiting Admin') return !isVoidTechTicket(t) && isTechWaitingAdminTicket(t);
+    if (colId === 'Void') return isVoidTechTicket(t);
+    if (colId === 'Done') return !isVoidTechTicket(t) && ['Completed', 'Ready to Pickup', 'Ready to Ship'].includes(t.status) && !isTechWaitingAdminTicket(t);
+    return false;
+  };
+
+  const getStatusBadge = (status: string, t?: any) => {
+    const col = t ? columns.find(c => isTicketInTechColumn(t, c.id)) : columns.find(c => c.statuses.includes(status));
     return col ? `${col.badge} ${col.border}` : 'bg-gray-100 text-gray-500 border-gray-200';
   };
 
-  // Tiket teknisi lain sekarang TETAP muncul (view-only) — cuma tombol aksi
-  // yang di-gate lewat isMine di renderActionButtons, bukan tiketnya dibuang di sini.
+  const baseActiveTechTickets = useMemo(
+    () => tickets.filter(t => !['Consultation', 'Awaiting Device', 'In Transit to Center', 'Closed', 'Cancelled'].includes(t.status)),
+    [tickets]
+  );
+
+  // Tiket teknisi lain tetap tampil (view-only) — focusFilter memudahkan melihat apa yang perlu ditangani sekarang.
   const filteredTickets = useMemo(() => {
-    return tickets.filter(t => {
-      if (['Consultation', 'Awaiting Device', 'In Transit to Center', 'Closed', 'Cancelled'].includes(t.status)) return false;
+    return baseActiveTechTickets.filter(t => {
       if (activeBrandFilter !== 'All' && t.brand !== activeBrandFilter) return false;
       if (onlyUnreadFilter && !(t.unreadAdmin || t.waitingReply || t.lastMessageSender === 'customer')) return false;
+      if (focusFilter === 'NEEDS_ME') {
+        const h = getTechHandoff(t, agent.email);
+        const takeable = t.status === 'In Queue' && !t.agentEmail && (t.isPriority || t.requestTakeBy === agent.email || t.id);
+        if (!h.actionNeeded && !takeable) return false;
+      }
+      if (focusFilter === 'APPROVED_READY' && !isTechReadyForRepair(t)) return false;
       if (viewMode === 'list' && statusFilter !== 'All') {
-        const filterCol = columns.find(c => c.id === statusFilter);
-        if (filterCol ? !filterCol.statuses.includes(t.status) : t.status !== statusFilter) return false;
+        if (!isTicketInTechColumn(t, statusFilter)) return false;
       }
       if (!deferredSearch.trim()) return true;
       const q = deferredSearch.toLowerCase().trim();
@@ -963,7 +1072,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
         t.snReference?.sn?.toLowerCase().includes(q)
       );
     });
-  }, [tickets, activeBrandFilter, onlyUnreadFilter, viewMode, statusFilter, deferredSearch]);
+  }, [baseActiveTechTickets, activeBrandFilter, onlyUnreadFilter, focusFilter, viewMode, statusFilter, deferredSearch, agent.email]);
 
   const sortedListTickets = useMemo(() => {
     return [...filteredTickets].sort((a, b) => (b.updatedAt?.toMillis() || 0) - (a.updatedAt?.toMillis() || 0));
@@ -972,10 +1081,10 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
   const columnTicketsMap = useMemo(() => {
     const map: Record<string, any[]> = {};
     columns.forEach(col => {
-      const isQueueCol = col.id === 'In Queue';
-      map[col.id] = isQueueCol
-        ? [...sortedListTickets.filter(t => col.statuses.includes(t.status))].sort((a, b) => queueSortAsc ? getQueueTimeMs(a) - getQueueTimeMs(b) : getQueueTimeMs(b) - getQueueTimeMs(a))
-        : sortByPriority(sortedListTickets.filter(t => col.statuses.includes(t.status)));
+      const colItems = sortedListTickets.filter(t => isTicketInTechColumn(t, col.id));
+      map[col.id] = col.id === 'In Queue'
+        ? [...colItems].sort((a, b) => queueSortAsc ? getQueueTimeMs(a) - getQueueTimeMs(b) : getQueueTimeMs(b) - getQueueTimeMs(a))
+        : sortByPriority(colItems);
     });
     return map;
   }, [sortedListTickets, queueSortAsc]);
@@ -985,250 +1094,162 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
     return sortedListTickets.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
   }, [sortedListTickets, currentPage, itemsPerPage]);
 
-  
-
   // Tiket antrean terlama yang belum dipegang siapa pun (dan nggak lagi di-request
   // teknisi lain) — cuma ini (plus prioritas / yang di-ACC buat kita) yang boleh diambil.
+  const myAgentIdentity = agent?.email || agent?.uid || '';
   const isReservedForOther = (t: any) =>
-    !!t.requestTakeBy && t.requestTakeBy !== agent.email && ['Pending', 'Approved'].includes(t.requestTakeStatus);
+    !!t.requestTakeBy && t.requestTakeBy !== myAgentIdentity && ['Pending', 'Approved'].includes(t.requestTakeStatus);
   const oldestQueueTicketId = useMemo(() => tickets
     .filter(t => t.status === 'In Queue' && !t.agentEmail && !isReservedForOther(t))
     .sort((a, b) => (a.createdAt?.toMillis() || 0) - (b.createdAt?.toMillis() || 0))[0]?.id,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tickets, agent.email]);
+    [tickets, myAgentIdentity]);
   const canTakeNow = (t: any) => {
     if (t.status !== 'In Queue' || t.agentEmail) return false;
-    const approvedForMe = t.requestTakeBy === agent.email && t.requestTakeStatus === 'Approved';
+    const approvedForMe = t.requestTakeBy === myAgentIdentity && t.requestTakeStatus === 'Approved';
     if (approvedForMe) return true;
     if (isReservedForOther(t)) return false;
     return t.id === oldestQueueTicketId || !!t.isPriority;
   };
 
+  // Satu tombol "Proses" bersih pada kartu (membuka panel aksi & detail lengkap),
+  // kecuali Antrean Masuk yang langsung menampilkan aksi klaim FIFO / Request Ambil Duluan.
   const renderActionButtons = (ticket: any, isCompact = false, isComfort = comfortMode) => {
-    const isMine = ticket.agentEmail === agent.email;
+    const isMine = ticket.agentEmail === myAgentIdentity;
     const isUnassigned = !ticket.agentEmail;
+    const handoff = getTechHandoff(ticket, myAgentIdentity);
+    const padClass = isCompact ? 'py-1.5 px-3 rounded-lg text-[11px]' : isComfort ? 'py-2.5 px-4 rounded-xl text-xs sm:text-sm' : 'py-2 px-3.5 rounded-xl text-xs';
 
-    // Sembunyikan container aksi jika tiket dipegang teknisi lain agar kartu compact
-    if (!isMine && !isUnassigned) return null;
+    if (ticket.status === 'In Queue' && isUnassigned) {
+      const approvedForMe = ticket.requestTakeBy === myAgentIdentity && ticket.requestTakeStatus === 'Approved';
+      const hasPendingRequest = ticket.requestTakeBy === myAgentIdentity && ticket.requestTakeStatus === 'Pending';
+      const isRequestedByOther = !!ticket.requestTakeBy && ticket.requestTakeBy !== myAgentIdentity && ticket.requestTakeStatus === 'Pending';
 
-    const prevStatus = getPreviousStatus(ticket.status);
-    const moreCls = expandedActionsId === ticket.id ? '' : 'max-md:hidden';
+      if (canTakeNow(ticket)) {
+        return (
+          <div className={`flex items-center gap-1.5 ${isCompact ? 'justify-end' : 'w-full'}`}>
+            <button
+              type="button"
+              onClick={(e) => { e.preventDefault(); e.stopPropagation(); assignToMe(ticket.id); }}
+              className={`bg-black hover:bg-gray-800 text-white font-bold transition active:scale-95 ${padClass} ${isCompact ? '' : 'flex-1'}`}
+            >
+              {approvedForMe ? 'Ambil (ACC)' : 'Ambil & Cek'}
+            </button>
+            <button
+              type="button"
+              onClick={(e) => { e.preventDefault(); e.stopPropagation(); setDetailTicket(ticket); }}
+              className={`bg-white border border-gray-200 hover:border-black text-gray-700 font-bold transition ${padClass}`}
+            >
+              Detail
+            </button>
+          </div>
+        );
+      }
 
-    const containerClass = isCompact ? "flex flex-wrap items-center justify-end gap-1.5 w-full" : "space-y-2 w-full mt-4 xl:mt-0 max-md:mt-0";
-    const btnClass = isCompact 
-      ? "py-1.5 px-3 rounded-lg text-[9px]" 
-      : isComfort 
-        ? "py-3 px-4 rounded-xl text-xs sm:text-[13px] font-black shadow-xs tracking-wider max-md:min-h-11" 
-        : "py-3 max-md:min-h-11 max-md:px-2 rounded-xl text-[10px]";
-    const btnIconSize = isCompact ? 10 : isComfort ? 16 : 12;
+      if (hasPendingRequest) {
+        return (
+          <div className={`flex items-center gap-1.5 ${isCompact ? 'justify-end' : 'w-full'}`}>
+            <button
+              type="button"
+              disabled
+              className={`bg-cyan-50 border border-cyan-200 text-cyan-700 font-bold cursor-not-allowed truncate ${padClass} ${isCompact ? '' : 'flex-1'}`}
+            >
+              Menunggu ACC Admin
+            </button>
+            <button
+              type="button"
+              onClick={(e) => { e.preventDefault(); e.stopPropagation(); setDetailTicket(ticket); }}
+              className={`bg-white border border-gray-200 hover:border-black text-gray-700 font-bold transition shrink-0 ${padClass}`}
+            >
+              Detail
+            </button>
+          </div>
+        );
+      }
 
-    const hasPendingRequest = ticket.requestTakeBy === agent.email && ticket.requestTakeStatus === 'Pending';
-    const isApproved = ticket.requestTakeBy === agent.email && ticket.requestTakeStatus === 'Approved';
-    const isRequestedByOther = ticket.requestTakeBy && ticket.requestTakeBy !== agent.email && ticket.requestTakeStatus === 'Pending';
+      if (isRequestedByOther) {
+        return (
+          <div className={`flex items-center gap-1.5 ${isCompact ? 'justify-end' : 'w-full'}`}>
+            <button
+              type="button"
+              disabled
+              className={`bg-orange-50 border border-orange-200 text-orange-600 font-bold cursor-not-allowed truncate ${padClass} ${isCompact ? '' : 'flex-1'}`}
+            >
+              Di-Request Teknisi Lain
+            </button>
+            <button
+              type="button"
+              onClick={(e) => { e.preventDefault(); e.stopPropagation(); setDetailTicket(ticket); }}
+              className={`bg-white border border-gray-200 hover:border-black text-gray-700 font-bold transition shrink-0 ${padClass}`}
+            >
+              Detail
+            </button>
+          </div>
+        );
+      }
+
+      return (
+        <div className={`flex items-center gap-1.5 ${isCompact ? 'justify-end' : 'w-full'}`}>
+          <button
+            type="button"
+            disabled={requestingTakeId === ticket.id}
+            onClick={(e) => { e.preventDefault(); e.stopPropagation(); requestTakeTicket(ticket.id); }}
+            className={`bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-bold transition active:scale-95 disabled:opacity-60 truncate ${padClass} ${isCompact ? '' : 'flex-1'}`}
+          >
+            {requestingTakeId === ticket.id ? 'Mengirim...' : 'Request Ambil Duluan'}
+          </button>
+          <button
+            type="button"
+            onClick={(e) => { e.preventDefault(); e.stopPropagation(); setDetailTicket(ticket); }}
+            className={`bg-white border border-gray-200 hover:border-black text-gray-700 font-bold transition shrink-0 ${padClass}`}
+          >
+            Detail
+          </button>
+        </div>
+      );
+    }
+
+    if (ticket.status === 'In Repair' && isMine && ticket.ticketType === 'INTERNAL_STOCK_REPAIR') {
+      return (
+        <button
+          type="button"
+          onClick={(e) => { e.preventDefault(); e.stopPropagation(); setVerdictModal({ isOpen: true, ticket }); setSelectedDifficulty(null); }}
+          className={`bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition ${padClass} ${isCompact ? '' : 'w-full'}`}
+        >
+          Proses Hasil Stok &rarr;
+        </button>
+      );
+    }
+
+    const ctaTone = handoff.actionNeeded && (isMine || ticket.status === 'Cancel Perbaikan' || ticket.status === 'Approved - Ready to Repair')
+      ? 'bg-gray-900 hover:bg-black text-white shadow-xs'
+      : 'bg-white border border-gray-300 hover:border-black text-gray-800';
 
     return (
-      <div className={containerClass}>
-        {isUnassigned ? (
-          <>
-            {canTakeNow(ticket) ? (
-               <button onClick={() => assignToMe(ticket.id)} className={`bg-black text-white font-bold uppercase tracking-widest hover:bg-gray-800 transition transform active:scale-95 ${isCompact ? 'w-auto '+btnClass : 'w-full '+btnClass}`}>
-                  {isApproved ? 'Ambil (Telah di-ACC)' : 'Ambil Tiket'}
-               </button>
-            ) : hasPendingRequest ? (
-               <button disabled className={`bg-gray-100 border border-gray-200 text-gray-400 font-bold uppercase tracking-widest ${isCompact ? 'w-auto '+btnClass : 'w-full '+btnClass}`}>
-                  Menunggu ACC Admin
-               </button>
-            ) : isRequestedByOther ? (
-               <button disabled className={`bg-orange-50 border border-orange-200 text-orange-400 font-bold uppercase tracking-widest ${isCompact ? 'w-auto '+btnClass : 'w-full '+btnClass}`}>
-                  Di-Request Teknisi Lain
-               </button>
-            ) : (
-               <button onClick={() => requestTakeTicket(ticket.id)} className={`bg-blue-50 text-blue-600 border border-blue-200 font-bold uppercase tracking-widest hover:bg-blue-100 transition ${isCompact ? 'w-auto '+btnClass : 'w-full '+btnClass}`}>
-                  Request Ambil Duluan
-               </button>
-            )}
-          </>
-        ) : isMine ? (
-          <>
-            {ticket.status === 'In Queue' && (
-              <button onClick={() => setConfirmModal({isOpen: true, ticketId: ticket.id, action: 'On Check', message: 'Mulai proses pengecekan?', autoMessage: '⚙️ Teknisi mulai melakukan pengecekan menyeluruh pada perangkat Anda.'})} className={`bg-yellow-500 text-white font-bold uppercase tracking-widest hover:bg-yellow-600 transition ${isCompact ? 'w-auto '+btnClass : 'w-full '+btnClass}`}>
-                Mulai Pengecekan
-              </button>
-            )}
-
-            {ticket.status === 'On Check' && (
-              <div className={`flex flex-wrap ${isCompact ? 'flex-row gap-1.5' : 'gap-2 w-full'}`}>
-                {/* Lapor Diagnosa & Langsung Perbaiki dua-duanya berarti unitnya UDAH
-                    dibenerin pas dicek (bengkel ini cek+benerin jadi satu) — jadi
-                    dua-duanya langsung ke pickupModal (status jadi Completed), bukan
-                    mampir dulu ke Waiting Pricing/In Repair kayak dulu. Bedanya cuma
-                    Lapor Diagnosa masih perlu Admin ngajuin harga, Langsung Perbaiki
-                    nggak (gratis/garansi). */}
-                <button
-                  onClick={() => { const currentSn = ticket.serialNumber && ticket.serialNumber !== '-' ? ticket.serialNumber : (ticket.snReference?.sn || ''); setPickupModal({ isOpen: true, ticketId: ticket.id, outcome: 'NEEDS_PRICING', partNote: '', voidReason: '', diagnosisNotes: ticket.techNotes || '', serialNumber: currentSn, parts: ticket.neededSpareparts || [] }); setSelectedDifficulty(null); }}
-                  className={`bg-blue-600 text-white font-bold uppercase tracking-widest hover:bg-blue-700 transition ${isCompact ? 'w-auto '+btnClass : 'flex-1 '+btnClass}`}
-                >
-                  Lapor Diagnosa
-                </button>
-                <button
-                  onClick={() => { const currentSn = ticket.serialNumber && ticket.serialNumber !== '-' ? ticket.serialNumber : (ticket.snReference?.sn || ''); setPickupModal({ isOpen: true, ticketId: ticket.id, outcome: 'REPAIR', partNote: '', voidReason: '', diagnosisNotes: ticket.techNotes || '', serialNumber: currentSn, parts: ticket.neededSpareparts || [] }); setSelectedDifficulty(null); }}
-                  className={`bg-purple-600 text-white font-bold uppercase tracking-widest hover:bg-purple-700 transition ${isCompact ? 'w-auto '+btnClass : 'flex-1 '+btnClass}`}
-                >
-                  Langsung Perbaiki
-                </button>
-                <button
-                  onClick={() => setReportModal({isOpen: true, ticketId: ticket.id, techNotes: ticket.techNotes || '', isEditMode: false, parts: ticket.neededSpareparts || []})}
-                  title="Unit belum bisa dibenerin sekarang — sparepart yang dibutuhkan belum ada di tangan"
-                  className={`${moreCls} bg-white border border-orange-300 text-orange-600 hover:bg-orange-50 font-bold uppercase tracking-widest transition flex items-center justify-center gap-1 ${isCompact ? 'w-auto '+btnClass : 'flex-1 '+btnClass}`}
-                >
-                  <Package size={btnIconSize}/> Butuh Sparepart
-                </button>
-                <button
-                  onClick={() => { const currentSn = ticket.serialNumber && ticket.serialNumber !== '-' ? ticket.serialNumber : (ticket.snReference?.sn || ''); setPickupModal({ isOpen: true, ticketId: ticket.id, outcome: 'VOID', partNote: '', voidReason: '', diagnosisNotes: '', serialNumber: currentSn, parts: [] }); setSelectedDifficulty(1); }}
-                  title="Unit sudah dicek, ternyata tidak ada kerusakan yang perlu diperbaiki"
-                  className={`${moreCls} bg-white border border-gray-300 text-gray-500 hover:bg-gray-50 hover:text-black font-bold uppercase tracking-widest transition flex items-center justify-center gap-1 ${isCompact ? 'w-auto '+btnClass : 'flex-1 '+btnClass}`}
-                >
-                  <Ban size={btnIconSize}/> Void
-                </button>
-                <button
-                  onClick={() => { const currentSn = ticket.serialNumber && ticket.serialNumber !== '-' ? ticket.serialNumber : (ticket.snReference?.sn || ''); setPickupModal({ isOpen: true, ticketId: ticket.id, outcome: 'PART_DISCONTINUED', partNote: '', voidReason: '', diagnosisNotes: '', serialNumber: currentSn, parts: [] }); setSelectedDifficulty(1); }}
-                  title="Butuh sparepart yang sudah tidak diproduksi/tidak tersedia — perbaikan tidak bisa dilakukan"
-                  className={`${moreCls} bg-white border border-orange-300 text-orange-500 hover:bg-orange-50 hover:text-orange-700 font-bold uppercase tracking-widest transition flex items-center justify-center gap-1 ${isCompact ? 'w-auto '+btnClass : 'flex-1 '+btnClass}`}
-                >
-                  <ShieldAlert size={btnIconSize}/> Part Discontinued
-                </button>
-              </div>
-            )}
-
-            {ticket.status === 'Cancel Perbaikan' && (
-              <div className={`space-y-2 ${isCompact ? 'w-auto' : 'w-full'}`}>
-                <div className="bg-red-50 border border-red-200 text-red-700 p-2.5 rounded-xl text-center">
-                  <p className="text-[9px] font-black uppercase tracking-wider flex items-center justify-center gap-1">
-                    <Ban size={11} className="shrink-0" /> Cancel Perbaikan
-                  </p>
-                  <p className="text-[9px] text-red-600 mt-0.5">
-                    {ticket.cancelReason || 'Pelanggan menolak harga'}. Copot part terpasang &amp; kembalikan unit ke kondisi awal.
-                  </p>
-                </div>
-                <button
-                  onClick={() => setConfirmModal({
-                    isOpen: true,
-                    ticketId: ticket.id,
-                    action: 'Ready to Pickup',
-                    message: 'Konfirmasi sparepart sudah dicopot dan unit dikembalikan ke kondisi semula?',
-                    autoMessage: '⚠️ Perbaikan dibatalkan. Perangkat telah dikembalikan ke kondisi semula oleh teknisi kami. Tim kami akan menghubungi Anda untuk koordinasi pengambilan / pengiriman.'
-                  })}
-                  className={`bg-red-600 hover:bg-red-700 text-white font-black uppercase tracking-widest transition flex items-center justify-center gap-1.5 shadow-sm ${isCompact ? 'w-auto '+btnClass : 'w-full '+btnClass}`}
-                >
-                  <CheckCircle2 size={btnIconSize} /> Part Dicopot &rarr; Siap Ambil
-                </button>
-              </div>
-            )}
-
-            {ticket.status === 'Approved - Ready to Repair' && (
-              <div className={`flex flex-wrap ${isCompact ? 'flex-row gap-1.5' : 'gap-2 w-full'}`}>
-                <button onClick={() => setConfirmModal({isOpen: true, ticketId: ticket.id, action: 'In Repair', message: 'Mulai proses perbaikan sekarang?', autoMessage: '🔧 Persetujuan biaya sudah diterima / Sparepart telah siap. Teknisi mulai melakukan perbaikan perangkat Anda.'})} className={`bg-purple-600 text-white font-bold uppercase tracking-widest hover:bg-purple-700 transition shadow-sm ${isCompact ? 'w-auto '+btnClass : 'flex-1 '+btnClass}`}>
-                  Mulai Perbaikan
-                </button>
-                <button
-                  onClick={() => setConfirmModal({isOpen: true, ticketId: ticket.id, action: 'Waiting Sparepart', message: 'Tandai tiket ini menunggu ketersediaan sparepart?', autoMessage: '⏳ Perbaikan menunggu ketersediaan sparepart. Kami akan update begitu sparepart siap.'})}
-                  title="Biaya sudah di-ACC tapi sparepart belum tersedia — tandai sedang menunggu part"
-                  className={`${moreCls} bg-white border border-orange-300 text-orange-600 hover:bg-orange-50 font-bold uppercase tracking-widest transition ${isCompact ? 'w-auto '+btnClass : 'flex-1 '+btnClass}`}
-                >
-                  Tunggu Sparepart
-                </button>
-              </div>
-            )}
-
-            {ticket.status === 'Waiting Sparepart' && (
-              <div className={`flex flex-col gap-1.5 ${isCompact ? 'w-auto' : 'w-full'}`}>
-                <div className={`bg-amber-50 border border-amber-200 text-amber-700 text-center font-extrabold uppercase tracking-widest ${btnClass}`}>
-                  ⏳ Menunggu Sparepart
-                </div>
-                <button
-                  onClick={() => setConfirmModal({
-                    isOpen: true,
-                    ticketId: ticket.id,
-                    action: 'In Repair',
-                    message: 'Sparepart sudah siap? Mulai proses perbaikan sekarang?',
-                    autoMessage: '🔧 Sparepart telah siap. Teknisi mulai melakukan perbaikan perangkat Anda.'
-                  })}
-                  className={`bg-purple-600 text-white font-bold uppercase tracking-widest hover:bg-purple-700 transition shadow-sm flex items-center justify-center gap-1 ${isCompact ? 'w-auto '+btnClass : 'w-full '+btnClass}`}
-                >
-                  <Wrench size={btnIconSize} /> Part Siap &amp; Mulai Perbaikan
-                </button>
-              </div>
-            )}
-
-            {['Waiting Pricing', 'Waiting Approval', 'Waiting Cancel'].includes(ticket.status) && (
-              <div className={`bg-amber-50 border border-amber-200 text-amber-700 text-center font-extrabold uppercase tracking-widest ${isCompact ? 'w-auto '+btnClass : 'w-full '+btnClass}`}>
-                📤 Dioper ke Admin (Tunggu Part / ACC)
-              </div>
-            )}
-
-            {ticket.status === 'In Repair' && (
-              ticket.ticketType === 'INTERNAL_STOCK_REPAIR' ? (
-                <button onClick={() => { setVerdictModal({ isOpen: true, ticket }); setSelectedDifficulty(null); }} className={`bg-green-600 text-white font-bold uppercase tracking-widest hover:bg-green-700 transition ${isCompact ? 'w-auto '+btnClass : 'w-full '+btnClass}`}>
-                  Selesai & Tandai Hasil
-                </button>
-              ) : (
-                <div className={`flex flex-wrap ${isCompact ? 'flex-row gap-1.5' : 'gap-2 w-full'}`}>
-                  <button onClick={() => { const currentSn = ticket.serialNumber && ticket.serialNumber !== '-' ? ticket.serialNumber : (ticket.snReference?.sn || ''); setPickupModal({ isOpen: true, ticketId: ticket.id, outcome: 'REPAIR', partNote: '', voidReason: '', diagnosisNotes: ticket.techNotes || '', serialNumber: currentSn, parts: ticket.neededSpareparts || [] }); setSelectedDifficulty(null); }} className={`bg-green-600 text-white font-bold uppercase tracking-widest hover:bg-green-700 transition ${isCompact ? 'w-auto '+btnClass : 'flex-1 '+btnClass}`}>
-                    Selesai & Lulus QC
-                  </button>
-                  <button
-                    onClick={() => { const currentSn = ticket.serialNumber && ticket.serialNumber !== '-' ? ticket.serialNumber : (ticket.snReference?.sn || ''); setPickupModal({ isOpen: true, ticketId: ticket.id, outcome: 'PART_DISCONTINUED', partNote: '', voidReason: '', diagnosisNotes: '', serialNumber: currentSn, parts: [] }); setSelectedDifficulty(1); }}
-                    title="Baru ketauan pas udah di tengah perbaikan kalau sparepart-nya sudah tidak diproduksi/tidak tersedia"
-                    className={`${moreCls} bg-white border border-orange-300 text-orange-500 hover:bg-orange-50 hover:text-orange-700 font-bold uppercase tracking-widest transition flex items-center justify-center gap-1 ${isCompact ? 'w-auto '+btnClass : 'flex-1 '+btnClass}`}
-                  >
-                    <ShieldAlert size={btnIconSize}/> Part Discontinued
-                  </button>
-                </div>
-              )
-            )}
-
-            {(prevStatus || ticket.status !== 'Completed') && (
-              <button
-                type="button"
-                onClick={() => setExpandedActionsId(id => id === ticket.id ? null : ticket.id)}
-                aria-expanded={expandedActionsId === ticket.id}
-                className="md:hidden w-full h-9 flex items-center justify-center gap-1 text-[13px] font-semibold text-gray-600 active:text-black"
-              >
-                {expandedActionsId === ticket.id ? 'Tutup' : 'Aksi lainnya'}
-                <ChevronDown size={15} className={`transition-transform ${expandedActionsId === ticket.id ? 'rotate-180' : ''}`} />
-              </button>
-            )}
-            <div className={`${moreCls} flex gap-1.5 ${isCompact ? 'flex-row' : 'mt-2 w-full'}`}>
-              {prevStatus && (
-                <button onClick={() => setConfirmModal({isOpen: true, ticketId: ticket.id, action: prevStatus, message: `Kembalikan tiket ke tahap ${prevStatus}?`, autoMessage: `⏪ Teknisi mengembalikan status tiket ke ${prevStatus} untuk peninjauan ulang.`})} title="Mundur Status" className={`bg-white border border-gray-200 text-orange-600 hover:bg-orange-50 font-bold uppercase tracking-widest transition flex justify-center items-center gap-1 ${isCompact ? 'w-auto '+btnClass : 'flex-1 '+btnClass}`}>
-                  <RotateCcw size={btnIconSize} /> Mundur
-                </button>
-              )}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      
-              {ticket.status !== 'Completed' && (
-                <button onClick={() => transferTicket(ticket.id)} title="Lepas ke antrean" className={`bg-white border border-gray-200 text-gray-500 hover:bg-gray-50 hover:text-black font-bold uppercase tracking-widest transition flex justify-center items-center gap-1 ${isCompact ? 'w-auto '+btnClass : 'flex-1 '+btnClass}`}>
-                  <SendToBack size={btnIconSize} /> Lepas
-                </button>
-              )}
-            </div>
-          </>
-        ) : null}
-      </div>
+      <button
+        type="button"
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); setProcessTicket(ticket); }}
+        className={`font-bold flex items-center justify-center gap-1.5 transition active:scale-95 ${ctaTone} ${padClass} ${isCompact ? '' : 'w-full'}`}
+      >
+        <span>Proses</span>
+        <ChevronRight size={isComfort ? 16 : 13} />
+      </button>
     );
   };
 
   return (
-    <div className="p-10 max-md:p-0 h-full flex flex-col bg-[#F8FAFC]">
+    <div className={viewMode === 'desk' ? 'h-full flex flex-col bg-white overflow-hidden' : 'p-10 max-md:p-0 h-full flex flex-col bg-[#F8FAFC]'}>
       {/* MODAL KONFIRMASI STATUS */}
       {confirmModal.isOpen && (
-        <div className="svc-mobile fixed inset-0 z-[200] bg-black/60 backdrop-blur-sm flex items-end md:items-center justify-center md:p-4">
+        <div className="svc-mobile fixed inset-0 z-[200] bg-black/60 flex items-end md:items-center justify-center md:p-4">
           <div className="bg-white p-8 max-md:p-5 max-md:pb-[calc(1.25rem+env(safe-area-inset-bottom))] rounded-3xl max-md:rounded-b-none max-md:max-w-none max-md:max-h-[92dvh] max-md:overflow-y-auto max-w-sm w-full shadow-2xl relative">
-            <button onClick={() => setConfirmModal({isOpen: false, ticketId: '', action: '', message: '', autoMessage: ''})} className="absolute top-5 right-5 text-gray-400 hover:text-black"><X size={20} /></button>
+            <button aria-label="Tutup" onClick={() => setConfirmModal({isOpen: false, ticketId: '', action: '', message: '', autoMessage: ''})} className="absolute top-5 right-5 text-gray-400 hover:text-black"><X size={20} /></button>
             <div className="w-16 h-16 bg-black text-white rounded-full flex items-center justify-center mx-auto mb-4"><Activity size={32}/></div>
-            <h3 className="text-xl font-extrabold mb-2 uppercase tracking-widest text-center text-black">Update Status</h3>
+            <h3 className="text-xl font-bold mb-2 uppercase tracking-widest text-center text-black">Update Status</h3>
             <p className="text-gray-500 mb-8 text-sm text-center">{confirmModal.message}</p>
             <div className="flex gap-3">
-               <button onClick={() => setConfirmModal({isOpen: false, ticketId: '', action: '', message: '', autoMessage: ''})} className="flex-1 py-3.5 bg-gray-100 text-gray-600 text-[10px] font-bold uppercase tracking-widest rounded-xl hover:bg-gray-200 transition">Batal</button>
-               <button onClick={executeStatusUpdate} className="flex-1 py-3.5 bg-black text-white text-[10px] font-bold uppercase tracking-widest rounded-xl hover:bg-gray-800 transition">Lanjutkan</button>
+               <button onClick={() => setConfirmModal({isOpen: false, ticketId: '', action: '', message: '', autoMessage: ''})} className="flex-1 py-3.5 bg-gray-100 text-gray-600 text-xs font-bold rounded-xl hover:bg-gray-200 transition">Batal</button>
+               <button onClick={executeStatusUpdate} className="flex-1 py-3.5 bg-black text-white text-xs font-bold rounded-xl hover:bg-gray-800 transition">Lanjutkan</button>
             </div>
           </div>
         </div>
@@ -1236,16 +1257,16 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
 
       {/* MODAL BUTUH SPAREPART KE ADMIN / EDIT CATATAN */}
       {reportModal.isOpen && (
-        <div className="svc-mobile fixed inset-0 z-[200] bg-black/60 backdrop-blur-sm flex items-end md:items-center justify-center md:p-4">
+        <div className="svc-mobile fixed inset-0 z-[200] bg-black/60 flex items-end md:items-center justify-center md:p-4">
           <div className="bg-white p-8 max-md:p-5 max-md:pb-[calc(1.25rem+env(safe-area-inset-bottom))] rounded-3xl max-md:rounded-b-none max-md:max-w-none max-md:max-h-[92dvh] max-md:overflow-y-auto max-w-md w-full shadow-2xl relative">
-            <button onClick={() => setReportModal({isOpen: false, ticketId: '', techNotes: '', isEditMode: false, parts: []})} className="absolute top-5 right-5 text-gray-400 hover:text-black"><X size={20} /></button>
+            <button aria-label="Tutup" onClick={() => setReportModal({isOpen: false, ticketId: '', techNotes: '', isEditMode: false, parts: []})} className="absolute top-5 right-5 text-gray-400 hover:text-black"><X size={20} /></button>
             <div className="w-16 h-16 bg-orange-50 text-orange-600 rounded-full flex items-center justify-center mx-auto mb-4"><Package size={32}/></div>
-            <h3 className="text-xl font-extrabold mb-2 uppercase tracking-widest text-center text-black">{reportModal.isEditMode ? 'Edit Catatan Teknisi' : 'Butuh Sparepart'}</h3>
+            <h3 className="text-xl font-bold mb-2 uppercase tracking-widest text-center text-black">{reportModal.isEditMode ? 'Edit Catatan Teknisi' : 'Butuh Sparepart'}</h3>
             <p className="text-gray-500 mb-6 text-sm text-center">{reportModal.isEditMode ? 'Ubah atau kosongkan catatan lalu simpan.' : 'Unit belum bisa dibenerin sekarang — tulis sparepart yang dibutuhkan untuk dibaca Admin.'}</p>
 
             <div className="space-y-4 mb-8">
               <div>
-                <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-2 block">Catatan Teknisi / Sparepart</label>
+                <label className="text-xs font-bold text-gray-400 mb-2 block">Catatan Teknisi / Sparepart</label>
                 <textarea
                   rows={4}
                   placeholder="Contoh: Baterai kembung, butuh ganti unit Baterai..."
@@ -1255,7 +1276,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                 ></textarea>
               </div>
               <div>
-                <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-2 block">Tag Sparepart (Opsional)</label>
+                <label className="text-xs font-bold text-gray-400 mb-2 block">Tag Sparepart (Opsional)</label>
                 <SparepartTagPicker
                   tags={reportModal.parts}
                   onChange={(parts) => setReportModal({ ...reportModal, parts })}
@@ -1265,8 +1286,8 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
             </div>
 
             <div className="flex gap-3">
-               <button onClick={() => setReportModal({isOpen: false, ticketId: '', techNotes: '', isEditMode: false, parts: []})} className="flex-1 py-3.5 bg-gray-100 text-gray-600 text-[10px] font-bold uppercase tracking-widest rounded-xl hover:bg-gray-200 transition">Batal</button>
-               <button onClick={submitTechReport} disabled={!reportModal.isEditMode && !reportModal.techNotes.trim()} className="flex-1 py-3.5 bg-blue-600 text-white text-[10px] font-bold uppercase tracking-widest rounded-xl hover:bg-blue-700 transition disabled:opacity-50">{reportModal.isEditMode ? 'Simpan Perubahan' : 'Kirim ke Admin'}</button>
+               <button onClick={() => setReportModal({isOpen: false, ticketId: '', techNotes: '', isEditMode: false, parts: []})} className="flex-1 py-3.5 bg-gray-100 text-gray-600 text-xs font-bold rounded-xl hover:bg-gray-200 transition">Batal</button>
+               <button onClick={submitTechReport} disabled={!reportModal.isEditMode && !reportModal.techNotes.trim()} className="flex-1 py-3.5 bg-blue-600 text-white text-xs font-bold rounded-xl hover:bg-blue-700 transition disabled:opacity-50">{reportModal.isEditMode ? 'Simpan Perubahan' : 'Kirim ke Admin'}</button>
             </div>
           </div>
         </div>
@@ -1274,23 +1295,23 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
 
       {/* MODAL VERDICT INTERNAL REPAIR */}
       {verdictModal.isOpen && verdictModal.ticket && (
-        <div className="svc-mobile fixed inset-0 z-[200] bg-black/60 backdrop-blur-sm flex items-end md:items-center justify-center md:p-4">
+        <div className="svc-mobile fixed inset-0 z-[200] bg-black/60 flex items-end md:items-center justify-center md:p-4">
           <div className="bg-white p-8 max-md:p-5 max-md:pb-[calc(1.25rem+env(safe-area-inset-bottom))] rounded-3xl max-md:rounded-b-none max-md:max-w-none max-md:max-h-[92dvh] max-md:overflow-y-auto max-w-sm w-full shadow-2xl relative">
-            <button onClick={() => { setVerdictModal({ isOpen: false, ticket: null }); setSelectedDifficulty(null); }} className="absolute top-5 right-5 text-gray-400 hover:text-black"><X size={20} /></button>
+            <button aria-label="Tutup" onClick={() => { setVerdictModal({ isOpen: false, ticket: null }); setSelectedDifficulty(null); }} className="absolute top-5 right-5 text-gray-400 hover:text-black"><X size={20} /></button>
             <div className="w-16 h-16 bg-red-50 text-red-600 rounded-full flex items-center justify-center mx-auto mb-4"><Wrench size={32}/></div>
-            <h3 className="text-xl font-extrabold mb-1 uppercase tracking-widest text-center text-black">Hasil Repair</h3>
+            <h3 className="text-xl font-bold mb-1 uppercase tracking-widest text-center text-black">Hasil Repair</h3>
             <p className="text-gray-500 mb-1 text-sm text-center">Tiket Stok Internal</p>
-            <p className="text-[10px] font-black text-center uppercase tracking-widest text-gray-400 mb-6">{verdictModal.ticket.snReference?.sn || verdictModal.ticket.serialNumber}</p>
+            <p className="text-xs font-bold text-center text-gray-400 mb-6">{verdictModal.ticket.snReference?.sn || verdictModal.ticket.serialNumber}</p>
 
             <div className="mb-6">
-              <span className="text-[10px] font-black uppercase tracking-widest text-gray-500 mb-2 block">Kategori Kesulitan</span>
+              <span className="text-xs font-bold text-gray-500 mb-2 block">Kategori Kesulitan</span>
               <div className="grid grid-cols-3 gap-2">
                 {DIFFICULTY_OPTIONS.map(opt => (
                   <button
                     key={opt.value}
                     type="button"
                     onClick={() => setSelectedDifficulty(opt.value)}
-                    className={`py-2.5 rounded-xl text-[11px] font-bold uppercase tracking-widest border-2 transition ${selectedDifficulty === opt.value ? 'bg-black text-white border-black' : 'bg-white text-gray-500 border-gray-200 hover:border-gray-400'}`}
+                    className={`py-2.5 rounded-xl text-xs font-bold border-2 transition ${selectedDifficulty === opt.value ? 'bg-black text-white border-black' : 'bg-white text-gray-500 border-gray-200 hover:border-gray-400'}`}
                   >
                     {opt.value} · {opt.label}
                   </button>
@@ -1302,26 +1323,26 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
               <button
                 onClick={() => handleInternalRepairVerdict('REPAIRED')}
                 disabled={submittingVerdict || !selectedDifficulty}
-                className="w-full py-4 bg-green-50 border-2 border-green-200 text-green-700 font-black text-sm uppercase tracking-widest rounded-2xl hover:bg-green-100 hover:border-green-400 transition disabled:opacity-50 flex flex-col items-center justify-center gap-1"
+                className="w-full py-4 bg-green-50 border-2 border-green-200 text-green-700 font-bold text-sm uppercase tracking-widest rounded-2xl hover:bg-green-100 hover:border-green-400 transition disabled:opacity-50 flex flex-col items-center justify-center gap-1"
               >
                 <span className="flex items-center gap-2">
                   ✅ Berhasil Diperbaiki
                   <span className="text-[10px] font-bold normal-case tracking-normal text-green-500">→ kembali ke stok</span>
                 </span>
-                <span className="text-[9px] font-bold normal-case tracking-normal text-green-600 opacity-75">
+                <span className="text-[10px] font-bold normal-case tracking-normal text-green-600 opacity-75">
                   Unit akan dikembalikan ke inventory
                 </span>
               </button>
               <button
                 onClick={() => handleInternalRepairVerdict('WRITTEN_OFF')}
                 disabled={submittingVerdict || !selectedDifficulty}
-                className="w-full py-4 bg-gray-800 border-2 border-gray-700 text-white font-black text-sm uppercase tracking-widest rounded-2xl hover:bg-gray-900 transition disabled:opacity-50 flex flex-col items-center justify-center gap-1"
+                className="w-full py-4 bg-gray-800 border-2 border-gray-700 text-white font-bold text-sm uppercase tracking-widest rounded-2xl hover:bg-gray-900 transition disabled:opacity-50 flex flex-col items-center justify-center gap-1"
               >
                 <span className="flex items-center gap-2">
                   ❌ Tidak Dapat Diperbaiki
                   <span className="text-[10px] font-bold normal-case tracking-normal text-gray-400">→ antrean RMA</span>
                 </span>
-                <span className="text-[9px] font-bold normal-case tracking-normal text-gray-400 opacity-75">
+                <span className="text-[10px] font-bold normal-case tracking-normal text-gray-400 opacity-75">
                   Unit akan masuk antrean RMA
                 </span>
               </button>
@@ -1329,11 +1350,11 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
             {/* Sparepart Digunakan */}
             <div className="mb-4">
               <div className="flex items-center justify-between mb-2">
-                <span className="text-[10px] font-black uppercase tracking-widest text-gray-500">Sparepart Digunakan</span>
+                <span className="text-xs font-bold text-gray-500">Sparepart Digunakan</span>
                 <button
                   type="button"
                   onClick={() => setShowSparepartPicker(v => !v)}
-                  className="text-[9px] font-bold uppercase tracking-widest text-blue-600 hover:text-blue-800 transition"
+                  className="text-xs font-bold text-blue-600 hover:text-blue-800 transition"
                 >
                   {showSparepartPicker ? '− Tutup' : '+ Tambah'}
                 </button>
@@ -1378,7 +1399,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                       setSparepartQty(1);
                       setShowSparepartPicker(false);
                     }}
-                    className="px-3 py-2 bg-black text-white text-[10px] font-bold uppercase tracking-widest rounded-xl hover:bg-gray-800 transition"
+                    className="px-3 py-2 bg-black text-white text-xs font-bold rounded-xl hover:bg-gray-800 transition"
                   >
                     OK
                   </button>
@@ -1390,7 +1411,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                   {usedSpareparts.map(item => (
                     <li key={item.id} className="flex items-center justify-between bg-gray-50 border border-gray-100 rounded-lg px-3 py-1.5">
                       <span className="text-[11px] font-semibold text-gray-700">{item.name} <span className="text-gray-400">× {item.qty}</span></span>
-                      <button
+                      <button aria-label="Tutup"
                         type="button"
                         onClick={() => setUsedSpareparts(prev => prev.filter(p => p.id !== item.id))}
                         className="text-gray-300 hover:text-red-500 transition ml-2"
@@ -1405,158 +1426,29 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
               )}
             </div>
 
-            <button onClick={() => { setVerdictModal({ isOpen: false, ticket: null }); setSelectedDifficulty(null); }} className="w-full py-3 bg-gray-100 text-gray-600 text-[10px] font-bold uppercase tracking-widest rounded-xl hover:bg-gray-200 transition">Batal</button>
+            <button onClick={() => { setVerdictModal({ isOpen: false, ticket: null }); setSelectedDifficulty(null); }} className="w-full py-3 bg-gray-100 text-gray-600 text-xs font-bold rounded-xl hover:bg-gray-200 transition">Batal</button>
           </div>
         </div>
       )}
 
-      {/* MODAL SERAH TERIMA HASIL TEKNISI (diagnosa / repair / void / part discontinued) */}
-      {pickupModal.isOpen && (() => {
-        // Void/Part Discontinued doang yang nyembunyiin picker kesulitan (otomatis 1) —
-        // NEEDS_PRICING tetap butuh picker penuh, itu beneran ada kerjaan repair.
-        const hidesDifficulty = pickupModal.outcome === 'VOID' || pickupModal.outcome === 'PART_DISCONTINUED';
-        const isValidForOutcome =
-          (pickupModal.outcome === 'VOID' && !!pickupModal.voidReason.trim()) ||
-          (pickupModal.outcome === 'NEEDS_PRICING' && !!pickupModal.diagnosisNotes.trim() && !!selectedDifficulty) ||
-          (pickupModal.outcome === 'PART_DISCONTINUED') ||
-          (pickupModal.outcome === 'REPAIR' && !!selectedDifficulty && !!pickupModal.diagnosisNotes.trim());
-        const closeModal = () => { setPickupModal({ isOpen: false, ticketId: '', outcome: 'REPAIR', partNote: '', voidReason: '', diagnosisNotes: '', serialNumber: '', parts: [] }); setSelectedDifficulty(null); };
-        return (
-        <div className="svc-mobile fixed inset-0 z-[200] bg-black/60 backdrop-blur-sm flex items-end md:items-center justify-center md:p-4">
-          <div className="bg-white p-8 max-md:p-5 max-md:pb-[calc(1.25rem+env(safe-area-inset-bottom))] rounded-3xl max-md:rounded-b-none max-md:max-w-none max-md:max-h-[92dvh] max-md:overflow-y-auto max-w-sm w-full shadow-2xl relative">
-            <button onClick={closeModal} className="absolute top-5 right-5 text-gray-400 hover:text-black"><X size={20} /></button>
-            <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 ${pickupModal.outcome === 'VOID' ? 'bg-gray-100 text-gray-500' : pickupModal.outcome === 'PART_DISCONTINUED' ? 'bg-orange-50 text-orange-500' : pickupModal.outcome === 'NEEDS_PRICING' ? 'bg-blue-50 text-blue-600' : 'bg-green-50 text-green-600'}`}>
-              {pickupModal.outcome === 'VOID' ? <Ban size={32}/> : pickupModal.outcome === 'PART_DISCONTINUED' ? <ShieldAlert size={32}/> : pickupModal.outcome === 'NEEDS_PRICING' ? <FileText size={32}/> : <CheckCircle2 size={32}/>}
-            </div>
-            <h3 className="text-xl font-extrabold mb-1 uppercase tracking-widest text-center text-black">{pickupModal.outcome === 'VOID' ? 'Tandai Void' : pickupModal.outcome === 'PART_DISCONTINUED' ? 'Part Discontinued' : pickupModal.outcome === 'NEEDS_PRICING' ? 'Lapor Diagnosa' : 'Repair Selesai!'}</h3>
-            {pickupModal.outcome === 'VOID' ? (
-              <p className="text-[10px] font-bold text-gray-600 text-center mb-4 bg-gray-100 border border-gray-200 rounded-xl px-3 py-2">
-                Kategori otomatis <b>1 · Gampang</b>. Isi hasil pemeriksaan di bawah — ini yang bakal muncul di invoice, jadi tulis temuan aslinya (bukan cuma "tidak ada kerusakan").
-              </p>
-            ) : pickupModal.outcome === 'PART_DISCONTINUED' ? (
-              <p className="text-[10px] font-bold text-orange-700 text-center mb-4 bg-orange-50 border border-orange-200 rounded-xl px-3 py-2">
-                Sparepart yang dibutuhkan sudah tidak diproduksi/tidak tersedia — perbaikan tidak bisa dilakukan. Kategori otomatis <b>1 · Gampang</b>.
-              </p>
-            ) : pickupModal.outcome === 'NEEDS_PRICING' ? (
-              <p className="text-[10px] font-bold text-blue-700 text-center mb-4 bg-blue-50 border border-blue-100 rounded-xl px-3 py-2">
-                Unit sudah diperbaiki — tulis diagnosa & sparepart yang dipakai buat Admin ajukan harga ke pelanggan.
-              </p>
-            ) : (
-              <p className="text-[10px] font-bold text-emerald-700 text-center mb-4 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
-                Unit selesai diperbaiki & siap dikembalikan. Wajib tulis diagnosa/tindakan pengerjaan di bawah.
-              </p>
-            )}
+      <TechOutcomeModal
+        isOpen={techOutcomeModal.isOpen}
+        ticket={techOutcomeModal.ticket}
+        initialMode={techOutcomeModal.mode}
+        agent={agent}
+        spareparts={sparepartList}
+        allowSnEdit={true}
+        onClose={() => setTechOutcomeModal({ isOpen: false, ticket: null, mode: 'REPAIR' })}
+      />
 
-            {/* Input / Verifikasi Serial Number */}
-            <div className="mb-4">
-              <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 mb-1.5 block">Serial Number (SN)</label>
-              <input
-                type="text"
-                value={pickupModal.serialNumber}
-                onChange={e => setPickupModal(prev => ({ ...prev, serialNumber: e.target.value.toUpperCase() }))}
-                placeholder="Kosongkan jika pudar/hilang"
-                className="w-full border border-gray-200 rounded-xl px-3 py-2 text-xs font-mono font-bold outline-none focus:border-black uppercase bg-gray-50/50"
-              />
-            </div>
-
-            {pickupModal.outcome === 'VOID' && (
-              <div className="mb-4">
-                <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 mb-1.5 block">Alasan / Hasil Pemeriksaan</label>
-                <textarea
-                  value={pickupModal.voidReason}
-                  onChange={e => setPickupModal(prev => ({ ...prev, voidReason: e.target.value }))}
-                  rows={3}
-                  placeholder="Cth: Sudah dicek menyeluruh, konektor charging sempat kotor debu — dibersihkan, tidak ada kerusakan komponen."
-                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-xs font-bold outline-none focus:border-gray-400 resize-none"
-                />
-              </div>
-            )}
-
-            {pickupModal.outcome === 'PART_DISCONTINUED' && (
-              <div className="mb-4">
-                <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 mb-1.5 block">Nama Part (Opsional)</label>
-                <input
-                  type="text"
-                  value={pickupModal.partNote}
-                  onChange={e => setPickupModal(prev => ({ ...prev, partNote: e.target.value }))}
-                  placeholder="Cth: Driver Unit Kiri"
-                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-xs font-bold outline-none focus:border-orange-400"
-                />
-              </div>
-            )}
-
-            {pickupModal.outcome === 'NEEDS_PRICING' && (
-              <div className="mb-4">
-                <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 mb-1.5 block">Catatan Teknisi / Sparepart</label>
-                <textarea
-                  value={pickupModal.diagnosisNotes}
-                  onChange={e => setPickupModal(prev => ({ ...prev, diagnosisNotes: e.target.value }))}
-                  rows={3}
-                  placeholder="Contoh: Baterai kembung, sudah diganti unit Baterai baru..."
-                  className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-xs font-bold outline-none focus:border-blue-400 resize-none"
-                />
-              </div>
-            )}
-
-            {pickupModal.outcome === 'REPAIR' && (
-              <div className="mb-4">
-                <label className="text-[10px] font-black uppercase tracking-widest text-gray-700 mb-1.5 flex items-center justify-between">
-                  <span>Diagnosa / Tindakan Perbaikan <span className="text-red-500">*</span></span>
-                  <span className="text-[9px] text-red-500 font-bold uppercase">Wajib Diisi</span>
-                </label>
-                <textarea
-                  value={pickupModal.diagnosisNotes}
-                  onChange={e => setPickupModal(prev => ({ ...prev, diagnosisNotes: e.target.value }))}
-                  rows={3}
-                  placeholder="Tuliskan temuan diagnosa dan tindakan perbaikan yang telah dilakukan..."
-                  className="w-full border-2 border-emerald-200 rounded-xl px-3 py-2.5 text-xs font-bold outline-none focus:border-emerald-500 resize-none bg-emerald-50/20"
-                />
-              </div>
-            )}
-
-            {(pickupModal.outcome === 'NEEDS_PRICING' || pickupModal.outcome === 'REPAIR') && (
-              <div className="mb-4">
-                <label className="text-[10px] font-black uppercase tracking-widest text-gray-500 mb-1.5 block">Tag Sparepart yang Dipakai (Opsional)</label>
-                <SparepartTagPicker
-                  tags={pickupModal.parts}
-                  onChange={(parts) => setPickupModal(prev => ({ ...prev, parts }))}
-                  spareparts={sparepartList}
-                />
-              </div>
-            )}
-
-            {!hidesDifficulty && (
-              <div className="mb-6">
-                <span className="text-[10px] font-black uppercase tracking-widest text-gray-500 mb-2 block">Kategori Kesulitan</span>
-                <div className="grid grid-cols-3 gap-2">
-                  {DIFFICULTY_OPTIONS.map(opt => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => setSelectedDifficulty(opt.value)}
-                      className={`py-2.5 rounded-xl text-[11px] font-bold uppercase tracking-widest border-2 transition ${selectedDifficulty === opt.value ? 'bg-black text-white border-black' : 'bg-white text-gray-500 border-gray-200 hover:border-gray-400'}`}
-                    >
-                      {opt.value} · {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <button
-              onClick={handleSubmitOutcome}
-              disabled={!isValidForOutcome}
-              className="w-full py-4 bg-black text-white font-black text-sm uppercase tracking-widest rounded-2xl hover:bg-gray-800 transition disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              <Send size={16} /> Kirim ke Front Desk
-            </button>
-            <p className="text-[9px] text-gray-400 text-center mt-3">Pelanggan belum dikabari — Front Desk yang akan konfirmasi, pilih ambil/kirim ke toko, &amp; set Ready.</p>
-            <button onClick={closeModal} className="w-full py-3 bg-gray-100 text-gray-600 text-[10px] font-bold uppercase tracking-widest rounded-xl hover:bg-gray-200 transition mt-4">Batal</button>
-          </div>
-        </div>
-        );
-      })()}
-
+      {viewMode === 'desk' ? (
+        <TechWorkbench
+          agent={agent}
+          activeBrandFilter={activeBrandFilter}
+          onSwitchMode={setViewMode}
+        />
+      ) : (
+        <>
       {/* HEADER HP: cari + filter, chat, lalu tab tahap */}
       <MobileSearchBar
         value={searchQuery}
@@ -1585,11 +1477,10 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
       {mobileFiltersOpen && (
         <MobileSheet title="Tampilan" onClose={() => setMobileFiltersOpen(false)}>
           <SheetField label="Tampilan">
-            <SheetSegmented value={viewMode} onChange={setViewMode} options={[{ id: 'kanban', label: 'Papan' }, { id: 'list', label: 'Tabel' }]} />
+            <SheetSegmented value={viewMode} onChange={(v) => setViewMode(v as ServiceViewMode)} options={[{ id: 'kanban', label: 'Papan' }, { id: 'list', label: 'Tabel' }, { id: 'desk', label: 'Flow Baru' }]} />
           </SheetField>
           <div className="divide-y divide-gray-100">
             <SheetToggle label="Mode Nyaman" hint="Tulisan dan tombol lebih besar" checked={comfortMode} onChange={toggleComfortMode} />
-            <SheetToggle label="Mode Lite" hint="Matikan efek visual agar lebih ringan" checked={liteMode} onChange={toggleLiteMode} />
           </div>
         </MobileSheet>
       )}
@@ -1598,17 +1489,17 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
       <header className="max-md:hidden mb-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-3">
           <div>
-            <h1 className="text-lg font-black uppercase tracking-wider text-black flex items-center gap-2">
-              <Wrench size={18} className="text-blue-600"/> Papan Kerja Teknisi
+            <h1 className="text-xl font-bold text-black flex items-center gap-2.5">
+              <Wrench size={18} className="text-blue-600"/> Area Kerja Teknisi
             </h1>
-            <p className="text-[11px] text-gray-500 font-medium">Antrean teknisi berurutan (FIFO), lapor diagnosa, dan pantau proses.</p>
+            <p className="text-sm text-gray-500">Antrean FIFO, diagnosa unit, dan status pengerjaan perbaikan.</p>
           </div>
           {viewMode === 'kanban' && (
             <div className="relative z-10 flex items-center gap-1 shrink-0 ml-2">
-              <button type="button" onClick={(e) => { e.stopPropagation(); scrollBoard(-1); }} title="Geser kiri" className="w-7 h-7 rounded-lg bg-white shadow-xs border border-gray-200 flex items-center justify-center text-gray-500 hover:text-black hover:bg-gray-50 transition cursor-pointer">
+              <button aria-label="Geser kiri" type="button" onClick={(e) => { e.stopPropagation(); scrollBoard(-1); }} title="Geser kiri" className="w-7 h-7 rounded-lg bg-white shadow-xs border border-gray-200 flex items-center justify-center text-gray-500 hover:text-black hover:bg-gray-50 transition cursor-pointer">
                 <ChevronLeft size={14}/>
               </button>
-              <button type="button" onClick={(e) => { e.stopPropagation(); scrollBoard(1); }} title="Geser kanan" className="w-7 h-7 rounded-lg bg-white shadow-xs border border-gray-200 flex items-center justify-center text-gray-500 hover:text-black hover:bg-gray-50 transition cursor-pointer">
+              <button aria-label="Geser kanan" type="button" onClick={(e) => { e.stopPropagation(); scrollBoard(1); }} title="Geser kanan" className="w-7 h-7 rounded-lg bg-white shadow-xs border border-gray-200 flex items-center justify-center text-gray-500 hover:text-black hover:bg-gray-50 transition cursor-pointer">
                 <ChevronRight size={14}/>
               </button>
             </div>
@@ -1633,11 +1524,19 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
           })()}
 
           <div className="bg-gray-100 p-1 rounded-xl inline-flex shadow-xs">
-            <button onClick={() => setViewMode('kanban')} className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider transition-all flex items-center gap-1.5 ${viewMode === 'kanban' ? 'bg-white text-black shadow-xs' : 'text-gray-500 hover:text-black'}`}>
+            <button onClick={() => setViewMode('kanban')} className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${viewMode === 'kanban' ? 'bg-white text-black shadow-xs' : 'text-gray-500 hover:text-black'}`}>
               <Kanban size={14}/> Papan
             </button>
-            <button onClick={() => setViewMode('list')} className={`px-3 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider transition-all flex items-center gap-1.5 ${viewMode === 'list' ? 'bg-white text-black shadow-xs' : 'text-gray-500 hover:text-black'}`}>
+            <button onClick={() => setViewMode('list')} className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${viewMode === 'list' ? 'bg-white text-black shadow-xs' : 'text-gray-500 hover:text-black'}`}>
               <LayoutList size={14}/> Tabel
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('desk')}
+              className="px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 text-indigo-700 hover:bg-white/80"
+              title="Ubah ke Meja Kerja Teknisi (Flow Baru)"
+            >
+              <Sparkles size={13} /> Flow Baru
             </button>
           </div>
 
@@ -1659,35 +1558,48 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
             </button>
           )}
 
-          {/* [+] Mode Lite toggle */}
-          {viewMode === 'kanban' && (
-            <button
-              type="button"
-              onClick={toggleLiteMode}
-              title={liteMode ? 'Mode Lite Aktif (UI Super Ringan). Klik untuk mode visual standar.' : 'Aktifkan Mode Lite (Matikan efek berat agar super cepat & ringan)'}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border shrink-0 ${
-                liteMode
-                  ? 'bg-amber-400 text-amber-950 border-amber-400 shadow-xs font-black'
-                  : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
-              }`}
-            >
-              <Zap size={14} className={liteMode ? 'fill-amber-950 text-amber-950' : 'text-amber-500'} />
-              <span>Mode Lite</span>
-              <span className={`w-1.5 h-1.5 rounded-full ${liteMode ? 'bg-amber-950' : 'bg-gray-300'}`} />
-            </button>
-          )}
         </div>
       </header>
 
-      {/* FILTER & SEARCH ROW */}
-      <div className={`mb-3 max-md:mb-0 max-md:bg-white max-md:px-3 max-md:pb-2 flex flex-col xl:flex-row justify-between items-start xl:items-center gap-3 transition-all ${viewMode === 'kanban' ? 'xl:justify-end max-md:hidden' : ''}`}>
+      {/* FILTER & SEARCH ROW (Focus Filters + Search) */}
+      <div className={`mb-3 max-md:mb-0 max-md:bg-white max-md:px-3 max-md:pb-2 flex flex-col xl:flex-row justify-between items-start xl:items-center gap-2.5 transition-all ${viewMode === 'kanban' ? 'max-md:hidden' : ''}`}>
+      {viewMode === 'kanban' && (() => {
+          const needsMeCount = baseActiveTechTickets.filter(t => getTechHandoff(t, agent.email).actionNeeded).length;
+          const approvedReadyCount = baseActiveTechTickets.filter(isTechReadyForRepair).length;
+          return (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setFocusFilter('ALL')}
+                className={`h-8 px-3 rounded-xl text-xs font-bold transition border ${focusFilter === 'ALL' ? 'bg-black text-white border-black' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-400'}`}
+              >
+                Semua ({baseActiveTechTickets.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFocusFilter(f => f === 'NEEDS_ME' ? 'ALL' : 'NEEDS_ME')}
+                className={`h-8 px-3 rounded-xl text-xs font-bold transition border flex items-center gap-1.5 ${focusFilter === 'NEEDS_ME' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-700 border-gray-200 hover:border-blue-400'}`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${focusFilter === 'NEEDS_ME' ? 'bg-white' : 'bg-blue-500'}`} />
+                Perlu Aksi Saya ({needsMeCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFocusFilter(f => f === 'APPROVED_READY' ? 'ALL' : 'APPROVED_READY')}
+                className={`h-8 px-3 rounded-xl text-xs font-bold transition border flex items-center gap-1.5 ${focusFilter === 'APPROVED_READY' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-emerald-50/70 text-emerald-800 border-emerald-200 hover:bg-emerald-100'}`}
+              >
+                <span>Biaya ACC · Siap Repair ({approvedReadyCount})</span>
+              </button>
+            </div>
+          );
+        })()}
         {viewMode === 'list' && (
           <div className="flex gap-1.5 overflow-x-auto w-full xl:w-auto pb-1 custom-scrollbar">
-            <button onClick={() => setStatusFilter('All')} className={`px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase tracking-wider flex-shrink-0 transition-colors border ${statusFilter === 'All' ? 'bg-black text-white border-black' : 'bg-white text-gray-500 border-gray-200 hover:border-gray-400'}`}>
+            <button onClick={() => setStatusFilter('All')} className={`px-3 py-1.5 rounded-xl text-xs font-bold flex-shrink-0 transition-colors border ${statusFilter === 'All' ? 'bg-black text-white border-black' : 'bg-white text-gray-500 border-gray-200 hover:border-gray-400'}`}>
               Semua Tiket
             </button>
             {columns.map(col => (
-              <button key={col.id} onClick={() => setStatusFilter(col.id)} className={`px-3 py-1.5 rounded-xl text-[10px] font-extrabold uppercase tracking-wider flex-shrink-0 flex items-center gap-1.5 transition-colors border ${statusFilter === col.id ? col.badge.replace('bg-', 'bg-').replace('text-', 'text-') + ' border-transparent' : 'bg-white text-gray-500 border-gray-200 hover:border-gray-400'}`}>
+              <button key={col.id} onClick={() => setStatusFilter(col.id)} className={`px-3 py-1.5 rounded-xl text-xs font-bold flex-shrink-0 flex items-center gap-1.5 transition-colors border ${statusFilter === col.id ? col.badge.replace('bg-', 'bg-').replace('text-', 'text-') + ' border-transparent' : 'bg-white text-gray-500 border-gray-200 hover:border-gray-400'}`}>
                 <col.icon size={12}/> {col.title}
               </button>
             ))}
@@ -1721,8 +1633,8 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
             const allColumnTickets = columnTicketsMap[col.id] || [];
             const quickFilterKey = isQueueCol ? 'takeable' : 'mine';
             const quickFilterMatch = isQueueCol
-              ? (t: any) => canTakeNow(t) || t.agentEmail === agent.email || t.requestTakeBy === agent.email
-              : (t: any) => t.agentEmail === agent.email;
+              ? (t: any) => canTakeNow(t) || t.agentEmail === myAgentIdentity || t.requestTakeBy === myAgentIdentity
+              : (t: any) => t.agentEmail === myAgentIdentity;
             const activeQuickFilter = colFilter[col.id] === quickFilterKey ? quickFilterKey : 'all';
             const columnTickets = activeQuickFilter === 'all' ? allColumnTickets : allColumnTickets.filter(quickFilterMatch);
             const unreadColCount = columnTickets.filter(t => t.unreadAdmin || t.waitingReply || t.lastMessageSender === 'customer').length;
@@ -1738,18 +1650,27 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
               <div
                 key={col.id}
                 className={`${comfortMode ? 'w-[420px]' : 'w-[340px]'} max-md:w-full max-md:snap-start max-md:snap-always max-md:!rounded-none max-md:!border-0 max-md:!bg-transparent max-md:!p-0 shrink-0 flex flex-col overflow-hidden ${
-                  liteMode ? 'bg-slate-100 rounded-2xl p-2.5 border border-slate-300' : 'bg-gray-50/50 rounded-2xl p-2.5 border border-gray-200/60'
+                  'bg-gray-50 rounded-2xl p-2.5 border border-gray-200'
                 }`}
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => handleDrop(e, col.id)}
               >
                 {/* Column Header */}
                 <div className="max-md:hidden flex items-center justify-between mb-3 px-1 pt-0.5">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <div className={`p-1 rounded-lg border ${col.badge.split(' ')[0]} ${col.border}`}>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <div className={`p-1 rounded-lg border ${col.badge.split(' ')[0]} ${col.border} shrink-0`}>
                       <col.icon size={comfortMode ? 17 : 14} className={col.badge.split(' ')[1]} />
                     </div>
-                    <h2 className={`${comfortMode ? 'text-sm sm:text-base' : 'text-xs'} font-black uppercase tracking-wider text-gray-800 truncate`}>{col.title}</h2>
+                    <h2 className={`${comfortMode ? 'text-sm sm:text-base' : 'text-xs'} font-bold text-gray-800 truncate`}>{col.title}</h2>
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); setActiveColumnGuide(TECH_COLUMN_GUIDES[col.id] || null); }}
+                      aria-label={`Panduan status ${col.title}`}
+                      title={`Penjelasan fungsi & flow ${col.title}`}
+                      className="p-1 rounded-full text-gray-400 hover:text-amber-600 hover:bg-amber-50 transition shrink-0"
+                    >
+                      <AlertCircle size={13} />
+                    </button>
                     {isQueueCol && (
                       <button
                         type="button"
@@ -1763,11 +1684,11 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     {unreadColCount > 0 && (
-                      <span className={`text-[9px] font-black px-2 py-0.5 rounded-full bg-rose-500 text-white flex items-center gap-1`}>
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500 text-white flex items-center gap-1`}>
                         💬 {unreadColCount}
                       </span>
                     )}
-                    <span className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${col.badge} ${col.border}`}>
+                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${col.badge} ${col.border}`}>
                       {!isSearching && columnTickets.length > currentLimit ? `${visibleTickets.length}/${allColumnTickets.length}` : allColumnTickets.length}
                     </span>
                   </div>
@@ -1783,11 +1704,20 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                       { id: quickFilterKey, label: isQueueCol ? 'Bisa Diambil' : 'Tiket Saya', count: allColumnTickets.filter(quickFilterMatch).length },
                     ]}
                   />
-                  {isQueueCol && (
-                    <button type="button" onClick={() => setQueueSortAsc(v => !v)} className="md:hidden shrink-0 h-9 px-2 flex items-center gap-1 text-[13px] font-semibold text-gray-600">
-                      {queueSortAsc ? <ArrowUp size={14}/> : <ArrowDown size={14}/>} {queueSortAsc ? 'Terlama' : 'Terbaru'}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); setActiveColumnGuide(TECH_COLUMN_GUIDES[col.id] || null); }}
+                      className="md:hidden inline-flex items-center gap-1 h-8 px-2.5 rounded-full bg-white border border-gray-200 text-[11px] font-bold text-gray-600"
+                    >
+                      <AlertCircle size={12} /> Info
                     </button>
-                  )}
+                    {isQueueCol && (
+                      <button type="button" onClick={() => setQueueSortAsc(v => !v)} className="md:hidden shrink-0 h-9 px-2 flex items-center gap-1 text-[13px] font-semibold text-gray-600">
+                        {queueSortAsc ? <ArrowUp size={14}/> : <ArrowDown size={14}/>} {queueSortAsc ? 'Terlama' : 'Terbaru'}
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* Column Cards Container with Infinite Scroll */}
@@ -1805,7 +1735,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                 >
                   {columnTickets.length === 0 && (
                     <div className="py-8 text-center">
-                      <p className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+                      <p className="text-xs font-bold text-gray-400">
                         {activeQuickFilter !== 'all' ? (isQueueCol ? 'Belum ada tiket yang bisa diambil' : 'Tidak ada tiket Anda di sini') : isSearching || onlyUnreadFilter ? 'Tidak ada kecocokan' : 'Kosong'}
                       </p>
                     </div>
@@ -1815,204 +1745,126 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                     const isMine = ticket.agentEmail === agent.email;
                     const isUnread = !!ticket.unreadAdmin;
                     const isWaitingReply = !isUnread && (ticket.waitingReply === true || ticket.lastMessageSender === 'customer');
-                    
-                    // Palet warna kartu teknisi compact & modern
-                    const techCardTheme = 
-                      isUnread
-                        ? 'bg-rose-50/50 border-rose-300 ring-2 ring-rose-400/40 shadow-sm'
-                        : isWaitingReply
-                          ? 'bg-amber-50/50 border-amber-300 ring-2 ring-amber-400/30 shadow-sm'
-                          : ticket.status === 'Cancel Perbaikan'
-                            ? 'bg-red-50/70 border-red-300 shadow-xs'
-                            : ticket.costStatus === 'Offer Rejected'
-                              ? 'bg-red-50/60 border-red-300 shadow-xs'
-                              : ticket.costStatus === 'Approved'
-                                ? 'bg-emerald-50/50 border-emerald-300 shadow-xs'
-                                : (ticket.costStatus === 'Awaiting Approval' || ticket.status === 'Waiting Approval')
-                                  ? 'bg-amber-50/60 border-amber-300 shadow-xs'
-                                  : (ticket.costStatus === 'Rejected' || ticket.status === 'Waiting Cancel')
-                                    ? 'bg-red-50/50 border-red-300 shadow-xs'
-                                    : ticket.costStatus === 'Needs Pricing'
-                                      ? 'bg-purple-50/40 border-purple-200'
-                                      : ticket.isExchange 
-                                        ? 'bg-amber-50 border-amber-300 shadow-xs'
-                                        : ticket.isWarranty 
-                                          ? 'bg-amber-50/40 border-amber-200' 
-                                          : ticket.isPriority 
-                                            ? 'bg-rose-50/30 border-rose-200' 
-                                            : 'bg-white border-gray-200/80 hover:border-gray-300 shadow-xs';
+                    const handoff = getTechHandoff(ticket, agent.email);
+                    const sla = getSLAInfo(ticket);
+                    const storeLabel = ticket.location ? getStoreName(ticket.location) : '';
+                    const toneCls =
+                      handoff.badgeTone === 'emerald' ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : handoff.badgeTone === 'rose' ? 'bg-rose-50 text-rose-700 border-rose-200'
+                      : handoff.badgeTone === 'violet' ? 'bg-violet-50 text-violet-700 border-violet-200'
+                      : handoff.badgeTone === 'amber' ? 'bg-amber-50 text-amber-800 border-amber-200'
+                      : handoff.badgeTone === 'sky' ? 'bg-sky-50 text-sky-700 border-sky-200'
+                      : handoff.badgeTone === 'teal' ? 'bg-teal-50 text-teal-800 border-teal-200'
+                      : 'bg-gray-100 text-gray-600 border-gray-200';
 
                     return (
                       <div
                         key={ticket.id}
                         draggable={isMine}
                         onDragStart={(e) => handleDragStart(e, ticket.id)}
-                        className={`relative ${comfortMode ? 'p-5' : 'p-3.5'} rounded-2xl border ${liteMode ? 'transition-none' : 'transition-all'} group ${techCardTheme} ${isMine ? 'cursor-grab active:cursor-grabbing hover:shadow-md' : ''}`}
+                        onClick={() => setProcessTicket(ticket)}
+                        className={`relative bg-white ${comfortMode ? 'p-4' : 'p-3.5'} rounded-2xl border border-gray-200/90 border-l-4 ${
+                          isUnread ? 'border-l-rose-500 ring-1 ring-rose-300' : handoff.accentBorder
+                        } hover:border-gray-300 hover:shadow-md transition-all cursor-pointer group ${isMine ? 'active:cursor-grabbing' : ''}`}
                       >
-                        {/* TOP ALERT BANNER UNTUK CHAT PELANGGAN */}
-                        {isUnread ? (
-                          <div 
-                            onClick={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setQuickChatTicket(ticket);
-                            }}
-                            className={`${comfortMode ? 'mb-3 px-3.5 py-2.5' : 'mb-2 px-2.5 py-1.5'} rounded-xl bg-gradient-to-r from-rose-500 to-rose-600 text-white flex items-center justify-between cursor-pointer hover:brightness-105 transition shadow-xs`}
-                            title="Chat baru! Klik untuk membalas"
+                        {/* Compact Top Alert Strip: New Handoff from After Sales OR Chat Unread */}
+                        {isUnreadHandoffFor(ticket, 'TECH') && (
+                          <div className="mb-2 px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-center justify-between gap-2 text-[11px] font-bold">
+                            <span className="flex items-center gap-1 truncate">
+                              <Bell size={12} className="text-amber-600 shrink-0" />
+                              <span className="truncate">BARU · {ticket.lastHandoffNote || 'Diperbarui After Sales'}</span>
+                            </span>
+                            {ticket.lastHandoffAt && <span className="shrink-0 text-[10px] text-amber-700">{formatHandoffAgo(ticket.lastHandoffAt)}</span>}
+                          </div>
+                        )}
+                        {(isUnread || isWaitingReply) && (
+                          <div
+                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); setQuickChatTicket(ticket); }}
+                            className={`mb-2.5 px-2.5 py-1.5 rounded-xl text-white flex items-center justify-between gap-2 text-xs font-bold shadow-xs hover:brightness-105 ${isUnread ? 'bg-rose-500' : 'bg-amber-500'}`}
                           >
-                            <div className="flex items-center gap-2 min-w-0 pr-2">
-                              <span className={`w-2.5 h-2.5 rounded-full bg-white shrink-0`} />
-                              <span className={`${comfortMode ? 'text-xs' : 'text-[9px]'} font-black uppercase tracking-wider shrink-0`}>Chat Baru:</span>
-                              <p className={`${comfortMode ? 'text-sm' : 'text-[11px]'} font-bold truncate leading-tight`}>
-                                "{ticket.lastMessage || 'Pelanggan mengirim pesan'}"
-                              </p>
-                            </div>
-                            <span className={`${comfortMode ? 'text-xs px-3 py-1' : 'text-[9px] px-2 py-0.5'} font-black uppercase bg-white/25 rounded-md shrink-0`}>
-                              Balas →
-                            </span>
+                            <span className="truncate">{isUnread ? '💬 Chat Baru:' : '💬 Belum Dibalas:'} {ticket.lastMessage || 'Pesan pelanggan'}</span>
+                            <span className="shrink-0 bg-white/25 px-2 py-0.5 rounded-md">Balas</span>
                           </div>
-                        ) : isWaitingReply ? (
-                          <div 
-                            onClick={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setQuickChatTicket(ticket);
-                            }}
-                            className={`${comfortMode ? 'mb-3 px-3.5 py-2.5' : 'mb-2 px-2.5 py-1.5'} rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 text-white flex items-center justify-between cursor-pointer hover:brightness-105 transition shadow-xs`}
-                            title="Sudah dibaca tapi belum dijawab! Klik untuk membalas"
-                          >
-                            <div className="flex items-center gap-2 min-w-0 pr-2">
-                              <span className="w-2.5 h-2.5 rounded-full bg-white/80 shrink-0" />
-                              <span className={`${comfortMode ? 'text-xs' : 'text-[9px]'} font-black uppercase tracking-wider shrink-0`}>Belum Dibalas:</span>
-                              <p className={`${comfortMode ? 'text-sm' : 'text-[11px]'} font-bold truncate leading-tight`}>
-                                "{ticket.lastMessage || 'Menunggu balasan teknisi'}"
-                              </p>
-                            </div>
-                            <span className={`${comfortMode ? 'text-xs px-3 py-1' : 'text-[9px] px-2 py-0.5'} font-black uppercase bg-white/25 rounded-md shrink-0`}>
-                              Balas →
-                            </span>
-                          </div>
-                        ) : null}
+                        )}
 
-                        {/* Top ID & Meta Row */}
-                        <div className={`flex justify-between items-center ${comfortMode ? 'mb-2.5' : 'mb-1.5'}`}>
-                          <div className="flex items-center gap-2 min-w-0">
-                            {isMine && <GripHorizontal size={comfortMode ? 16 : 13} className="max-md:hidden text-gray-400 cursor-grab shrink-0" />}
-                            <span className={`${comfortMode ? 'text-sm' : 'text-[10px]'} font-mono font-black text-gray-800 tracking-wider`}>
-                              #{ticket.id.replace(/-/g, '').slice(0, 10)}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={(e) => { e.preventDefault(); e.stopPropagation(); setDetailTicket(ticket); }}
-                              title="Lihat detail lengkap"
-                              className="text-gray-400 hover:text-black hover:bg-gray-200/60 rounded-full p-0.5 max-md:p-2 max-md:-m-1 transition shrink-0"
-                            >
-                              <Info size={comfortMode ? 16 : 12} className="max-md:w-[18px] max-md:h-[18px]" />
-                            </button>
-                          </div>
-
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            {ticket.isExchange && (
-                              <span className={`bg-amber-500 text-white ${comfortMode ? 'text-[10.5px] px-2.5 py-0.5' : 'text-[8px] px-1.5 py-0.5'} rounded font-black uppercase tracking-wider`}>
-                                Tukar Baru
-                              </span>
-                            )}
-                            {!ticket.agentEmail ? (
-                              <span className={`${comfortMode ? 'text-[10.5px] px-2.5 py-0.5' : 'text-[8px] px-1.5 py-0.5'} font-black uppercase tracking-wider text-orange-600 bg-orange-50 border border-orange-200 rounded-md`}>
-                                Antrean
-                              </span>
-                            ) : (
-                              <span className={`${comfortMode ? 'text-[10.5px] px-2.5 py-0.5 max-w-[130px]' : 'text-[8px] px-1.5 py-0.5 max-w-[85px]'} font-bold uppercase tracking-wider rounded-md border truncate ${isMine ? 'bg-indigo-50 border-indigo-200 text-indigo-700' : 'bg-gray-50 border-gray-200 text-gray-600'}`}>
-                                {ticket.agentName || ticket.agentEmail.split('@')[0]}
-                              </span>
-                            )}
-                          </div>
+                        {/* Tier 1: Trigger / Ball-in-Court Pill + Assignee */}
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-bold truncate ${toneCls}`}>
+                            {handoff.justUpdatedFromOther && <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0" />}
+                            <span className="truncate">{handoff.badgeLabel}</span>
+                          </span>
+                          <span className={`text-[11px] font-bold px-2 py-0.5 rounded-md border shrink-0 max-w-[96px] truncate ${
+                            !ticket.agentEmail
+                              ? 'text-orange-600 bg-orange-50 border-orange-200'
+                              : isMine
+                              ? 'text-indigo-700 bg-indigo-50 border-indigo-200'
+                              : 'text-gray-500 bg-gray-50 border-gray-200'
+                          }`}>
+                            {!ticket.agentEmail ? 'Antrean' : (ticket.agentName || ticket.agentEmail.split('@')[0])}
+                          </span>
                         </div>
 
-                        {/* Product Name */}
-                        <h3 onClick={() => setDetailTicket(ticket)} className={`font-black ${comfortMode ? 'text-base md:text-[17px] mb-2 leading-tight' : 'text-xs mb-1 leading-snug max-md:text-[15px] max-md:font-bold'} max-md:cursor-pointer md:pointer-events-none text-black line-clamp-1`}>
+                        {/* Tier 2: Product Name + Customer / Store / ID */}
+                        <h3 className={`font-bold text-gray-900 line-clamp-1 leading-snug ${comfortMode ? 'text-base' : 'text-sm'}`}>
                           {ticket.productName}
                         </h3>
+                        <p className={`${comfortMode ? 'text-xs' : 'text-[11px]'} text-gray-500 truncate mt-0.5`}>
+                          {ticket.userName || 'Pelanggan'}{storeLabel ? ` · ${storeLabel}` : ''} · <span className="font-mono">#{ticket.id.replace(/-/g, '').slice(0, 10)}</span>
+                        </p>
 
-                        {/* Compact Badges Row */}
-                        <div className={`flex flex-wrap items-center gap-1.5 ${comfortMode ? 'mb-2.5' : 'mb-1.5'}`}>
-                          {ticket.brand && <span className={`bg-gray-100 text-gray-600 ${comfortMode ? 'px-2.5 text-[10.5px] font-black py-1' : 'px-1.5 text-[8px] font-bold py-0.5'} rounded uppercase border border-gray-200/60`}>{ticket.brand}</span>}
-                          {ticket.unitOrigin === 'LN' && <span className={`bg-orange-50 text-orange-600 ${comfortMode ? 'px-2.5 text-[10.5px] font-black py-1' : 'px-1.5 text-[8px] font-bold py-0.5'} rounded uppercase border border-orange-200`}>🌏 LN</span>}
-                          {ticket.location && <span className={`bg-blue-50 text-blue-600 ${comfortMode ? 'px-2.5 text-[10.5px] font-black py-1' : 'px-1.5 text-[8px] font-bold py-0.5'} rounded uppercase border border-blue-100`}>📍 {getStoreName(ticket.location)}</span>}
-                          {ticket.isWarranty && <span className={`bg-amber-50 text-amber-700 ${comfortMode ? 'px-2.5 text-[10.5px] py-1' : 'px-1.5 text-[8px] py-0.5'} rounded font-black uppercase border border-amber-200`}>GARANSI</span>}
-                          {!ticket.isWarranty && ticket.isPriority && <span className={`bg-red-50 text-red-600 ${comfortMode ? 'px-2.5 text-[10.5px] py-1' : 'px-1.5 text-[8px] py-0.5'} rounded font-black uppercase border border-red-100`}>PRIORITAS</span>}
-                          {isPartApprovalPending(ticket) && <span className={`bg-amber-50 text-amber-700 ${comfortMode ? 'px-2.5 text-[10.5px] py-1' : 'px-1.5 text-[8px] py-0.5'} rounded font-black uppercase border border-amber-200`}>{ticket.partApproval?.status === 'OUT_OF_STOCK' ? 'PART KOSONG' : 'TUNGGU ACC PART'}</span>}
-                          {ticket.voidCheck && <span className={`bg-slate-100 text-slate-700 ${comfortMode ? 'px-2.5 text-[10.5px] py-1' : 'px-1.5 text-[8px] py-0.5'} rounded font-black uppercase border border-slate-200`}>VOID</span>}
-                          {ticket.costStatus === 'Approved' && <span className={`bg-emerald-100 text-emerald-800 border border-emerald-200 ${comfortMode ? 'px-2.5 text-[10.5px] py-1' : 'px-1.5 text-[8px] py-0.5'} rounded font-black uppercase`}>ACC BIAYA</span>}
-                          {(ticket.costStatus === 'Awaiting Approval' || ticket.status === 'Waiting Approval') && <span className={`bg-amber-100 text-amber-800 border border-amber-200 ${comfortMode ? 'px-2.5 text-[10.5px] py-1' : 'px-1.5 text-[8px] py-0.5'} rounded font-black uppercase`}>MENUNGGU ACC</span>}
-                          {ticket.costStatus === 'Needs Pricing' && <span className={`bg-purple-100 text-purple-800 border border-purple-200 ${comfortMode ? 'px-2.5 text-[10.5px] py-1' : 'px-1.5 text-[8px] py-0.5'} rounded font-black uppercase`}>BUTUH HARGA</span>}
-                          {ticket.costStatus === 'Offer Rejected' && <span className={`bg-red-600 text-white ${comfortMode ? 'px-2.5 text-[10.5px] py-1' : 'px-1.5 text-[8px] py-0.5'} rounded font-black uppercase`}>HARGA DITOLAK</span>}
-                          {ticket.status === 'Cancel Perbaikan' && <span className={`bg-red-600 text-white ${comfortMode ? 'px-2.5 text-[10.5px] py-1' : 'px-1.5 text-[8px] py-0.5'} rounded font-black uppercase`}>CANCEL PERBAIKAN</span>}
-                          {ticket.status === 'Approved - Ready to Repair' && <span className={`bg-emerald-600 text-white ${comfortMode ? 'px-2.5 text-[10.5px] py-1' : 'px-1.5 text-[8px] py-0.5'} rounded font-black uppercase`}>PART TIBA</span>}
-                          {['Waiting Sparepart', 'Waiting Pricing', 'Waiting Approval'].includes(ticket.status) && (
-                            <span className={`bg-amber-100 text-amber-800 border border-amber-200 ${comfortMode ? 'px-2.5 text-[10.5px] py-1' : 'px-1.5 text-[8px] py-0.5'} rounded font-black uppercase`}>DIOPER KE ADMIN</span>
-                          )}
-                        </div>
-
-                        {/* Issue snippet — sengaja disembunyikan di Mode Nyaman agar kartu tetap compact dan ringkas */}
-                        {!comfortMode && ticket.issueSummary && (
-                          <p className="text-[10px] text-gray-500 line-clamp-1 leading-snug mb-1.5 font-medium">{ticket.issueSummary}</p>
-                        )}
-
-                        {/* Tech Notes if any */}
-                        {isMine && ticket.techNotes && (
-                          <div className="flex items-center justify-between gap-1 bg-blue-50/70 border border-blue-100 rounded-lg px-2 py-1 mb-1.5">
-                            <p className={`${comfortMode ? 'text-xs' : 'text-[9px]'} text-blue-900 leading-snug line-clamp-1 flex-1 font-medium`}>"{ticket.techNotes}"</p>
-                            <button
-                              type="button"
-                              onClick={(e) => { e.preventDefault(); e.stopPropagation(); setReportModal({ isOpen: true, ticketId: ticket.id, techNotes: ticket.techNotes || '', isEditMode: true, parts: ticket.neededSpareparts || [] }); }}
-                              title="Edit catatan"
-                              className="text-blue-500 hover:text-blue-700 transition shrink-0"
-                            >
-                              <Pencil size={comfortMode ? 14 : 11}/>
-                            </button>
-                          </div>
-                        )}
-
-                        {/* Customer & SLA Row */}
-                        <div className={`flex items-center justify-between ${comfortMode ? 'text-xs sm:text-[13px] py-2 mb-2.5' : 'text-[10px] py-1 mb-1.5'} text-gray-500 border-t border-gray-100/80`}>
-                          <div className={`truncate min-w-0 ${comfortMode ? 'max-w-[240px]' : 'max-w-[170px] max-md:max-w-none'}`}>
-                            <span className={`font-black ${comfortMode ? 'text-gray-900 text-[13px]' : 'text-gray-700 text-[10px]'}`}>{ticket.userName || 'Pelanggan'}</span>
-                            {ticket.phone && <span className={`${comfortMode ? 'text-gray-500 font-semibold text-xs' : 'text-gray-400 font-medium text-[10px]'}`}> • {ticket.phone}</span>}
-                          </div>
-                          {(() => {
-                            const sla = getSLAInfo(ticket);
-                            return sla.total ? (
-                              <span className={`${comfortMode ? 'text-[10px] px-2.5 py-1' : 'text-[8px] px-1.5 py-0.5'} font-bold rounded border shrink-0 ${sla.totalClass}`}>
-                                ⏱ {sla.total}
+                        {/* High-signal critical flags ONLY (max 1 row, airy) */}
+                        {(ticket.isWarranty || ticket.isPriority || ticket.unitOrigin === 'LN' || ticket.isExchange || ticket.voidCheck || ticket.status === 'Void' || ticket.partDiscontinued || isPartApprovalPending(ticket)) && (
+                          <div className="flex flex-wrap items-center gap-1 mt-2">
+                            {ticket.isWarranty && <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold">Garansi</span>}
+                            {!ticket.isWarranty && ticket.isPriority && <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">Prioritas</span>}
+                            {ticket.unitOrigin === 'LN' && <span className="px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 border border-orange-200 text-[10px] font-bold">LN</span>}
+                            {ticket.isExchange && <span className="px-1.5 py-0.5 rounded bg-amber-500 text-white text-[10px] font-bold">Tukar Baru</span>}
+                            {(ticket.voidCheck || ticket.status === 'Void') && <span className="px-1.5 py-0.5 rounded bg-slate-800 text-white text-[10px] font-bold">VOID</span>}
+                            {ticket.partDiscontinued && <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold">DISCONT</span>}
+                            {isPartApprovalPending(ticket) && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                                {ticket.partApproval?.status === 'OUT_OF_STOCK' ? 'Part Kosong' : 'Tunggu ACC Gudang'}
                               </span>
-                            ) : null;
-                          })()}
-                        </div>
+                            )}
+                          </div>
+                        )}
 
-                        {/* Action Buttons & Quick Chat Button */}
-                        <div className="flex items-center max-md:items-start gap-2 pt-0.5">
+                        {!comfortMode && (ticket.techNotes || ticket.issueSummary) && (
+                          <p className="text-[11px] text-gray-500 line-clamp-1 mt-2 leading-snug">
+                            {ticket.techNotes ? `Catatan: ${ticket.techNotes}` : ticket.issueSummary}
+                          </p>
+                        )}
+
+                        {/* Tier 3: Clean Transparent SLA Bar */}
+                        {sla.show && (
+                          <div
+                            title={sla.tooltip}
+                            className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1 mt-2.5 ${comfortMode ? 'text-xs' : 'text-[10px]'} ${sla.barClass}`}
+                          >
+                            <span className="font-semibold truncate">⏱ {sla.elapsedLabel}</span>
+                            {sla.targetLabel && <span className="font-bold shrink-0">{sla.targetLabel}</span>}
+                          </div>
+                        )}
+
+                        {/* Footer: ONE primary Proses/Ambil action + clean Chat icon */}
+                        <div className="flex items-center gap-2 mt-3 pt-2.5 border-t border-gray-100">
                           <div className="flex-1 min-w-0">
                             {renderActionButtons(ticket, false, comfortMode)}
                           </div>
                           {ticket.ticketType !== 'INTERNAL_STOCK_REPAIR' && (
                             <button
                               type="button"
-                              onClick={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                setQuickChatTicket(ticket);
-                              }}
-                              title={isUnread ? 'Ada chat baru! Klik untuk membalas' : isWaitingReply ? 'Sudah dibaca tapi belum dijawab! Klik untuk membalas' : 'Buka Quick Chat'}
-                              className={`${comfortMode ? 'h-11 px-4 text-xs font-black' : 'h-8 max-md:h-11 max-md:w-11 px-2.5 text-[10px]'} rounded-xl font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition shrink-0
-                                ${isUnread 
-                                  ? 'bg-rose-500 text-white hover:bg-rose-600 shadow-xs' 
+                              onClick={(e) => { e.preventDefault(); e.stopPropagation(); setQuickChatTicket(ticket); }}
+                              title={isUnread ? 'Ada chat baru!' : isWaitingReply ? 'Belum dijawab' : 'Buka Chat'}
+                              className={`${comfortMode ? 'h-10 w-10' : 'h-8 w-8'} rounded-xl flex items-center justify-center transition shrink-0 ${
+                                isUnread
+                                  ? 'bg-rose-500 text-white hover:bg-rose-600'
                                   : isWaitingReply
-                                    ? 'bg-amber-500 text-white hover:bg-amber-600 shadow-xs'
-                                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200 hover:text-black'}`}
+                                  ? 'bg-amber-500 text-white hover:bg-amber-600'
+                                  : 'bg-gray-100 text-gray-500 hover:bg-gray-200 hover:text-black'
+                              }`}
                             >
-                              <MessageSquare size={comfortMode ? 16 : 13} />
-                              <span className="hidden sm:inline">{isUnread ? 'Balas' : isWaitingReply ? 'Jawab' : 'Chat'}</span>
+                              <MessageSquare size={comfortMode ? 16 : 14} />
                             </button>
                           )}
                         </div>
@@ -2026,16 +1878,16 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                       <button
                         type="button"
                         onClick={() => setColumnCardLimits(prev => ({ ...prev, [col.id]: (prev[col.id] || INITIAL_COL_LIMIT) + 10 }))}
-                        className="w-full py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-gray-700 hover:text-black border border-slate-200 text-[10px] font-black uppercase tracking-wider transition-all flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer active:scale-[0.99]"
+                        className="w-full py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-gray-700 hover:text-black border border-slate-200 text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer active:scale-[0.99]"
                       >
                         <span>+10 Tiket Lagi</span>
-                        <span className="text-[9px] text-gray-400 font-bold">({remainingCount} tersisa)</span>
+                        <span className="text-[10px] text-gray-400 font-bold">({remainingCount} tersisa)</span>
                       </button>
-                      <p className="text-[8px] text-gray-400 mt-1 font-medium">Scroll ke bawah untuk memuat otomatis</p>
+                      <p className="text-[10px] text-gray-400 mt-1 font-medium">Scroll ke bawah untuk memuat otomatis</p>
                     </div>
                   )}
                   {!hasMore && columnTickets.length > INITIAL_COL_LIMIT && (
-                    <div className="py-2 text-center text-[9px] text-gray-400 font-bold uppercase tracking-wider">
+                    <div className="py-2 text-center text-xs text-gray-400 font-bold">
                       Semua {columnTickets.length} tiket telah dimuat ✓
                     </div>
                   )}
@@ -2048,7 +1900,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
 
       {viewMode === 'list' && (
         <div className="bg-white rounded-[2rem] max-md:rounded-none border border-gray-100 max-md:border-x-0 max-md:border-b-0 shadow-[0_8px_30px_rgb(0,0,0,0.04)] max-md:shadow-none flex-1 min-h-0 overflow-hidden flex flex-col">
-          <div className="hidden lg:grid grid-cols-12 gap-4 px-6 py-4 bg-gray-50 border-b border-gray-100 text-[10px] font-black uppercase tracking-widest text-gray-400 sticky top-0 z-10">
+          <div className="hidden lg:grid grid-cols-12 gap-4 px-6 py-4 bg-gray-50 border-b border-gray-100 text-xs font-bold text-gray-400 sticky top-0 z-10">
              <div className="col-span-2">Ticket ID & Waktu</div>
              <div className="col-span-2">Pelanggan</div>
              <div className="col-span-3">Perangkat & Keluhan</div>
@@ -2060,7 +1912,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
             {paginatedTickets.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-center py-20">
                  <Wrench size={48} className="text-gray-200 mb-4"/>
-                 <h3 className="text-sm font-extrabold text-gray-400 uppercase tracking-widest">Tidak ada tiket</h3>
+                 <h3 className="text-sm font-bold text-gray-400 uppercase tracking-widest">Tidak ada tiket</h3>
               </div>
             ) : (
               paginatedTickets.map(ticket => {
@@ -2069,8 +1921,8 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                   <div key={ticket.id} className="flex flex-col lg:grid lg:grid-cols-12 gap-4 items-start lg:items-center px-6 max-md:px-4 py-3.5 max-md:gap-2.5 border-b border-gray-50 transition-colors hover:bg-gray-50/80 group">
                     <div className="lg:col-span-2 w-full">
                        <div className="flex items-center gap-2 mb-1">
-                          <span className="text-[10px] font-black text-black uppercase tracking-widest">{ticket.id.slice(0,14)}</span>
-                          <button
+                          <span className="text-xs font-bold text-black">{ticket.id.slice(0,14)}</span>
+                          <button aria-label="Lihat detail tiket"
                             type="button"
                             onClick={(e) => { e.preventDefault(); setDetailTicket(ticket); }}
                             title="Lihat detail tiket"
@@ -2079,19 +1931,20 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                             <Info size={12} />
                           </button>
                        </div>
-                       <span className="text-[9px] font-bold text-gray-400 uppercase tracking-widest flex items-center gap-1 mb-1"><Clock size={10}/> {getTimeLabel(ticket.updatedAt)}</span>
+                       <span className="text-xs font-bold text-gray-400 flex items-center gap-1 mb-1"><Clock size={10}/> {getTimeLabel(ticket.updatedAt)}</span>
                        {(() => { const sla = getSLAInfo(ticket); const check = getCheckPhaseInfo(ticket); return (
-                         <div className="flex flex-wrap gap-1">
-                           {sla.total && <span className={`text-[7px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded border ${sla.totalClass}`}>⏱ {sla.total}</span>}
-                           {sla.tech && <span className={`text-[7px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded border ${sla.techClass}`}>🔧 {sla.tech}</span>}
-                           {check && <span className={`text-[7px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded border ${check.cls}`}>🔍 {check.label}</span>}
+                         <div className="flex flex-wrap gap-1" title={sla.tooltip}>
+                           {sla.total && <span className={`text-xs font-bold px-1.5 py-0.5 rounded border ${sla.totalClass}`}>⏱ {sla.total}</span>}
+                           {sla.tech && <span className={`text-xs font-bold px-1.5 py-0.5 rounded border ${sla.techClass}`}>🔧 {sla.tech}</span>}
+                           {sla.targetLabel && <span className={`text-xs font-bold px-1.5 py-0.5 rounded border ${sla.targetBadgeClass}`}>{sla.targetLabel}</span>}
+                           {check && <span className={`text-xs font-bold px-1.5 py-0.5 rounded border ${check.cls}`}>🔍 {check.label}</span>}
                          </div>
                        ); })()}
                     </div>
 
                     <div className="lg:col-span-2 w-full">
-                       <p className="text-[11px] font-bold uppercase tracking-widest text-gray-800 line-clamp-1 mb-0.5">{ticket.userName || 'Pelanggan'}</p>
-                       {ticket.phone && <p className="text-[9px] font-semibold text-gray-400 mb-1.5">📞 {ticket.phone}</p>}
+                       <p className="text-xs font-bold text-gray-800 line-clamp-1 mb-0.5">{ticket.userName || 'Pelanggan'}</p>
+                       {ticket.phone && <p className="text-[10px] font-semibold text-gray-400 mb-1.5">📞 {ticket.phone}</p>}
                        <button 
                          type="button" 
                          onClick={(e) => { 
@@ -2099,7 +1952,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                            e.stopPropagation(); 
                            setQuickChatTicket(ticket); 
                          }} 
-                         className={`text-[10px] font-bold uppercase tracking-widest flex items-center gap-1 transition ${ticket.unreadAdmin ? 'text-red-500 hover:text-red-600 font-black' : 'text-blue-500 hover:text-blue-700'}`}
+                         className={`text-xs font-bold flex items-center gap-1 transition ${ticket.unreadAdmin ? 'text-red-500 hover:text-red-600 font-bold' : 'text-blue-500 hover:text-blue-700'}`}
                        >
                          <MessageSquare size={12} />
                          {ticket.unreadAdmin ? 'Chat Baru' : 'Quick Chat'}
@@ -2108,38 +1961,38 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
 
                     <div className="lg:col-span-3 w-full">
                        <div className="flex flex-col gap-0.5 mb-0.5">
-                          <p className="text-xs font-black text-black line-clamp-1">{ticket.productName}</p>
+                          <p className="text-xs font-bold text-black line-clamp-1">{ticket.productName}</p>
                           <p className="text-[10px] font-mono text-gray-500">
                             SN: <span className="font-bold text-gray-700">{ticket.serialNumber && ticket.serialNumber !== '-' ? ticket.serialNumber : (ticket.snReference?.sn || '—')}</span>
                           </p>
                             <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-                              {ticket.brand && <span className="text-[8px] font-bold text-gray-500 uppercase bg-gray-100 px-1.5 py-0.5 rounded">{ticket.brand}</span>}
-                              {ticket.unitOrigin === 'LN' && <span className="text-[8px] font-bold text-orange-600 uppercase bg-orange-50 border border-orange-200 px-1.5 py-0.5 rounded">🌏 LN</span>}
-                              {ticket.location && <span className="text-[8px] font-bold text-blue-500 uppercase bg-blue-50 px-1.5 py-0.5 rounded flex items-center gap-0.5">📍 {getStoreName(ticket.location)}</span>}
-                              {ticket.isWarranty && <span className="bg-amber-50 text-amber-600 px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-widest border border-amber-200 flex items-center gap-1"><ShieldAlert size={8}/> PRIORITAS GARANSI</span>}
-                              {!ticket.isWarranty && ticket.isPriority && <span className="bg-red-50 text-red-600 px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-widest border border-red-100 flex items-center gap-1"><Flame size={8}/></span>}
-                              {isPartApprovalPending(ticket) && <span className="bg-amber-50 text-amber-700 px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-widest border border-amber-200">{ticket.partApproval?.status === 'OUT_OF_STOCK' ? 'Part Kosong' : 'Tunggu ACC Part'}</span>}
-                              {ticket.costStatus === 'Approved' && <span className="bg-emerald-100 text-emerald-800 border border-emerald-300 px-1.5 py-0.5 rounded text-[7px] font-black uppercase">✅ DI-ACC</span>}
-                              {(ticket.costStatus === 'Awaiting Approval' || ticket.status === 'Waiting Approval') && <span className="bg-amber-100 text-amber-800 border border-amber-300 px-1.5 py-0.5 rounded text-[7px] font-black uppercase">⏳ MENUNGGU ACC</span>}
-                              {(ticket.costStatus === 'Rejected' || ticket.status === 'Waiting Cancel') && <span className="bg-red-100 text-red-800 border border-red-300 px-1.5 py-0.5 rounded text-[7px] font-black uppercase">❌ DITOLAK</span>}
-                              {ticket.costStatus === 'Needs Pricing' && <span className="bg-purple-100 text-purple-800 border border-purple-300 px-1.5 py-0.5 rounded text-[7px] font-black uppercase">⚡ BUTUH HARGA</span>}
+                              {ticket.brand && <span className="text-xs font-bold text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded">{ticket.brand}</span>}
+                              {ticket.unitOrigin === 'LN' && <span className="text-xs font-bold text-orange-600 bg-orange-50 border border-orange-200 px-1.5 py-0.5 rounded">🌏 LN</span>}
+                              {ticket.location && <span className="text-xs font-bold text-blue-500 bg-blue-50 px-1.5 py-0.5 rounded flex items-center gap-0.5">📍 {getStoreName(ticket.location)}</span>}
+                              {ticket.isWarranty && <span className="bg-amber-50 text-amber-600 px-1.5 py-0.5 rounded text-xs font-bold border border-amber-200 flex items-center gap-1"><ShieldAlert size={8}/> PRIORITAS GARANSI</span>}
+                              {!ticket.isWarranty && ticket.isPriority && <span className="bg-red-50 text-red-600 px-1.5 py-0.5 rounded text-xs font-bold border border-red-100 flex items-center gap-1"><Flame size={8}/></span>}
+                              {isPartApprovalPending(ticket) && <span className="bg-amber-50 text-amber-700 px-1.5 py-0.5 rounded text-xs font-bold border border-amber-200">{ticket.partApproval?.status === 'OUT_OF_STOCK' ? 'Part Kosong' : 'Tunggu ACC Part'}</span>}
+                              {ticket.costStatus === 'Approved' && <span className="bg-emerald-100 text-emerald-800 border border-emerald-300 px-1.5 py-0.5 rounded text-xs font-bold">✅ DI-ACC</span>}
+                              {(ticket.costStatus === 'Awaiting Approval' || ticket.status === 'Waiting Approval') && <span className="bg-amber-100 text-amber-800 border border-amber-300 px-1.5 py-0.5 rounded text-xs font-bold">⏳ MENUNGGU ACC</span>}
+                              {(ticket.costStatus === 'Rejected' || ticket.status === 'Waiting Cancel') && <span className="bg-red-100 text-red-800 border border-red-300 px-1.5 py-0.5 rounded text-xs font-bold">❌ DITOLAK</span>}
+                              {ticket.costStatus === 'Needs Pricing' && <span className="bg-purple-100 text-purple-800 border border-purple-300 px-1.5 py-0.5 rounded text-xs font-bold">⚡ BUTUH HARGA</span>}
                            </div>
                        </div>
                        <p className="text-[10px] text-gray-500 line-clamp-1 font-medium mt-1">{ticket.issueSummary}</p>
                     </div>
 
                     <div className="lg:col-span-2 w-full flex flex-col gap-1 items-start">
-                       <span className={`text-[9px] font-extrabold uppercase tracking-widest px-2.5 py-1.5 rounded-md border w-max ${getStatusBadge(ticket.status)}`}>{ticket.status}</span>
+                       <span className={`text-xs font-bold px-2.5 py-1.5 rounded-md border w-max ${getStatusBadge(ticket.status, ticket)}`}>{ticket.status}</span>
                        {!ticket.agentEmail ? (
-                         <span className="text-[8px] font-bold uppercase tracking-widest text-orange-500">Menunggu Diambil</span>
+                         <span className="text-xs font-bold text-orange-500">Menunggu Diambil</span>
                        ) : (
-                         <span className={`text-[8px] font-bold uppercase tracking-widest ${isMine ? 'text-indigo-600' : 'text-gray-400'}`}>Oleh: {ticket.agentName || ticket.agentEmail.split('@')[0]}</span>
+                         <span className={`text-xs font-bold ${isMine ? 'text-indigo-600' : 'text-gray-400'}`}>Oleh: {ticket.agentName || ticket.agentEmail.split('@')[0]}</span>
                        )}
                        {isMine && ticket.techNotes && (
                          <button
                            type="button"
                            onClick={(e) => { e.preventDefault(); setReportModal({ isOpen: true, ticketId: ticket.id, techNotes: ticket.techNotes || '', isEditMode: true, parts: ticket.neededSpareparts || [] }); }}
-                           className="text-[8px] font-bold uppercase tracking-widest text-blue-500 hover:text-blue-700 transition flex items-center gap-1"
+                           className="text-xs font-bold text-blue-500 hover:text-blue-700 transition flex items-center gap-1"
                          >
                            <Pencil size={9}/> Edit Catatan
                          </button>
@@ -2157,14 +2010,14 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
 
           {totalPages > 1 && (
             <div className="px-6 py-4 bg-white border-t border-gray-100 flex items-center justify-between shrink-0">
-               <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">
+               <p className="text-xs font-bold text-gray-400">
                  Halaman {currentPage} dari {totalPages} <span className="lowercase normal-case mx-1 font-medium">({sortedListTickets.length} tiket)</span>
                </p>
                <div className="flex items-center gap-2">
-                  <button onClick={() => setCurrentPage(p => Math.max(1, p - 1))} disabled={currentPage === 1} className="p-2 border border-gray-200 rounded-lg text-gray-500 hover:bg-gray-50 hover:text-black disabled:opacity-30 transition">
+                  <button aria-label="Sebelumnya" onClick={() => setCurrentPage(p => Math.max(1, p - 1))} disabled={currentPage === 1} className="p-2 border border-gray-200 rounded-lg text-gray-500 hover:bg-gray-50 hover:text-black disabled:opacity-30 transition">
                      <ChevronLeft size={16}/>
                   </button>
-                  <button onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))} disabled={currentPage === totalPages} className="p-2 border border-gray-200 rounded-lg text-gray-500 hover:bg-gray-50 hover:text-black disabled:opacity-30 transition">
+                  <button aria-label="Berikutnya" onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))} disabled={currentPage === totalPages} className="p-2 border border-gray-200 rounded-lg text-gray-500 hover:bg-gray-50 hover:text-black disabled:opacity-30 transition">
                      <ChevronRight size={16}/>
                   </button>
                </div>
@@ -2172,9 +2025,31 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
           )}
         </div>
       )}
+        </>
+      )}
 
-      {detailTicket && <TicketDrawer ticket={detailTicket} agent={agent} initialTab="info" onClose={() => setDetailTicket(null)} />}
-      {quickChatTicket && <TicketDrawer ticket={quickChatTicket} agent={agent} onClose={() => setQuickChatTicket(null)} />}
+      <ColumnGuideModal guide={activeColumnGuide} onClose={() => setActiveColumnGuide(null)} />
+      <ProcessTicketModal
+        ticket={processTicket}
+        agent={agent}
+        workspaceScope="tech"
+        onClose={() => setProcessTicket(null)}
+        onOpenInfo={(tk) => setDetailTicket(tk)}
+        onOpenChat={(tk) => setQuickChatTicket(tk)}
+      />
+      {panelTicket && (
+        <TicketDrawer
+          ticket={panelTicket.ticket}
+          agent={agent}
+          initialTab={panelTicket.tab}
+          onClose={() => setPanelTicket(null)}
+          onOpenProcess={() => {
+            const tk = panelTicket.ticket;
+            setPanelTicket(null);
+            setProcessTicket(tk);
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { dbAdmin } from '@/lib/firebaseAdmin';
+import { dbAdmin, verifyAdminRequest } from '@/lib/firebaseAdmin';
 import { accurateStock } from '@/lib/accurateLink';
 import { orderDocId, postOrderToAccurate } from '@/lib/accurateSales';
 
@@ -8,6 +8,13 @@ import { orderDocId, postOrderToAccurate } from '@/lib/accurateSales';
  * Dipanggil webhook Midtrans (ORDER_PAID, POS langsung selesai) & halaman Orders (SHIPPED/COMPLETED).
  * Isi body hanya dipakai untuk nomor order — data faktur selalu dibaca ulang dari Firestore.
  */
+
+// Panggilan server-ke-server (webhook Midtrans) memakai CRON_SECRET; panggilan dari UI memakai token staf.
+async function isAuthorized(request: Request): Promise<boolean> {
+  const secret = process.env.CRON_SECRET;
+  if (secret && request.headers.get('authorization') === `Bearer ${secret}`) return true;
+  return !!(await verifyAdminRequest(request));
+}
 
 async function isAccurateEnabled(): Promise<boolean> {
   try {
@@ -19,6 +26,7 @@ async function isAccurateEnabled(): Promise<boolean> {
 }
 
 export async function POST(request: Request) {
+  if (!(await isAuthorized(request))) return NextResponse.json({ success: false, error: 'Akses ditolak.' }, { status: 401 });
   try {
     const body = await request.json().catch(() => ({}));
     const orderId = typeof body?.orderId === 'string' ? body.orderId : '';
@@ -33,7 +41,8 @@ export async function POST(request: Request) {
 }
 
 // GET — connection test (called from admin dashboard toggle): baca stok satu barang lewat aplikasi Penawaran.
-export async function GET() {
+export async function GET(request: Request) {
+  if (!(await isAuthorized(request))) return NextResponse.json({ connected: false, reason: 'Akses ditolak.' }, { status: 401 });
   try {
     const enabled = await isAccurateEnabled();
     if (!enabled) {

@@ -335,38 +335,54 @@ export default function WarrantyPage() {
               </div>
             </div>
 
-            <div className="px-6 pb-6">
+            <div className="px-6 pb-6 space-y-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setForm(f => ({ ...f, productName: result.productName || f.productName }));
+                  setShowRegisterForm(true);
+                }}
+                className="w-full flex items-center justify-center gap-2 py-3.5 bg-[#131317] text-white text-xs font-bold uppercase tracking-widest rounded-xl hover:bg-black transition-colors cursor-pointer"
+              >
+                <ShieldCheck size={14} /> Daftarkan Produk &amp; Aktifkan Garansi
+              </button>
               <Link
                 href="/account"
-                className="w-full flex items-center justify-center gap-2 py-3.5 bg-[#131317] text-white text-xs font-bold uppercase tracking-widest rounded-xl hover:bg-black transition-colors"
+                className="w-full flex items-center justify-center gap-2 py-3 border border-gray-200 text-[#131317] text-xs font-bold uppercase tracking-widest rounded-xl hover:border-black transition-colors"
               >
-                <ShieldCheck size={14} /> Daftarkan Produk di Akun Saya
+                Buka Portal Akun Saya
               </Link>
             </div>
           </div>
         )}
 
-        {/* RESULT: NOT FOUND */}
-        {result && !result.found && !submitted && (
-          <div className="border border-gray-200 rounded-2xl overflow-hidden shadow-xl shadow-gray-100/50 animate-in fade-in duration-300">
-            <div className="px-6 py-5 bg-amber-50 border-b border-amber-100 flex items-center gap-4">
-              <div className="w-12 h-12 rounded-full bg-amber-100 flex items-center justify-center">
-                <AlertCircle size={22} className="text-amber-600" />
+        {/* RESULT: NOT FOUND OR REGISTRY REGISTRATION FORM */}
+        {((result && !result.found) || (result?.found && result.source === 'registry' && showRegisterForm)) && !submitted && (
+          <div className={`border border-gray-200 rounded-2xl overflow-hidden shadow-xl shadow-gray-100/50 animate-in fade-in duration-300 ${result?.found ? 'mt-6' : ''}`}>
+            {!result?.found && (
+              <div className="px-6 py-5 bg-amber-50 border-b border-amber-100 flex items-center gap-4">
+                <div className="w-12 h-12 rounded-full bg-amber-100 flex items-center justify-center">
+                  <AlertCircle size={22} className="text-amber-600" />
+                </div>
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-widest text-amber-600">Belum Terdaftar</p>
+                  <h2 className="font-black text-lg text-[#131317]">S/N Tidak Ditemukan</h2>
+                </div>
               </div>
-              <div>
-                <p className="text-xs font-bold uppercase tracking-widest text-amber-600">Belum Terdaftar</p>
-                <h2 className="font-black text-lg text-[#131317]">S/N Tidak Ditemukan</h2>
-              </div>
-            </div>
+            )}
 
             <div className="px-6 py-6">
-              <p className="text-sm text-gray-600 leading-relaxed mb-6">
-                Nomor seri <strong className="font-mono text-[#131317]">{snInput.trim().toUpperCase()}</strong> belum terdaftar di sistem garansi kami.
-                Ini bisa terjadi jika produk dibeli sebelum sistem ini diluncurkan.
-              </p>
-              <p className="text-sm text-gray-600 leading-relaxed mb-6">
-                Daftarkan produk Anda untuk mengaktifkan garansi resmi. Tim kami akan memverifikasi dalam <strong>1–2 hari kerja</strong>.
-              </p>
+              {!result?.found && (
+                <>
+                  <p className="text-sm text-gray-600 leading-relaxed mb-6">
+                    Nomor seri <strong className="font-mono text-[#131317]">{snInput.trim().toUpperCase()}</strong> belum terdaftar di sistem garansi kami.
+                    Ini bisa terjadi jika produk dibeli sebelum sistem ini diluncurkan.
+                  </p>
+                  <p className="text-sm text-gray-600 leading-relaxed mb-6">
+                    Daftarkan produk Anda untuk mengaktifkan garansi resmi. Tim kami akan memverifikasi dalam <strong>1–2 hari kerja</strong>.
+                  </p>
+                </>
+              )}
 
               {!showRegisterForm ? (
                 <button
@@ -459,7 +475,7 @@ export default function WarrantyPage() {
                         )}
                       </div>
                       <div className="sm:col-span-2">
-                        <label className="text-[11px] font-bold uppercase tracking-widest text-gray-400 block mb-1.5">Foto Bukti Pembelian</label>
+                        <label className="text-[11px] font-bold uppercase tracking-widest text-gray-400 block mb-1.5">Foto Bukti Pembelian (Opsional jika hilang)</label>
                         <div
                           onClick={() => fileInputRef.current?.click()}
                           className="border-2 border-dashed border-gray-200 rounded-xl p-6 flex flex-col items-center gap-2 cursor-pointer hover:border-black transition-colors"
@@ -468,7 +484,9 @@ export default function WarrantyPage() {
                           <p className="text-sm font-medium text-gray-500">
                             {proofFile ? proofFile.name : 'Foto struk / nota pembelian'}
                           </p>
-                          <p className="text-[11px] text-gray-400">JPG, PNG, PDF — max 5MB</p>
+                          <p className="text-[11px] text-gray-400 text-center leading-relaxed">
+                            JPG, PNG, PDF — max 5MB · Pembelian Tokopedia/Shopee/Blibli tetap tersimpan di riwayat aplikasi. Bila nota hilang total, registrasi tetap bisa dikirim untuk pengecekan S/N.
+                          </p>
                         </div>
                         <input
                           ref={fileInputRef}

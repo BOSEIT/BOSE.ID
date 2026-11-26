@@ -434,11 +434,11 @@ export default function AdminOrders() {
 
       // Faktur Penjualan Accurate dibuat server dari data order (non-blocking; disapu ulang kalau gagal).
       if (newStatus === 'SHIPPED' || newStatus === 'COMPLETED') {
-        fetch('/api/accurate', {
+        auth.currentUser?.getIdToken().then(token => fetch('/api/accurate', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           body: JSON.stringify({ orderId: selectedOrder.orderId }),
-        }).catch((e) => console.warn('[Accurate] Gagal memicu faktur (akan dicoba ulang otomatis):', e));
+        })).catch((e) => console.warn('[Accurate] Gagal memicu faktur (akan dicoba ulang otomatis):', e));
       }
 
       // [+] FIX: AUTO-REGISTER KE "MY DEVICES" KUSTOMER SAAT ORDER SELESAI

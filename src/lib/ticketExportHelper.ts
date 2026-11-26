@@ -41,7 +41,7 @@ export const getTicketDurationDays = (t: any): number | string => {
   if (isNaN(startDate.getTime())) return '-';
 
   const isDoneOrCancelled = [
-    'Closed', 'Completed', 'Ready to Pickup', 'Ready to Ship',
+    'Closed', 'Completed', 'Void', 'Ready to Pickup', 'Ready to Ship',
     'Shipped to Store', 'Arrived at Store', 'Shipped to Customer'
   ].includes(t.status) || (t.status && t.status.includes('Cancel'));
 
@@ -63,7 +63,7 @@ export const getTicketDurationDays = (t: any): number | string => {
  */
 export const formatTicketForExcel = (t: any, index: number) => {
   const isDone = [
-    'Closed', 'Completed', 'Ready to Pickup', 'Ready to Ship',
+    'Closed', 'Completed', 'Void', 'Ready to Pickup', 'Ready to Ship',
     'Shipped to Store', 'Arrived at Store', 'Shipped to Customer'
   ].includes(t.status);
   const isCancelled = isCancelledTicket(t);
@@ -75,6 +75,8 @@ export const formatTicketForExcel = (t: any, index: number) => {
     statusKategori = 'Dibatalkan (Cancelled)';
   } else if (isCancelled) {
     statusKategori = 'Dibatalkan — Unit Sedang Dikembalikan';
+  } else if (t.status === 'Void' || t.voidCheck) {
+    statusKategori = 'Void (Selesai Tanpa Perbaikan)';
   } else if (['Closed', 'Completed'].includes(t.status)) {
     statusKategori = 'Selesai (Completed/Closed)';
   }

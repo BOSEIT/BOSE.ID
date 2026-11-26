@@ -23,6 +23,18 @@
     {
       "path": "/api/cron/unclaimed-units",
       "schedule": "0 2 * * *"
+    },
+    {
+      "path": "/api/cron/serial-sync",
+      "schedule": "30 22 * * *"
+    },
+    {
+      "path": "/api/cron/gsheet-sync",
+      "schedule": "0 16 * * *"
+    },
+    {
+      "path": "/api/cron/consultation-cleanup",
+      "schedule": "0 3 * * *"
     }
   ]
 }

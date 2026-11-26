@@ -19,7 +19,7 @@ export async function POST(request: Request) {
 
     const executorDoc = await dbAdmin.collection('users').doc(decodedToken.uid).get();
     const executorData = executorDoc.data();
-    if (executorData?.role !== 'SUPERADMIN') {
+    if (executorData?.role !== 'SUPERADMIN' || executorData?.isApproved === false) {
       return NextResponse.json({ error: 'Akses Ditolak! Hanya Superadmin pusat yang memiliki otoritas untuk mereset password akun.' }, { status: 403 });
     }
 
@@ -83,7 +83,7 @@ export async function DELETE(request: Request) {
     // 3. CEK JABATAN SANG PENEKSEKUSI (Hanya Superadmin yang boleh membunuh akun)
     const executorDoc = await dbAdmin.collection('users').doc(decodedToken.uid).get();
     const executorData = executorDoc.data();
-    if (executorData?.role !== 'SUPERADMIN') {
+    if (executorData?.role !== 'SUPERADMIN' || executorData?.isApproved === false) {
       return NextResponse.json({ error: 'Akses Ditolak! Hanya Superadmin pusat yang memiliki otoritas untuk menghapus akun.' }, { status: 403 });
     }
 

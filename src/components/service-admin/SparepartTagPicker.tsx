@@ -75,7 +75,7 @@ export function SearchPickerInput({
               className="w-full text-left px-3 py-2 text-[11px] hover:bg-gray-50 border-b border-gray-50 last:border-b-0 flex flex-col"
             >
               <span className="font-bold text-black">{getLabel(o)}</span>
-              {getSubLabel && <span className="text-[9px] text-gray-400 font-medium">{getSubLabel(o)}</span>}
+              {getSubLabel && <span className="text-[10px] text-gray-400 font-medium">{getSubLabel(o)}</span>}
             </button>
           ))}
         </div>,
@@ -116,7 +116,7 @@ export function SparepartTagPicker({ tags, onChange, spareparts }: {
           {tags.map(t => (
             <span key={t.sparepartId} className="inline-flex items-center gap-1 bg-blue-50 border border-blue-200 text-blue-700 text-[10px] font-bold px-2.5 py-1 rounded-full">
               {t.name}
-              <button type="button" onClick={() => onChange(tags.filter(x => x.sparepartId !== t.sparepartId))} className="hover:text-red-600"><X size={11} /></button>
+              <button aria-label="Tutup" type="button" onClick={() => onChange(tags.filter(x => x.sparepartId !== t.sparepartId))} className="hover:text-red-600"><X size={11} /></button>
             </span>
           ))}
         </div>

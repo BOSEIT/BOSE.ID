@@ -6,13 +6,16 @@ import { db, auth, storage } from '@/lib/firebase';
 import { doc, collection, addDoc, query, orderBy, onSnapshot, serverTimestamp, updateDoc, getDoc } from 'firebase/firestore';
 import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 import { onAuthStateChanged } from 'firebase/auth';
-import { Send, CheckCircle2, ArrowLeft, ShieldCheck, Ban, Paperclip, X, Info, CheckCheck, Headphones, Coffee, Upload, Clock, ChevronDown, Map, Star, Wrench } from 'lucide-react';
+import { Send, CheckCircle2, ArrowLeft, ShieldCheck, Ban, Paperclip, X, Info, CheckCheck, Headphones, Coffee, Upload, Clock, ChevronDown, Map, Star, Wrench, CreditCard, RefreshCw, Store } from 'lucide-react';
 import { PremiumAlert, PremiumConfirm } from '@/lib/premiumAlert';
 import CostApprovalPopup from '@/components/CostApprovalPopup';
-import { ensureSession, grantTicketAccess } from '@/lib/ticketAccess';
+import { FormattedChatText } from '@/components/FormattedChatText';
+import { authHeaders, ensureSession, grantTicketAccess } from '@/lib/ticketAccess';
+import { billedRepairAmount, isCancelledTicket } from '@/lib/serviceBilling';
 import { useChatFocusStore } from '@/store/chatFocus';
 import { UNCLAIMED_DAYS, needsCustomerPolicyResponse, unclaimedPolicyHandover, unclaimedPolicyText, isReadyForPickup, pickupReadySince, unclaimedDeadline, unclaimedDaysLeft, isUnclaimedOverdue, formatDateID, formatDeadlineID } from '@/lib/unclaimedPolicy';
 import { processMediaForUpload, isVideoUrl } from '@/lib/mediaCompressor';
+import { isDokuClientEnabled } from '@/lib/dokuConfig';
 
 export type ServiceBrand = 'Bose' | 'Breville';
 
@@ -77,6 +80,15 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
   const [shippingFile, setShippingFile] = useState<File | null>(null);
   const [isUploadingShipping, setIsUploadingShipping] = useState(false);
 
+  // DOKU Payment States
+  const dokuEnabled = isDokuClientEnabled();
+  const [dokuActionBusy, setDokuActionBusy] = useState<'pay' | 'status' | 'switch' | null>(null);
+  const dokuReturnCheckedRef = useRef<string | null>(null);
+  // Push-to-human states saat jawaban bot dirasa masih kurang
+  const [pushHumanOpen, setPushHumanOpen] = useState(false);
+  const [pushHumanBusy, setPushHumanBusy] = useState(false);
+  const [reconsulting, setReconsulting] = useState(false);
+
   // Ruang chat ini full-screen — Header situs sengaja nggak ditampilkan biar
   // lega, muncul lagi otomatis begitu customer pindah ke halaman lain.
   useEffect(() => {
@@ -85,7 +97,12 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
   }, []);
 
   useEffect(() => {
-    const savedPin = localStorage.getItem(SAVED_PIN_KEY);
+    const urlParams = new URLSearchParams(window.location.search);
+    const queryPin = urlParams.get('pin')?.trim();
+    if (queryPin) {
+      localStorage.setItem(SAVED_PIN_KEY, queryPin);
+    }
+    const savedPin = queryPin || localStorage.getItem(SAVED_PIN_KEY);
     if (!savedPin) {
       router.push(basePath);
       return;
@@ -118,6 +135,54 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
       unsubSettings();
     };
   }, [id, router, basePath]);
+
+  // Saat kembali dari halaman pembayaran DOKU (?doku=return) atau ada sesi pending, cek status otomatis sekali.
+  useEffect(() => {
+    if (!dokuEnabled) return;
+    if (!ticket?.id || accessFor !== id) return;
+    if (ticket.paymentConfirmed) return;
+    const urlParams = new URLSearchParams(window.location.search);
+    const dokuParam = urlParams.get('doku');
+    const hasPendingDoku = Boolean(ticket.dokuPayment?.invoiceNumber && ticket.dokuPayment?.status === 'PENDING');
+    if (dokuParam !== 'return' && !hasPendingDoku) return;
+
+    const checkKey = `${ticket.id}:${ticket.dokuPayment?.invoiceNumber || 'return'}`;
+    if (dokuReturnCheckedRef.current === checkKey) return;
+    dokuReturnCheckedRef.current = checkKey;
+
+    const pin = ticket.trackingPin || localStorage.getItem(SAVED_PIN_KEY) || '';
+    (async () => {
+      try {
+        const res = await fetch('/api/service/doku/status', {
+          method: 'POST',
+          headers: await authHeaders(),
+          body: JSON.stringify({ ticketId: ticket.id, pin }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (dokuParam) {
+          urlParams.delete('doku');
+          urlParams.delete('inv');
+          const qs = urlParams.toString();
+          window.history.replaceState({}, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
+        }
+        if (res.ok && data.paid) {
+          PremiumAlert.fire({
+            title: 'Pembayaran Lunas!',
+            text: `Pembayaran sebesar Rp ${Number(data.paymentConfirmedAmount || 0).toLocaleString('id-ID')} via ${data.paymentMethod || 'DOKU'} telah terverifikasi.`,
+            icon: 'success',
+          });
+        } else if (dokuParam === 'return') {
+          PremiumAlert.fire({
+            title: 'Menunggu Konfirmasi Pembayaran',
+            text: 'Jika Anda sudah menyelesaikan pembayaran di DOKU, tekan tombol "Cek Status" beberapa detik lagi.',
+            icon: 'info',
+          });
+        }
+      } catch {
+        // abaikan gangguan sementara saat return check
+      }
+    })();
+  }, [ticket?.id, ticket?.paymentConfirmed, ticket?.dokuPayment?.invoiceNumber, ticket?.dokuPayment?.status, ticket?.trackingPin, accessFor, id]);
 
   useEffect(() => {
     if (accessFor !== id) return;
@@ -254,9 +319,32 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
           ticketId: id,
           pin,
           action: 'message_meta',
+          isMedia: Boolean(fileUrl),
           lastMessage: fileUrl ? mediaLabel : finalMessage,
         }),
       }).catch(() => {});
+
+      // Bot Service (gratis, rule-based): bantu jawab cepat di semua tahap aktif jika customer belum push minta staf & staf belum balas <30 menit
+      if (!fileUrl && !ticket?.humanRequested && ticket?.status && !['Closed', 'Cancelled', 'Void'].includes(ticket.status)) {
+        const humanMsgs = messages.filter(
+          m => m.isAdmin === true && !m.isSystem && !m.isBot && m.senderId !== 'bot' && m.senderId !== 'system'
+        );
+        const lastHumanTs = humanMsgs.length ? humanMsgs[humanMsgs.length - 1]?.createdAt : null;
+        const lastHumanMs = typeof lastHumanTs?.toMillis === 'function' ? lastHumanTs.toMillis() : (lastHumanTs?.seconds ? lastHumanTs.seconds * 1000 : 0);
+        const humanActiveRecently = lastHumanMs > 0 && Date.now() - lastHumanMs < 30 * 60 * 1000;
+        if (!humanActiveRecently) {
+          fetch('/api/service/consultation-bot', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              ticketId: id,
+              pin,
+              mode: 'reply',
+              message: finalMessage,
+            }),
+          }).catch(() => {});
+        }
+      }
 
       // Auto-Reply toko lagi tutup — cuma sekali per "sesi nunggu", jangan spam tiap
       // pesan pelanggan. Skip kalau pesan TERAKHIR di chat ini udah auto-reply yang sama.
@@ -437,14 +525,163 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
     PremiumAlert.fire({ title: 'Ditolak', text: 'Tiket diteruskan ke tim untuk dibatalkan.', icon: 'info' });
   };
 
+  const handleReconsult = async () => {
+    if (!ticket?.id || reconsulting) return;
+    setReconsulting(true);
+    try {
+      const pin = ticket.trackingPin || localStorage.getItem(SAVED_PIN_KEY) || '';
+      const res = await fetch('/api/service/reconsult', {
+        method: 'POST',
+        headers: await authHeaders(),
+        body: JSON.stringify({ ticketId: ticket.id, pin }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ticketId) {
+        throw new Error(data.error || 'Gagal membuka konsultasi ulang.');
+      }
+      if (data.pin) localStorage.setItem(SAVED_PIN_KEY, data.pin);
+      router.push(ticketPath(data.brand, data.ticketId));
+    } catch (err: any) {
+      PremiumAlert.fire({
+        title: 'Gagal',
+        text: err?.message || 'Tidak dapat membuka konsultasi ulang.',
+        icon: 'error',
+      });
+    } finally {
+      setReconsulting(false);
+    }
+  };
+
+  const handlePayWithDoku = async () => {
+    if (!ticket?.id || dokuActionBusy) return;
+    setDokuActionBusy('pay');
+    try {
+      const pin = ticket.trackingPin || localStorage.getItem(SAVED_PIN_KEY) || '';
+      const res = await fetch('/api/service/doku/checkout', {
+        method: 'POST',
+        headers: await authHeaders(),
+        body: JSON.stringify({ ticketId: ticket.id, pin, mode: 'customer' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 409 && data.alreadyPaid) {
+        PremiumAlert.fire({
+          title: 'Sudah Lunas',
+          text: 'Pembayaran untuk tiket ini sudah diterima & tercatat lunas.',
+          icon: 'success',
+        });
+        return;
+      }
+      if (!res.ok || !data.paymentUrl) {
+        throw new Error(data.error || 'Gagal membuka halaman pembayaran DOKU.');
+      }
+      window.location.href = data.paymentUrl;
+    } catch (err: any) {
+      PremiumAlert.fire({
+        title: 'Gagal Memproses Pembayaran',
+        text: err?.message || 'Tidak dapat terhubung ke DOKU. Silakan coba lagi.',
+        icon: 'error',
+      });
+    } finally {
+      setDokuActionBusy(null);
+    }
+  };
+
+  const handleCheckDokuStatus = async () => {
+    if (!ticket?.id || dokuActionBusy) return;
+    setDokuActionBusy('status');
+    try {
+      const pin = ticket.trackingPin || localStorage.getItem(SAVED_PIN_KEY) || '';
+      const res = await fetch('/api/service/doku/status', {
+        method: 'POST',
+        headers: await authHeaders(),
+        body: JSON.stringify({ ticketId: ticket.id, pin }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Gagal cek status pembayaran.');
+      if (data.paid) {
+        PremiumAlert.fire({
+          title: 'Pembayaran Lunas!',
+          text: `Pembayaran Rp ${Number(data.paymentConfirmedAmount || 0).toLocaleString('id-ID')} via ${data.paymentMethod || 'DOKU'} terverifikasi.`,
+          icon: 'success',
+        });
+      } else if (data.status === 'EXPIRED' || data.status === 'FAILED') {
+        PremiumAlert.fire({
+          title: 'Link Pembayaran Kedaluwarsa',
+          text: 'Sesi DOKU sebelumnya telah kedaluwarsa. Klik "Bayar Sekarang via DOKU" untuk membuat pembayaran baru.',
+          icon: 'info',
+        });
+      } else {
+        PremiumAlert.fire({
+          title: 'Belum Terbayar',
+          text: 'Pembayaran DOKU belum tercatat masuk. Selesaikan pembayaran di halaman DOKU lalu cek lagi.',
+          icon: 'info',
+        });
+      }
+    } catch (err: any) {
+      PremiumAlert.fire({ title: 'Gagal Cek Status', text: err?.message || 'Terjadi kesalahan.', icon: 'error' });
+    } finally {
+      setDokuActionBusy(null);
+    }
+  };
+
+  const handleSwitchToPayAtPickup = async () => {
+    if (!ticket?.id || dokuActionBusy) return;
+    setDokuActionBusy('switch');
+    try {
+      const pin = ticket.trackingPin || localStorage.getItem(SAVED_PIN_KEY) || '';
+      const res = await fetch('/api/service/cost-decision', {
+        method: 'POST',
+        headers: await authHeaders(),
+        body: JSON.stringify({
+          ticketId: ticket.id,
+          pin,
+          action: 'switch_payment_preference',
+          paymentPreference: 'PAY_AT_PICKUP',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Gagal mengubah metode bayar.');
+      PremiumAlert.fire({
+        title: 'Dialihkan ke Bayar di Toko',
+        text: 'Pembayaran akan diselesaikan melalui DOKU saat serah terima unit di toko.',
+        icon: 'success',
+      });
+    } catch (err: any) {
+      PremiumAlert.fire({ title: 'Info', text: err?.message || 'Gagal mengubah opsi bayar.', icon: 'info' });
+    } finally {
+      setDokuActionBusy(null);
+    }
+  };
+
   if (!ticket) return <div className="min-h-screen bg-[#f4f4f5] flex items-center justify-center"><div className="animate-spin border-4 border-black border-t-transparent w-8 h-8 rounded-full"></div></div>;
+
+  const isTicketCancelled = isCancelledTicket(ticket);
+  const totalBill = isTicketCancelled ? Math.max(0, Number(ticket.cancelFee) || 0) : Math.max(0, billedRepairAmount(ticket));
+  const paidAmt =
+    isTicketCancelled && ticket.cancelFeePaid
+      ? totalBill
+      : ticket.paymentConfirmed || ticket.paymentStatus === 'PAID' || ticket.paymentStatus === 'PARTIAL'
+      ? Math.max(0, Number(ticket.paymentConfirmedAmount) || 0)
+      : 0;
+  const outstandingAmt = Math.max(0, totalBill - paidAmt);
+  const isBillPaid = totalBill > 0 && outstandingAmt === 0;
+  const showPaymentSection =
+    totalBill > 0 && (isTicketCancelled ? true : ticket.costStatus === 'Approved');
+  const hasPendingDokuSession = Boolean(ticket.dokuPayment?.invoiceNumber && ticket.dokuPayment?.status === 'PENDING');
 
   const steps = ['Consultation', 'Awaiting Device', 'In Queue', 'On Check', 'Waiting Sparepart', 'In Repair', 'Completed'];
   
+  const isCustomerPendingPart =
+    !isTicketCancelled &&
+    !['Completed', 'Void', 'Closed', 'Cancelled', 'Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store', 'Shipped to Customer'].includes(ticket.status) &&
+    (ticket.status === 'Waiting Sparepart' || !!ticket.partApprovalPending || !!ticket.manualPendingPart);
+
   let currentMappedStatus = ticket.status;
-  if (ticket.status === 'Waiting Approval' || ticket.status === 'Waiting Cancel' || ticket.status === 'Waiting Pricing') currentMappedStatus = 'On Check';
-  else if (ticket.status === 'Approved - Ready to Repair') currentMappedStatus = 'Waiting Sparepart';
-  else if (['Ready to Pickup', 'Cancelled - Pending Payment', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store'].includes(ticket.status)) currentMappedStatus = 'Completed';
+  if (ticket.status === 'Waiting Approval' || ticket.status === 'Waiting Cancel' || ticket.status === 'Waiting Pricing') {
+    currentMappedStatus = (ticket.partApprovalPending || ticket.manualPendingPart) ? 'Waiting Sparepart' : 'On Check';
+  } else if (ticket.status === 'Approved - Ready to Repair') {
+    currentMappedStatus = (ticket.partApprovalPending || ticket.manualPendingPart) ? 'Waiting Sparepart' : 'In Repair';
+  } else if (['Void', 'Ready to Pickup', 'Cancelled - Pending Payment', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store'].includes(ticket.status)) currentMappedStatus = 'Completed';
   else if (ticket.status === 'In Transit to Center') currentMappedStatus = 'Awaiting Device';
   // Teknisi sekarang bisa langsung tandai "Completed" pas lapor diagnosa (unitnya
   // udah dibenerin di tempat), TAPI kalau biaya belum diajukan/di-ACC (costStatus
@@ -531,6 +768,18 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
             </div>
 
             <div className="space-y-5 border-t border-white/10 pt-5">
+              {ticket.previousTicketId && (
+                <div className="bg-white/5 p-3.5 rounded-2xl border border-white/10 flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold text-white/60 uppercase tracking-widest">Konsultasi Lanjutan</span>
+                  <button
+                    type="button"
+                    onClick={() => switchToTicket(ticket.previousTicketId, ticket.trackingPin, ticket.brand)}
+                    className="text-[11px] font-black text-emerald-400 hover:underline font-mono"
+                  >
+                    #{ticket.previousTicketId} →
+                  </button>
+                </div>
+              )}
               <div>
                 <p className="text-[10px] font-bold text-white/50 uppercase tracking-widest mb-2 flex items-center gap-1.5"><Info size={12}/> KELUHAN AWAL</p>
                 <div className="bg-white/5 p-4 rounded-2xl border border-white/10 max-h-32 overflow-y-auto custom-scrollbar">
@@ -547,12 +796,22 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                 </div>
               )}
 
-              {ticket.voidCheck && (
+              {(ticket.voidCheck || ticket.status === 'Void') && (
                 <div className="p-4 rounded-2xl border flex items-center gap-3 backdrop-blur-md bg-white/5 border-white/10">
                   <Ban className="text-gray-400 shrink-0" size={20}/>
                   <div>
                     <p className="text-[9px] font-bold uppercase tracking-widest text-white/50">Status Pengecekan</p>
                     <p className="font-black text-xs mt-0.5 text-white">Tiket Void (Bebas Biaya Perbaikan)</p>
+                  </div>
+                </div>
+              )}
+
+              {ticket.noFaultFound && !ticket.voidCheck && ticket.status !== 'Void' && (
+                <div className="p-4 rounded-2xl border flex items-center gap-3 backdrop-blur-md bg-emerald-500/10 border-emerald-500/20">
+                  <ShieldCheck className="text-emerald-400 shrink-0" size={20}/>
+                  <div>
+                    <p className="text-[9px] font-bold uppercase tracking-widest text-emerald-400/70">Status Pengecekan</p>
+                    <p className="font-black text-xs mt-0.5 text-emerald-300">Unit Aman / Normal Saat Dicek</p>
                   </div>
                 </div>
               )}
@@ -606,11 +865,32 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
           <div className="w-12 h-12 bg-black rounded-full flex items-center justify-center text-white shadow-md"><Map size={18} /></div>
           <div className="text-left">
             <h3 className="text-sm font-black text-black tracking-tight uppercase">Service Progress</h3>
-            <p className="text-[9px] text-gray-500 font-bold uppercase tracking-widest mt-1">Lacak Status Perbaikan</p>
+            <p className="text-[9px] text-gray-500 font-bold uppercase tracking-widest mt-1">
+              {isCustomerPendingPart ? 'Menunggu Ketersediaan Sparepart' : 'Lacak Status Perbaikan'}
+            </p>
           </div>
         </div>
         <ArrowLeft size={16} className="text-gray-400 rotate-180 group-hover:translate-x-1 group-hover:text-black transition-all" />
       </button>
+
+      {isCustomerPendingPart && (
+        <div className="w-full p-5 rounded-[2rem] border bg-amber-50/90 border-amber-200 shadow-[0_8px_30px_rgb(0,0,0,0.04)]">
+          <div className="flex items-center gap-3 mb-2">
+            <div className="w-9 h-9 rounded-full bg-amber-500 text-white flex items-center justify-center shrink-0">
+              <Clock size={16} />
+            </div>
+            <div>
+              <h4 className="text-xs font-black uppercase tracking-wider text-amber-900">Menunggu Sparepart</h4>
+              <p className="text-[10px] font-bold uppercase tracking-widest text-amber-700">
+                {ticket.partApproval?.status === 'OUT_OF_STOCK' ? 'Stok Sparepart Sedang Dipesan' : 'Konfirmasi Ketersediaan Gudang'}
+              </p>
+            </div>
+          </div>
+          <p className="text-[11px] leading-relaxed font-medium text-amber-900/80">
+            Perbaikan unit Anda sementara menunggu kesiapan komponen pengganti dari gudang kami. Kami akan segera melanjutkan pengerjaan dan mengabari Anda begitu sparepart siap.
+          </p>
+        </div>
+      )}
 
       {/* Status Siap Diambil & Hitung Mundur Batas Pengambilan (lib/unclaimedPolicy) */}
       {pickupInfo && (
@@ -696,11 +976,119 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
         </div>
       )}
 
+      {showPaymentSection && (
+        <div
+          className={`w-full p-5 rounded-[2rem] border shadow-[0_8px_30px_rgb(0,0,0,0.05)] ${
+            isBillPaid
+              ? 'bg-emerald-50/90 border-emerald-200'
+              : ticket.paymentPreference === 'PAY_AT_PICKUP'
+              ? 'bg-white/90 border-blue-200'
+              : 'bg-amber-50/90 border-amber-200'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-2 mb-2">
+            <div>
+              <p className="text-[10px] font-black uppercase tracking-widest text-gray-500">
+                {isTicketCancelled ? 'Tagihan Biaya Pengecekan' : 'Status Pembayaran'}
+              </p>
+              <p className="text-lg font-black text-gray-900 mt-0.5 tabular-nums">
+                Rp {totalBill.toLocaleString('id-ID')}
+              </p>
+            </div>
+            <span
+              className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider shrink-0 ${
+                isBillPaid
+                  ? 'bg-emerald-600 text-white'
+                  : ticket.paymentPreference === 'PAY_AT_PICKUP'
+                  ? 'bg-blue-100 text-blue-800'
+                  : 'bg-amber-500 text-white'
+              }`}
+            >
+              {isBillPaid
+                ? 'Lunas'
+                : ticket.paymentPreference === 'PAY_AT_PICKUP'
+                ? 'Bayar di Toko'
+                : 'Belum Lunas'}
+            </span>
+          </div>
+
+          {isBillPaid ? (
+            <div className="space-y-1 text-[11px] text-emerald-800 font-medium">
+              <p>
+                Metode: <b>{ticket.paymentMethod || 'DOKU'}</b>
+              </p>
+              {ticket.dokuPayment?.invoiceNumber && (
+                <p className="font-mono text-[10px] text-emerald-700">
+                  Ref: {ticket.dokuPayment.invoiceNumber}
+                </p>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {paidAmt > 0 && (
+                <p className="text-[11px] text-amber-800 font-semibold">
+                  Sudah dibayar Rp {paidAmt.toLocaleString('id-ID')} · Sisa{' '}
+                  <b>Rp {outstandingAmt.toLocaleString('id-ID')}</b>
+                </p>
+              )}
+              <p className="text-[11px] text-gray-600 leading-relaxed font-medium">
+                {!dokuEnabled
+                  ? 'Pembayaran dilakukan saat pengambilan unit di toko atau melalui konfirmasi dengan tim After Sales kami.'
+                  : ticket.paymentPreference === 'PAY_AT_PICKUP'
+                  ? 'Anda memilih bayar saat pengambilan di toko (via DOKU). Anda juga bisa langsung melunasinya sekarang secara online.'
+                  : 'Selesaikan pembayaran tagihan Anda melalui DOKU (Virtual Account, QRIS, Kartu, atau E-Wallet).'}
+              </p>
+              {dokuEnabled && !['Closed', 'Cancelled'].includes(ticket.status) && (
+                <div className="space-y-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={!!dokuActionBusy}
+                    onClick={handlePayWithDoku}
+                    className="w-full py-2.5 px-4 rounded-xl bg-black text-white text-[10px] font-black uppercase tracking-widest hover:bg-gray-800 transition flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                  >
+                    <CreditCard size={13} />
+                    {dokuActionBusy === 'pay' ? 'Menghubungkan DOKU...' : 'Bayar Sekarang via DOKU'}
+                  </button>
+                  <div className="flex gap-2">
+                    {hasPendingDokuSession && (
+                      <button
+                        type="button"
+                        disabled={!!dokuActionBusy}
+                        onClick={handleCheckDokuStatus}
+                        className="flex-1 py-2 px-3 rounded-xl bg-white border border-gray-200 text-gray-700 text-[10px] font-bold uppercase tracking-wider hover:border-black transition flex items-center justify-center gap-1 disabled:opacity-50 cursor-pointer"
+                      >
+                        <RefreshCw size={11} className={dokuActionBusy === 'status' ? 'animate-spin' : ''} />
+                        Cek Status
+                      </button>
+                    )}
+                    {ticket.paymentPreference !== 'PAY_AT_PICKUP' && (
+                      <button
+                        type="button"
+                        disabled={!!dokuActionBusy}
+                        onClick={handleSwitchToPayAtPickup}
+                        className="flex-1 py-2 px-3 rounded-xl bg-white border border-gray-200 text-gray-600 text-[10px] font-bold hover:border-black transition flex items-center justify-center gap-1 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Store size={11} />
+                        Bayar di Toko
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {ticket.status === 'Cancelled - Pending Payment' && (
         <div className="bg-orange-50/80 backdrop-blur-md p-6 rounded-[2rem] border border-orange-100 text-center">
           <Clock size={32} className="mx-auto mb-3 text-orange-500" />
           <h3 className="text-xs font-black uppercase tracking-widest text-orange-600 mb-2">Menunggu Pembayaran</h3>
-          <p className="text-[11px] font-medium text-orange-500/80">Silakan unggah bukti transfer biaya pengecekan.</p>
+          <p className="text-[11px] font-medium text-orange-700/80">
+            {dokuEnabled
+              ? 'Silakan selesaikan biaya pengecekan via tombol Bayar DOKU di atas atau saat serah terima di toko.'
+              : 'Silakan selesaikan biaya pengecekan saat serah terima unit di toko atau konfirmasi tim kami.'}
+          </p>
         </div>
       )}
     </div>
@@ -886,13 +1274,13 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
               </div>
             </div>
             <div className="text-right flex items-center gap-3">
-               {/* [+] TOMBOL KIRIM UNIT (HANYA MUNCUL SAAT KONSULTASI) */}
-               {ticket.status === 'Consultation' && (
+               {/* [+] TOMBOL KIRIM UNIT / UPLOAD RESI (SAAT KONSULTASI ATAU AWAITING DEVICE TANPA RESI) */}
+               {(ticket.status === 'Consultation' || (ticket.status === 'Awaiting Device' && !ticket.shippingProofUrl)) && (
                  <button onClick={() => setSendDeviceModal(true)} className="hidden md:flex items-center gap-2 bg-black text-white px-4 py-2.5 rounded-xl text-[10px] font-bold uppercase tracking-widest hover:bg-gray-800 transition shadow-md active:scale-95">
-                   <Upload size={14} /> Kirim Unit
+                   <Upload size={14} /> {ticket.status === 'Awaiting Device' ? 'Upload Resi' : 'Kirim Unit'}
                  </button>
                )}
-               {ticket.status === 'Consultation' && (
+               {(ticket.status === 'Consultation' || (ticket.status === 'Awaiting Device' && !ticket.shippingProofUrl)) && (
                  <button onClick={() => setSendDeviceModal(true)} className="md:hidden flex items-center justify-center w-10 h-10 bg-black shadow-sm rounded-full text-white active:scale-95 transition-transform">
                    <Upload size={16} />
                  </button>
@@ -950,6 +1338,53 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
             </div>
           )}
 
+          {/* Banner tagihan aktif di atas chat — pelanggan langsung lihat status lunas/bayar di desktop & mobile */}
+          {showPaymentSection && !isBillPaid && !['Closed', 'Cancelled'].includes(ticket.status) && (
+            <div className="shrink-0 z-20 border-b border-amber-200/80 bg-amber-50/90 px-4 md:px-8 py-2.5 flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+                  <CreditCard size={15} />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-black text-amber-950 truncate">
+                    Tagihan {isTicketCancelled ? 'Biaya Pengecekan' : 'Servis'}: Rp {outstandingAmt.toLocaleString('id-ID')}
+                  </p>
+                  <p className="text-[11px] text-amber-800/80 font-medium truncate">
+                    {!dokuEnabled
+                      ? 'Pembayaran dilakukan saat pengambilan unit atau lewat konfirmasi After Sales'
+                      : ticket.paymentPreference === 'PAY_AT_PICKUP'
+                      ? 'Pilihan: Bayar saat pengambilan di toko (atau bayar online sekarang)'
+                      : 'Menunggu pelunasan pembayaran melalui DOKU'}
+                  </p>
+                </div>
+              </div>
+              {dokuEnabled && (
+                <div className="flex items-center gap-2 shrink-0">
+                  {hasPendingDokuSession && (
+                    <button
+                      type="button"
+                      disabled={!!dokuActionBusy}
+                      onClick={handleCheckDokuStatus}
+                      className="px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-amber-900 text-[11px] font-bold hover:bg-amber-100 transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw size={11} className={dokuActionBusy === 'status' ? 'animate-spin' : ''} />
+                      Cek Status
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={!!dokuActionBusy}
+                    onClick={handlePayWithDoku}
+                    className="px-3.5 py-1.5 rounded-xl bg-black hover:bg-gray-800 text-white text-[11px] font-bold transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-2xs"
+                  >
+                    <CreditCard size={12} />
+                    {dokuActionBusy === 'pay' ? 'Membuka DOKU...' : 'Bayar via DOKU'}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* AREA PESAN: Menggunakan chatContainerRef */}
           <div ref={chatContainerRef} className="flex-1 overflow-y-auto p-4 md:p-8 space-y-6 relative custom-scrollbar">
             <div className="relative z-10 flex flex-col justify-end min-h-full pb-4">
@@ -965,6 +1400,9 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                     <div>
                       <h4 className="text-[10px] font-black text-gray-500 uppercase tracking-[0.2em] mb-1.5">Tahap Konsultasi</h4>
                       <p className="text-[13px] text-[#131317] leading-relaxed font-medium">Tim spesialis kami siap melayani Anda. Diskusikan kendala perangkat secara detail sebelum mengirimkan unit.</p>
+                      <p className="text-[11px] text-gray-500 mt-2 leading-relaxed">
+                        Catatan: jika tidak ada balasan selama <b>5×24 jam</b>, sesi ini otomatis diarsipkan agar antrean tetap rapi — Anda tetap bisa klik <b>Konsultasi Ulang</b> kapan saja.
+                      </p>
                     </div>
                   </div>
                 </div>
@@ -979,7 +1417,11 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                     </div>
                     <div className="w-full">
                       <h4 className="text-[10px] font-black text-gray-400 uppercase tracking-[0.2em] mb-2">Menunggu Unit Fisik</h4>
-                      <p className="text-[13px] text-gray-300 leading-relaxed font-medium mb-6">Bukti resi telah kami terima. Sebagai pengingat, mohon tuliskan ID TIKET eksklusif ini di luar kemasan paket Anda:</p>
+                      <p className="text-[13px] text-gray-300 leading-relaxed font-medium mb-4">
+                        {ticket.shippingProofUrl
+                          ? 'Bukti resi telah kami terima. Sebagai pengingat, mohon tuliskan ID TIKET eksklusif ini di luar kemasan paket Anda:'
+                          : 'Unit Anda ditunggu di Service Center PIK (Ruko Golf Island Blok E No. 181, Senin–Jumat 08.30–12.00 & 13.00–17.00 WIB, Telp 085156864781) atau titip di store resmi terdekat. Mohon tuliskan ID TIKET ini di luar kemasan paket Anda, dan unggah foto resi lewat tombol di atas bila sudah dikirim:'}
+                      </p>
                       <div className="bg-white/10 backdrop-blur-xl px-6 py-4 rounded-2xl border border-white/20 text-center shadow-inner">
                         <p className="text-2xl font-black tracking-[0.3em] text-white select-all">{ticket.id.replace(/-/g, '')}</p>
                       </div>
@@ -1000,7 +1442,26 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                 </div>
               )}
 
-              {messages.map((msg) => {
+              {(() => {
+                const lastBotMsgId = [...messages].reverse().find(m => m.isBot === true)?.id;
+                const handleRequestHuman = async (reason: string) => {
+                  if (pushHumanBusy || ticket?.humanRequested) return;
+                  setPushHumanBusy(true);
+                  try {
+                    const pin = ticket?.trackingPin || localStorage.getItem(SAVED_PIN_KEY) || '';
+                    const res = await fetch('/api/service/cost-decision', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ ticketId: id, pin, action: 'request_human', reason }),
+                    });
+                    if (res.ok) {
+                      setPushHumanOpen(false);
+                    }
+                  } finally {
+                    setPushHumanBusy(false);
+                  }
+                };
+                return messages.map((msg) => {
                 const isSystem = msg.isSystem || msg.senderId === 'system';
                 const mine = user && msg.senderId === user.uid;
 
@@ -1023,7 +1484,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                 return (
                   <div key={msg.id} className={`flex flex-col ${mine ? 'items-end' : 'items-start'} mb-8 group relative z-10`}>
                     <span className={`text-[9px] font-black uppercase tracking-[0.25em] mb-2 mx-4 ${mine ? 'text-gray-400' : 'text-gray-400'}`}>
-                      {msg.isAdmin ? conciergeName : msg.senderName}
+                      {msg.isBot ? `${msg.senderName || conciergeName} · Asisten Otomatis` : msg.isAdmin ? conciergeName : msg.senderName}
                     </span>
                     
                     <div className={`relative max-w-[90%] md:max-w-[75%] px-8 py-6 text-[15px] md:text-[16px] leading-loose font-medium min-w-[150px] transition-transform duration-300 hover:scale-[1.01] ${bubbleStyle}`}>
@@ -1063,7 +1524,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                         );
                       })()}
                       {/* [+] FIX: Tambahkan break-words agar teks yang terlalu panjang otomatis turun ke bawah */}
-                      <p className="whitespace-pre-wrap break-words">{msg.text}</p>
+                      <p className="whitespace-pre-wrap break-words"><FormattedChatText text={msg.text} /></p>
                     </div>
 
                     {/* [+] FIX: Pindahkan tanggal & waktu ke luar bubble chat dan tambahkan format tanggal */}
@@ -1071,16 +1532,77 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                        {msg.createdAt ? new Date(msg.createdAt.toDate ? msg.createdAt.toDate() : msg.createdAt).toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).replace(/\./g, ':') : ''}
                        {mine && <CheckCheck size={14} className="text-gray-400" />}
                     </div>
+
+                    {msg.id === lastBotMsgId && !['Closed', 'Cancelled', 'Void'].includes(ticket.status) && (
+                      <div className="mt-2.5 mx-4 max-w-[90%] md:max-w-[75%]">
+                        {ticket.humanRequested ? (
+                          <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-bold">
+                            <Clock size={12} /> Menunggu balasan tim Service Center (maks. 1×24 jam kerja)
+                          </span>
+                        ) : !pushHumanOpen ? (
+                          <button
+                            type="button"
+                            onClick={() => setPushHumanOpen(true)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white hover:bg-gray-50 border border-gray-200 text-[#131317] text-[11px] font-bold shadow-2xs transition cursor-pointer"
+                          >
+                            Belum terjawab? Minta Staf Balas →
+                          </button>
+                        ) : (
+                          <div className="bg-white border border-gray-200 rounded-2xl p-3 shadow-sm space-y-2">
+                            <div className="flex items-center justify-between gap-3">
+                              <p className="text-[11px] font-bold text-[#131317]">Pilih topik untuk diteruskan ke tim Service Center:</p>
+                              <button type="button" onClick={() => setPushHumanOpen(false)} className="text-[11px] font-bold text-gray-400 hover:text-black">Batal</button>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {['Diagnosa / Kerusakan', 'Biaya / Sparepart', 'Garansi / Invoice', 'Status Unit', 'Pertanyaan Lain'].map((topic) => (
+                                <button
+                                  key={topic}
+                                  type="button"
+                                  disabled={pushHumanBusy}
+                                  onClick={() => handleRequestHuman(topic)}
+                                  className="px-3 py-1.5 rounded-xl bg-gray-100 hover:bg-[#131317] hover:text-white text-[#131317] text-[11px] font-bold transition disabled:opacity-50 cursor-pointer"
+                                >
+                                  {topic}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
-              })}
+              });
+              })()}
               
             </div>
           </div>
 
 {/* INPUT AREA - CLEAN LUXURY FLOATING COMMAND BAR */}
           <div className="shrink-0 p-4 md:p-6 lg:p-8 w-full relative z-20 bg-gradient-to-t from-white via-white/80 to-transparent">
-            
+            {ticket.status === 'Closed' ? (
+              <div className="max-w-3xl mx-auto bg-white border border-gray-200 rounded-[2rem] p-4 sm:p-5 shadow-[0_15px_40px_rgba(0,0,0,0.06)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-black uppercase tracking-wider text-[#131317]">
+                    {ticket.closedReason === 'consultation_expired'
+                      ? 'Sesi Konsultasi Diarsipkan Otomatis'
+                      : 'Sesi Konsultasi Telah Ditutup'}
+                  </p>
+                  <p className="text-[12px] text-gray-500 mt-0.5 leading-snug">
+                    Masih ada pertanyaan atau ingin lanjut servis untuk unit ini? Buka sesi baru tanpa isi form ulang.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={reconsulting}
+                  onClick={handleReconsult}
+                  className="shrink-0 px-5 py-3 rounded-2xl bg-[#131317] hover:bg-black text-white text-xs font-black uppercase tracking-wider transition active:scale-95 disabled:opacity-50 inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <RefreshCw size={14} className={reconsulting ? 'animate-spin' : ''} />
+                  {reconsulting ? 'Membuka Sesi...' : 'Konsultasi Ulang'}
+                </button>
+              </div>
+            ) : (
             <form onSubmit={(e) => sendMessage(e, null)} className="flex items-end gap-3 relative w-full max-w-5xl mx-auto bg-white/90 backdrop-blur-3xl border border-gray-200 p-3 rounded-[2.5rem] shadow-[0_20px_60px_rgba(0,0,0,0.08)] ring-1 ring-black/5">
               {isUploading && (
                 <div className="absolute -top-11 left-6 bg-black text-white text-[11px] font-medium px-4 py-2 rounded-full shadow-xl flex items-center gap-2.5 z-30">
@@ -1132,6 +1654,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                 </button>
               </div>
             </form>
+            )}
           </div>
         </div>
       </div>

@@ -5,7 +5,6 @@ import { PortableText } from '@portabletext/react';
 import { NAV_QUERY } from '@/lib/navQuery';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
-import OurStoryTabs from '@/components/OurStoryTabs';
 import { getSanityClient } from '@/lib/sanityServer';
 
 const POST = `*[_type == "newsPost" && slug.current == $slug && hidden != true][0]{ title, excerpt, publishedAt, category, sourceName, sourceUrl, body, "img": image.asset->url, "alt": image.alt }`;
@@ -48,10 +47,8 @@ export default async function NewsDetail({ params }: { params: Promise<{ slug: s
         </div>
       </section>
 
-      <main className="w-full max-w-[1440px] mx-auto px-[20px] md:px-[70px] pt-[28px] md:pt-[67px] pb-[70px] md:pb-[110px] flex-grow">
-        <OurStoryTabs active="/news" />
-
-        <article className="mt-[40px] md:mt-[70px] mx-auto w-full max-w-[800px]">
+      <main className="w-full max-w-[1440px] mx-auto px-[20px] md:px-[70px] pt-[40px] md:pt-[70px] pb-[70px] md:pb-[110px] flex-grow">
+        <article className="mx-auto w-full max-w-[800px]">
           <h1 className="text-[18px] md:text-[20px] leading-[1.5] font-normal">{post.title}</h1>
           <p className="mt-[14px] pb-[14px] border-b border-[#e5e5e5] text-[12px] text-[rgba(24,24,24,0.55)]">
             {post.category ? `${post.category}  ` : ''}<span className="ml-[6px]">{(post.publishedAt || '').slice(0, 10)}</span>

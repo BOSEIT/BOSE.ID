@@ -557,6 +557,7 @@ export default function CheckoutPage() {
           if (!auth.currentUser) {
             await signInAnonymously(auth);
           }
+          try { localStorage.setItem('bose-last-order', JSON.stringify({ orderId: data.orderId, email: customerEmail })); } catch { /* abaikan */ }
           const docRef = await addDoc(collection(db, "orders"), {
             orderId: data.orderId,
             customerEmail: customerEmail,
@@ -706,10 +707,31 @@ export default function CheckoutPage() {
         </div>
 
         <div className="flex flex-col lg:flex-row gap-[16px] items-start">
-          <div className="flex-1 min-w-0 w-full space-y-[16px]">
+          <div className="flex-1 min-w-0 w-full flex flex-col gap-[16px]">
             
+            {/* METODE: dipilih paling awal supaya tidak perlu scroll melewati form alamat */}
+            <div className="order-1 bg-white p-[20px] md:p-[24px]">
+              <h2 className="text-[20px] md:text-[22px] font-bold mb-[20px]">Metode pengiriman</h2>
+              {/* TOGGLE METHOD */}
+              <div className="flex flex-col sm:flex-row gap-3">
+                <button 
+                  onClick={() => { setDeliveryMethod('DELIVERY'); setSelectedShippingCost(shippingOptions[0]?.cost || 0); }}
+                  className={`flex-1 py-4 px-6 border-2 rounded-xl font-bold text-[14px] transition-all flex items-center justify-center gap-3 ${deliveryMethod === 'DELIVERY' ? 'border-black bg-gray-50' : 'border-gray-200 text-gray-400 hover:border-gray-300'}`}
+                >
+                  <Truck size={18} /> Dikirim ke alamat
+                </button>
+                <button 
+                  onClick={() => { setDeliveryMethod('PICKUP'); setSelectedShippingCost(0); }}
+                  className={`flex-1 py-4 px-6 border-2 rounded-xl font-bold text-[14px] transition-all flex items-center justify-center gap-3 ${deliveryMethod === 'PICKUP' ? 'border-black bg-gray-50' : 'border-gray-200 text-gray-400 hover:border-gray-300'}`}
+                >
+                  <Store size={18} /> Ambil di toko (gratis)
+                </button>
+              </div>
+
+            </div>
+
             {/* STEP 1: SHIPPING ADDRESS */}
-            <div className="bg-white p-[20px] md:p-[24px]">
+            <div className={`bg-white p-[20px] md:p-[24px] ${deliveryMethod === 'PICKUP' ? 'order-3' : 'order-2'}`}>
               <h2 className="text-[20px] md:text-[22px] font-bold mb-[20px] flex items-center gap-3"> Data pengiriman</h2>
               
               {!user ? (
@@ -897,28 +919,12 @@ export default function CheckoutPage() {
             </div>
 
 {/* STEP 2: SHIPPING / PICKUP METHOD */}
-            <div className={`bg-white p-[20px] md:p-[24px] transition-all duration-500 ${deliveryMethod === 'DELIVERY' && !selectedAddress ? 'opacity-40 grayscale pointer-events-none' : 'opacity-100'}`}>
+            <div className={`bg-white p-[20px] md:p-[24px] transition-all duration-500 ${deliveryMethod === 'PICKUP' ? 'order-2' : 'order-3'} ${deliveryMethod === 'DELIVERY' && !selectedAddress ? 'opacity-40 grayscale pointer-events-none' : 'opacity-100'}`}>
               <h2 className="text-[20px] md:text-[22px] font-bold mb-[20px] flex items-center gap-3">
-                Metode pengiriman
+                {deliveryMethod === 'PICKUP' ? 'Pilih toko pengambilan' : 'Pilih layanan pengiriman'}
               </h2>
 
-              {/* TOGGLE METHOD */}
-              <div className="flex gap-4 mb-6">
-                <button 
-                  onClick={() => { setDeliveryMethod('DELIVERY'); setSelectedShippingCost(shippingOptions[0]?.cost || 0); }}
-                  className={`flex-1 py-4 px-6 border-2 rounded-xl font-bold uppercase tracking-widest text-[11px] transition-all flex items-center justify-center gap-3 ${deliveryMethod === 'DELIVERY' ? 'border-black bg-gray-50' : 'border-gray-200 text-gray-400 hover:border-gray-300'}`}
-                >
-                  <Truck size={18} /> Dikirim ke alamat
-                </button>
-                <button 
-                  onClick={() => { setDeliveryMethod('PICKUP'); setSelectedShippingCost(0); }}
-                  className={`flex-1 py-4 px-6 border-2 rounded-xl font-bold uppercase tracking-widest text-[11px] transition-all flex items-center justify-center gap-3 ${deliveryMethod === 'PICKUP' ? 'border-black bg-gray-50' : 'border-gray-200 text-gray-400 hover:border-gray-300'}`}
-                >
-                  <Store size={18} /> Ambil di toko (gratis)
-                </button>
-              </div>
-
-              <div className="bg-white p-6 border border-gray-200 shadow-sm flex flex-col gap-4 rounded-xl">
+              <div className="flex flex-col gap-4">
                 {deliveryMethod === 'DELIVERY' ? (
                   // KONTEN LOGISTIK RAJAONGKIR
                   loadingShipping ? (
@@ -1011,7 +1017,8 @@ export default function CheckoutPage() {
                               <button onClick={() => { setStoreSearch(''); setShowAvailableOnly(false); }} className="underline hover:text-black transition">Reset</button>
                             </p>
                           ) : (
-                            visibleStores.map((store: any) => {
+                            <div className="flex flex-col gap-3 max-h-[60vh] md:max-h-[460px] overflow-y-auto pr-1 -mr-1">
+                            {visibleStores.map((store: any) => {
                               const storeStatus = checkStoreAvailability(store.id);
                               return (
                                 <label
@@ -1043,7 +1050,8 @@ export default function CheckoutPage() {
                                   </div>
                                 </label>
                               );
-                            })
+                            })}
+                            </div>
                           )}
                         </>
                       );

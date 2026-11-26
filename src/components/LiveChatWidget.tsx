@@ -1,18 +1,24 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { MessageCircle, X, Send, ChevronLeft, Search } from 'lucide-react';
+import { MessageCircle, X, Send, ChevronLeft, Search, Wrench, CheckCircle2, ArrowRight } from 'lucide-react';
 import { db, auth } from '@/lib/firebase';
 import {
   collection, addDoc, onSnapshot, orderBy,
-  query, serverTimestamp, doc, updateDoc,
+  query, serverTimestamp, doc, updateDoc, setDoc, getDocs, getDoc, where,
 } from 'firebase/firestore';
-import { signInAnonymously, onAuthStateChanged } from 'firebase/auth';
+import { signInAnonymously, onAuthStateChanged, updateProfile } from 'firebase/auth';
 import { useChatFocusStore } from '@/store/chatFocus';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { DEFAULT_QUICK, type BotReply } from '@/lib/bot/engine';
+import { getProductServiceNotice, SERVICE_CENTER_ADDRESS } from '@/lib/bot/consultationEngine';
+import { FormattedChatText } from '@/components/FormattedChatText';
+import { ensureSession } from '@/lib/ticketAccess';
+import { normalizePhone } from '@/lib/phone';
+import { UNCLAIMED_POLICY_VERSION, unclaimedPolicyShort } from '@/lib/unclaimedPolicy';
 
-type BotMsg = { from: 'bot' | 'user'; text: string; reply?: BotReply };
+type ExtendedBotReply = BotReply & { openService?: boolean };
+type BotMsg = { from: 'bot' | 'user'; text: string; reply?: ExtendedBotReply };
 const BOT_KEY = 'bose_bot_msgs';
 const BOT_HELLO: BotMsg = { from: 'bot', text: 'Halo! 👋 Saya Asisten Bose. Tanyakan harga, warna, stok, promo, garansi, atau pengiriman — atau pilih topik di bawah.', reply: { text: '', quick: DEFAULT_QUICK } };
 
@@ -76,12 +82,34 @@ export default function LiveChatWidget() {
   const isChatFocused = useChatFocusStore((s) => s.isChatFocused);
   const [isOpen, setIsOpen] = useState(false);
   const pathname = usePathname();
+  const router = useRouter();
   const [showGreet, setShowGreet] = useState(false);
-  const [view, setView] = useState<'home' | 'chat' | 'bot'>('home');
+  const [view, setView] = useState<'home' | 'chat' | 'bot' | 'service'>('home');
   const [botMsgs, setBotMsgs] = useState<BotMsg[]>([BOT_HELLO]);
   const [botInput, setBotInput] = useState('');
   const [botBusy, setBotBusy] = useState(false);
   const botEndRef = useRef<HTMLDivElement>(null);
+
+  // State form Ajukan Service langsung di dalam bubble Asisten Bose (triage dulu agar tidak spam tiket)
+  const [srvStep, setSrvStep] = useState<'triage' | 'bot_answer' | 'form'>('triage');
+  const [srvMode, setSrvMode] = useState<'consultation' | 'direct_send'>('consultation');
+  const [srvDelivery, setSrvDelivery] = useState<'courier_pik' | 'dropoff_pik' | 'dropoff_store'>('courier_pik');
+  const [srvBrand, setSrvBrand] = useState<'Bose' | 'Breville'>('Bose');
+  const [srvName, setSrvName] = useState('');
+  const [srvEmail, setSrvEmail] = useState('');
+  const [srvPhone, setSrvPhone] = useState('');
+  const [srvProduct, setSrvProduct] = useState('');
+  const [srvIssue, setSrvIssue] = useState('');
+  const [srvOrigin, setSrvOrigin] = useState<'DN' | 'LN'>('DN');
+  const [srvPolicy, setSrvPolicy] = useState(false);
+  const [srvBusy, setSrvBusy] = useState(false);
+  const [srvError, setSrvError] = useState<string | null>(null);
+  const [srvProducts, setSrvProducts] = useState<string[]>([]);
+  const [srvChat, setSrvChat] = useState<Array<{ from: 'bot' | 'user'; text: string }>>([]);
+  const [srvFollowInput, setSrvFollowInput] = useState('');
+  const [srvPreviewNotice, setSrvPreviewNotice] = useState<{ tone: 'amber' | 'rose'; title: string; message: string } | null>(null);
+  const [srvPreviewBusy, setSrvPreviewBusy] = useState(false);
+  const [srvDone, setSrvDone] = useState<{ ticketId: string; pin: string; brand: 'Bose' | 'Breville'; productName: string; mode: 'consultation' | 'direct_send' } | null>(null);
   // Pengaturan widget (Sanity: Pengaturan Situs → [V2] Widget Live Chat). Live chat dengan staf default MATI → semua ke WhatsApp.
   const [cfg, setCfg] = useState<{ hero?: string; title?: string; welcome?: string; greeting?: string; liveChatEnabled?: boolean }>({});
   const liveOn = cfg.liveChatEnabled === true;
@@ -297,12 +325,249 @@ export default function LiveChatWidget() {
     setBotBusy(true);
     try {
       const r = await fetch('/api/bot', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: text }) });
-      const reply: BotReply = await r.json();
+      const reply: ExtendedBotReply = await r.json();
       setBotMsgs((m) => [...m, { from: 'bot', text: reply.text, reply }]);
     } catch {
       setBotMsgs((m) => [...m, { from: 'bot', text: 'Maaf, koneksi bermasalah. Coba lagi, atau hubungi tim kami via WhatsApp.', reply: { text: '', wa: true } }]);
     } finally {
       setBotBusy(false);
+    }
+  };
+
+  // Prefill data user login & daftar produk saat tab Ajukan Service di widget dibuka
+  useEffect(() => {
+    if (view !== 'service') return;
+    const u = auth.currentUser;
+    if (u && !u.isAnonymous) {
+      if (!srvName && u.displayName) setSrvName(u.displayName);
+      if (!srvEmail && u.email) setSrvEmail(u.email);
+      if (!srvPhone) {
+        getDoc(doc(db, 'users', u.uid)).then(s => {
+          if (s.exists() && s.data()?.mobile) setSrvPhone(String(s.data().mobile));
+        }).catch(() => {});
+      }
+    }
+    if (srvProducts.length === 0) {
+      Promise.all([
+        SANITY_PROJECT
+          ? fetch(`https://${SANITY_PROJECT}.apicdn.sanity.io/v2024-01-01/data/query/${SANITY_DATASET}?query=${encodeURIComponent('*[_type == "product"]{ name }')}`)
+              .then(r => r.json()).then(d => (d?.result || []).map((p: any) => String(p.name || '').trim())).catch(() => [])
+          : Promise.resolve([]),
+        getDocs(query(collection(db, 'service_products'), where('brand', '==', srvBrand)))
+          .then(snap => snap.docs.filter(d => !d.data().isPartBom).map(d => String(d.data().name || '').trim())).catch(() => []),
+      ]).then(([sanityNames, fbNames]) => {
+        const merged = Array.from(new Set([...sanityNames, ...fbNames].filter(Boolean))).sort((a, b) => a.localeCompare(b));
+        setSrvProducts(merged);
+      }).catch(() => {});
+    }
+  }, [view, srvBrand]);
+
+  const openWidgetService = (prefillIssue?: string) => {
+    if (prefillIssue && !srvIssue) setSrvIssue(prefillIssue);
+    setSrvStep('triage');
+    setSrvMode('consultation');
+    setSrvChat([]);
+    setSrvFollowInput('');
+    setSrvPreviewNotice(null);
+    setSrvDone(null);
+    setSrvError(null);
+    setView('service');
+  };
+
+  const runBotTriagePreview = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (srvPreviewBusy) return;
+    if (!srvProduct.trim() || !srvIssue.trim()) {
+      setSrvError('Isi nama perangkat dan keluhan terlebih dahulu.');
+      return;
+    }
+    setSrvError(null);
+    setSrvPreviewBusy(true);
+    try {
+      const res = await fetch('/api/service/bot-preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'initial',
+          brand: srvBrand,
+          productName: srvProduct.trim(),
+          issueSummary: srvIssue.trim(),
+          unitOrigin: srvBrand === 'Bose' ? srvOrigin : 'DN',
+          userName: srvName.trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Gagal memproses panduan');
+      setSrvChat([
+        { from: 'user', text: `${srvProduct.trim()} — ${srvIssue.trim()}` },
+        { from: 'bot', text: data.text },
+      ]);
+      setSrvPreviewNotice(data.notice || null);
+      setSrvStep('bot_answer');
+    } catch (err: any) {
+      setSrvError(err?.message || 'Gagal memuat panduan asisten.');
+    } finally {
+      setSrvPreviewBusy(false);
+    }
+  };
+
+  const sendTriageFollowUp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = srvFollowInput.trim();
+    if (!q || srvPreviewBusy) return;
+    setSrvFollowInput('');
+    setSrvChat(prev => [...prev, { from: 'user', text: q }]);
+    setSrvPreviewBusy(true);
+    try {
+      const res = await fetch('/api/service/bot-preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'reply',
+          brand: srvBrand,
+          productName: srvProduct.trim(),
+          issueSummary: srvIssue.trim(),
+          message: q,
+          unitOrigin: srvBrand === 'Bose' ? srvOrigin : 'DN',
+          userName: srvName.trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data?.text) {
+        setSrvChat(prev => [...prev, { from: 'bot', text: data.text }]);
+      }
+    } finally {
+      setSrvPreviewBusy(false);
+    }
+  };
+
+  const goDirectSendFromTriage = () => {
+    setSrvError(null);
+    setSrvMode('direct_send');
+    setSrvPreviewNotice(getProductServiceNotice(srvProduct.trim(), srvBrand));
+    setSrvStep('form');
+  };
+
+  const submitWidgetService = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (srvBusy) return;
+    if (!srvName.trim() || !srvEmail.trim() || !srvPhone.trim() || !srvProduct.trim() || !srvIssue.trim()) {
+      setSrvError('Lengkapi nama, email, no. WhatsApp, perangkat, dan keluhan terlebih dahulu.');
+      return;
+    }
+    if (!srvPolicy) {
+      setSrvError('Centang persetujuan ketentuan pengambilan unit terlebih dahulu.');
+      return;
+    }
+    setSrvError(null);
+    setSrvBusy(true);
+    try {
+      const currentUser = await ensureSession();
+      if (!currentUser.displayName && srvName.trim()) {
+        await updateProfile(currentUser, { displayName: srvName.trim() }).catch(() => {});
+      }
+
+      const resId = await fetch('/api/service/reserve-ticket-id', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ brand: srvBrand, count: 1 }),
+      });
+      if (!resId.ok) throw new Error('Gagal membuat nomor tiket');
+      const { ids } = await resId.json();
+      const ticketId = ids[0] as string;
+      const pin = Math.floor(100000 + Math.random() * 900000).toString();
+      const conciergeName = srvBrand === 'Breville' ? 'Breville Care' : 'Bose Concierge';
+      const isDirectSend = srvMode === 'direct_send';
+      const deliveryLabel =
+        srvDelivery === 'dropoff_pik'
+          ? 'Antar Langsung ke Service Center PIK'
+          : srvDelivery === 'dropoff_store'
+            ? 'Titip di Store Resmi Bose'
+            : 'Kirim via Kurir ke Service Center PIK';
+
+      await setDoc(doc(db, 'tickets', ticketId), {
+        userId: currentUser.uid,
+        userName: srvName.trim(),
+        userEmail: srvEmail.trim().toLowerCase(),
+        phone: normalizePhone(srvPhone.trim()),
+        productName: srvProduct.trim(),
+        serialNumber: '-',
+        issueSummary: srvIssue.trim(),
+        kelengkapan: '',
+        unitOrigin: srvBrand === 'Bose' ? srvOrigin : 'DN',
+        brand: srvBrand,
+        origin: 'widget_bot',
+        unclaimedPolicyAccepted: true,
+        unclaimedPolicyVersion: UNCLAIMED_POLICY_VERSION,
+        unclaimedPolicyAcceptedVia: 'online_form',
+        trackingPin: pin,
+        status: isDirectSend ? 'Awaiting Device' : 'Consultation',
+        ...(isDirectSend ? { deliveryMethod: srvDelivery } : {}),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        totalCost: 0,
+        unreadAdmin: true,
+        unreadCustomer: true,
+        lastMessage: isDirectSend
+          ? `Langsung Kirim Unit (${deliveryLabel}) via Asisten Bose`
+          : 'Pendaftaran Konsultasi via Asisten Bose',
+      });
+
+      if (isDirectSend) {
+        await addDoc(collection(db, `tickets/${ticketId}/messages`), {
+          text: `📦 Pendaftaran Kirim Unit Tanpa Konsultasi untuk ${srvProduct.trim()} telah dibuat.\n\nMetode Pengiriman: ${deliveryLabel}\n\n📍 Alamat Service Center Resmi:\n${SERVICE_CENTER_ADDRESS}\n\nMohon cantumkan ID Tiket ${ticketId} di paket/catatan pengiriman, lalu klik tombol "Upload Resi" di ruang tiket setelah unit dikirim.\n\nKetentuan: ${unclaimedPolicyShort()}`,
+          senderId: 'system',
+          senderName: conciergeName,
+          isSystem: true,
+          createdAt: serverTimestamp(),
+        });
+      } else {
+        await addDoc(collection(db, `tickets/${ticketId}/messages`), {
+          text: `✨ Halo ${srvName.trim()}! Laporan untuk perangkat ${srvProduct.trim()} Anda telah kami terima.\n\nSaat ini tiket Anda berada di tahap "Konsultasi". Tim kami siap membantu keluhan Anda.\n\nJika Anda ingin mengirimkan unit fisik, gunakan tombol "Kirim Unit" di ruang konsultasi.\n\nKetentuan: ${unclaimedPolicyShort()}`,
+          senderId: 'system',
+          senderName: conciergeName,
+          isSystem: true,
+          createdAt: serverTimestamp(),
+        });
+
+        if (srvChat.length > 0) {
+          for (const msg of srvChat) {
+            await addDoc(collection(db, `tickets/${ticketId}/messages`), {
+              text: msg.text,
+              senderId: msg.from === 'bot' ? 'system-bot' : currentUser.uid,
+              senderName: msg.from === 'bot' ? 'Asisten Service (Otomatis)' : srvName.trim(),
+              isAdmin: msg.from === 'bot',
+              ...(msg.from === 'bot' ? { isBot: true } : {}),
+              createdAt: serverTimestamp(),
+            });
+          }
+        } else {
+          await fetch('/api/service/consultation-bot', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ticketId, pin, mode: 'initial' }),
+          }).catch(() => {});
+        }
+      }
+
+      fetch('/api/send-service-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: srvEmail.trim().toLowerCase(), ticketId, action: 'TICKET_CREATED', pin }),
+      }).catch(() => {});
+
+      fetch('/api/service/send-wa', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await currentUser.getIdToken().catch(() => '')}` },
+        body: JSON.stringify({ event: 'TICKET_CREATED', ticketId, ticketIds: [ticketId], pin }),
+      }).catch(() => {});
+
+      localStorage.setItem('saved_pin_bose', pin);
+      setSrvDone({ ticketId, pin, brand: srvBrand, productName: srvProduct.trim(), mode: srvMode });
+    } catch (err: any) {
+      setSrvError(err?.message || 'Gagal mengajukan service. Silakan coba lagi.');
+    } finally {
+      setSrvBusy(false);
     }
   };
 
@@ -395,6 +660,10 @@ export default function LiveChatWidget() {
                   className="mt-[16px] w-full h-[52px] rounded-[26px] bg-gradient-to-r from-[#7fd6f8] to-[#8fb8f8] text-[16px] font-semibold text-[#181818] flex items-center justify-center gap-[8px]">
                   Tanya Asisten Bose <Send size={16} className="-rotate-12" />
                 </button>
+                <button type="button" onClick={() => openWidgetService()}
+                  className="mt-[8px] w-full h-[46px] rounded-[23px] bg-[#181818] text-white text-[14px] font-semibold flex items-center justify-center gap-[8px] hover:bg-black/85 transition-colors">
+                  <Wrench size={15} /> Konsultasi &amp; Ajukan Service
+                </button>
                 {liveOn && (
                   <button type="button" onClick={() => setView('chat')}
                     className="mt-[8px] w-full h-[46px] rounded-[23px] border border-[#e3e3e8] text-[14px] font-semibold text-[#181818] flex items-center justify-center gap-[8px]">
@@ -425,7 +694,7 @@ export default function LiveChatWidget() {
                   <div key={i} className={`flex flex-col ${m.from === 'user' ? 'items-end' : 'items-start'}`}>
                     {m.text && (
                       <div className={`max-w-[85%] px-[14px] py-[10px] text-[14px] leading-[1.45] whitespace-pre-line ${m.from === 'user' ? 'bg-[#181818] text-white rounded-[18px] rounded-br-[4px]' : 'bg-white text-[#181818] rounded-[18px] rounded-bl-[4px] shadow-[0_1px_3px_rgba(0,0,0,0.06)]'}`}>
-                        {m.text}
+                        <FormattedChatText text={m.text} />
                       </div>
                     )}
                     {m.reply?.cards && m.reply.cards.length > 0 && (
@@ -448,8 +717,21 @@ export default function LiveChatWidget() {
                         ))}
                       </div>
                     )}
-                    {(m.reply?.links?.length || m.reply?.wa) ? (
+                    {(m.reply?.links?.length || m.reply?.wa || m.reply?.openService) ? (
                       <div className="mt-[6px] flex flex-wrap gap-[6px]">
+                        {m.reply?.openService && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const prevUser = [...botMsgs].reverse().find(x => x.from === 'user');
+                              const prefill = prevUser?.text && !/^ajukan service$/i.test(prevUser.text) ? prevUser.text : undefined;
+                              openWidgetService(prefill);
+                            }}
+                            className="h-[32px] px-[12px] rounded-[16px] bg-[#181818] text-[12px] font-semibold text-white flex items-center gap-[6px]"
+                          >
+                            <Wrench size={13} /> Ajukan Service Sekarang ›
+                          </button>
+                        )}
                         {m.reply?.links?.map((l) => (
                           <a key={l.href} href={l.href} className="h-[32px] px-[12px] rounded-[16px] bg-white border border-[#e3e3e8] text-[12px] font-semibold text-[#181818] flex items-center">{l.label} ›</a>
                         ))}
@@ -473,6 +755,340 @@ export default function LiveChatWidget() {
                 <button type="submit" disabled={!botInput.trim() || botBusy} aria-label="Kirim"
                   className="w-[44px] h-[44px] rounded-full bg-[#181818] text-white flex items-center justify-center disabled:opacity-40"><Send size={16} /></button>
               </form>
+            </>
+          ) : view === 'service' ? (
+            /* Triage Asisten Gratis dulu -> baru pilih buat tiket Konsultasi atau Langsung Kirim Unit */
+            <>
+              <div className="shrink-0 h-[60px] px-[14px] flex items-center gap-[10px] bg-white border-b border-[#ececf0]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (srvDone) { setView('home'); return; }
+                    if (srvStep === 'form') { setSrvStep(srvChat.length > 0 ? 'bot_answer' : 'triage'); return; }
+                    if (srvStep === 'bot_answer') { setSrvStep('triage'); return; }
+                    setView('home');
+                  }}
+                  aria-label="Kembali"
+                  className="w-[30px] h-[30px] flex items-center justify-center text-[#555]"
+                >
+                  <ChevronLeft size={22} />
+                </button>
+                <span className="w-[34px] h-[34px] rounded-full bg-[#181818] text-white flex items-center justify-center"><Wrench size={16} /></span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[15px] font-bold leading-[18px] text-[#181818]">
+                    {srvStep === 'bot_answer'
+                      ? 'Asisten Service Center'
+                      : srvStep === 'form'
+                        ? (srvMode === 'direct_send' ? 'Langsung Kirim Unit' : 'Konfirmasi Tiket Konsultasi')
+                        : 'Layanan Service'}
+                  </p>
+                  <p className="text-[11px] leading-[15px] text-[#9a9aa3]">
+                    {srvStep === 'bot_answer'
+                      ? 'Panduan otomatis · belum membuat tiket'
+                      : srvStep === 'form'
+                        ? (srvMode === 'direct_send' ? 'Status awal: Menunggu Unit' : 'Terhubung ke tim Service Center')
+                        : 'Konsultasi keluhan atau langsung kirim unit'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-[14px]">
+                {srvDone ? (
+                  <div className="bg-white rounded-[20px] p-5 shadow-[0_2px_10px_rgba(0,0,0,0.06)] space-y-4 text-center">
+                    <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
+                      <CheckCircle2 size={24} />
+                    </div>
+                    <div>
+                      <p className="text-[16px] font-bold text-[#181818]">
+                        {srvDone.mode === 'direct_send' ? 'Tiket Kirim Unit Terbuat!' : 'Tiket Konsultasi Terbuat!'}
+                      </p>
+                      <p className="text-[12px] text-[#777] mt-1">{srvDone.productName}</p>
+                    </div>
+                    <div className="bg-[#f6f6f8] rounded-[14px] p-3.5 border border-[#e3e3e8] space-y-1">
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-[#888]">ID Tiket &amp; PIN Tracking</p>
+                      <p className="text-[13px] font-mono font-bold text-[#181818]">{srvDone.ticketId}</p>
+                      <p className="text-[22px] font-mono font-black tracking-[0.25em] text-[#181818]">{srvDone.pin}</p>
+                    </div>
+                    <p className="text-[12px] text-[#666] leading-relaxed">
+                      {srvDone.mode === 'direct_send'
+                        ? 'Cantumkan ID Tiket pada paket Anda. Setelah unit dikirim, upload resi pengiriman lewat halaman tiket.'
+                        : 'Tiket sudah masuk ke antrean Service Center beserta panduan dari asisten. Buka ruang konsultasi untuk lanjut chat.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsOpen(false);
+                        router.push(`${srvDone.brand === 'Breville' ? '/breville/service' : '/service'}/${srvDone.ticketId}`);
+                      }}
+                      className="w-full h-[46px] rounded-[23px] bg-[#181818] text-white text-[13px] font-bold flex items-center justify-center gap-2 hover:bg-black"
+                    >
+                      {srvDone.mode === 'direct_send' ? 'Buka Halaman Tiket & Upload Resi' : 'Buka Ruang Konsultasi'} <ArrowRight size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSrvDone(null);
+                        setSrvStep('triage');
+                        setSrvChat([]);
+                        setSrvPreviewNotice(null);
+                        setSrvProduct('');
+                        setSrvIssue('');
+                      }}
+                      className="w-full h-[38px] rounded-[19px] border border-[#e3e3e8] text-[12px] font-semibold text-[#555] hover:text-[#181818]"
+                    >
+                      Ajukan Unit Lain
+                    </button>
+                  </div>
+                ) : srvStep === 'triage' ? (
+                  <form onSubmit={runBotTriagePreview} className="bg-white rounded-[20px] p-[16px] shadow-[0_2px_10px_rgba(0,0,0,0.06)] space-y-3">
+                    <div className="grid grid-cols-2 gap-1.5 bg-[#f6f6f8] p-1 rounded-[12px]">
+                      {(['Bose', 'Breville'] as const).map(b => (
+                        <button
+                          key={b}
+                          type="button"
+                          onClick={() => { setSrvBrand(b); setSrvProducts([]); }}
+                          className={`py-1.5 rounded-[9px] text-[12px] font-bold transition ${srvBrand === b ? 'bg-[#181818] text-white' : 'text-[#666]'}`}
+                        >
+                          {b}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div>
+                      <input
+                        type="text"
+                        required
+                        list="widget-srv-products"
+                        value={srvProduct}
+                        onChange={e => setSrvProduct(e.target.value)}
+                        placeholder={`Nama produk ${srvBrand} (cth: ${srvBrand === 'Bose' ? 'SoundLink Flex' : 'Barista Express'})`}
+                        className="w-full h-[42px] rounded-[12px] border border-[#e3e3e8] px-3 text-[13px] outline-none focus:border-[#181818]"
+                      />
+                      <datalist id="widget-srv-products">
+                        {srvProducts.map(p => <option key={p} value={p} />)}
+                      </datalist>
+                    </div>
+
+                    <textarea
+                      required
+                      rows={3}
+                      value={srvIssue}
+                      onChange={e => setSrvIssue(e.target.value)}
+                      placeholder="Ceritakan keluhan perangkat (cth: tidak mau ngecas, lampu merah kedip, no power)..."
+                      className="w-full rounded-[12px] border border-[#e3e3e8] p-3 text-[13px] outline-none focus:border-[#181818] resize-none"
+                    />
+
+                    {srvBrand === 'Bose' && (
+                      <div className="grid grid-cols-2 gap-1.5 bg-[#f6f6f8] p-1 rounded-[12px]">
+                        <button type="button" onClick={() => setSrvOrigin('DN')}
+                          className={`py-1.5 rounded-[9px] text-[11px] font-bold ${srvOrigin === 'DN' ? 'bg-[#181818] text-white' : 'text-[#666]'}`}>
+                          Beli Dalam Negeri
+                        </button>
+                        <button type="button" onClick={() => setSrvOrigin('LN')}
+                          className={`py-1.5 rounded-[9px] text-[11px] font-bold ${srvOrigin === 'LN' ? 'bg-[#181818] text-white' : 'text-[#666]'}`}>
+                          Beli Luar Negeri
+                        </button>
+                      </div>
+                    )}
+
+                    {srvError && <p className="text-[11px] font-semibold text-rose-600">{srvError}</p>}
+
+                    <button
+                      type="submit"
+                      disabled={srvPreviewBusy}
+                      className="w-full h-[44px] rounded-[22px] bg-[#181818] text-white text-[13px] font-bold hover:bg-black disabled:opacity-50"
+                    >
+                      {srvPreviewBusy ? 'Memeriksa Keluhan...' : 'Konsultasi'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={goDirectSendFromTriage}
+                      className="w-full h-[40px] rounded-[20px] border border-[#d9d9e0] bg-[#f6f6f8] text-[#181818] text-[12px] font-bold hover:bg-[#ececf0] transition-colors"
+                    >
+                      Langsung Kirim Unit
+                    </button>
+                  </form>
+                ) : srvStep === 'bot_answer' ? (
+                  <div className="flex flex-col gap-3">
+                    {srvPreviewNotice && (
+                      <div className={`rounded-[14px] p-3 border text-[11px] leading-snug ${
+                        srvPreviewNotice.tone === 'rose'
+                          ? 'bg-rose-50 border-rose-200 text-rose-900'
+                          : 'bg-amber-50 border-amber-200 text-amber-900'
+                      }`}>
+                        <p className="font-bold mb-0.5">{srvPreviewNotice.title}</p>
+                        <p>{srvPreviewNotice.message}</p>
+                      </div>
+                    )}
+
+                    <div className="flex flex-col gap-2.5">
+                      {srvChat.map((m, idx) => (
+                        <div key={idx} className={`flex flex-col ${m.from === 'user' ? 'items-end' : 'items-start'}`}>
+                          <div className={`max-w-[90%] px-[14px] py-[10px] text-[13px] leading-[1.45] whitespace-pre-line ${
+                            m.from === 'user'
+                              ? 'bg-[#181818] text-white rounded-[18px] rounded-br-[4px]'
+                              : 'bg-white text-[#181818] rounded-[18px] rounded-bl-[4px] shadow-[0_1px_3px_rgba(0,0,0,0.06)]'
+                          }`}>
+                            <FormattedChatText text={m.text} />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <form onSubmit={sendTriageFollowUp} className="flex gap-2">
+                      <input
+                        value={srvFollowInput}
+                        onChange={e => setSrvFollowInput(e.target.value)}
+                        placeholder="Tanya estimasi biaya / alamat / garansi..."
+                        className="flex-1 h-[40px] rounded-[20px] bg-white border border-[#e3e3e8] px-3.5 text-[12px] outline-none focus:border-[#181818]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!srvFollowInput.trim() || srvPreviewBusy}
+                        aria-label="Kirim pertanyaan"
+                        className="w-[40px] h-[40px] rounded-full bg-[#181818] text-white flex items-center justify-center disabled:opacity-40 shrink-0"
+                      >
+                        <Send size={14} />
+                      </button>
+                    </form>
+
+                    <div className="bg-white rounded-[18px] p-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.05)] space-y-2">
+                      <p className="text-[11px] text-[#666] text-center">Masih butuh bantuan teknisi atau siap kirim unit?</p>
+                      <button
+                        type="button"
+                        onClick={() => { setSrvMode('consultation'); setSrvError(null); setSrvStep('form'); }}
+                        className="w-full h-[40px] rounded-[20px] bg-[#181818] text-white text-[12px] font-bold hover:bg-black"
+                      >
+                        Lanjut Konsultasi ke Service Center ›
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setSrvMode('direct_send'); setSrvError(null); setSrvStep('form'); }}
+                        className="w-full h-[38px] rounded-[19px] border border-[#d9d9e0] text-[12px] font-bold text-[#181818] hover:bg-[#f6f6f8]"
+                      >
+                        Kirim Unit Sekarang ›
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <form onSubmit={submitWidgetService} className="bg-white rounded-[20px] p-[16px] shadow-[0_2px_10px_rgba(0,0,0,0.06)] space-y-3">
+                    {srvPreviewNotice && (
+                      <div className={`rounded-[12px] p-3 border text-[11px] leading-snug ${
+                        srvPreviewNotice.tone === 'rose'
+                          ? 'bg-rose-50 border-rose-200 text-rose-900'
+                          : 'bg-amber-50 border-amber-200 text-amber-900'
+                      }`}>
+                        <p className="font-bold mb-0.5">{srvPreviewNotice.title}</p>
+                        <p>{srvPreviewNotice.message}</p>
+                      </div>
+                    )}
+
+                    <div className="bg-[#f6f6f8] rounded-[12px] px-3 py-2 text-[11px] text-[#555] flex items-center justify-between gap-2">
+                      <span className="truncate font-semibold text-[#181818]">{srvBrand} · {srvProduct || 'Produk'}</span>
+                      <button type="button" onClick={() => setSrvStep('triage')} className="shrink-0 font-bold text-[#181818] underline">Ubah</button>
+                    </div>
+
+                    {srvMode === 'direct_send' && (
+                      <div className="space-y-2">
+                        <p className="text-[11px] font-bold text-[#181818]">Metode Kirim Unit</p>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {([
+                            { id: 'courier_pik', label: 'Kurir ke PIK' },
+                            { id: 'dropoff_pik', label: 'Antar ke PIK' },
+                            { id: 'dropoff_store', label: 'Titip Store' },
+                          ] as const).map(opt => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setSrvDelivery(opt.id)}
+                              className={`py-2 px-1.5 rounded-[10px] text-[11px] font-bold border transition ${
+                                srvDelivery === opt.id
+                                  ? 'bg-[#181818] text-white border-[#181818]'
+                                  : 'bg-[#f6f6f8] text-[#555] border-[#e3e3e8]'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="bg-[#f6f6f8] rounded-[12px] p-2.5 text-[10px] text-[#555] whitespace-pre-line leading-relaxed border border-[#e3e3e8]">
+                          <span className="font-bold text-[#181818] block mb-0.5">Alamat Service Center PIK:</span>
+                          {SERVICE_CENTER_ADDRESS}
+                        </div>
+                      </div>
+                    )}
+
+                    <input
+                      type="text"
+                      required
+                      value={srvName}
+                      onChange={e => setSrvName(e.target.value)}
+                      placeholder="Nama lengkap"
+                      className="w-full h-[40px] rounded-[12px] border border-[#e3e3e8] px-3 text-[13px] outline-none focus:border-[#181818]"
+                    />
+                    <input
+                      type="email"
+                      required
+                      value={srvEmail}
+                      onChange={e => setSrvEmail(e.target.value)}
+                      placeholder="Email aktif (untuk kirim PIN)"
+                      className="w-full h-[40px] rounded-[12px] border border-[#e3e3e8] px-3 text-[13px] outline-none focus:border-[#181818]"
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={srvPhone}
+                      onChange={e => setSrvPhone(e.target.value.replace(/[^0-9]/g, ''))}
+                      placeholder="No. WhatsApp (cth: 0812xxx)"
+                      className="w-full h-[40px] rounded-[12px] border border-[#e3e3e8] px-3 text-[13px] outline-none focus:border-[#181818]"
+                    />
+
+                    {!srvProduct.trim() && (
+                      <input
+                        type="text"
+                        required
+                        list="widget-srv-products"
+                        value={srvProduct}
+                        onChange={e => setSrvProduct(e.target.value)}
+                        placeholder={`Nama produk ${srvBrand}`}
+                        className="w-full h-[40px] rounded-[12px] border border-[#e3e3e8] px-3 text-[13px] outline-none focus:border-[#181818]"
+                      />
+                    )}
+                    {!srvIssue.trim() && (
+                      <textarea
+                        required
+                        rows={2}
+                        value={srvIssue}
+                        onChange={e => setSrvIssue(e.target.value)}
+                        placeholder="Jelaskan keluhan / kendala perangkat..."
+                        className="w-full rounded-[12px] border border-[#e3e3e8] p-3 text-[13px] outline-none focus:border-[#181818] resize-none"
+                      />
+                    )}
+
+                    <label className="flex items-start gap-2 bg-[#f6f6f8] p-2.5 rounded-[12px] cursor-pointer">
+                      <input type="checkbox" checked={srvPolicy} onChange={e => setSrvPolicy(e.target.checked)} className="mt-0.5 accent-[#181818] shrink-0" />
+                      <span className="text-[11px] text-[#555] leading-snug">
+                        Saya setuju ketentuan: {unclaimedPolicyShort()}
+                      </span>
+                    </label>
+
+                    {srvError && <p className="text-[11px] font-semibold text-rose-600">{srvError}</p>}
+
+                    <button
+                      type="submit"
+                      disabled={srvBusy}
+                      className="w-full h-[44px] rounded-[22px] bg-[#181818] text-white text-[13px] font-bold hover:bg-black disabled:opacity-50"
+                    >
+                      {srvBusy
+                        ? 'Memproses...'
+                        : srvMode === 'direct_send'
+                          ? 'Buat Tiket Kirim Unit'
+                          : 'Kirim ke Service Center'}
+                    </button>
+                  </form>
+                )}
+              </div>
             </>
           ) : (
           <>
