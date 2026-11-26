@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { db } from '@/lib/firebase';
 import { collection, query, onSnapshot, where } from 'firebase/firestore';
+import { activeTickets } from '@/lib/firestoreSaver';
 import { Search, MessageCircle, RotateCcw, Kanban } from 'lucide-react';
 import { MARK_COLORS } from '@/lib/ticketMarks';
 import { compareWaitingHumanPriority, getHumanReplyBadge, isBotRepliedUnread, isTicketWaitingHumanReply } from '@/lib/ticketReplyPriority';
@@ -41,7 +42,7 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
     if (!agent) return; // [+] GUARD AUTHENTICATION
 
     const qTickets = statusFilter === 'All'
-      ? query(collection(db, "tickets"), where("status", "not-in", ["Cancelled", "Closed"]))
+      ? activeTickets()
       : query(collection(db, "tickets"), where("status", "==", statusFilter));
 
     const unsubTickets = onSnapshot(qTickets, (snapshot) => {

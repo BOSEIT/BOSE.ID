@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { db, auth } from '@/lib/firebase';
 import { collection, doc, updateDoc, addDoc, getDocs, serverTimestamp } from 'firebase/firestore';
+import { readWarm, spareparts as sparepartsRef } from '@/lib/firestoreSaver';
 import { X, DollarSign, Plus, Trash2, Check, Send } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { computeCharges } from '@/lib/serviceBilling';
@@ -70,7 +71,7 @@ export default function CostEditorModal({ ticket, agent, isTechnician = false, o
   // sparepart teknisi) butuh harga master, jadi form baru ditampilkan setelah kebaca.
   useEffect(() => {
     let cancelled = false;
-    Promise.all([getDocs(collection(db, 'spareparts')), getDocs(collection(db, 'chart_of_accounts'))])
+    Promise.all([readWarm('spareparts', sparepartsRef()), getDocs(collection(db, 'chart_of_accounts'))])
       .then(([spSnap, coaSnap]) => {
         if (cancelled) return;
         const sps = spSnap.docs.map(d => ({ id: d.id, ...d.data() as any }));

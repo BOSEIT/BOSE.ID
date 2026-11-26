@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
+import { activeTickets } from '@/lib/firestoreSaver';
 import {
   Ban, Bell, CheckCircle2, Clock, Copy, DollarSign, Inbox, Layers, MessageSquare, Package, Play, Plus, ShieldAlert, Sparkles, Truck, Wrench,
 } from 'lucide-react';
@@ -96,7 +97,7 @@ export default function EnterpriseServiceDesk({
       snap => setStores(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
       err => console.warn('Stores sync error:', err.message)
     );
-    const q = query(collection(db, 'tickets'), where('status', 'not-in', ['Cancelled', 'Closed']));
+    const q = activeTickets();
     const unsubTickets = onSnapshot(
       q,
       snapshot => {

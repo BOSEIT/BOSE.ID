@@ -89,6 +89,8 @@ export async function postOrderToAccurate(docId: string): Promise<{ ok: boolean;
         ref: order.orderId,
         kind: order.type === 'OFFLINE_POS' ? 'POS' : 'WEB',
         date: new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10),
+        // Batas awal pencarian faktur manual kalau toko sudah lebih dulu menginput.
+        paidDate: Number.isFinite(paidTime(order)) ? new Date(paidTime(order) + 7 * 3600_000).toISOString().slice(0, 10) : null,
         warehouse,
         storeName,
         customer: {
@@ -120,7 +122,10 @@ export async function postOrderToAccurate(docId: string): Promise<{ ok: boolean;
 export async function postPendingOrders(limit = 5) {
   if (!(await enabled())) return [];
   const snap = await dbAdmin.collection('orders').where('status', 'in', ['SHIPPED', 'COMPLETED']).get();
-  const todo = snap.docs.filter((d) => eligibleForInvoice(d.data() as Order)).slice(0, limit);
+  // Yang pembelinya beda dengan faktur manual perlu dicek orang — tidak diulang otomatis (tombol kirim ulang tetap bisa).
+  const todo = snap.docs
+    .filter((d) => eligibleForInvoice(d.data() as Order) && !String(d.data().accurateInvoiceError ?? '').includes('pembeli berbeda'))
+    .slice(0, limit);
   const out = [];
   for (const d of todo) out.push({ orderId: d.data().orderId, ...(await postOrderToAccurate(d.id)) });
   return out;

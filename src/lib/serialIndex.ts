@@ -79,13 +79,16 @@ export async function originalSerial(serial: string): Promise<string | null> {
   let current = normalizeSerial(serial);
   const seen = new Set([current]);
   for (let i = 0; i < 5; i++) {
-    const [orders, units] = await Promise.all([
+    const [claims, orders, units] = await Promise.all([
+      dbAdmin.collection('replacement_requests').where('replacementSerial', '==', current).limit(1).get(),
       dbAdmin.collection('orders').where('replacementHistory.activeSerialNumber', '==', current).limit(1).get(),
       dbAdmin.collection('customer_units').where('sn', '==', current).limit(5).get(),
     ]);
     const fromOrder: string | undefined = orders.docs[0]?.data().replacementHistory?.failedSerialNumber;
     const note = units.docs.map((d) => String(d.data().snSwapNote ?? '')).find((n) => n.startsWith('Ditukar saat unboxing POS dari '));
-    const previous = normalizeSerial(fromOrder || note?.replace('Ditukar saat unboxing POS dari ', '') || '');
+    const claim = claims.docs[0]?.data();
+    const fromClaim: string | undefined = claim && ['SHIPPED', 'DONE'].includes(claim.status) ? claim.oldSerial : undefined;
+    const previous = normalizeSerial(fromClaim || fromOrder || note?.replace('Ditukar saat unboxing POS dari ', '') || '');
     if (!previous || seen.has(previous)) break;
     seen.add(previous);
     current = previous;

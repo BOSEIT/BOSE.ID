@@ -5,6 +5,7 @@ import { Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { auth } from '@/lib/firebase';
 import { togglePriorityWarranty } from '@/lib/ticketOps';
+import { useAdminNav } from '@/components/admin/AdminNavContext';
 import type { WarrantyResult } from '@/lib/warrantyEval';
 
 type Result = WarrantyResult & { serial: string; lastSyncAt: number };
@@ -35,6 +36,7 @@ export default function WarrantyCheckCard({ ticket, agent, serial }: { ticket: a
   const [error, setError] = useState('');
   const [busy, setBusy] = useState<'check' | 'refresh' | null>(null);
   const marked = !!(ticket.isWarranty && ticket.isPriority);
+  const { replacementOn } = useAdminNav();
 
   const check = async () => {
     setBusy('check'); setError(''); setResult(null);
@@ -121,6 +123,11 @@ export default function WarrantyCheckCard({ ticket, agent, serial }: { ticket: a
           </div>
         </div>
       )}
+
+      {replacementOn && <a href={ticket.replacementId ? `/admin9726/ganti-unit?id=${ticket.replacementId}` : `/admin9726/ganti-unit?${new URLSearchParams({ ajukan: '1', ticket: ticket.id, sn: sn.trim(), nama: ticket.userName || '', hp: ticket.phone || '', produk: ticket.productName || '' })}`}
+        className="flex items-center justify-center min-h-[44px] rounded-full border border-black text-xs font-bold text-black hover:bg-black hover:text-white transition-colors">
+        {ticket.replacementId ? `Lihat ganti unit ${ticket.replacementId}` : 'Ajukan ganti unit baru'}
+      </a>}
 
       {(marked || result?.status === 'ACTIVE') && (
         <label className="flex items-center gap-3 min-h-[44px] border-t border-gray-100 pt-2 cursor-pointer">

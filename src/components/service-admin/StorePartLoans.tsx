@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { db } from '@/lib/firebase';
 import { collection, onSnapshot } from 'firebase/firestore';
+import { listenWarm, spareparts as sparepartsRef } from '@/lib/firestoreSaver';
 import { authHeaders } from '@/lib/ticketAccess';
 import toast from 'react-hot-toast';
 import { PremiumConfirm } from '@/lib/premiumAlert';
@@ -121,7 +122,7 @@ export default function StorePartLoans() {
       setLoading(false);
     });
 
-    const unsubParts = onSnapshot(collection(db, 'spareparts'), (snap) => {
+    const unsubParts = listenWarm('spareparts', sparepartsRef(), (snap) => {
       setSpareparts(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
     });
 

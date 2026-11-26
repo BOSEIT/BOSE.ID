@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { collection, getDocs, query } from 'firebase/firestore';
+import { getAllTickets } from '@/lib/firestoreSaver';
 import {
   AlertCircle,
   Ban,
@@ -287,9 +288,9 @@ export default function ServicePaymentMonitor({
     if (!agent) return;
     setIsLoading(true);
     try {
-      const snap = await getDocs(query(collection(db, 'tickets')));
-      const rows = snap.docs.map(
-        d => ({ id: d.id, ...(d.data() as Record<string, unknown>) }) as PaymentMonitorTicket
+      const all = await getAllTickets({ force: true });
+      const rows = all.docs.map(
+        d => ({ id: d.id, ...(d.data as Record<string, unknown>) }) as PaymentMonitorTicket
       );
       setTickets(rows);
       setLastUpdated(new Date());
@@ -304,14 +305,14 @@ export default function ServicePaymentMonitor({
   useEffect(() => {
     if (!agent) return;
     let cancelled = false;
-    getDocs(query(collection(db, 'tickets')))
-      .then(snap => {
+    getAllTickets({ maxAgeMs: 2 * 60_000 }) // angka pembayaran: hanya pakai ulang data yang sangat baru
+      .then(all => {
         if (cancelled) return;
-        const rows = snap.docs.map(
-          d => ({ id: d.id, ...(d.data() as Record<string, unknown>) }) as PaymentMonitorTicket
+        const rows = all.docs.map(
+          d => ({ id: d.id, ...(d.data as Record<string, unknown>) }) as PaymentMonitorTicket
         );
         setTickets(rows);
-        setLastUpdated(new Date());
+        setLastUpdated(new Date(all.fetchedAt));
       })
       .catch(err => console.warn('Payment monitor sync error:', err));
     return () => {

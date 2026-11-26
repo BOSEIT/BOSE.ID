@@ -258,6 +258,26 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     return () => unsubs.forEach(u => u());
   }, [hasUser, role, permissions]);
 
+  // Badge klaim ganti unit: koleksinya hanya dibaca server, jadi ditanyakan berkala.
+  const [replacementPending, setReplacementPending] = useState(0);
+  const [replacementOn, setReplacementOn] = useState(false);
+  useEffect(() => {
+    if (!hasUser) return;
+    let alive = true;
+    const load = async () => {
+      try {
+        const res = await fetch('/api/admin/replacement?count=1', { headers: { Authorization: `Bearer ${await auth.currentUser?.getIdToken()}` } });
+        const data = await res.json();
+        if (alive && data.ok) { setReplacementPending(data.pending); setReplacementOn(data.enabled === true); }
+      } catch { /* badge saja */ }
+    };
+    load();
+    // Hanya tab yang sedang dilihat, tiap 5 menit.
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 300_000);
+    window.addEventListener('admin:replacement-changed', load);
+    return () => { alive = false; clearInterval(timer); window.removeEventListener('admin:replacement-changed', load); };
+  }, [hasUser]);
+
   // Close notification panel on outside click
   useEffect(() => {
     if (!isNotifOpen) return;
@@ -315,6 +335,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const groups = getAdminGroups(role, permissions, {
     orders: notifCounts.orders, stockAlerts: notifCounts.stockAlerts, warranty: notifCounts.warranty, serviceChats: notifCounts.serviceChats,
     requestTake: queueCounts.requestTake, partApproval: queueCounts.partTickets + queueCounts.partStores, partLoans: queueCounts.partLoans,
+    replacement: replacementPending, replacementOn,
   });
   const persona = getPersona(role, permissions);
   const roleLabel = persona === 'management' || !storeName || storeName === 'Cabang'
@@ -327,7 +348,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const showBottomNav = !isService && !isPos && !isDocument;
 
   return (
-    <AdminNavContext.Provider value={{ groups, userName, subtitle: roleLabel }}>
+    <AdminNavContext.Provider value={{ groups, userName, subtitle: roleLabel, replacementOn }}>
     <div className="admin-shell min-h-screen flex flex-col bg-white font-sans text-[#131317] relative">
       {/* [+] Toaster global — sebelumnya toast.success/error/loading di banyak halaman admin (Ticket Manager, Admin Chat Room, Tech Kanban, dst) gak pernah kelihatan karena gak ada <Toaster/> yang ke-mount */}
       <Toaster position="top-right" />
@@ -552,7 +573,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       })()}
 
       {/* ── MAIN CONTENT ── */}
-      <main className={`flex-1 min-w-0 ${isService || isHome || isDocument ? '' : isPos ? 'admin-fit' : 'p-3 sm:p-4 lg:p-6'} ${showBottomNav ? 'max-md:pb-[calc(76px+env(safe-area-inset-bottom))]' : ''}`}>
+      <main className={`flex-1 min-w-0 ${isService || isHome || isDocument || pathname.startsWith('/admin9726/ganti-unit') ? '' : isPos ? 'admin-fit' : 'p-3 sm:p-4 lg:p-6'} ${showBottomNav ? 'max-md:pb-[calc(76px+env(safe-area-inset-bottom))]' : ''}`}>
         {children}
       </main>
 

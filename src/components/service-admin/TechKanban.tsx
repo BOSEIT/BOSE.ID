@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useMemo, useDeferredValue, useSyncExternalStore } from 'react';
 import { db, auth } from "@/lib/firebase";
 import { collection, query, onSnapshot, doc, updateDoc, serverTimestamp, addDoc, getDoc, increment, where, runTransaction } from 'firebase/firestore';
+import { listenWarm, spareparts as sparepartsRef, activeTickets } from '@/lib/firestoreSaver';
 import { Wrench, Package, ChevronRight, ChevronLeft, X, Search, Clock, CheckCircle2, Activity, LayoutList, Kanban, ShieldAlert, Flame, ArrowUp, ArrowDown, Pencil, Info, MessageSquare, Glasses, Send, AlertCircle, Bell, Sparkles, Ban } from 'lucide-react';
 import TicketDrawer from './TicketDrawer';
 import type { TicketWorkspaceTab } from './TicketWorkspace';
@@ -143,7 +144,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
   const [sparepartQty, setSparepartQty] = useState(1);
 
   useEffect(() => {
-    const unsub = onSnapshot(collection(db, 'spareparts'), snap => {
+    const unsub = listenWarm('spareparts', sparepartsRef(), snap => {
       setSparepartList(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     });
     return () => unsub();
@@ -183,7 +184,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
     if (!agent) return; // [+] GUARD AUTHENTICATION
 
     // [+] EFISIENSI: teknisi cuma perlu lihat pipeline aktif, bukan histori Cancelled/Closed selamanya.
-    const q = query(collection(db, "tickets"), where("status", "not-in", ["Cancelled", "Closed"]));
+    const q = activeTickets();
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const newDocs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() as any }));
 

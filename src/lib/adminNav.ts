@@ -8,6 +8,7 @@ export type AdminAgent = { role?: string; permissions?: Record<string, boolean> 
 export function canAccessPath(role: string, permissions: Record<string, boolean> | null, pathname: string): boolean {
   const seg = pathname.replace(/^\/admin9726\/?/, '').split('/')[0];
   if (!seg || seg === 'ringkasan') return true; // Beranda & Ringkasan (isi Ringkasan menyesuaikan role)
+  if (seg === 'ganti-unit') return true; // semua staf bisa mengajukan; siapa boleh apa ditegakkan server (lib/replacement)
   const superOnly = ['stores', 'customers', 'staff'];
   const adminLevel = ['orders', 'pos', 'promos', 'reviews', 'qna', 'inventory', 'store-reviews', 'analytics', 'po', 'stock-alerts'];
   const service = ['service', 'printer', 'warranty'];
@@ -74,7 +75,7 @@ export function getServiceTabs(agent: AdminAgent): ServiceTab[] {
 
 export type NavCounts = {
   orders: number; stockAlerts: number; warranty: number; serviceChats: number;
-  requestTake: number; partApproval: number; partLoans: number;
+  requestTake: number; partApproval: number; partLoans: number; replacement?: number; replacementOn?: boolean;
 };
 
 export type NavLink = { id: string; label: string; desc: string; href: string; badge?: number };
@@ -161,6 +162,8 @@ export function getAdminGroups(role: string, permissions: Record<string, boolean
         tab('tech_archive', 'Riwayat kerjaan teknisi', 'Arsip Saya (Teknisi)'),
       ]],
       ['Persetujuan', [
+        // Selama saklarnya mati, menu hanya terlihat Management (tempat menyalakannya).
+        page('ganti-unit', 'Ganti Unit Baru', !counts.replacementOn ? 'Belum diaktifkan — hanya Management yang melihat' : persona === 'sales' ? 'Ajukan dan pantau klaim ganti unit' : 'Pengajuan, verifikasi teknisi, ACC, dan pengiriman', '/admin9726/ganti-unit', !!counts.replacementOn || isSuper, counts.replacement),
         tab('request_approvals', 'ACC permintaan ambil tiket duluan', undefined, counts.requestTake),
       ]],
       ['Performa', [

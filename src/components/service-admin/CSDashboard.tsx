@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { db } from "@/lib/firebase";
 import { collection, query, onSnapshot, where } from 'firebase/firestore';
+import { activeTickets } from '@/lib/firestoreSaver';
 import {
   Ticket, ShieldCheck, Flame, CheckCircle, CalendarDays,
   Headset, TrendingUp, Award, Clock, Users, AlertTriangle, MessageCircle, X,
@@ -107,7 +108,7 @@ export default function CSDashboard({
     }, (err) => console.warn("Supressed CS brands sync:", err.message));
 
     const unsubQueue = onSnapshot(
-      query(collection(db, 'tickets'), where('status', 'not-in', ['Cancelled', 'Closed'])),
+      activeTickets(),
       snap => {
         setQueueTickets(
           snap.docs

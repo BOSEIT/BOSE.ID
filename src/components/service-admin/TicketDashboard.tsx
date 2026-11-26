@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { db } from "@/lib/firebase";
 import { collection, query, getDocs } from 'firebase/firestore';
+import { getAllTickets } from '@/lib/firestoreSaver';
 import {
   Ticket,
   Wrench,
@@ -179,10 +180,10 @@ export default function TicketDashboard({
     if (!agent) return;
     setIsLoading(true);
     try {
-      const snapshot = await getDocs(query(collection(db, 'tickets')));
-      const fetched: ServiceTicketRecord[] = snapshot.docs.map(d => ({
+      const all = await getAllTickets({ force: true }); // tombol Perbarui: selalu data terbaru
+      const fetched: ServiceTicketRecord[] = all.docs.map(d => ({
         id: d.id,
-        ...(d.data() as Omit<ServiceTicketRecord, 'id'>),
+        ...(d.data as Omit<ServiceTicketRecord, 'id'>),
       }));
       fetched.sort((a, b) => (toDateObj(b.updatedAt)?.getTime() || 0) - (toDateObj(a.updatedAt)?.getTime() || 0));
       setTickets(fetched.filter(t => !t.mergedIntoTicketId));
@@ -197,16 +198,16 @@ export default function TicketDashboard({
   useEffect(() => {
     if (!agent) return;
     let cancelled = false;
-    getDocs(query(collection(db, 'tickets')))
-      .then(snapshot => {
+    getAllTickets()
+      .then(all => {
         if (cancelled) return;
-        const fetched: ServiceTicketRecord[] = snapshot.docs.map(d => ({
+        const fetched: ServiceTicketRecord[] = all.docs.map(d => ({
           id: d.id,
-          ...(d.data() as Omit<ServiceTicketRecord, 'id'>),
+          ...(d.data as Omit<ServiceTicketRecord, 'id'>),
         }));
         fetched.sort((a, b) => (toDateObj(b.updatedAt)?.getTime() || 0) - (toDateObj(a.updatedAt)?.getTime() || 0));
         setTickets(fetched.filter(t => !t.mergedIntoTicketId));
-        setLastUpdated(new Date());
+        setLastUpdated(new Date(all.fetchedAt)); // jam data diambil, bukan jam layar dibuka
       })
       .catch(err => console.warn('Dashboard fetch error:', err instanceof Error ? err.message : err));
     return () => { cancelled = true; };

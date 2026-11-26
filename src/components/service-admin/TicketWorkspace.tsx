@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { db, auth, storage } from '@/lib/firebase';
 import { collection, query, onSnapshot, doc, updateDoc, serverTimestamp, orderBy, addDoc, where, getDocs } from 'firebase/firestore';
+import { listenWarm, spareparts as sparepartsRef } from '@/lib/firestoreSaver';
 import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 import {
   Send, Paperclip, ChevronLeft, Headphones, ShieldCheck, Wrench, Activity, Trash2,
@@ -130,7 +131,7 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
 
   useEffect(() => {
     if (!agent) return;
-    const unsubSpareparts = onSnapshot(collection(db, 'spareparts'), snap => setSpareparts(snap.docs.map(d => ({ id: d.id, ...d.data() }))), (err) => console.warn("Spareparts sync error:", err.message));
+    const unsubSpareparts = listenWarm('spareparts', sparepartsRef(), snap => setSpareparts(snap.docs.map(d => ({ id: d.id, ...d.data() }))), (err) => console.warn("Spareparts sync error:", err.message));
     const unsubCmds = onSnapshot(collection(db, 'quick_commands'), snap => setQuickCommands(snap.docs.map(d => ({ id: d.id, ...d.data() }))), (err) => console.warn("Cmds sync error:", err.message));
     const unsubStores = onSnapshot(collection(db, 'stores'), snap => setStores(snap.docs.map(d => ({ id: d.id, ...d.data() }))), (err) => console.warn("Stores sync error:", err.message));
     const unsubMarks = onSnapshot(collection(db, 'ticket_marks'), snap => setMarks(snap.docs.map(d => ({ id: d.id, ...d.data() }))), (err) => console.warn("Marks sync error:", err.message));

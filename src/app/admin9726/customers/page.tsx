@@ -20,12 +20,12 @@
   ];
 
   const DEFAULT_PERMISSIONS: Record<string, Record<string, boolean>> = {
-    SUPERADMIN:  { inventory: true,  pos: true,  orders: true,  vouchers: true,  reviews: true,  frontdesk: true,  techwork: true,  spareparts: true,  customers: true,  analytics: true,  teamPerformance: false, requestApprovals: false, frontliner: false, sparepartApproval: true, partRequest: true },
-    ADMIN:       { inventory: true,  pos: true,  orders: true,  vouchers: false, reviews: true,  frontdesk: true,  techwork: false, spareparts: false, customers: false, analytics: true,  teamPerformance: false, requestApprovals: false, frontliner: false, sparepartApproval: false, partRequest: true },
-    AFTER_SALES: { inventory: false, pos: false, orders: false, vouchers: false, reviews: false, frontdesk: true,  techwork: false, spareparts: false, customers: true,  analytics: false, teamPerformance: false, requestApprovals: false, frontliner: false, sparepartApproval: false, partRequest: false },
-    TECH:        { inventory: false, pos: false, orders: false, vouchers: false, reviews: false, frontdesk: false, techwork: true,  spareparts: true,  customers: false, analytics: false, teamPerformance: false, requestApprovals: false, frontliner: false, sparepartApproval: false, partRequest: false },
-    CASHIER:     { inventory: false, pos: true,  orders: false, vouchers: false, reviews: false, frontdesk: false, techwork: false, spareparts: false, customers: false, analytics: false, teamPerformance: false, requestApprovals: false, frontliner: false, sparepartApproval: false, partRequest: false },
-    CUSTOMER:    { inventory: false, pos: false, orders: false, vouchers: false, reviews: false, frontdesk: false, techwork: false, spareparts: false, customers: false, analytics: false, teamPerformance: false, requestApprovals: false, frontliner: false, sparepartApproval: false, partRequest: false },
+    SUPERADMIN:  { inventory: true,  pos: true,  orders: true,  vouchers: true,  reviews: true,  frontdesk: true,  techwork: true,  spareparts: true,  customers: true,  analytics: true,  teamPerformance: false, requestApprovals: false, frontliner: false, sparepartApproval: true, partRequest: true, replacementApproval: false, replacementWarehouse: false },
+    ADMIN:       { inventory: true,  pos: true,  orders: true,  vouchers: false, reviews: true,  frontdesk: true,  techwork: false, spareparts: false, customers: false, analytics: true,  teamPerformance: false, requestApprovals: false, frontliner: false, sparepartApproval: false, partRequest: true, replacementApproval: false, replacementWarehouse: false },
+    AFTER_SALES: { inventory: false, pos: false, orders: false, vouchers: false, reviews: false, frontdesk: true,  techwork: false, spareparts: false, customers: true,  analytics: false, teamPerformance: false, requestApprovals: false, frontliner: false, sparepartApproval: false, partRequest: false, replacementApproval: false, replacementWarehouse: false },
+    TECH:        { inventory: false, pos: false, orders: false, vouchers: false, reviews: false, frontdesk: false, techwork: true,  spareparts: true,  customers: false, analytics: false, teamPerformance: false, requestApprovals: false, frontliner: false, sparepartApproval: false, partRequest: false, replacementApproval: false, replacementWarehouse: false },
+    CASHIER:     { inventory: false, pos: true,  orders: false, vouchers: false, reviews: false, frontdesk: false, techwork: false, spareparts: false, customers: false, analytics: false, teamPerformance: false, requestApprovals: false, frontliner: false, sparepartApproval: false, partRequest: false, replacementApproval: false, replacementWarehouse: false },
+    CUSTOMER:    { inventory: false, pos: false, orders: false, vouchers: false, reviews: false, frontdesk: false, techwork: false, spareparts: false, customers: false, analytics: false, teamPerformance: false, requestApprovals: false, frontliner: false, sparepartApproval: false, partRequest: false, replacementApproval: false, replacementWarehouse: false },
   };
 
   const PERM_LIST = [
@@ -51,6 +51,9 @@
     { key: 'sparepartApproval', label: 'ACC Sparepart (Warehouse)', icon: PackageCheck },
     // Toko minta kiriman sparepart/aksesoris dari gudang pusat.
     { key: 'partRequest', label: 'Request Sparepart Toko', icon: PackagePlus },
+    // Klaim ganti unit baru: ACC (Manager After Sales) dan proses gudang (DIP, DO, SN pengganti).
+    { key: 'replacementApproval', label: 'ACC Ganti Unit Baru', icon: ClipboardCheck },
+    { key: 'replacementWarehouse', label: 'Gudang Ganti Unit (DIP & Kirim)', icon: PackageCheck },
   ];
 
   export default function AdminCustomers() {

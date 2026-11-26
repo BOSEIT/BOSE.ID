@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { db, auth } from "@/lib/firebase";
 import { onAuthStateChanged } from 'firebase/auth';
 import { collection, onSnapshot, doc, getDoc, query, where } from 'firebase/firestore';
+import { activeTickets, listenWarm } from '@/lib/firestoreSaver';
 import toast from 'react-hot-toast';
 import type { SparepartMasterItem } from '@/lib/sparepartPo';
 import { getServiceAccess, getServiceTabs } from '@/lib/adminNav';
@@ -139,8 +140,8 @@ function AdminServicePortal() {
       setBrands(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     }, (err) => console.warn("Supressed brand sync:", err.message));
     
-    const unsubTickets = onSnapshot(
-      query(collection(db, 'tickets'), where('status', 'not-in', ['Closed', 'Cancelled'])),
+    const unsubTickets = listenWarm(
+      'active-tickets', activeTickets(),
       snap => { setTickets(snap.docs.map(d => ({ id: d.id, ...d.data() }))); },
       (err) => console.warn("Supressed ticket sync:", err.message)
     );

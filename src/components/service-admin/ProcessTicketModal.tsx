@@ -4,6 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { db } from '@/lib/firebase';
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
+import { listenWarm, spareparts as sparepartsRef } from '@/lib/firestoreSaver';
 import { X } from 'lucide-react';
 import { isTechnicianAgent } from '@/lib/serviceRoles';
 import TicketProcessView from './TicketProcessView';
@@ -59,7 +60,7 @@ function ProcessTicketBody({
     const unsubStores = onSnapshot(collection(db, 'stores'), (snap) => {
       setStores(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     }, () => {});
-    const unsubParts = onSnapshot(collection(db, 'spareparts'), (snap) => {
+    const unsubParts = listenWarm('spareparts', sparepartsRef(), (snap) => {
       setSpareparts(snap.docs.map(d => ({ id: d.id, name: String(d.data().name || ''), ...d.data() })));
     }, () => {});
     return () => {

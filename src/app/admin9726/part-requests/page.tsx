@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { db, auth } from '@/lib/firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 import { collection, doc, getDoc, getDocs, onSnapshot, query, where, addDoc, updateDoc, deleteDoc, serverTimestamp } from 'firebase/firestore';
+import { readWarm, spareparts as sparepartsRef } from '@/lib/firestoreSaver';
 import { PackagePlus, Trash2, CheckCircle2, Truck, Clock, PackageX } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { SearchPickerInput } from '@/components/service-admin/SparepartTagPicker';
@@ -41,7 +42,7 @@ export default function PartRequestsPage() {
       setStoreId(data.storeId || '');
     });
     getDocs(collection(db, 'stores')).then(s => setStores(s.docs.map(d => ({ id: d.id, ...d.data() })))).catch(() => {});
-    getDocs(collection(db, 'spareparts')).then(s => setSpareparts(s.docs.map(d => ({ id: d.id, ...d.data() })))).catch(() => {});
+    readWarm('spareparts', sparepartsRef()).then(s => setSpareparts(s.docs.map(d => ({ id: d.id, ...d.data() })))).catch(() => {});
     return () => unsub();
   }, []);
 

@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { PageHeader } from './ui';
 import { db, auth } from "@/lib/firebase";
 import { collection, doc, setDoc, deleteDoc, onSnapshot, serverTimestamp, addDoc, updateDoc, query, orderBy, writeBatch } from 'firebase/firestore';
+import { listenWarm, spareparts as sparepartsRef } from '@/lib/firestoreSaver';
 import { onAuthStateChanged } from 'firebase/auth';
 import * as XLSX from 'xlsx';
 import { Settings, PenTool, Type, Save, Trash2, Plus, MessageSquare, Clock, AlertCircle, Tags, Box, Upload, Edit2, Check as CheckIcon, X as XIcon, History, BarChart2, Package, ChevronUp, ChevronDown, Landmark, Infinity as InfinityIcon, Bookmark, Search, FileSpreadsheet, Eye, PackageCheck, X, Users, User, FileText } from 'lucide-react';
@@ -145,7 +146,7 @@ export default function AdminSettings({
     const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
       if (user) {
         unsubBrands = onSnapshot(collection(db, 'brands'), snap => setBrands(snap.docs.map(d => ({ id: d.id, ...d.data() }))), noop);
-        unsubParts = onSnapshot(collection(db, 'spareparts'), snap => setSpareparts(snap.docs.map(d => ({ id: d.id, ...d.data() }))), noop);
+        unsubParts = listenWarm('spareparts', sparepartsRef(), snap => setSpareparts(snap.docs.map(d => ({ id: d.id, ...d.data() }))), noop);
         unsubCmds = onSnapshot(collection(db, 'quick_commands'), snap => setQuickCommands(snap.docs.map(d => ({ id: d.id, ...d.data() }))), noop);
         unsubMarks = onSnapshot(collection(db, 'ticket_marks'), snap => setTicketMarks(snap.docs.map(d => ({ id: d.id, ...d.data() }))), noop);
         unsubProducts = onSnapshot(collection(db, 'service_products'), snap => setServiceProducts(snap.docs.map(d => ({ id: d.id, ...d.data() }))), noop);

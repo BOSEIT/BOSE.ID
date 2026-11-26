@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { db } from "@/lib/firebase";
 import { collection, query, onSnapshot, where, limit } from 'firebase/firestore';
+import { listenWarm, spareparts as sparepartsRef } from '@/lib/firestoreSaver';
 import { PackageCheck, PackageX, Store, Wrench, Clock, Search, X, Phone, Hash, User, ShieldCheck, Plus, Package, PackagePlus } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { authHeaders } from '@/lib/ticketAccess';
@@ -149,7 +150,7 @@ export default function SparepartApprovals({
       rows.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
       setRecentStore(rows.slice(0, 15));
     }, noop);
-    const unsubParts = onSnapshot(collection(db, 'spareparts'), snap => {
+    const unsubParts = listenWarm('spareparts', sparepartsRef(), snap => {
       const map: Record<string, { stock: number; unlimited: boolean; partNumber?: string; raw?: any }> = {};
       snap.docs.forEach(d => {
         const data = d.data();

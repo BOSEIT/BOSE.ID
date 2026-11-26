@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { collection, getDocs, query } from 'firebase/firestore';
+import { getAllTickets } from '@/lib/firestoreSaver';
 import * as XLSX from 'xlsx';
 import toast from 'react-hot-toast';
 import { auth, db } from '@/lib/firebase';
@@ -317,16 +318,16 @@ export default function ServiceReportsHub({ activeBrandFilter, brands, embedded 
   const [tableSearch, setTableSearch] = useState('');
   const [page, setPage] = useState(1);
 
-  const loadAllSources = useCallback(async () => {
+  const loadAllSources = useCallback(async (force = true) => {
     setLoading(true);
     try {
       const [ticketsSnap, posSnap, loansSnap] = await Promise.all([
-        getDocs(query(collection(db, 'tickets'))),
+        getAllTickets({ force }),
         getDocs(query(collection(db, 'sparepart_pos'))).catch(() => null),
         getDocs(query(collection(db, 'store_part_loans'))).catch(() => null),
       ]);
       const fetchedTickets = ticketsSnap.docs
-        .map(d => ({ ...(d.data() as Record<string, unknown>), id: d.id }) as ServiceTicketRecord)
+        .map(d => ({ ...(d.data as Record<string, unknown>), id: d.id }) as ServiceTicketRecord)
         .filter(t => !t.mergedIntoTicketId);
       setTickets(fetchedTickets);
       setPos(posSnap ? posSnap.docs.map(d => ({ id: d.id, ...d.data() })) : []);
@@ -359,7 +360,7 @@ export default function ServiceReportsHub({ activeBrandFilter, brands, embedded 
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      void loadAllSources();
+      void loadAllSources(false);
     }, 0);
     return () => clearTimeout(timer);
   }, [loadAllSources]);
@@ -557,7 +558,7 @@ export default function ServiceReportsHub({ activeBrandFilter, brands, embedded 
               </div>
               <button
                 type="button"
-                onClick={loadAllSources}
+                onClick={() => loadAllSources()}
                 disabled={loading}
                 className="h-10 px-3.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-xs font-bold text-gray-700 inline-flex items-center gap-1.5 transition disabled:opacity-50 shrink-0"
               >
@@ -696,7 +697,7 @@ export default function ServiceReportsHub({ activeBrandFilter, brands, embedded 
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={loadAllSources}
+              onClick={() => loadAllSources()}
               disabled={loading}
               className="h-10 px-3.5 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-xs font-bold text-gray-700 inline-flex items-center gap-1.5 transition disabled:opacity-50"
             >

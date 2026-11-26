@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { PageHeader } from './ui';
 import { db } from "@/lib/firebase";
 import { collection, query, onSnapshot, where, getDocs } from 'firebase/firestore';
+import { getAllTickets } from '@/lib/firestoreSaver';
 import {
   Gauge, Wrench, Headset, ChevronLeft, ChevronRight, Star, CheckCircle, Clock,
   Users, Ticket, Ban, Trophy, Medal, AlertTriangle, Store, Zap, RefreshCw,
@@ -91,12 +92,12 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
 
   const prevMonthKey = useMemo(() => getPrevMonth(selectedMonth), [selectedMonth]);
 
-  const fetchTickets = async () => {
+  const fetchTickets = async (force = true) => {
     setTicketsLoading(true);
     try {
-      const snap = await getDocs(collection(db, 'tickets'));
-      setAllTickets(snap.docs.map(d => ({ id: d.id, ...d.data() as any })).filter((t: any) => !t.mergedIntoTicketId));
-      setTicketsUpdatedAt(new Date());
+      const all = await getAllTickets({ force });
+      setAllTickets(all.docs.map(d => ({ id: d.id, ...d.data as any })).filter((t: any) => !t.mergedIntoTicketId));
+      setTicketsUpdatedAt(new Date(all.fetchedAt));
     } catch (err: any) {
       console.warn("Supressed tickets fetch:", err.message);
     } finally {
@@ -110,7 +111,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
       snap => setStaffList(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
       (err) => console.warn("Supressed staff sync:", err.message)
     );
-    fetchTickets();
+    fetchTickets(false);
     const unsubStores = onSnapshot(
       collection(db, 'stores'),
       snap => setStores(snap.docs.map(d => ({ id: d.id, ...d.data() as any }))),
@@ -560,7 +561,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
 
             {/* Refresh */}
             <button
-              onClick={fetchTickets}
+              onClick={() => fetchTickets()}
               disabled={ticketsLoading}
               title={ticketsUpdatedAt ? `Update terakhir: ${ticketsUpdatedAt.toLocaleTimeString('id-ID')}` : 'Refresh data'}
               className="flex items-center gap-2 bg-white px-3 py-2 rounded-xl border border-gray-100 shadow-sm text-xs font-bold text-gray-500 hover:text-black transition disabled:opacity-50"
