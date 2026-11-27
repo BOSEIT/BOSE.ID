@@ -31,16 +31,25 @@ interface TicketArchiveProps {
   agent: any;
   scope: 'master' | 'tech';
   activeBrandFilter: string;
+  allowMineToggle?: boolean;
+  initialFilterMode?: 'all' | 'mine';
 }
 
-export default function TicketArchive({ agent, scope, activeBrandFilter }: TicketArchiveProps) {
+export default function TicketArchive({
+  agent,
+  scope,
+  activeBrandFilter,
+  allowMineToggle = false,
+  initialFilterMode = 'all',
+}: TicketArchiveProps) {
   const [searchTerm, setSearchTerm] = useState(''); // kata kunci yang dipakai (diisi saat Enter)
   const [filterMonth, setFilterMonth] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [timesOpenId, setTimesOpenId] = useState<string | null>(null);
-  const [techFilterMode, setTechFilterMode] = useState<'all' | 'mine'>('all');
+  const [techFilterMode, setTechFilterMode] = useState<'all' | 'mine'>(initialFilterMode);
+  const showFilterToggle = scope === 'tech' || allowMineToggle;
   // Telusuri: halaman diambil satu-satu dari database.
   const [pages, setPages] = useState<ArchivePage[]>([]);
   const [total, setTotal] = useState<number | null>(null);
@@ -49,7 +58,7 @@ export default function TicketArchive({ agent, scope, activeBrandFilter }: Ticke
   const [searchAll, setSearchAll] = useState(false);
   const requestRef = useRef(0);
   const itemsPerPage = ARCHIVE_PAGE_SIZE;
-  const mine = scope === 'tech' && techFilterMode === 'mine';
+  const mine = showFilterToggle && techFilterMode === 'mine';
   const submitted = !searchAll && searchTerm.length >= 3 ? searchTerm : ''; // cari cepat ke database
   const mode: 'all' | 'search' | 'mine' | 'browse' = searchAll ? 'all' : submitted ? 'search' : mine ? 'mine' : 'browse';
   const filter = { brand: activeBrandFilter, month: filterMonth };
@@ -215,7 +224,7 @@ export default function TicketArchive({ agent, scope, activeBrandFilter }: Ticke
   const matches = (t: ArchiveTicket) => {
     if (!isArchived(t)) return false;
     if (activeBrandFilter !== 'All' && t.brand !== activeBrandFilter) return false;
-    if (scope === 'tech' && techFilterMode === 'mine' && t.agentEmail !== agent?.email) return false;
+    if (showFilterToggle && techFilterMode === 'mine' && t.agentEmail !== agent?.email) return false;
     
     // Bulan arsip = bulan tiket DIBUAT, bukan bulan tiket selesai atau masuk arsip.
     if (filterMonth && createdMonthKey(t) !== filterMonth) return false;
@@ -276,9 +285,9 @@ export default function TicketArchive({ agent, scope, activeBrandFilter }: Ticke
           badge={<span className="text-xs bg-gray-200 text-gray-600 px-2.5 py-0.5 rounded-full font-semibold">{scope === 'master' ? 'Master' : 'Arsip Teknisi'}</span>}
           description="Histori tiket yang telah selesai atau dibatalkan."
         />
-        {scope === 'tech' && (
+        {showFilterToggle && (
           <div className="flex bg-gray-200 p-0.5 rounded-xl mb-3 w-full sm:w-fit">
-            <button type="button" onClick={() => setTechFilterMode('all')} className={`flex-1 sm:flex-none px-3 py-2 md:py-1 rounded-lg text-xs font-bold transition ${techFilterMode === 'all' ? 'bg-black text-white' : 'text-gray-600 hover:text-black'}`}>Semua Teknisi</button>
+            <button type="button" onClick={() => setTechFilterMode('all')} className={`flex-1 sm:flex-none px-3 py-2 md:py-1 rounded-lg text-xs font-bold transition ${techFilterMode === 'all' ? 'bg-black text-white' : 'text-gray-600 hover:text-black'}`}>Semua Arsip</button>
             <button type="button" onClick={() => setTechFilterMode('mine')} className={`flex-1 sm:flex-none px-3 py-2 md:py-1 rounded-lg text-xs font-bold transition ${techFilterMode === 'mine' ? 'bg-black text-white' : 'text-gray-600 hover:text-black'}`}>Tiket Saya</button>
           </div>
         )}

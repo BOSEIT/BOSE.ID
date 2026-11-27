@@ -11,9 +11,11 @@ import {
 import {
   formatCompactAge, getShortStatusLabel, isDeskTicketSlaRed, playDeskNotificationChime, ticketTimestampMs,
 } from '@/lib/serviceDeskHelpers';
+import { createSnapshotToastGate, type SnapshotAlertItem } from '@/lib/serviceNotificationGuard';
 import ServiceDeskShell, { DeskQueueStepper, type DeskFolderGroup } from './ServiceDeskShell';
 import TicketWorkspace from './TicketWorkspace';
 import { formatDateFilterLabel, PRE_PHYSICAL_STATUSES, toLocalDateKey, type DateFilterSelection } from './TicketByDateModal';
+import { canOverrideTechOwnership } from '@/lib/serviceRoles';
 
 //eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyRecord = Record<string, any>;
@@ -48,20 +50,18 @@ export default function TechWorkbench({
   const [claimingFifo, setClaimingFifo] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const mountTimeRef = useRef(0);
-  const initialLoadedRef = useRef(false);
   const techHandoffIdsRef = useRef<Set<string>>(new Set());
 
   const myIdentity = String(agent?.email || agent?.uid || '');
 
   useEffect(() => {
-    mountTimeRef.current = Date.now();
     const timer = setInterval(() => setNowMs(Date.now()), 60000);
     return () => clearInterval(timer);
   }, []);
 
   useEffect(() => {
     if (!agent) return;
+    const toastGate = createSnapshotToastGate();
     const unsubStores = onSnapshot(
       collection(db, 'stores'),
       snap => setStores(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
@@ -78,25 +78,26 @@ export default function TechWorkbench({
         const list: DeskTicket[] = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
         setTickets(list);
 
-        const withinGrace = (Date.now() - mountTimeRef.current) < 3000;
-        if (initialLoadedRef.current && !withinGrace) {
+        if (toastGate.canEmitForSnapshot(snapshot.metadata.fromCache)) {
+          const alerts: SnapshotAlertItem[] = [];
           snapshot.docChanges().forEach(change => {
-            if (change.type !== 'added' && change.type !== 'modified') return;
+            if (change.type !== 'modified') return;
             const t: DeskTicket = { id: change.doc.id, ...change.doc.data() };
-            if (isUnreadHandoffFor(t, 'TECH') && !techHandoffIdsRef.current.has(t.id)) {
-              playDeskNotificationChime();
-              toast(`Update ${String(t.lastHandoffNote || t.status || '')}: ${String(t.productName || t.id)}`, {
+            if (isUnreadHandoffFor(t, 'TECH') && !techHandoffIdsRef.current.has(t.id) && toastGate.isFreshTimestamp(t.lastHandoffAt)) {
+              alerts.push({
+                id: `tech:${t.id}`,
+                message: `Update ${String(t.lastHandoffNote || t.status || '')}: ${String(t.productName || t.id)}`,
                 icon: '🔔',
                 duration: 5000,
               });
             }
           });
+          toastGate.emitBatch(alerts, toast, playDeskNotificationChime);
         }
 
         techHandoffIdsRef.current = new Set(
           list.filter(t => isUnreadHandoffFor(t, 'TECH')).map(t => t.id)
         );
-        initialLoadedRef.current = true;
       },
       err => console.warn('Tech workbench sync error:', err.message)
     );
@@ -135,8 +136,11 @@ export default function TechWorkbench({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tickets, myIdentity]);
 
+  const isTechSupervisor = canOverrideTechOwnership(agent);
+
   const canTakeNow = (t: DeskTicket): boolean => {
     if (t.status !== 'In Queue' || t.agentEmail) return false;
+    if (isTechSupervisor) return true;
     if (t.requestTakeBy === myIdentity && t.requestTakeStatus === 'Approved') return true;
     if (isReservedForOther(t)) return false;
     return t.id === oldestQueueTicketId || Boolean(t.isPriority);
@@ -164,7 +168,7 @@ export default function TechWorkbench({
 
   const handlePullNextFifo = async () => {
     if (!agent || claimingFifo) return;
-    if (myQueueOrCheckCount >= 2) {
+    if (!isTechSupervisor && myQueueOrCheckCount >= 2) {
       toast.error('Maksimal 2 tiket di Antrean / Sedang Dicek sekaligus.');
       return;
     }
@@ -186,7 +190,7 @@ export default function TechWorkbench({
         if (!snap.exists()) throw new Error('NOT_FOUND');
         const data = snap.data();
         if (data.agentEmail && data.agentEmail !== myIdentity) throw new Error('ALREADY_TAKEN');
-        if (data.requestTakeBy && data.requestTakeBy !== myIdentity && ['Pending', 'Approved'].includes(data.requestTakeStatus)) {
+        if (!isTechSupervisor && data.requestTakeBy && data.requestTakeBy !== myIdentity && ['Pending', 'Approved'].includes(data.requestTakeStatus)) {
           throw new Error('RESERVED');
         }
         tx.update(ticketRef, {
@@ -377,18 +381,20 @@ export default function TechWorkbench({
 
   const folderStripExtra = (
     <div className="flex items-center gap-2">
-      <span className="text-[11px] text-gray-500 font-medium hidden sm:inline">
-        Slot cek: <b className={myQueueOrCheckCount >= 2 ? 'text-amber-600 font-mono' : 'text-gray-800 font-mono'}>{myQueueOrCheckCount}/2</b>
-      </span>
+      {!isTechSupervisor && (
+        <span className="text-[11px] text-gray-500 font-medium hidden sm:inline">
+          Slot cek: <b className={myQueueOrCheckCount >= 2 ? 'text-amber-600 font-mono' : 'text-gray-800 font-mono'}>{myQueueOrCheckCount}/2</b>
+        </span>
+      )}
       <button
         type="button"
         onClick={handlePullNextFifo}
-        disabled={claimingFifo || myQueueOrCheckCount >= 2 || !nextFifoCandidate}
+        disabled={claimingFifo || (!isTechSupervisor && myQueueOrCheckCount >= 2) || !nextFifoCandidate}
         className="h-7 px-3 rounded-lg bg-black hover:bg-gray-800 text-white text-xs font-bold flex items-center gap-1.5 transition disabled:opacity-45 disabled:cursor-not-allowed"
       >
         <Plus size={13} />
         <span>{claimingFifo ? 'Mengambil...' : 'Ambil Unit (FIFO)'}</span>
-        {nextFifoCandidate && myQueueOrCheckCount < 2 && (
+        {nextFifoCandidate && (isTechSupervisor || myQueueOrCheckCount < 2) && (
           <span className="text-[10px] font-mono bg-white/15 px-1.5 rounded">#{nextFifoCandidate.id.slice(0, 4)}</span>
         )}
       </button>

@@ -11,8 +11,10 @@ import type { TicketWorkspaceTab } from './TicketWorkspace';
 import ColumnGuideModal, { type ColumnGuide } from './ColumnGuideModal';
 import ProcessTicketModal from './ProcessTicketModal';
 import TechWorkbench from './TechWorkbench';
+import { canOverrideTechOwnership } from '@/lib/serviceRoles';
 import TicketByDateModal, { formatDateFilterLabel, PRE_PHYSICAL_STATUSES, toLocalDateKey, type DateFilterSelection } from './TicketByDateModal';
 import { createViewModeStore, ticketTimestampMs, type ServiceViewMode } from '@/lib/serviceDeskHelpers';
+import { createSnapshotToastGate, type SnapshotAlertItem } from '@/lib/serviceNotificationGuard';
 
 const techViewModeStore = createViewModeStore('tech_ticket_view_mode_v1', 'tech-ticket-view-change', 'kanban');
 import { SparepartTagPicker } from './SparepartTagPicker';
@@ -87,7 +89,6 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
   };
 
   const prevTicketsRef = useRef<any[]>([]);
-  const isFirstLoad = useRef(true);
 
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10; 
@@ -187,36 +188,41 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
   useEffect(() => {
     if (!agent) return; // [+] GUARD AUTHENTICATION
 
-    // [+] EFISIENSI: teknisi cuma perlu lihat pipeline aktif, bukan histori Cancelled/Closed selamanya.
+    const toastGate = createSnapshotToastGate();
     const q = activeTickets();
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const newDocs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() as any }));
 
-      // Deteksi pesan chat baru ATAU handoff baru (hindari double toast saat Flow Baru aktif)
-      if (!isFirstLoad.current && techViewModeStore.getSnapshot() !== 'desk') {
-        newDocs.forEach(t => {
+      // Deteksi pesan chat baru ATAU handoff baru setelah sinkronisasi awal selesai (hindari double toast saat Flow Baru aktif)
+      if (toastGate.canEmitForSnapshot(snapshot.metadata.fromCache) && techViewModeStore.getSnapshot() !== 'desk') {
+        const alerts: SnapshotAlertItem[] = [];
+        snapshot.docChanges().forEach(change => {
+          if (change.type !== 'modified') return;
+          const t: any = { id: change.doc.id, ...change.doc.data() };
           const prev = prevTicketsRef.current.find(p => p.id === t.id);
-          if (t.unreadAdmin && (!prev || !prev.unreadAdmin)) {
-            playChatChime();
-            toast(`💬 Chat Baru: ${t.userName || 'Pelanggan'} (${t.productName || ''})`, {
+          if (t.unreadAdmin && (!prev || !prev.unreadAdmin) && toastGate.isFreshTimestamp(t.lastCustomerMessageAt || t.updatedAt)) {
+            alerts.push({
+              id: `chat:${t.id}`,
+              message: `💬 Chat Baru: ${t.userName || 'Pelanggan'} (${t.productName || ''})`,
               icon: '💬',
               duration: 5000,
             });
-          } else if (isUnreadHandoffFor(t, 'TECH') && (!prev || !prev.handoffUnreadForTech)) {
-            playChatChime();
-            toast(`🔔 Update After Sales: ${t.productName || t.id} — ${t.lastHandoffNote || t.status}`, {
+          } else if (isUnreadHandoffFor(t, 'TECH') && (!prev || !prev.handoffUnreadForTech) && toastGate.isFreshTimestamp(t.lastHandoffAt)) {
+            alerts.push({
+              id: `handoff:${t.id}`,
+              message: `🔔 Update After Sales: ${t.productName || t.id} — ${t.lastHandoffNote || t.status}`,
               icon: '🔔',
               duration: 5500,
             });
           }
         });
+        toastGate.emitBatch(alerts, toast, playChatChime);
       }
       prevTicketsRef.current = newDocs;
-      isFirstLoad.current = false;
       setTickets(newDocs);
     }, (err) => console.warn("Kanban sync error:", err.message));
     return () => unsubscribe();
-  }, [agent]); // [+] Tambahkan agent ke array dependency
+  }, [agent]);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -225,13 +231,14 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
   const assignToMe = async (ticketId: string) => {
     const myId = agent?.email || agent?.uid || '';
     if (!myId) return toast.error('Identitas teknisi tidak terbaca.');
+    const isTechSupervisor = canOverrideTechOwnership(agent);
     // Hitung tiket yang masih di In Queue atau On Check — batas 2
     const activeTickets = tickets.filter(t =>
       t.agentEmail === myId &&
       ['In Queue', 'On Check'].includes(t.status)
     );
 
-    if (activeTickets.length >= 2) {
+    if (!isTechSupervisor && activeTickets.length >= 2) {
       return toast.error("Batas 2 tiket di antrean/pengecekan. Majukan tiket yang ada ke tahap berikutnya sebelum mengambil tiket baru.");
     }
 
@@ -254,7 +261,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
         if (data.agentEmail && data.agentEmail !== myId) throw new Error('ALREADY_TAKEN');
         // Tiket yang request ambil duluan-nya lagi diproses/udah di-ACC buat teknisi lain
         // nggak boleh diserobot lewat jalur "tiket terlama".
-        if (data.requestTakeBy && data.requestTakeBy !== myId && ['Pending', 'Approved'].includes(data.requestTakeStatus)) throw new Error('RESERVED');
+        if (!isTechSupervisor && data.requestTakeBy && data.requestTakeBy !== myId && ['Pending', 'Approved'].includes(data.requestTakeStatus)) throw new Error('RESERVED');
         tx.update(ticketRef, {
           agentEmail: myId,
           agentName: agentName,
@@ -655,7 +662,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
     const ticket = tickets.find(t => t.id === ticketId);
     if (!ticket || ticket.status === targetStatus) return;
 
-    if (ticket.agentEmail !== agent.email) {
+    if (ticket.agentEmail !== agent.email && !canOverrideTechOwnership(agent)) {
       toast.error("Ambil tiket terlebih dahulu sebelum memindahkannya.");
       return;
     }
@@ -1123,8 +1130,10 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
     .sort((a, b) => (a.createdAt?.toMillis() || 0) - (b.createdAt?.toMillis() || 0))[0]?.id,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [tickets, myAgentIdentity]);
+  const isTechSupervisor = canOverrideTechOwnership(agent);
   const canTakeNow = (t: any) => {
     if (t.status !== 'In Queue' || t.agentEmail) return false;
+    if (isTechSupervisor) return true;
     const approvedForMe = t.requestTakeBy === myAgentIdentity && t.requestTakeStatus === 'Approved';
     if (approvedForMe) return true;
     if (isReservedForOther(t)) return false;
@@ -1228,7 +1237,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
       );
     }
 
-    if (ticket.status === 'In Repair' && isMine && ticket.ticketType === 'INTERNAL_STOCK_REPAIR') {
+    if (ticket.status === 'In Repair' && (isMine || isTechSupervisor) && ticket.ticketType === 'INTERNAL_STOCK_REPAIR') {
       return (
         <button
           type="button"
@@ -1808,6 +1817,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                   
                   {visibleTickets.map(ticket => {
                     const isMine = ticket.agentEmail === agent.email;
+                    const canDragCard = isMine || isTechSupervisor;
                     const isUnread = !!ticket.unreadAdmin;
                     const isWaitingReply = !isUnread && (ticket.waitingReply === true || ticket.lastMessageSender === 'customer');
                     const handoff = getTechHandoff(ticket, agent.email);
@@ -1825,12 +1835,12 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                     return (
                       <div
                         key={ticket.id}
-                        draggable={isMine}
+                        draggable={canDragCard}
                         onDragStart={(e) => handleDragStart(e, ticket.id)}
                         onClick={() => setProcessTicket(ticket)}
                         className={`relative bg-white ${comfortMode ? 'p-4' : 'p-3.5'} rounded-2xl border border-gray-200/90 border-l-4 ${
                           isUnread ? 'border-l-rose-500 ring-1 ring-rose-300' : handoff.accentBorder
-                        } hover:border-gray-300 hover:shadow-md transition-all cursor-pointer group ${isMine ? 'active:cursor-grabbing' : ''}`}
+                        } hover:border-gray-300 hover:shadow-md transition-all cursor-pointer group ${canDragCard ? 'active:cursor-grabbing' : ''}`}
                       >
                         {/* Compact Top Alert Strip: New Handoff from After Sales OR Chat Unread */}
                         {isUnreadHandoffFor(ticket, 'TECH') && (
@@ -2053,7 +2063,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                        ) : (
                          <span className={`text-xs font-bold ${isMine ? 'text-indigo-600' : 'text-gray-400'}`}>Oleh: {ticket.agentName || ticket.agentEmail.split('@')[0]}</span>
                        )}
-                       {isMine && ticket.techNotes && (
+                       {(isMine || isTechSupervisor) && ticket.techNotes && (
                          <button
                            type="button"
                            onClick={(e) => { e.preventDefault(); setReportModal({ isOpen: true, ticketId: ticket.id, techNotes: ticket.techNotes || '', isEditMode: true, parts: ticket.neededSpareparts || [] }); }}

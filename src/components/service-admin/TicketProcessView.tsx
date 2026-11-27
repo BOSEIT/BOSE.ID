@@ -12,7 +12,7 @@ import toast from 'react-hot-toast';
 import { partApprovalFieldsFor, isPartApprovalPending, type PartTag } from '@/lib/partApproval';
 import { buildWaitingTimeFields } from '@/lib/ticketTiming';
 import { getTicketFlowActions, type TicketAction } from '@/lib/ticketActions';
-import { isFrontlinerAgent, isTechnicianAgent } from '@/lib/serviceRoles';
+import { canOverrideTechOwnership, isFrontlinerAgent, isTechnicianAgent } from '@/lib/serviceRoles';
 import {
   UNCLAIMED_DAYS, isReadyForPickup, readyAtOf, unclaimedDeadline,
   unclaimedDaysLeft, formatDateID, formatDeadlineID,
@@ -226,8 +226,9 @@ export default function TicketProcessView({
 
   const assignToMe = async () => {
     const myEmail = agent?.email || agent?.uid;
+    const isSupervisor = canOverrideTechOwnership(agent);
     const activeTickets = queueTickets.filter(x => x.agentEmail === myEmail && ['In Queue', 'On Check'].includes(x.status));
-    if (activeTickets.length >= 2) {
+    if (!isSupervisor && activeTickets.length >= 2) {
       return toast.error('Maksimal 2 tiket antrean/pengecekan aktif yang dapat dipegang bersamaan.');
     }
     const agentName = agent?.name || agent?.email?.split('@')[0] || agent?.uid || 'Teknisi';
@@ -240,7 +241,7 @@ export default function TicketProcessView({
         if (!snap.exists()) throw new Error('NOT_FOUND');
         const data = snap.data();
         if (data.agentEmail && data.agentEmail !== agentId) throw new Error('ALREADY_TAKEN');
-        if (data.requestTakeBy && data.requestTakeBy !== agentId && ['Pending', 'Approved'].includes(data.requestTakeStatus)) {
+        if (!isSupervisor && data.requestTakeBy && data.requestTakeBy !== agentId && ['Pending', 'Approved'].includes(data.requestTakeStatus)) {
           throw new Error('RESERVED');
         }
         tx.update(ticketRef, {
@@ -559,7 +560,9 @@ export default function TicketProcessView({
     }
 
     const myId = agent?.email || agent?.uid;
+    const isTechSupervisor = canOverrideTechOwnership(agent);
     const isMine = t.agentEmail === myId;
+    const canActAsTech = isMine || isTechSupervisor;
     const isUnassigned = !t.agentEmail;
     const isReservedForOther = (x: AnyTicket) => !!x.requestTakeBy && x.requestTakeBy !== myId && ['Pending', 'Approved'].includes(x.requestTakeStatus);
     const oldestQueueTicket = queueTickets.filter(x => x.status === 'In Queue' && !x.agentEmail && !isReservedForOther(x)).sort((a, b) => (a.createdAt?.toMillis?.() || 0) - (b.createdAt?.toMillis?.() || 0))[0];
@@ -574,7 +577,7 @@ export default function TicketProcessView({
       <div className="space-y-2.5">
         {partBanner}
         {isUnassigned ? (
-          isOldest || isPriority || isApproved ? (
+          isOldest || isPriority || isApproved || isTechSupervisor ? (
             renderStatusButton({
               onClick: assignToMe,
               icon: <Wrench size={15} />,
@@ -595,8 +598,13 @@ export default function TicketProcessView({
               tone: 'default',
             })
           )
-        ) : isMine ? (
+        ) : canActAsTech ? (
           <div className="space-y-2">
+            {!isMine && isTechSupervisor && (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] font-semibold text-amber-900">
+                Akses Penuh ({agent?.email}) — dapat memproses &amp; mengubah tiket milik {t.agentName || t.agentEmail}
+              </div>
+            )}
             {t.status === 'In Queue' && renderStatusButton({
               onClick: () => runConfirmStatus({
                 action: 'On Check',

@@ -53,21 +53,30 @@ export type ServiceTab = { id: string; label: string; group: string; show: boole
 /** Tab Service Center yang boleh dibuka agent ini. */
 export function getServiceTabs(agent: AdminAgent): ServiceTab[] {
   const a = getServiceAccess(agent);
+  const hasMultiplePerf =
+    [a.canAccessTeamPerformance, a.isAfterSales && !a.canAccessFrontliner, a.techAccess].filter(Boolean).length > 1;
   const tabs: ServiceTab[] = [
-    { id: 'dashboard', label: 'Dashboard', group: 'Front Desk', show: a.isAfterSales || a.frontDesk || a.canAccessReports, primary: true },
-    { id: 'kanban', label: a.canAccessFrontliner ? 'Ticket Manager (Lihat)' : 'Ticket Manager', group: 'Front Desk', show: a.frontDesk, primary: true },
-    { id: 'admin_chat', label: 'Chat Room', group: 'Front Desk', show: a.isAfterSales && !a.canAccessFrontliner, primary: true },
-    { id: 'master_archive', label: 'Arsip', group: 'Front Desk', show: a.isAfterSales },
-    { id: 'warranty', label: 'Garansi', group: 'Front Desk', show: a.isAfterSales },
-    { id: 'cs_dashboard', label: a.techAccess ? 'Performa CS Saya' : 'Performa Saya', group: 'Front Desk', show: a.isAfterSales && !a.canAccessFrontliner },
+    { id: 'dashboard', label: 'Dashboard', group: 'Operasional', show: a.isAfterSales || a.frontDesk || a.canAccessReports, primary: true },
+    { id: 'kanban', label: a.canAccessFrontliner ? 'Ticket Manager (Lihat)' : 'Ticket Manager', group: 'Operasional', show: a.frontDesk, primary: true },
+    { id: 'admin_chat', label: 'Chat Room', group: 'Operasional', show: a.isAfterSales && !a.canAccessFrontliner, primary: true },
     { id: 'tech_kanban', label: 'Workspace', group: 'Teknisi', show: a.techAccess, primary: true },
-    { id: 'tech_dashboard', label: 'Performa Saya', group: 'Teknisi', show: a.techAccess },
-    { id: 'tech_archive', label: 'Arsip Saya', group: 'Teknisi', show: a.techAccess, primary: !a.isAfterSales },
-    { id: 'team_performance', label: 'Performa Tim', group: 'Lintas Tim', show: a.canAccessTeamPerformance },
-    { id: 'request_approvals', label: 'Approval Ambil Tiket', group: 'Lintas Tim', show: a.canAccessRequestApprovals },
-    { id: 'sparepart_approvals', label: 'ACC Sparepart', group: 'Lintas Tim', show: a.canAccessSparepartApproval },
-    { id: 'store_part_loans', label: 'Pinjaman Toko', group: 'Lintas Tim', show: a.warehouseAccess },
-    { id: 'warehouse_inventory', label: 'Katalog Sparepart', group: 'Lintas Tim', show: a.warehouseAccess },
+    // Gabungkan Arsip Master + Arsip Saya dalam 1 menu saat punya akses After Sales (sub-filter ada di dalam halaman)
+    { id: 'master_archive', label: 'Arsip', group: 'Operasional', show: a.isAfterSales },
+    { id: 'tech_archive', label: 'Arsip Saya', group: 'Teknisi', show: a.techAccess && !a.isAfterSales, primary: !a.isAfterSales },
+    { id: 'warranty', label: 'Garansi', group: 'Operasional', show: a.isAfterSales },
+    // Gabungkan Performa Tim + CS + Teknisi dalam 1 menu saat punya > 1 peran performa
+    {
+      id: 'performance',
+      label: 'Performa',
+      group: 'Operasional',
+      show: hasMultiplePerf,
+    },
+    { id: 'team_performance', label: 'Performa Tim', group: 'Operasional', show: !hasMultiplePerf && a.canAccessTeamPerformance },
+    { id: 'cs_dashboard', label: 'Performa Saya', group: 'Operasional', show: !hasMultiplePerf && a.isAfterSales && !a.canAccessFrontliner },
+    { id: 'tech_dashboard', label: 'Performa Saya', group: 'Teknisi', show: !hasMultiplePerf && a.techAccess },
+    { id: 'request_approvals', label: 'Approval Ambil Tiket', group: 'Operasional', show: a.canAccessRequestApprovals },
+    // Gabungkan ACC Sparepart + Pinjaman Toko + Katalog Sparepart dalam 1 hub Sparepart & Gudang
+    { id: 'warehouse', label: 'Sparepart & Gudang', group: 'Operasional', show: a.warehouseAccess },
     { id: 'settings', label: 'Pengaturan', group: 'Sistem', show: a.isAfterSales },
   ];
   return tabs.filter((t) => t.show);
@@ -120,10 +129,25 @@ export function getAdminGroups(role: string, permissions: Record<string, boolean
   const isAdminLevel = isSuper || role === 'ADMIN';
 
   const persona = getPersona(role, permissions);
+  const a = getServiceAccess({ role, permissions });
   const tab = (id: string, desc: string, label?: string, badge?: number): NavLink | null => {
     const t = serviceTabs.get(id);
     return t ? { id, label: label ?? t.label, desc, href: `/admin9726/service?tab=${id}`, badge } : null;
   };
+  const hasWarehouse = serviceTabs.has('warehouse');
+  const hasPerfHub = serviceTabs.has('performance');
+  const perfLink = (id: string, desc: string, label: string): NavLink | null => {
+    if (tab(id, desc, label)) return tab(id, desc, label);
+    if (hasPerfHub) return { id, label, desc, href: `/admin9726/service?tab=${id}` };
+    return null;
+  };
+  const whLink = (id: string, label: string, desc: string, badge?: number): NavLink | null => {
+    if (!hasWarehouse) return null;
+    if (id === 'sparepart_approvals' && !a.canAccessSparepartApproval) return null;
+    return { id, label, desc, href: `/admin9726/service?tab=${id}`, badge };
+  };
+  const techArchiveLink = tab('tech_archive', 'Riwayat kerjaan teknisi', 'Arsip Saya (Teknisi)') ||
+    (a.techAccess && serviceTabs.has('master_archive') ? { id: 'tech_archive', label: 'Arsip Saya (Teknisi)', desc: 'Riwayat kerjaan teknisi', href: '/admin9726/service?tab=tech_archive' } : null);
   const page = (id: string, label: string, desc: string, path: string, show: boolean, badge?: number): NavLink | null =>
     show && canAccessPath(role, permissions, path) ? { id, label, desc, href: path, badge } : null;
   const readOnlyTickets = !!permissions?.frontliner;
@@ -158,7 +182,7 @@ export function getAdminGroups(role: string, permissions: Record<string, boolean
       ]],
       ['Teknisi', [
         tab('tech_kanban', 'Antrean dan pengerjaan unit', 'Workspace Teknisi'),
-        tab('tech_archive', 'Riwayat kerjaan teknisi', 'Arsip Saya (Teknisi)'),
+        techArchiveLink,
       ]],
       ['Persetujuan', [
         // Selama saklarnya mati, menu hanya terlihat Management (tempat menyalakannya).
@@ -166,9 +190,9 @@ export function getAdminGroups(role: string, permissions: Record<string, boolean
         tab('request_approvals', 'ACC permintaan ambil tiket duluan', undefined, counts.requestTake),
       ]],
       ['Performa', [
-        tab('team_performance', 'Kinerja CS dan teknisi'),
-        tab('cs_dashboard', 'Kinerja saya di tiket pelanggan'),
-        tab('tech_dashboard', 'Kinerja saya sebagai teknisi', 'Performa Teknisi Saya'),
+        perfLink('team_performance', 'Kinerja CS dan teknisi', 'Performa Tim'),
+        perfLink('cs_dashboard', 'Kinerja saya di tiket pelanggan', 'Performa CS Saya'),
+        perfLink('tech_dashboard', 'Kinerja saya sebagai teknisi', 'Performa Teknisi Saya'),
       ]],
       ['Aturan servis', [
         tab('settings', 'Pengaturan alur dan data servis', 'Pengaturan Service'),
@@ -176,12 +200,12 @@ export function getAdminGroups(role: string, permissions: Record<string, boolean
     ] },
     { id: 'gudang', label: 'Gudang & Sparepart', desc: 'Minta, setujui, dan pantau sparepart', sections: [
       ['Persetujuan', [
-        tab('sparepart_approvals', 'ACC permintaan sparepart', undefined, counts.partApproval),
+        whLink('sparepart_approvals', 'ACC Sparepart', 'ACC permintaan sparepart', counts.partApproval),
       ]],
       ['Sparepart', [
         page('part-requests', 'Request Sparepart', 'Minta kiriman sparepart ke gudang', '/admin9726/part-requests', permissions ? !!permissions.partRequest : isAdminLevel),
-        tab('warehouse_inventory', 'Stok dan daftar sparepart'),
-        tab('store_part_loans', 'Sparepart yang dipinjam toko', undefined, counts.partLoans),
+        whLink('warehouse_inventory', 'Katalog Sparepart', 'Stok dan daftar sparepart'),
+        whLink('store_part_loans', 'Pinjaman Toko', 'Sparepart yang dipinjam toko', counts.partLoans),
       ]],
     ] },
     { id: 'it', label: 'IT & Pengaturan', desc: 'Akun, hak akses, cabang, dan printer', sections: [

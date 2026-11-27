@@ -16,6 +16,7 @@ import { isTicketPendingPart } from '@/lib/serviceSummaryMetrics';
 import {
   formatCompactAge, getShortStatusLabel, isCustomerChatWaiting, isDeskTicketSlaRed, playDeskNotificationChime, ticketTimestampMs,
 } from '@/lib/serviceDeskHelpers';
+import { createSnapshotToastGate, type SnapshotAlertItem } from '@/lib/serviceNotificationGuard';
 import ServiceDeskShell, { DeskQueueStepper, type DeskFolderGroup } from './ServiceDeskShell';
 import TicketWorkspace from './TicketWorkspace';
 import BatchArrivalModal from './BatchArrivalModal';
@@ -80,18 +81,16 @@ export default function EnterpriseServiceDesk({
   const [batchArrivalOpen, setBatchArrivalOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const mountTimeRef = useRef(0);
-  const initialLoadedRef = useRef(false);
   const adminHandoffIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    mountTimeRef.current = Date.now();
     const timer = setInterval(() => setNowMs(Date.now()), 60000);
     return () => clearInterval(timer);
   }, []);
 
   useEffect(() => {
     if (!agent) return;
+    const toastGate = createSnapshotToastGate();
     const unsubStores = onSnapshot(
       collection(db, 'stores'),
       snap => setStores(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
@@ -104,25 +103,26 @@ export default function EnterpriseServiceDesk({
         const list: DeskTicket[] = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
         setTickets(list);
 
-        const withinGrace = (Date.now() - mountTimeRef.current) < 3000;
-        if (initialLoadedRef.current && !withinGrace) {
+        if (toastGate.canEmitForSnapshot(snapshot.metadata.fromCache)) {
+          const alerts: SnapshotAlertItem[] = [];
           snapshot.docChanges().forEach(change => {
             if (change.type !== 'modified') return;
             const t: DeskTicket = { id: change.doc.id, ...change.doc.data() };
-            if (isUnreadHandoffFor(t, 'ADMIN') && !adminHandoffIdsRef.current.has(t.id)) {
-              playDeskNotificationChime();
-              toast(`Update ${String(t.lastHandoffNote || t.status || '')}: ${String(t.productName || t.userName || t.id)}`, {
+            if (isUnreadHandoffFor(t, 'ADMIN') && !adminHandoffIdsRef.current.has(t.id) && toastGate.isFreshTimestamp(t.lastHandoffAt)) {
+              alerts.push({
+                id: `desk:${t.id}`,
+                message: `Update ${String(t.lastHandoffNote || t.status || '')}: ${String(t.productName || t.userName || t.id)}`,
                 icon: '🔔',
                 duration: 5000,
               });
             }
           });
+          toastGate.emitBatch(alerts, toast, playDeskNotificationChime);
         }
 
         adminHandoffIdsRef.current = new Set(
           list.filter(t => isUnreadHandoffFor(t, 'ADMIN')).map(t => t.id)
         );
-        initialLoadedRef.current = true;
       },
       err => console.warn('Service Desk tickets sync error:', err.message)
     );

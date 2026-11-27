@@ -46,6 +46,9 @@ function AdminServicePortal() {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [dashboardSubTab, setDashboardSubTab] = useState<DashboardSubTab | undefined>(undefined);
+  const [perfSubTab, setPerfSubTab] = useState<'team' | 'cs' | 'tech'>('team');
+  const [warehouseSubTab, setWarehouseSubTab] = useState<'approvals' | 'loans' | 'catalog'>('approvals');
+  const [archiveInitialMode, setArchiveInitialMode] = useState<'all' | 'mine'>('all');
   
   const [brands, setBrands] = useState<any[]>([]);
   const [tickets, setTickets] = useState<any[]>([]);
@@ -158,13 +161,13 @@ function AdminServicePortal() {
     }
   }, [agent, isTechnician, isRetailAdmin, isTicketManagerReadOnly]);
 
-  // Dari menu admin (?tab=…). Hanya tab yang memang boleh dibuka agent ini yang diterima.
-  // Efek ini harus sesudah default tab supaya pilihan dari menu yang menang.
+  // Dari menu admin (?tab=…). Mendukung ID tab baru (merged hub) maupun link legacy.
   const tabParam = searchParams.get('tab');
   useEffect(() => {
     if (!agent || !tabParam) return;
-    if (getServiceTabs(agent).some(t => t.id === tabParam)) setActiveTab(tabParam);
+    handleSetActiveTab(tabParam);
     router.replace('/admin9726/service');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agent, tabParam, router]);
 
   // Dari tombol "Buka di Chat Room" di panel notifikasi (layout admin).
@@ -263,14 +266,17 @@ function AdminServicePortal() {
   // ===============================================================
   // NAVIGASI — satu model data dipakai tab desktop, dropdown "Lainnya", dan sheet HP
   // ===============================================================
+  const totalWarehouseBadge = (canAccessSparepartApproval ? pendingPartCount : 0) + (warehouseAccess ? activeLoanCount : 0);
   const tabMeta: Record<string, { icon: any; badge?: number; alert?: boolean }> = {
     dashboard: { icon: LayoutDashboard, badge: frontDesk ? paidPendingHandoverCount : undefined },
     kanban: { icon: Kanban, badge: unreadCustomerChatsCount },
     admin_chat: { icon: MessageSquare, badge: unreadCustomerChatsCount },
     master_archive: { icon: Archive }, warranty: { icon: BadgeCheck }, cs_dashboard: { icon: Headset },
     tech_kanban: { icon: Wrench, badge: techUnreadChatsCount }, tech_dashboard: { icon: ShieldCheck }, tech_archive: { icon: Archive },
+    performance: { icon: Gauge },
     team_performance: { icon: Gauge },
     request_approvals: { icon: ClipboardCheck, badge: pendingRequestTakeCount, alert: true },
+    warehouse: { icon: Package, badge: totalWarehouseBadge > 0 ? totalWarehouseBadge : undefined, alert: canAccessSparepartApproval && pendingPartCount > 0 },
     sparepart_approvals: { icon: PackageCheck, badge: pendingPartCount, alert: true },
     store_part_loans: { icon: ArrowLeftRight, badge: activeLoanCount }, warehouse_inventory: { icon: Package }, settings: { icon: Settings },
   };
@@ -284,7 +290,7 @@ function AdminServicePortal() {
   const activeItem = navItems.find(i => i.id === activeTab);
 
   // Brand Scope & Sync hanya relevan di tab yang membaca data tiket.
-  const brandTabs = ['dashboard', 'kanban', 'admin_chat', 'master_archive', 'cs_dashboard', 'tech_dashboard', 'tech_kanban', 'tech_archive', 'team_performance'];
+  const brandTabs = ['dashboard', 'kanban', 'admin_chat', 'master_archive', 'cs_dashboard', 'tech_dashboard', 'tech_kanban', 'tech_archive', 'team_performance', 'performance'];
   const syncTabs = ['dashboard', 'kanban', 'admin_chat'];
   const showBrand = brands.length > 0 && brandTabs.includes(activeTab);
   const showSyncAction = (isAfterSales || isRetailAdmin) && syncTabs.includes(activeTab);
@@ -295,12 +301,53 @@ function AdminServicePortal() {
   const pickBrand = (name: string) => { setActiveBrandFilter(name); try { localStorage.setItem('globalBrandFilter', name); } catch {} };
 
   const handleSetActiveTab = (tab: string) => {
+    const allowed = new Set(getServiceTabs(agent).map(t => t.id));
     if (tab === 'payment_monitor' || tab === 'reports') {
-      setDashboardSubTab(tab);
-      setActiveTab('dashboard');
+      if (allowed.has('dashboard')) {
+        setDashboardSubTab(tab);
+        setActiveTab('dashboard');
+      }
       return;
     }
-    setActiveTab(tab);
+    if (tab === 'master_archive' && allowed.has('master_archive')) {
+      setArchiveInitialMode('all');
+      setActiveTab('master_archive');
+      return;
+    }
+    if (tab === 'tech_archive') {
+      if (allowed.has('master_archive') && !allowed.has('tech_archive')) {
+        setArchiveInitialMode('mine');
+        setActiveTab('master_archive');
+        return;
+      }
+      if (allowed.has('tech_archive')) {
+        setArchiveInitialMode('all');
+        setActiveTab('tech_archive');
+      }
+      return;
+    }
+    if (tab === 'performance' || tab === 'team_performance' || tab === 'cs_dashboard' || tab === 'tech_dashboard') {
+      if (allowed.has('performance')) {
+        if (tab === 'cs_dashboard') setPerfSubTab('cs');
+        else if (tab === 'tech_dashboard') setPerfSubTab('tech');
+        else setPerfSubTab(canAccessTeamPerformance ? 'team' : isAfterSales ? 'cs' : 'tech');
+        setActiveTab('performance');
+        return;
+      }
+      if (allowed.has(tab)) setActiveTab(tab);
+      return;
+    }
+    if (tab === 'warehouse' || tab === 'sparepart_approvals' || tab === 'store_part_loans' || tab === 'warehouse_inventory') {
+      if (allowed.has('warehouse')) {
+        if (tab === 'store_part_loans') setWarehouseSubTab('loans');
+        else if (tab === 'warehouse_inventory') setWarehouseSubTab('catalog');
+        else if (tab === 'sparepart_approvals' && canAccessSparepartApproval) setWarehouseSubTab('approvals');
+        else setWarehouseSubTab(canAccessSparepartApproval ? 'approvals' : 'loans');
+        setActiveTab('warehouse');
+      }
+      return;
+    }
+    if (allowed.has(tab)) setActiveTab(tab);
   };
 
   // Tab bawah di HP: maksimal 4 menu utama sesuai akses, plus tombol Menu.
@@ -485,7 +532,16 @@ function AdminServicePortal() {
         )}
         {activeTab === 'kanban' && <TicketManagement agent={agent} activeBrandFilter={activeBrandFilter} setActiveTab={handleSetActiveTab} setSelectedChatTicketId={setSelectedChatTicketId} readOnly={isTicketManagerReadOnly} />}
         {activeTab === 'admin_chat' && <AdminChatRoom agent={agent} activeBrandFilter={activeBrandFilter} selectedChatTicketId={selectedChatTicketId} setActiveTab={handleSetActiveTab} setSelectedChatTicketId={setSelectedChatTicketId} />}
-        {activeTab === 'master_archive' && <TicketArchive agent={agent} scope="master" activeBrandFilter={activeBrandFilter} />}
+        {activeTab === 'master_archive' && (
+          <TicketArchive
+            key={`master-${archiveInitialMode}`}
+            agent={agent}
+            scope="master"
+            activeBrandFilter={activeBrandFilter}
+            allowMineToggle={techAccess}
+            initialFilterMode={archiveInitialMode}
+          />
+        )}
         {activeTab === 'cs_dashboard' && <CSDashboard agent={agent} activeBrandFilter={activeBrandFilter} setActiveTab={handleSetActiveTab} setSelectedChatTicketId={setSelectedChatTicketId} />}
         {activeTab === 'settings' && <AdminSettings canAccessSpareparts={canAccessSpareparts} />}
         {activeTab === 'tech_dashboard' && <TechDashboard agent={agent} activeBrandFilter={activeBrandFilter} setActiveTab={handleSetActiveTab} setSelectedChatTicketId={setSelectedChatTicketId} />}
@@ -493,29 +549,91 @@ function AdminServicePortal() {
         {activeTab === 'tech_archive' && <TicketArchive agent={agent} scope="tech" activeBrandFilter={activeBrandFilter} />}
         {activeTab === 'warranty' && <WarrantyRequests />}
         {activeTab === 'team_performance' && <TeamPerformance agent={agent} activeBrandFilter={activeBrandFilter} />}
-        {activeTab === 'request_approvals' && <RequestApprovals agent={agent} />}
-        {activeTab === 'sparepart_approvals' && canAccessSparepartApproval && (
-          <SparepartApprovals
-            onNavigateToInventory={() => {
-              setPrefillPOSparepart(null);
-              setActiveTab('warehouse_inventory');
-            }}
-            onNavigateToCreatePO={sp => {
-              setPrefillPOSparepart(sp);
-              setActiveTab('warehouse_inventory');
-            }}
-          />
+        {activeTab === 'performance' && (
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[#FAFAFA]">
+            <div className="shrink-0 bg-white border-b border-black/10 px-4 md:px-6 flex items-center gap-1 overflow-x-auto no-scrollbar">
+              {[
+                { id: 'team' as const, label: 'Performa Tim', icon: Gauge, show: canAccessTeamPerformance },
+                { id: 'cs' as const, label: 'Performa CS Saya', icon: Headset, show: isAfterSales && !canAccessFrontliner },
+                { id: 'tech' as const, label: 'Performa Teknisi Saya', icon: ShieldCheck, show: techAccess },
+              ].filter(t => t.show).map(t => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setPerfSubTab(t.id)}
+                  className={`shrink-0 h-11 px-3 border-b-2 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                    perfSubTab === t.id ? 'border-black text-black' : 'border-transparent text-black/45 hover:text-black'
+                  }`}
+                >
+                  <t.icon size={13} />
+                  <span>{t.label}</span>
+                </button>
+              ))}
+            </div>
+            <div className="flex-1 min-h-0 overflow-hidden">
+              {perfSubTab === 'cs' ? (
+                <CSDashboard agent={agent} activeBrandFilter={activeBrandFilter} setActiveTab={handleSetActiveTab} setSelectedChatTicketId={setSelectedChatTicketId} />
+              ) : perfSubTab === 'tech' ? (
+                <TechDashboard agent={agent} activeBrandFilter={activeBrandFilter} setActiveTab={handleSetActiveTab} setSelectedChatTicketId={setSelectedChatTicketId} />
+              ) : (
+                <TeamPerformance agent={agent} activeBrandFilter={activeBrandFilter} />
+              )}
+            </div>
+          </div>
         )}
-        {activeTab === 'store_part_loans' && warehouseAccess && <StorePartLoans />}
-        {activeTab === 'warehouse_inventory' && warehouseAccess && (
-          <AdminSettings
-            defaultTab="spareparts"
-            standaloneWarehouseMode={true}
-            canAccessSpareparts={true}
-            prefillPOSparepart={prefillPOSparepart}
-            onClearPrefillPO={() => setPrefillPOSparepart(null)}
-            onNavigate={tab => setActiveTab(tab)}
-          />
+        {activeTab === 'request_approvals' && <RequestApprovals agent={agent} />}
+        {activeTab === 'warehouse' && warehouseAccess && (
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[#FAFAFA]">
+            <div className="shrink-0 bg-white border-b border-black/10 px-4 md:px-6 flex items-center gap-1 overflow-x-auto no-scrollbar">
+              {[
+                { id: 'approvals' as const, label: 'ACC Sparepart', icon: PackageCheck, badge: pendingPartCount, show: canAccessSparepartApproval },
+                { id: 'loans' as const, label: 'Pinjaman Toko', icon: ArrowLeftRight, badge: activeLoanCount, show: true },
+                { id: 'catalog' as const, label: 'Katalog & PO Sparepart', icon: Package, badge: 0, show: true },
+              ].filter(t => t.show).map(t => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setWarehouseSubTab(t.id)}
+                  className={`shrink-0 h-11 px-3 border-b-2 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                    warehouseSubTab === t.id ? 'border-black text-black' : 'border-transparent text-black/45 hover:text-black'
+                  }`}
+                >
+                  <t.icon size={13} />
+                  <span>{t.label}</span>
+                  {t.badge > 0 && (
+                    <span className="px-1.5 min-w-[18px] h-[18px] rounded-full bg-black text-white text-[10px] font-bold inline-flex items-center justify-center tabular-nums">
+                      {t.badge}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+            <div className="flex-1 min-h-0 overflow-hidden">
+              {warehouseSubTab === 'approvals' && canAccessSparepartApproval ? (
+                <SparepartApprovals
+                  onNavigateToInventory={() => {
+                    setPrefillPOSparepart(null);
+                    setWarehouseSubTab('catalog');
+                  }}
+                  onNavigateToCreatePO={sp => {
+                    setPrefillPOSparepart(sp);
+                    setWarehouseSubTab('catalog');
+                  }}
+                />
+              ) : warehouseSubTab === 'catalog' ? (
+                <AdminSettings
+                  defaultTab="spareparts"
+                  standaloneWarehouseMode={true}
+                  canAccessSpareparts={true}
+                  prefillPOSparepart={prefillPOSparepart}
+                  onClearPrefillPO={() => setPrefillPOSparepart(null)}
+                  onNavigate={tab => handleSetActiveTab(tab)}
+                />
+              ) : (
+                <StorePartLoans />
+              )}
+            </div>
+          </div>
         )}
       </div>
 

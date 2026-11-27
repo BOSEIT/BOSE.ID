@@ -19,6 +19,7 @@ import { MARK_COLORS } from '@/lib/ticketMarks';
 import { getTicketFlowActions, type TicketAction } from '@/lib/ticketActions';
 import { sendRepairInvoiceEmail, togglePriorityWarranty } from '@/lib/ticketOps';
 import { canOpenChatRoom } from '@/lib/serviceRoles';
+import { createSnapshotToastGate, type SnapshotAlertItem } from '@/lib/serviceNotificationGuard';
 import ColumnFilterChips from './ColumnFilterChips';
 import { Dropdown, MenuItem, MenuLabel, MenuDivider, Chevron } from './ui';
 import { useBoardSwipe, MobileStageTabs, MobileSearchBar, MobileChip, MobileSheet, SheetField, SheetSegmented, SheetToggle } from './MobileBoard';
@@ -399,12 +400,9 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
     setWalkInForm(prev => ({ ...prev, product: product.toUpperCase(), productCategory: '', ...(sn !== undefined && { sn: sn.toUpperCase() }) }));
   };
 
-  const isFirstSnapshot = useRef(true);
   const unreadIdsRef = useRef<Set<string>>(new Set());
   const adminHandoffIdsRef = useRef<Set<string>>(new Set());
   const knownTicketIdsRef = useRef<Set<string>>(new Set());
-  const mountTimeRef = useRef(Date.now());
-  const initialLoadedRef = useRef(false);
 
   // Klik-tahan-geser buat scroll papan ke samping — kolomnya banyak, scrollbar
   // horizontal tipis/gampang kelewatan, mouse biasa nggak bisa scroll ke samping
@@ -415,7 +413,8 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
   useEffect(() => {
     if (!agent) return;
 
-    // Helper cek apakah tiket baru saja dibuat dalam 2 menit terakhir (bukan tiket lama yang baru kesinkron saat refresh)
+    const listenerStartMs = Date.now();
+    const toastGate = createSnapshotToastGate();
     const isTicketBrandNew = (t: any) => {
       let createdMs = 0;
       if (t.createdAt?.toMillis) createdMs = t.createdAt.toMillis();
@@ -425,47 +424,50 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
         const ms = new Date(t.createdAt).getTime();
         if (!isNaN(ms)) createdMs = ms;
       }
-      return createdMs > (mountTimeRef.current - 120000);
+      return createdMs > (listenerStartMs - 120000);
     };
 
-    // [+] EFISIENSI: dispatcher cuma butuh pipeline aktif, bukan histori Cancelled/Closed selamanya.
     const q = activeTickets();
     const unsubscribe = onSnapshot(q, (snapshot) => {
       setTickets(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
 
-      // [+] NOTIFIKASI TIKET BARU & CHAT CUSTOMER:
-      // Grace period 3 detik pertama setelah refresh / buka halaman dilarang keras memicu toast spam
-      const now = Date.now();
-      const isGracePeriod = (now - mountTimeRef.current) < 3000;
-
-      if (initialLoadedRef.current && !isGracePeriod) {
+      if (toastGate.canEmitForSnapshot(snapshot.metadata.fromCache)) {
+        const alerts: SnapshotAlertItem[] = [];
         snapshot.docChanges().forEach(change => {
           const t: any = { id: change.doc.id, ...change.doc.data() };
           if (change.type === 'added') {
-            // Hanya notifikasi jika tiket ini BELUM pernah kita ketahui DAN memang baru dibuat saat sesi aktif
             if (!knownTicketIdsRef.current.has(t.id) && isTicketBrandNew(t)) {
-              playNewTicketSound();
-              toast(`Tiket baru: ${t.userName || 'Pelanggan'} — ${t.productName || ''}`, { icon: '🔔', duration: 5000 });
+              alerts.push({
+                id: `new:${t.id}`,
+                message: `Tiket baru: ${t.userName || 'Pelanggan'} — ${t.productName || ''}`,
+                icon: '🔔',
+                duration: 5000,
+              });
             }
           } else if (change.type === 'modified') {
-            // Cuma pas pesannya baru masuk — update lain di tiket yang masih unread bukan chat baru.
-            if (t.unreadAdmin && !unreadIdsRef.current.has(t.id)) {
-              playNewTicketSound();
-              toast(`💬 Chat Baru: ${t.userName || 'Pelanggan'} (${t.productName || ''})`, { icon: '💬', duration: 5000 });
-            } else if (isUnreadHandoffFor(t, 'ADMIN') && !adminHandoffIdsRef.current.has(t.id)) {
-              playNewTicketSound();
-              toast(`Update ${t.lastHandoffNote || t.status}: ${t.productName || t.userName || t.id}`, { icon: '🔔', duration: 6000 });
+            if (t.unreadAdmin && !unreadIdsRef.current.has(t.id) && toastGate.isFreshTimestamp(t.lastCustomerMessageAt || t.updatedAt)) {
+              alerts.push({
+                id: `chat:${t.id}`,
+                message: `💬 Chat Baru: ${t.userName || 'Pelanggan'} (${t.productName || ''})`,
+                icon: '💬',
+                duration: 5000,
+              });
+            } else if (isUnreadHandoffFor(t, 'ADMIN') && !adminHandoffIdsRef.current.has(t.id) && toastGate.isFreshTimestamp(t.lastHandoffAt)) {
+              alerts.push({
+                id: `handoff:${t.id}`,
+                message: `Update ${t.lastHandoffNote || t.status}: ${t.productName || t.userName || t.id}`,
+                icon: '🔔',
+                duration: 6000,
+              });
             }
           }
         });
+        toastGate.emitBatch(alerts, toast, playNewTicketSound);
       }
 
-      // Catat semua ID tiket yang sudah ada di memori agar tidak pernah dianggap 'tiket baru' lagi saat reload
       snapshot.docs.forEach(d => knownTicketIdsRef.current.add(d.id));
       unreadIdsRef.current = new Set(snapshot.docs.filter(d => d.data().unreadAdmin).map(d => d.id));
       adminHandoffIdsRef.current = new Set(snapshot.docs.filter(d => isUnreadHandoffFor({ id: d.id, ...d.data() }, 'ADMIN')).map(d => d.id));
-      initialLoadedRef.current = true;
-      isFirstSnapshot.current = false;
     }, (err) => console.warn("Tickets sync error:", err.message));
 
     return () => unsubscribe();
