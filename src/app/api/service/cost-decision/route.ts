@@ -8,6 +8,8 @@ import { UNCLAIMED_DAYS, UNCLAIMED_POLICY_VERSION, policyResponseBlocker } from 
 import { checkDokuOrderStatus } from '@/lib/doku';
 import { isDokuServerEnabled } from '@/lib/dokuConfig';
 import { computeServiceBillingState, markTicketDokuPaid } from '@/lib/serviceDokuPayment';
+import { notifyAfterSalesStaff } from '@/lib/afterSalesAlert';
+import { getServiceOperatingHours } from '@/lib/serviceOperatingHours';
 
 const adminFieldValues = {
   serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
@@ -37,7 +39,7 @@ export async function POST(request: Request) {
     paymentPreference?: 'PAY_NOW' | 'PAY_AT_PICKUP';
     unclaimedPolicyAccepted?: boolean;
     accepted?: boolean;
-    action?: 'cost_decision' | 'mark_read' | 'message_meta' | 'request_human' | 'warranty_claim' | 'shipping_proof' | 'policy_response' | 'switch_payment_preference';
+    action?: 'cost_decision' | 'mark_read' | 'message_meta' | 'request_human' | 'resume_ai' | 'warranty_claim' | 'shipping_proof' | 'policy_response' | 'switch_payment_preference';
     lastMessage?: string;
     isMedia?: boolean;
     reason?: string;
@@ -95,11 +97,13 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'Tiket sudah ditutup atau dibatalkan' }, { status: 409 });
       }
       const cleanReason = String(body.reason || 'Jawaban bot belum cukup / butuh penjelasan tim').trim().slice(0, 200);
+      const opHours = getServiceOperatingHours();
       await ticketRef.update({
         needsHumanReply: true,
         humanRequested: true,
         humanRequestedAt: now,
         humanRequestReason: cleanReason,
+        humanTimeoutHandledAt: null,
         unreadAdmin: true,
         waitingReply: true,
         lastMessageSender: 'customer',
@@ -107,14 +111,43 @@ export async function POST(request: Request) {
         updatedAt: now,
       });
       await ticketRef.collection('messages').add({
-        text: `🙋 Pelanggan meminta balasan langsung dari tim Service Center (Topik: ${cleanReason}).\nTim kami akan merespons pada jam kerja Senin–Jumat 08.30–17.00 WIB (maks. 1×24 jam kerja).`,
+        text: opHours.isOpen
+          ? `🙋 Permintaan chat langsung ke tim After Sales diteruskan (Topik: ${cleanReason}).\nTim kami siap membalas di jam kerja Senin–Jumat 08.30–17.00 WIB (Sabtu–Minggu libur). Jika dalam 10 menit belum ada respons, Asisten AI akan otomatis melanjutkan membantu Anda.`
+          : `🙋 Permintaan chat langsung ke tim After Sales diteruskan (Topik: ${cleanReason}).\nSaat ini berada di luar jam operasional Service Center (buka Senin–Jumat pukul 08.30–17.00 WIB, Sabtu & Minggu libur). Tim After Sales akan merespons pada hari kerja, dan Asisten AI siap membantu kembali dalam 10 menit atau lewat tombol toggle Asisten AI.`,
         senderId: 'system',
         senderName: 'Sistem',
         isSystem: true,
         createdAt: now,
       });
       await ticketRef.collection('logs').add({
-        text: `Pelanggan menekan "Minta Staf Balas" (${cleanReason}).`,
+        text: `Pelanggan beralih ke mode Chat After Sales (${cleanReason}).`,
+        createdAt: now,
+      });
+      await notifyAfterSalesStaff({
+        ticketId,
+        ticket: t,
+        trigger: 'human_request',
+        customerMessage: cleanReason,
+        forceWa: true,
+      }).catch(() => {});
+      return NextResponse.json({ ok: true });
+    }
+
+    if (action === 'resume_ai') {
+      if (isCancelledTicket(t) || t.status === 'Closed') {
+        return NextResponse.json({ error: 'Tiket sudah ditutup atau dibatalkan' }, { status: 409 });
+      }
+      await ticketRef.update({
+        humanRequested: false,
+        humanRequestedAt: null,
+        humanRequestReason: null,
+        updatedAt: now,
+      });
+      await ticketRef.collection('messages').add({
+        text: '🤖 Anda kembali beralih ke mode Asisten AI.',
+        senderId: 'system',
+        senderName: 'Sistem',
+        isSystem: true,
         createdAt: now,
       });
       return NextResponse.json({ ok: true });

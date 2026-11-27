@@ -3,7 +3,8 @@ import admin from 'firebase-admin';
 import { dbAdmin } from '@/lib/firebaseAdmin';
 import { authorizeTicketRequest } from '@/lib/serviceTicketAuth';
 import { sameCustomer, sameUnit } from '@/lib/ticketMerge';
-import { sendPushToAfterSales } from '@/lib/pushNotify';
+import { notifyAfterSalesStaff } from '@/lib/afterSalesAlert';
+import { getServiceOperatingHours, HUMAN_WAIT_TIMEOUT_MS } from '@/lib/serviceOperatingHours';
 import { billedTotal } from '@/lib/serviceBilling';
 import {
   buildConsultationFollowUpReply,
@@ -54,7 +55,7 @@ export async function POST(request: Request) {
   let body: {
     ticketId?: string;
     pin?: string;
-    mode?: 'initial' | 'reply';
+    mode?: 'initial' | 'reply' | 'human_timeout';
     message?: string;
   };
   try {
@@ -84,26 +85,6 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, skipped: 'ticket_finished' });
     }
 
-    // Jika customer menekan "Minta Staf Balas", tahan bot sementara agar staf manusia sempat membalas.
-    // Namun agar bisa kembali ke AI: jika sudah > 2 jam atau staf sempat update tiket/biaya setelah permintaan staf,
-    // AI otomatis aktif kembali untuk membantu pertanyaan customer berikutnya.
-    let autoResumedFromHumanRequest = false;
-    if (ticket.humanRequested === true) {
-      const reqMs = toMs(ticket.humanRequestedAt) || toMs(ticket.updatedAt);
-      const staleWait = reqMs > 0 && Date.now() - reqMs > 2 * 60 * 60 * 1000;
-      const updatedAfterReq = reqMs > 0 && (toMs(ticket.costSubmittedAt) > reqMs || toMs(ticket.answeredAt) > reqMs);
-      if (!staleWait && !updatedAfterReq) {
-        sendPushToAfterSales({
-          title: `Menunggu Balasan Staf · #${ticketId.slice(0, 10)}`,
-          body: `${ticket.userName || 'Pelanggan'} (${ticket.productName || 'Unit'}): ${String(body.message || 'Menunggu balasan After Sales').slice(0, 90)}`,
-          url: `/admin9726/service?chatTicketId=${encodeURIComponent(ticketId)}`,
-          tag: `ticket-chat-${ticketId}`,
-        }).catch(() => {});
-        return NextResponse.json({ ok: true, skipped: 'human_requested' });
-      }
-      autoResumedFromHumanRequest = true;
-    }
-
     const msgSnap = await ticketRef.collection('messages').orderBy('createdAt', 'asc').get();
     const humanAdminMsgs = msgSnap.docs.filter(d => {
       const m = d.data();
@@ -113,21 +94,210 @@ export async function POST(request: Request) {
     const lastHumanMs = hasHumanAdminReply
       ? toMs(humanAdminMsgs[humanAdminMsgs.length - 1].data().createdAt)
       : 0;
-    const humanActiveRecently = lastHumanMs > 0 && Date.now() - lastHumanMs < 10 * 60 * 1000;
+    const opHours = getServiceOperatingHours();
+
+    const mode: 'initial' | 'reply' | 'human_timeout' =
+      body.mode === 'reply' ? 'reply' : body.mode === 'human_timeout' ? 'human_timeout' : 'initial';
+
+    const reqMs = toMs(ticket.humanRequestedAt) || toMs(ticket.updatedAt);
+    const staleWait = reqMs > 0 && Date.now() - reqMs >= HUMAN_WAIT_TIMEOUT_MS;
+    const updatedAfterReq =
+      reqMs > 0 && (toMs(ticket.costSubmittedAt) > reqMs || toMs(ticket.answeredAt) > reqMs || lastHumanMs >= reqMs);
+
+    const effectiveCost = billedTotal(ticket);
+    const sanitizedCostItems: SanitizedCostItem[] = Array.isArray(ticket.costDetails)
+      ? ticket.costDetails
+          .filter((it): it is Record<string, unknown> => Boolean(it && typeof it === 'object' && 'name' in it && (it as { name?: unknown }).name))
+          .map((it) => ({
+            name: String(it.name),
+            price: Number(it.price || 0),
+            qty: Math.max(1, Number(it.qty || 1)),
+            ...(it.isFree ? { isFree: true } : {}),
+          }))
+      : [];
+    const neededParts: string[] = Array.isArray(ticket.partApproval?.items)
+      ? (ticket.partApproval.items as Array<{ name?: unknown }>).map(p => String(p?.name || '')).filter(Boolean)
+      : Array.isArray(ticket.neededSpareparts)
+      ? (ticket.neededSpareparts as Array<{ name?: unknown } | string>).map(p => String(typeof p === 'string' ? p : p?.name || '')).filter(Boolean)
+      : [];
+
+    const loadAiReply = async (promptText: string, ctxPayload: Record<string, unknown>) => {
+      const history: AiChatHistoryItem[] = msgSnap.docs
+        .map(d => d.data())
+        .filter(m => typeof m.text === 'string' && m.text.trim())
+        .slice(-10)
+        .map(m => ({
+          sender: m.isSystem ? 'system' : m.isBot || m.senderId === 'bot' ? 'bot' : m.isAdmin ? 'admin' : 'customer',
+          text: String(m.text).trim(),
+        }));
+
+      let customPlaybookNote = '';
+      let learnedRules: string[] = [];
+      try {
+        const pbSnap = await dbAdmin.collection('settings').doc('service_ai_playbook').get();
+        if (pbSnap.exists) {
+          customPlaybookNote = String(pbSnap.data()?.notes || '').trim();
+          if (Array.isArray(pbSnap.data()?.learnedRules)) {
+            learnedRules = pbSnap.data()!.learnedRules.map((r: unknown) => String(r)).filter(Boolean);
+          }
+        }
+      } catch {
+        // Optional Firestore playbook override
+      }
+
+      const aiReply = await runServiceAiReply(promptText, {
+        ...ctxPayload,
+        ticketId,
+        isExchange: Boolean(ticket.isExchange),
+        isWarranty: Boolean(ticket.isWarranty),
+        paymentPreference: ticket.paymentPreference || '',
+        locationName: ticket.location || ticket.originStore || '',
+        effectiveCost,
+        costDiscount: Number(ticket.costDiscount || 0),
+        cancelFee: Number(ticket.cancelFee || 0),
+        costItems: sanitizedCostItems,
+        techNotes: String(ticket.techNotes || '').trim() || undefined,
+        neededSpareparts: neededParts,
+        rejectionReason: String(ticket.rejectionReason || '').trim() || undefined,
+        scheduledShipDate: String(ticket.scheduledShipDate || '').trim() || undefined,
+        history,
+        customPlaybookNote,
+        learnedRules,
+      });
+
+      return aiReply
+        ? { response: aiReply, answeredByAi: true }
+        : { response: buildConsultationFollowUpReply(promptText, ctxPayload), answeredByAi: false };
+    };
+
+    if (mode === 'human_timeout') {
+      if (ticket.humanRequested !== true || !staleWait) {
+        return NextResponse.json({ ok: true, skipped: 'timeout_not_reached' });
+      }
+      if (lastHumanMs >= reqMs) {
+        await ticketRef.update({ humanRequested: false, humanRequestedAt: null, humanRequestReason: null });
+        return NextResponse.json({ ok: true, skipped: 'human_already_replied' });
+      }
+
+      const claimed = await dbAdmin.runTransaction(async (tx) => {
+        const cur = await tx.get(ticketRef);
+        if (!cur.exists) return false;
+        const d = cur.data()!;
+        const curReqMs = toMs(d.humanRequestedAt) || toMs(d.updatedAt);
+        const curHandledMs = toMs(d.humanTimeoutHandledAt);
+        if (d.humanRequested !== true || Date.now() - curReqMs < HUMAN_WAIT_TIMEOUT_MS || curHandledMs >= curReqMs) {
+          return false;
+        }
+        tx.update(ticketRef, {
+          humanRequested: false,
+          humanRequestedAt: null,
+          humanRequestReason: null,
+          humanTimeoutHandledAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        return true;
+      });
+
+      if (!claimed) {
+        return NextResponse.json({ ok: true, skipped: 'timeout_already_handled' });
+      }
+
+      const lastCustMsg = [...msgSnap.docs]
+        .reverse()
+        .map(d => d.data())
+        .find(m => !m.isAdmin && !m.isSystem && !m.isBot && typeof m.text === 'string' && m.text.trim())
+        ?.text;
+      const followQuery = String(lastCustMsg || ticket.humanRequestReason || 'Halo, mohon info lanjutan unit servis saya.').trim();
+      const baseCtx = {
+        brand: ticket.brand,
+        productName: ticket.productName,
+        issueSummary: ticket.issueSummary,
+        unitOrigin: ticket.unitOrigin,
+        userName: ticket.userName,
+        status: ticket.status,
+        costStatus: ticket.costStatus,
+        totalCost: effectiveCost,
+        paymentStatus: ticket.paymentStatus,
+        paymentConfirmed: ticket.paymentConfirmed,
+        hasShippingProof: Boolean(ticket.shippingProofUrl),
+        hasPendingPart: Boolean(ticket.partApprovalPending || ticket.manualPendingPart),
+        dropOffStoreName: ticket.dropOffStoreName || ticket.pickupStore || '',
+      };
+
+      const { response: followReply } = await loadAiReply(followQuery, baseCtx);
+      const apologyLead =
+        'Mohon maaf sebesar-besarnya atas waktu tunggunya, saat ini tim After Sales kami sedang cukup sibuk menangani antrean lainnya. Untuk sementara saya (Asisten AI) aktif kembali untuk membantu melanjutkan percakapan Anda.';
+      const hoursPart = !opHours.isOpen ? `\n\n${opHours.closedNotice}` : '';
+      const continuePart = followReply?.text
+        ? `\n\n${followReply.text}`
+        : '\n\nSilakan sampaikan pertanyaan Anda di bawah ini, saya siap membantu.';
+      const fullText = `${apologyLead}${hoursPart}${continuePart}`;
+
+      const botName = ticket.brand === 'Breville' ? 'Asisten Breville Care' : 'Asisten Bose Service';
+      const now = admin.firestore.FieldValue.serverTimestamp();
+      await ticketRef.collection('messages').add({
+        text: fullText,
+        senderId: 'bot',
+        senderName: botName,
+        isAdmin: true,
+        isBot: true,
+        isSystem: false,
+        intent: 'human_timeout_resume',
+        createdAt: now,
+      });
+      await ticketRef.update({
+        lastMessage: fullText.slice(0, 300),
+        lastMessageSender: 'bot',
+        botLastIntent: 'human_timeout_resume',
+        answeredAt: now,
+        updatedAt: now,
+        unreadCustomer: true,
+        unreadAdmin: true,
+        waitingReply: true,
+        needsHumanReply: true,
+      });
+
+      await notifyAfterSalesStaff({
+        ticketId,
+        ticket,
+        trigger: 'human_timeout',
+        customerMessage: followQuery,
+      }).catch(() => {});
+
+      return NextResponse.json({ ok: true, intent: 'human_timeout_resume', resumedAi: true });
+    }
+
+    // Jika customer menekan "Minta Staf Balas", tahan bot selama 10 menit agar tim manusia sempat merespons.
+    // Setelah >= 10 menit tanpa balasan atau bila staf sudah update tiket, AI aktif kembali otomatis.
+    let autoResumedFromHumanRequest = false;
+    let autoResumedByTimeout = false;
+    if (ticket.humanRequested === true) {
+      if (!staleWait && !updatedAfterReq) {
+        await notifyAfterSalesStaff({
+          ticketId,
+          ticket,
+          trigger: 'waiting_reply',
+          customerMessage: String(body.message || 'Menunggu balasan After Sales'),
+        }).catch(() => {});
+        return NextResponse.json({ ok: true, skipped: 'human_requested' });
+      }
+      autoResumedFromHumanRequest = true;
+      autoResumedByTimeout = staleWait && lastHumanMs < reqMs && toMs(ticket.humanTimeoutHandledAt) < reqMs;
+    }
+
+    const humanActiveRecently = lastHumanMs > 0 && Date.now() - lastHumanMs < HUMAN_WAIT_TIMEOUT_MS;
 
     // Jika staf manusia baru saja membalas (< 10 menit lalu), biarkan staf melanjutkan langsung tanpa disela AI
     if (humanActiveRecently) {
       await ticketRef.update({ needsHumanReply: true, unreadAdmin: true, waitingReply: true, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
-      sendPushToAfterSales({
-        title: `Chat Lanjutan · #${ticketId.slice(0, 10)}`,
-        body: `${ticket.userName || 'Pelanggan'} (${ticket.productName || 'Unit'}): ${String(body.message || 'Pesan baru').slice(0, 90)}`,
-        url: `/admin9726/service?chatTicketId=${encodeURIComponent(ticketId)}`,
-        tag: `ticket-chat-${ticketId}`,
+      await notifyAfterSalesStaff({
+        ticketId,
+        ticket,
+        trigger: 'waiting_reply',
+        customerMessage: String(body.message || 'Pesan baru'),
       }).catch(() => {});
       return NextResponse.json({ ok: true, skipped: 'human_active_recently' });
     }
 
-    const mode = body.mode === 'reply' ? 'reply' : 'initial';
     if (mode === 'initial') {
       if (ticket.status !== 'Consultation' || hasHumanAdminReply) {
         return NextResponse.json({ ok: true, skipped: 'initial_not_applicable' });
@@ -168,23 +338,6 @@ export async function POST(request: Request) {
       }
     }
 
-    const effectiveCost = billedTotal(ticket);
-    const sanitizedCostItems: SanitizedCostItem[] = Array.isArray(ticket.costDetails)
-      ? ticket.costDetails
-          .filter((it): it is Record<string, unknown> => Boolean(it && typeof it === 'object' && 'name' in it && (it as { name?: unknown }).name))
-          .map((it) => ({
-            name: String(it.name),
-            price: Number(it.price || 0),
-            qty: Math.max(1, Number(it.qty || 1)),
-            ...(it.isFree ? { isFree: true } : {}),
-          }))
-      : [];
-    const neededParts: string[] = Array.isArray(ticket.partApproval?.items)
-      ? (ticket.partApproval.items as Array<{ name?: unknown }>).map(p => String(p?.name || '')).filter(Boolean)
-      : Array.isArray(ticket.neededSpareparts)
-      ? (ticket.neededSpareparts as Array<{ name?: unknown } | string>).map(p => String(typeof p === 'string' ? p : p?.name || '')).filter(Boolean)
-      : [];
-
     const ctx = {
       brand: ticket.brand,
       productName: ticket.productName,
@@ -207,63 +360,21 @@ export async function POST(request: Request) {
     let answeredByAi = false;
 
     if (mode === 'reply') {
-      const history: AiChatHistoryItem[] = msgSnap.docs
-        .map(d => d.data())
-        .filter(m => typeof m.text === 'string' && m.text.trim())
-        .slice(-10)
-        .map(m => ({
-          sender: m.isSystem ? 'system' : m.isBot || m.senderId === 'bot' ? 'bot' : m.isAdmin ? 'admin' : 'customer',
-          text: String(m.text).trim(),
-        }));
-
-      let customPlaybookNote = '';
-      let learnedRules: string[] = [];
-      try {
-        const pbSnap = await dbAdmin.collection('settings').doc('service_ai_playbook').get();
-        if (pbSnap.exists) {
-          customPlaybookNote = String(pbSnap.data()?.notes || '').trim();
-          if (Array.isArray(pbSnap.data()?.learnedRules)) {
-            learnedRules = pbSnap.data()!.learnedRules.map((r: unknown) => String(r)).filter(Boolean);
-          }
-        }
-      } catch {
-        // Optional Firestore playbook override
-      }
-
-      const aiReply = await runServiceAiReply(userMessage, {
-        ...ctx,
-        ticketId,
-        isExchange: Boolean(ticket.isExchange),
-        isWarranty: Boolean(ticket.isWarranty),
-        paymentPreference: ticket.paymentPreference || '',
-        locationName: ticket.location || ticket.originStore || '',
-        effectiveCost,
-        costDiscount: Number(ticket.costDiscount || 0),
-        cancelFee: Number(ticket.cancelFee || 0),
-        costItems: sanitizedCostItems,
-        techNotes: String(ticket.techNotes || '').trim() || undefined,
-        neededSpareparts: neededParts,
-        rejectionReason: String(ticket.rejectionReason || '').trim() || undefined,
-        scheduledShipDate: String(ticket.scheduledShipDate || '').trim() || undefined,
-        history,
-        customPlaybookNote,
-        learnedRules,
-      });
-
-      if (aiReply) {
-        answeredByAi = true;
-        botReply = aiReply;
-      } else {
-        botReply = buildConsultationFollowUpReply(userMessage, ctx);
+      const loaded = await loadAiReply(userMessage, ctx);
+      answeredByAi = loaded.answeredByAi;
+      botReply = loaded.response;
+      if (autoResumedByTimeout && botReply.text) {
+        const prefix = `Mohon maaf karena tim After Sales kami sedang cukup sibuk menangani antrean lainnya, Asisten AI kembali membantu melanjutkan percakapan Anda.${!opHours.isOpen ? ` (${opHours.closedNotice})` : ''}\n\n`;
+        botReply = { ...botReply, text: `${prefix}${botReply.text}` };
       }
     }
 
-    const notifyAfterSales = () => {
-      sendPushToAfterSales({
-        title: `Perlu Balasan After Sales · #${ticketId.slice(0, 10)}`,
-        body: `${ticket.userName || 'Pelanggan'} (${ticket.productName || 'Unit'}): ${userMessage.slice(0, 100) || 'Butuh penanganan staf'}`,
-        url: `/admin9726/service?chatTicketId=${encodeURIComponent(ticketId)}`,
-        tag: `ticket-chat-${ticketId}`,
+    const notifyAfterSales = async () => {
+      await notifyAfterSalesStaff({
+        ticketId,
+        ticket,
+        trigger: 'escalate',
+        customerMessage: userMessage || 'Butuh penanganan staf',
       }).catch(() => {});
     };
 
@@ -306,9 +417,10 @@ export async function POST(request: Request) {
           unreadAdmin: true,
           waitingReply: true,
           ...(autoResumedFromHumanRequest ? { humanRequested: false, humanRequestReason: null, humanRequestedAt: null } : {}),
+          ...(autoResumedByTimeout ? { humanTimeoutHandledAt: now } : {}),
           updatedAt: now,
         });
-        notifyAfterSales();
+        await notifyAfterSales();
         return NextResponse.json({ ok: true, intent: 'escalate_human', escalateToHuman: true, ai: true });
       }
 
@@ -317,10 +429,11 @@ export async function POST(request: Request) {
         unreadAdmin: true,
         waitingReply: true,
         ...(autoResumedFromHumanRequest ? { humanRequested: false, humanRequestReason: null, humanRequestedAt: null } : {}),
+        ...(autoResumedByTimeout ? { humanTimeoutHandledAt: admin.firestore.FieldValue.serverTimestamp() } : {}),
         botLastIntent: botReply.intent,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       });
-      notifyAfterSales();
+      await notifyAfterSales();
       return NextResponse.json({ ok: true, skipped: 'needs_human_only', intent: botReply.intent });
     }
 
@@ -352,12 +465,13 @@ export async function POST(request: Request) {
       waitingReply: botReply.escalateToHuman,
       needsHumanReply: botReply.escalateToHuman,
       ...(autoResumedFromHumanRequest ? { humanRequested: false, humanRequestReason: null, humanRequestedAt: null } : {}),
+      ...(autoResumedByTimeout ? { humanTimeoutHandledAt: now } : {}),
       ...(siblingActiveTicket ? { duplicateHintTicketId: siblingActiveTicket.id } : {}),
     };
 
     await ticketRef.update(metaPatch);
     if (botReply.escalateToHuman) {
-      notifyAfterSales();
+      await notifyAfterSales();
     }
 
     return NextResponse.json({

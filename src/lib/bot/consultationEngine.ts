@@ -33,7 +33,7 @@ export interface ConsultationBotResponse {
 export const SERVICE_CENTER_ADDRESS = [
   'Golf Island, Pantai Indah Kapuk',
   'Ruko Golf Island Blok E No. 181 (Belakang Pantjoran PIK), Jakarta Utara 14460',
-  'Jam Layanan: Senin – Jumat, 08.30 – 12.00 & 13.00 – 17.00 WIB (Sabtu, Minggu & Hari Libur Tutup)',
+  'Jam Layanan: Senin – Jumat, 08.30 – 17.00 WIB (Sabtu & Minggu Libur)',
   'Penerima Paket Kurir: Bose Service Center (085156864781)',
 ].join('\n');
 

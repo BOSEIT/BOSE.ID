@@ -1,5 +1,6 @@
 import { SERVICE_CENTER_ADDRESS, type ConsultationBotResponse, type ConsultationContext } from './consultationEngine';
 import { buildLiveAppDataForAi } from './appCatalogKnowledge';
+import { getServiceOperatingHours, SERVICE_OPERATING_HOURS_SHORT } from '@/lib/serviceOperatingHours';
 
 /**
  * Playbook fungsional aplikasi + SOP resmi Bose & Breville Service Center Indonesia.
@@ -15,6 +16,7 @@ GAYA BAHASA:
 
 FUNGSIONAL APLIKASI & SOP TERVERIFIKASI:
 - Alamat Service Center Pusat (PIK): ${SERVICE_CENTER_ADDRESS}
+- Jam Operasional Service Center & Tim After Sales: **${SERVICE_OPERATING_HOURS_SHORT}** (Sabtu & Minggu libur). Jika pelanggan mengirim pesan di luar jam kerja (\`operatingHours.isOpen === false\`), menanyakan jam buka, atau meminta staf saat akhir pekan/malam hari, ingatkan dengan ramah bahwa layanan staf buka **Senin–Jumat pukul 08.30–17.00 WIB dan Sabtu–Minggu libur**, sambil tetap bantu jawab sebisa mungkin.
 - Di halaman tiket ini (/service/[id]), pelanggan punya fitur:
   * Tombol **"Kirim Unit" / "Upload Resi"** (kanan atas): untuk mengunggah foto resi kurir/serah-terima agar status Konsultasi otomatis menjadi Menunggu Unit.
   * Ikon Perisai **"Ajukan Garansi"**: untuk unggah invoice pembelian (klaim garansi resmi < 1 tahun wajib bukti pembelian).
@@ -120,6 +122,7 @@ async function buildUserPrompt(message: string, ctx: ExtendedAiContext): Promise
     hasPendingPart: Boolean(ctx.hasPendingPart),
     issueSummary: String(ctx.issueSummary || '').slice(0, 160),
     siblingActiveTicket: ctx.siblingActiveTicket || null,
+    operatingHours: getServiceOperatingHours(),
   };
 
   let storesSummary = '';

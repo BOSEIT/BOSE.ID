@@ -10,6 +10,7 @@ import { Send, CheckCircle2, ArrowLeft, ShieldCheck, Ban, Paperclip, X, Info, Ch
 import { PremiumAlert, PremiumConfirm } from '@/lib/premiumAlert';
 import CostApprovalPopup from '@/components/CostApprovalPopup';
 import { FormattedChatText } from '@/components/FormattedChatText';
+import ServiceChatModeBar from '@/components/ServiceChatModeBar';
 import { authHeaders, ensureSession, grantTicketAccess } from '@/lib/ticketAccess';
 import { billedRepairAmount, isCancelledTicket } from '@/lib/serviceBilling';
 import { useChatFocusStore } from '@/store/chatFocus';
@@ -1530,7 +1531,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                       <div className="mt-2.5 mx-4 max-w-[90%] md:max-w-[75%]">
                         {ticket.humanRequested ? (
                           <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-bold">
-                            <Clock size={12} /> Menunggu balasan tim Service Center (maks. 1×24 jam kerja)
+                            <Clock size={12} /> Menunggu balasan After Sales (otomatis ke Asisten AI dlm 10 mnt)
                           </span>
                         ) : !pushHumanOpen ? (
                           <button
@@ -1596,7 +1597,14 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                 </button>
               </div>
             ) : (
-            <form onSubmit={(e) => sendMessage(e, null)} className="flex items-end gap-3 relative w-full max-w-5xl mx-auto bg-white/90 backdrop-blur-3xl border border-gray-200 p-3 rounded-[2.5rem] shadow-[0_20px_60px_rgba(0,0,0,0.08)] ring-1 ring-black/5">
+            <>
+              <ServiceChatModeBar
+                ticketId={id}
+                pin={ticket?.trackingPin || (typeof window !== 'undefined' ? localStorage.getItem(SAVED_PIN_KEY) || '' : '')}
+                ticket={ticket}
+                variant="luxury"
+              />
+              <form onSubmit={(e) => sendMessage(e, null)} className="flex items-end gap-3 relative w-full max-w-5xl mx-auto bg-white/90 backdrop-blur-3xl border border-gray-200 p-3 rounded-[2.5rem] shadow-[0_20px_60px_rgba(0,0,0,0.08)] ring-1 ring-black/5">
               {isUploading && (
                 <div className="absolute -top-11 left-6 bg-black text-white text-[11px] font-medium px-4 py-2 rounded-full shadow-xl flex items-center gap-2.5 z-30">
                   <div className="w-2.5 h-2.5 border-2 border-white border-t-transparent rounded-full animate-spin shrink-0" />
@@ -1647,6 +1655,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                 </button>
               </div>
             </form>
+            </>
             )}
           </div>
         </div>

@@ -11,6 +11,7 @@ import { doc, collection, addDoc, query, orderBy, onSnapshot, serverTimestamp } 
 import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 import CostApprovalPopup from '@/components/CostApprovalPopup';
 import { FormattedChatText } from '@/components/FormattedChatText';
+import ServiceChatModeBar from '@/components/ServiceChatModeBar';
 import { authHeaders, grantTicketAccess } from '@/lib/ticketAccess';
 import { billedRepairAmount, isCancelledTicket } from '@/lib/serviceBilling';
 import { isReadyForPickup, pickupReadySince, unclaimedDeadline, isUnclaimedOverdue, formatDateID, formatDeadlineID, UNCLAIMED_DAYS } from '@/lib/unclaimedPolicy';
@@ -598,7 +599,7 @@ export default function AccountServiceDrawer({ initialTicket, user, onClose, onT
                       <div className="mt-2.5 max-w-[88%]">
                         {ticket?.humanRequested ? (
                           <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-800 border-b border-amber-300 pb-0.5">
-                            <Clock size={12} /> Menunggu balasan tim Service Center (maks. 1×24 jam kerja)
+                            <Clock size={12} /> Menunggu balasan After Sales (otomatis ke Asisten AI dlm 10 mnt)
                           </span>
                         ) : !pushHumanOpen ? (
                           <button
@@ -661,13 +662,20 @@ export default function AccountServiceDrawer({ initialTicket, user, onClose, onT
             ) : ticket?.status === 'Cancelled' ? (
               <p className="text-[12px] text-[#6E6E73] text-center">Tiket ini telah dibatalkan.</p>
             ) : (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  sendMessage();
-                }}
-                className="flex items-center gap-3"
-              >
+              <>
+                <ServiceChatModeBar
+                  ticketId={ticketId}
+                  pin={pin}
+                  ticket={ticket}
+                  variant="minimal"
+                />
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    sendMessage();
+                  }}
+                  className="flex items-center gap-3"
+                >
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -700,6 +708,7 @@ export default function AccountServiceDrawer({ initialTicket, user, onClose, onT
                   <Send size={14} />
                 </button>
               </form>
+              </>
             )}
           </div>
         </div>
