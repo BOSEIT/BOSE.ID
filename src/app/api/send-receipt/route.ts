@@ -1,3 +1,4 @@
+import { itemsSubtotal } from '@/lib/orderAmounts';
 import { NextResponse } from 'next/server';
 import { createMailTransport, mailFrom, mailReplyTo } from '@/lib/mailer';
 import { verifyAdminRequest } from '@/lib/firebaseAdmin';
@@ -87,7 +88,7 @@ export async function POST(request: Request) {
             </table>
 
             <div style="text-align: right; font-size: 14px; line-height: 1.8;">
-              <p style="margin: 0; color: #555;">Subtotal: <strong>Rp ${(orderData.totalAmount - (orderData.taxAmount || 0) - (orderData.shippingCost || 0) + (orderData.discount || 0)).toLocaleString('id-ID')}</strong></p>
+              <p style="margin: 0; color: #555;">Subtotal: <strong>Rp ${itemsSubtotal(orderData.items).toLocaleString('id-ID')}</strong></p>
               <p style="margin: 0; color: #555;">Shipping: <strong>Rp ${(orderData.shippingCost || 0).toLocaleString('id-ID')}</strong></p>
               ${orderData.discount > 0 ? `<p style="margin: 0; color: #16a34a;">Voucher Discount: <strong>- Rp ${orderData.discount.toLocaleString('id-ID')}</strong></p>` : ''}
               ${(() => { const base = orderData.totalAmount - (orderData.shippingCost || 0) + (orderData.discount || 0); const rate = orderData.taxRate || 11; const taxAmt = Math.round(base - base / (1 + rate / 100)); return `<p style="margin: 0; color: #555;">Tax (PPN ${rate}% Included): <strong>Rp ${taxAmt.toLocaleString('id-ID')}</strong></p>`; })()}

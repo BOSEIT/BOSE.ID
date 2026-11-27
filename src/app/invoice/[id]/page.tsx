@@ -1,5 +1,6 @@
 "use client";
 
+import { itemsSubtotal } from '@/lib/orderAmounts';
 import { useEffect, useState } from 'react';
 import { auth } from '@/lib/firebase';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -147,7 +148,7 @@ export default function UniversalInvoicePage() {
             <div className="w-full sm:w-5/12 space-y-3 text-sm font-medium">
               <div className="flex justify-between text-gray-500">
                 <span>Subtotal</span>
-                <span className="font-bold text-black">Rp {(order.totalAmount - (order.taxAmount || 0) - (order.shippingCost || 0) + (order.discount || 0) + ((order.pointsUsed || 0) * 100)).toLocaleString('id-ID')}</span>
+                <span className="font-bold text-black">Rp {itemsSubtotal(order.items).toLocaleString('id-ID')}</span>
               </div>
               <div className="flex justify-between text-gray-500">
                 <span>Logistic Delivery (JNE){order.shippingSubsidy > 0 ? ` — Rp ${((order.shippingCost || 0) + (order.shippingSubsidy || 0)).toLocaleString('id-ID')}` : ''}</span>

@@ -1,5 +1,6 @@
 "use client";
 
+import { includedTax } from '@/lib/orderAmounts';
 import { useEffect, useRef, useState } from 'react';
 import { db, auth } from '@/lib/firebase';
 import { doc, getDoc, getDocs, collection, setDoc, query, where, increment, updateDoc, addDoc } from 'firebase/firestore';
@@ -377,8 +378,9 @@ export default function AdminPOS() {
   const multiplier = selectedCustomerTier === 'PLATINUM ELITE' ? 2 : selectedCustomerTier === 'SILVER' ? 1.5 : 1;
   const pointsEarned = Math.floor((cartSubtotal / 10000) * multiplier);
 
-  const finalTotal = Math.max(0, cartSubtotal - discountAmount - pointsDiscount);
-  const taxDisplay = Math.round(finalTotal * (taxRate / 100));
+  // Dibulatkan seperti gross_amount yang ditagih server ke Midtrans.
+  const finalTotal = Math.round(Math.max(0, cartSubtotal - discountAmount - pointsDiscount));
+  const taxIncluded = includedTax(finalTotal, taxRate);
 
   // TRANSAKSI CASHLESS (MIDTRANS ONLY)
   const handleCheckout = async () => {
@@ -434,12 +436,12 @@ export default function AdminPOS() {
           customerEmail: finalEmail,
           storeId: userStoreId,
           items: cart.map((c: any) => ({ id: c.productId, name: c.name, color: c.color, price: c.price, quantity: c.quantity, image: c.image, serialNumbers: c.serialNumbers || Array(c.quantity).fill('') })),
-          totalAmount: finalTotal + taxDisplay,
+          totalAmount: finalTotal,
           shippingCost: 0,
           discount: discountAmount,
           promoCode: appliedPromo ? appliedPromo.code : null, // [+] Menyimpan kode promo untuk dipotong oleh Webhook Midtrans
           taxRate: taxRate,
-          taxAmount: taxDisplay,
+          taxAmount: taxIncluded,
           pointsUsed: verifiedPointsUsed,
           pointsEarned: pointsEarned,
           paymentMethod: 'MIDTRANS (POS)',
@@ -454,13 +456,13 @@ export default function AdminPOS() {
           onSuccess: async function() {
             if (activeShift) {
               await updateDoc(doc(db, "pos_shifts", activeShift.id), {
-                midtransSales: increment(finalTotal + taxDisplay),
-                totalSales: increment(finalTotal + taxDisplay)
+                midtransSales: increment(finalTotal),
+                totalSales: increment(finalTotal)
               });
               setActiveShift((prev: any) => ({
                 ...prev,
-                midtransSales: prev.midtransSales + finalTotal + taxDisplay,
-                totalSales: prev.totalSales + finalTotal + taxDisplay
+                midtransSales: prev.midtransSales + finalTotal,
+                totalSales: prev.totalSales + finalTotal
               }));
             }
 
@@ -1466,10 +1468,10 @@ export default function AdminPOS() {
                 <span className="font-black">- Rp {pointsDiscount.toLocaleString('id-ID')}</span>
               </div>
             )}
-            {taxDisplay > 0 && (
+            {taxIncluded > 0 && (
               <div className={`flex justify-between text-xs ${t.textSecondary}`}>
-                <span>PPN {taxRate}%</span>
-                <span className="font-black">Rp {taxDisplay.toLocaleString('id-ID')}</span>
+                <span>Sudah termasuk PPN {taxRate}%</span>
+                <span className="font-black">Rp {taxIncluded.toLocaleString('id-ID')}</span>
               </div>
             )}
           </div>
@@ -1480,7 +1482,7 @@ export default function AdminPOS() {
           {/* Total row */}
           <div className="flex justify-between items-center mb-3">
             <span className={`text-[10px] font-black uppercase tracking-[0.3em] ${t.textSecondary}`}>Total</span>
-            <span className={`text-3xl font-black tracking-tighter ${t.textPrimary}`}>Rp {(finalTotal + taxDisplay).toLocaleString('id-ID')}</span>
+            <span className={`text-3xl font-black tracking-tighter ${t.textPrimary}`}>Rp {finalTotal.toLocaleString('id-ID')}</span>
           </div>
 
           {/* PAY button */}

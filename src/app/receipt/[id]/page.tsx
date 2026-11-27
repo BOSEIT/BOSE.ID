@@ -1,5 +1,6 @@
 "use client";
 
+import { itemsSubtotal } from '@/lib/orderAmounts';
 import { useEffect, useState } from 'react';
 import { db } from '@/lib/firebase';
 import { collection, query, where, getDocs } from 'firebase/firestore';
@@ -95,7 +96,7 @@ export default function ThermalReceiptPage() {
         <div className="border-t border-black border-dashed pt-3 pb-3 space-y-1 text-[11px]">
           <div className="flex justify-between">
             <span>SUBTOTAL</span>
-            <span>Rp{(order.totalAmount - (order.taxAmount || 0) - (order.shippingCost || 0) + (order.discount || 0) + ((order.pointsUsed || 0) * 100)).toLocaleString('id-ID')}</span>
+            <span>Rp{itemsSubtotal(order.items).toLocaleString('id-ID')}</span>
           </div>
           {order.discount > 0 && (
             <div className="flex justify-between">
