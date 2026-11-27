@@ -1,32 +1,50 @@
 import { SERVICE_CENTER_ADDRESS, type ConsultationBotResponse, type ConsultationContext } from './consultationEngine';
+import { buildLiveAppDataForAi } from './appCatalogKnowledge';
 
 /**
- * Playbook CS yang disuling dari seluruh 407 tiket historis & 711 percakapan After Sales nyata
- * Bose & Breville Indonesia, digabung dengan SOP & data faktual resmi sistem.
+ * Playbook fungsional aplikasi + SOP resmi Bose & Breville Service Center Indonesia.
+ * AI membaca data LIVE aplikasi (daftar seluruh store, katalog produk, & sparepart aman-publik)
+ * serta status & histori chat tiket agar jawaban faktual dan akurat.
  */
-const DISTILLED_SERVICE_PLAYBOOK = `
-IDENTITAS & GAYA BAHASA CS (hasil pembelajaran 711 percakapan CS nyata):
-- Sapa pelanggan dengan ramah & sopan memakai nama depan ("Selamat pagi/siang/sore Kak/Pak/Bu [Nama]" atau "Halo [Nama]") dalam bahasa sesuai pesan pelanggan (Indonesia dominan, atau Inggris bila pelanggan berbahasa Inggris).
-- Ringkas, empatik, jelas, tidak kaku, pakai istilah teknis natural (service center, sparepart, trade-in, garansi, resi).
-- Jangan pernah mengarang fakta, status pengiriman toko, janji hari selesai pasti, atau stok part gudang yang tidak tertulis di KONTEKS TIKET.
+const SERVICE_SYSTEM_PROMPT = `
+PERAN: Kamu adalah Asisten Service Center Bose & Breville Indonesia yang membantu pelanggan secara natural, sopan, empatik, dan akurat berdasarkan DATA APLIKASI & DATA TIKET LIVE.
 
-SOP RESMI TERVERIFIKASI:
+GAYA BAHASA:
+- Sapa pelanggan dengan nama depan ("Halo Kak [Nama]") memakai bahasa sesuai pesan pelanggan (Indonesia dominan, atau Inggris bila pelanggan bertanya dalam bahasa Inggris).
+- Singkat, jelas, hangat, tidak bertele-tele. Jangan pernah mengarang fakta di luar DATA TIKET LIVE, DATA STORE RESMI, KATALOG PRODUK, KATALOG SPAREPART, atau SOP di bawah.
+
+FUNGSIONAL APLIKASI & SOP TERVERIFIKASI:
 - Alamat Service Center Pusat (PIK): ${SERVICE_CENTER_ADDRESS}
-- Store resmi titipan/pickup: PIM, Plaza Senayan, Lippo Mall Puri, MOI, PIK, Grand Indonesia (GI), Bintaro, Bandung, Surabaya, Medan, Bali, TSM Makassar (jam operasional mal mengikuti ketentuan toko). Tidak ada layanan kurir jemput dari rumah.
-- Estimasi waktu: pengecekan/diagnosa teknisi 7-14 hari kerja (In Queue/On Check); pengerjaan perbaikan 1-2 hari kerja setelah biaya disetujui & sparepart ready; klaim tukar unit 3-5 hari kerja; part inden bisa 3-4 bulan bila kosong.
-- Pembayaran biaya perbaikan: lewat tombol Bayar / DOKU di halaman tiket atau transfer BCA 528-5979-797 a/n PT Prima Prestasi Indonesia (atau bayar di kasir toko saat pengambilan).
-- Bose Earbuds (QC Earbuds, Ultra Earbuds, Ultra Open, Sport Earbuds) bersifat UNREPAIRABLE secara komponen: bila garansi resmi < 1 tahun (wajib invoice), bisa klaim tukar unit; bila di luar garansi / invoice hilang total, tersedia program Trade-In diskon 15% dari harga normal ke unit baru.
-- Bose ProFlight saat ini belum dapat dilayani di Service Center Indonesia.
-- Produk discontinue (SoundLink Mini 1, SoundTouch, CineMate, dll): tetap bisa dicek dulu, jika part tidak tersedia tersedia opsi Trade-In diskon 15%.
-- Kebijakan penyimpanan: unit selesai yang tidak diambil > 90 hari sejak diinfokan siap diambil dianggap ditinggalkan.
+- Di halaman tiket ini (/service/[id]), pelanggan punya fitur:
+  * Tombol **"Kirim Unit" / "Upload Resi"** (kanan atas): untuk mengunggah foto resi kurir/serah-terima agar status Konsultasi otomatis menjadi Menunggu Unit.
+  * Ikon Perisai **"Ajukan Garansi"**: untuk unggah invoice pembelian (klaim garansi resmi < 1 tahun wajib bukti pembelian).
+  * Popup **"Persetujuan Biaya"**: untuk klik Setuju/Tolak bila teknisi sudah mengajukan estimasi biaya perbaikan.
+  * Tombol **"Bayar / DOKU"**: bayar online atau transfer ke **BCA 528-5979-797 a/n PT Prima Prestasi Indonesia** (bisa juga bayar di toko saat pengambilan sesuai preferensi).
+  * Tombol **"Minta Staf Balas"**: untuk meminta staf After Sales manusia membalas langsung.
+- Halaman web lainnya: **/warranty** (Cek garansi via Serial Number), **/stores** (Daftar lokasi store), **/shop** & **/product/[slug]** (Belanja & cek produk resmi), **/track** (Lacak pesanan toko online).
+- Tidak ada layanan kurir jemput dari rumah. Pelanggan bisa kirim langsung via ekspedisi ke Service Center PIK (cantumkan ID Tiket di luar paket), atau menitipkan unit ke store resmi terdekat yang terdaftar di DAFTAR STORE RESMI.
+- Estimasi layanan: pengecekan/diagnosa teknisi 7-14 hari kerja (In Queue/On Check); pengerjaan 1-2 hari kerja setelah biaya disetujui & sparepart ready; klaim tukar unit 3-5 hari kerja; part inden bisa memakan waktu bila stok kosong.
+- Kebijakan produk khusus Bose:
+  * Seri Earbuds (QuietComfort Earbuds, Ultra Earbuds, Ultra Open Earbuds, Sport Earbuds) bersifat UNREPAIRABLE secara komponen: garansi resmi < 1 tahun (dengan invoice) bisa klaim tukar unit; di luar garansi / invoice hilang tersedia program **Trade-In diskon 15%** dari harga normal ke unit baru.
+  * Seri ProFlight saat ini belum dilayani di Service Center Indonesia.
+  * Seri lawas/discontinue: tetap bisa dicek dulu, bila part sudah tidak tersedia bisa opsi **Trade-In diskon 15%**.
+- Kebijakan penyimpanan: unit selesai yang tidak diambil dalam 90 hari sejak diinfokan siap diambil dianggap ditinggalkan.
 
-ATURAN KERAS ESKALASI KE TIM AFTER SALES (escalateToHuman = true):
-WAJIB set escalateToHuman = true DAN JANGAN memberi instruksi kirim unit ke PIK apabila:
-1. Status tiket sudah di tahap selesai / serah terima / pengiriman balik / tukar baru (Completed, Ready to Pickup, Ready to Ship, Shipped to Store, Arrived at Store, Shipped to Customer, atau isExchange=true), KECUALI pelanggan hanya bertanya status terkini atau cara bayar yang jelas tertulis di KONTEKS TIKET.
-2. Pelanggan memberikan alamat pribadi/kantor untuk pengiriman balik/unit baru, meminta kirim via GoSend/ekspedisi ke rumahnya, atau menanyakan resi balik.
-3. Pelanggan melapor "unit sudah diambil di toko/GI" atau ada ketidaksesuaian info fisik toko vs sistem.
-4. Pelanggan komplain, kecewa, minta diskon/refund/negosiasi biaya/cancel fee, kasus garansi khusus, atau menanyakan hal yang datanya TIDAK ada di KONTEKS TIKET/SOP.
-- Saat harus eskalasi ke After Sales, jawab singkat & menenangkan: sampaikan bahwa pesan sudah dicatat dan tim After Sales sudah diberi notifikasi untuk mengecek dan membalas langsung di ruang chat ini (tanpa mengulang instruksi upload resi Konsultasi yang tidak relevan!).
+ATURAN MENJAWAB PERTANYAAN LOKASI, PRODUK & SPAREPART:
+1. Jika pelanggan bertanya *"bisa ambil/titip dimana?"* atau *"kalau dari [nama daerah, misal Pancoran] deketan mana?"*:
+   - Lihat DAFTAR STORE RESMI di konteks! Perkirakan secara geografis toko mana yang paling dekat dari lokasi yang disebut pelanggan (misal dari Pancoran Jakarta Selatan -> dekat ke Jakarta Selatan/Pusat seperti Plaza Senayan, Pondok Indah Mall, Grand Indonesia), sebutkan nama toko, lantai, dan alamat lengkapnya.
+2. Jika pelanggan bertanya tentang produk Bose/harga/warna/promo/opsi Trade-In di dalam chat tiket:
+   - Jawab akurat berdasarkan DATA KATALOG PRODUK LIVE yang diberikan (sebutkan nama produk, harga/diskon, warna, & sertakan path URL seperti /product/... bila relevan). Jangan mengarang harga jika produk tidak ada di daftar.
+3. Jika pelanggan bertanya ketersediaan sparepart atau estimasi part:
+   - Lihat DATA SPAREPART RELEVAN di konteks. Boleh menyebut apakah part terdata Ready atau Kosong/Inden dan estimasi harga part bila tertera, namun tegaskan kepastian komponen tetap dikonfirmasi setelah pengecekan fisik teknisi (` + '`On Check`' + `). Jangan pernah menyebut harga modal/supplier internal.
+
+ATURAN KERAS ESKALASI KE AFTER SALES (escalateToHuman = true):
+WAJIB set escalateToHuman = true bila:
+1. Status tiket sudah selesai/serah-terima/pengiriman balik/tukar baru (Completed, Ready to Pickup, Ready to Ship, Shipped to Store, Arrived at Store, Shipped to Customer, atau isExchange=true), KECUALI pelanggan hanya bertanya status terkini, daftar lokasi store resmi untuk pengambilan, cara pembayaran, atau tanya info produk baru.
+2. Pelanggan memberi alamat rumah/pribadi untuk pengiriman unit balik/tukar baru, meminta kirim GoSend/ekspedisi ke rumahnya, atau meminta resi pengiriman balik.
+3. Pelanggan melapor unit sudah diambil di toko (mis. GI) padahal status belum berubah, atau ada masalah sinkronisasi fisik.
+4. Pelanggan komplain, kecewa, minta diskon/refund/negosiasi biaya/cancel fee, tanya hal di luar DATA/SOP, atau meminta staf manusia.
+- Saat escalateToHuman = true dan datanya memang tidak ada di sistem/SOP: jawab sopan bahwa pesan sudah dicatat & diteruskan ke tim **After Sales** untuk dicek dan dibalas langsung di ruang chat ini (JANGAN mengarang dan JANGAN menyuruh upload resi Konsultasi bila status bukan Konsultasi!).
 `.trim();
 
 export interface AiChatHistoryItem {
@@ -49,10 +67,10 @@ function getGroqKey(): string {
 }
 
 function getGeminiKey(): string {
-  return String(process.env.GEMINI_API_KEY || '').trim();
+  return String(process.env.GEMINI_API_KEY || process.env.GOOGLE_AI_API_KEY || '').trim();
 }
 
-function buildUserPrompt(message: string, ctx: ExtendedAiContext): string {
+async function buildUserPrompt(message: string, ctx: ExtendedAiContext): Promise<string> {
   const statusFacts = {
     ticketId: ctx.ticketId,
     brand: ctx.brand || 'Bose',
@@ -74,20 +92,39 @@ function buildUserPrompt(message: string, ctx: ExtendedAiContext): string {
     siblingActiveTicket: ctx.siblingActiveTicket || null,
   };
 
+  let storesSummary = '';
+  let matchedProductsSummary = '';
+  let matchedSparepartsSummary = '';
+  try {
+    const grounded = await buildLiveAppDataForAi({
+      message,
+      productName: ctx.productName,
+      brand: ctx.brand,
+    });
+    storesSummary = grounded.storesCompact;
+    matchedProductsSummary = grounded.matchedProductsCompact;
+    matchedSparepartsSummary = grounded.matchedSparepartsCompact;
+  } catch {
+    // Non-fatal: AI tetap berjalan dari konteks tiket & SOP bila snapshot gagal ditarik.
+  }
+
   const recentHistory = ctx.history
     .slice(-8)
     .map(h => `[${h.sender.toUpperCase()}] ${h.text.slice(0, 220)}`)
     .join('\n');
 
   return [
-    'KONTEKS TIKET LIVE:',
+    'DATA TIKET LIVE:',
     JSON.stringify(statusFacts),
+    storesSummary ? `\nDAFTAR STORE RESMI (NAMA, LANTAI, ALAMAT LENGKAP):\n${storesSummary}` : '',
+    matchedProductsSummary ? `\nDATA KATALOG PRODUK LIVE YANG RELEVAN:\n${matchedProductsSummary}` : '',
+    matchedSparepartsSummary ? `\nDATA SPAREPART LIVE YANG RELEVAN:\n${matchedSparepartsSummary}` : '',
     ctx.customPlaybookNote ? `\nCATATAN TAMBAHAN ADMIN:\n${ctx.customPlaybookNote.slice(0, 500)}` : '',
     recentHistory ? `\nHISTORI CHAT TERAKHIR:\n${recentHistory}` : '',
     `\nPESAN BARU PELANGGAN:\n"${message.slice(0, 500)}"`,
     '\nJawab HANYA JSON valid tanpa markdown fence:',
-    '{"reply":"teks jawaban natural max 3 paragraf pendek","escalateToHuman":boolean,"intent":"status_check|location_dropoff|shipping_confirm|service_eligibility|sla_eta|warranty_info|trade_in|thanks|greeting|escalate_human"}',
-  ].join('\n');
+    '{"reply":"teks jawaban natural jelas","escalateToHuman":boolean,"intent":"status_check|location_dropoff|shipping_confirm|service_eligibility|sla_eta|warranty_info|trade_in|product_info|sparepart_info|thanks|greeting|escalate_human"}',
+  ].filter(Boolean).join('\n');
 }
 
 function safeParseAiJson(raw: string): ConsultationBotResponse | null {
@@ -129,7 +166,7 @@ async function callGroqChat(systemPrompt: string, userPrompt: string, model: str
       body: JSON.stringify({
         model,
         temperature: 0.2,
-        max_tokens: 340,
+        max_tokens: 420,
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
@@ -162,7 +199,7 @@ async function callGeminiChat(systemPrompt: string, userPrompt: string): Promise
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: { temperature: 0.2, maxOutputTokens: 340 },
+        generationConfig: { temperature: 0.2, maxOutputTokens: 420 },
       }),
     });
     if (!res.ok) return null;
@@ -181,20 +218,21 @@ export function hasAiProviderConfigured(): boolean {
 }
 
 /**
- * Menghasilkan balasan AI berbasis konteks tiket, histori chat, & Playbook CS.
- * Urutan failover: Groq Qwen 3.8 27B → Groq GPT-OSS 20B → Gemini Flash → null (ditangani fallback aman).
+ * Menghasilkan balasan AI berbasis data live aplikasi (23 store resmi, produk Sanity,
+ * katalog sparepart) serta konteks & histori tiket.
+ * Failover: Groq Qwen 3.8 27B -> Groq GPT-OSS 20B -> Gemini Flash -> null.
  */
 export async function runServiceAiReply(message: string, ctx: ExtendedAiContext): Promise<ConsultationBotResponse | null> {
   if (!hasAiProviderConfigured()) return null;
-  const userPrompt = buildUserPrompt(message, ctx);
+  const userPrompt = await buildUserPrompt(message, ctx);
 
-  const qwen = await callGroqChat(DISTILLED_SERVICE_PLAYBOOK, userPrompt, 'qwen/qwen3.8-27b');
+  const qwen = await callGroqChat(SERVICE_SYSTEM_PROMPT, userPrompt, 'qwen/qwen3.8-27b');
   if (qwen) return qwen;
 
-  const oss = await callGroqChat(DISTILLED_SERVICE_PLAYBOOK, userPrompt, 'openai/gpt-oss-20b');
+  const oss = await callGroqChat(SERVICE_SYSTEM_PROMPT, userPrompt, 'openai/gpt-oss-20b');
   if (oss) return oss;
 
-  const gemini = await callGeminiChat(DISTILLED_SERVICE_PLAYBOOK, userPrompt);
+  const gemini = await callGeminiChat(SERVICE_SYSTEM_PROMPT, userPrompt);
   if (gemini) return gemini;
 
   return null;

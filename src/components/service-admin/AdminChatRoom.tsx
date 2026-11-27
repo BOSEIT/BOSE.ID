@@ -137,8 +137,8 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
             </span>
           )}
           {!replyBadge.active && botUnread && (
-            <span className="px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-widest border bg-indigo-50 text-indigo-700 border-indigo-200">
-              🤖 Dibalas Bot
+            <span className="px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-widest border bg-amber-50 text-amber-800 border-amber-300">
+              🤖 Dijawab AI · Perlu Cek
             </span>
           )}
           {ticket.duplicateHintTicketId && !ticket.mergedIntoTicketId && (

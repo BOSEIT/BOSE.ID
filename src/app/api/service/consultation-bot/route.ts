@@ -13,9 +13,13 @@ import { runServiceAiReply, type AiChatHistoryItem } from '@/lib/bot/serviceAiAg
 const FACTUAL_SELF_SERVICE_INTENTS = new Set([
   'status_check',
   'location_dropoff',
-  'service_eligibility',
   'shipping_confirm',
+  'service_eligibility',
   'sla_eta',
+  'warranty_info',
+  'trade_in',
+  'product_info',
+  'sparepart_info',
   'accessories_to_send',
   'thanks',
 ]);

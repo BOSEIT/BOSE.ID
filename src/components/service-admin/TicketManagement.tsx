@@ -25,7 +25,7 @@ import { useBoardSwipe, MobileStageTabs, MobileSearchBar, MobileChip, MobileShee
 import BatchArrivalModal from './BatchArrivalModal';
 import toast from 'react-hot-toast';
 import { isPartApprovalPending } from '@/lib/partApproval';
-import { hasAnyChatNotification, isTicketWaitingHumanReply } from '@/lib/ticketReplyPriority';
+import { hasAnyChatNotification, isBotRepliedUnread, isTicketWaitingHumanReply } from '@/lib/ticketReplyPriority';
 import { PremiumAlert, PremiumConfirm } from '@/lib/premiumAlert';
 import { createClient } from 'next-sanity';
 import ServiceProductAutocomplete from '@/components/ServiceProductAutocomplete';
@@ -147,7 +147,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
   const setQuickChatTicket = (ticket: any) => setPanelTicket({ ticket, tab: 'customer' });
   const openTicketEdit = (ticket: any, edit: TicketWorkspaceEdit) => setPanelTicket({ ticket, tab: 'info', edit });
   const [onlyUnreadFilter, setOnlyUnreadFilter] = useState(false); // [+] Filter tiket dengan pesan pelanggan baru
-  const [focusFilter, setFocusFilter] = useState<'ALL' | 'NEEDS_ADMIN' | 'NEEDS_REPLY' | 'FROM_TECH' | 'COST_APPROVED' | 'COST_PENDING' | 'STALE_30D'>('ALL');
+  const [focusFilter, setFocusFilter] = useState<'ALL' | 'NEEDS_ADMIN' | 'NEEDS_REPLY' | 'AI_UNREAD' | 'FROM_TECH' | 'COST_APPROVED' | 'COST_PENDING' | 'STALE_30D'>('ALL');
   const [colQuickFilter, setColQuickFilter] = useState<Record<string, string>>({}); // Filter cepat per kolom (Konfirmasi Biaya / Selesai Service)
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10; 
@@ -1559,6 +1559,9 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
     if (focusFilter === 'NEEDS_REPLY') {
       return isTicketWaitingHumanReply(t);
     }
+    if (focusFilter === 'AI_UNREAD') {
+      return isBotRepliedUnread(t);
+    }
     if (focusFilter === 'FROM_TECH') {
       return t.status === 'Waiting Pricing' || t.status === 'Completed' || t.status === 'Void' || (t.status === 'Waiting Sparepart' && t.costStatus === 'Needs Pricing');
     }
@@ -1637,6 +1640,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
     ] as CardActionSection[]).filter(sec => sec.items.length > 0);
 
     const isUnread = !!ticket.unreadAdmin;
+    const isBotCheck = isBotRepliedUnread(ticket);
     const isWaitingReply = !isUnread && needsReply(ticket);
     const transitOverdue = isTransitOverdue(ticket);
     const rejected = ticket.costStatus === 'Offer Rejected' || ticket.costStatus === 'Rejected' || ticket.status === 'Waiting Cancel';
@@ -1669,7 +1673,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
       isPartDiscontinued,
       isCancelled,
       customMark,
-      chat: (isUnread || isWaitingReply) ? { fresh: isUnread, text: String(ticket.lastMessage || '').trim(), onClick: openChat } : null,
+      chat: (isUnread || isWaitingReply) ? { fresh: isUnread, botCheck: isBotCheck, text: String(ticket.lastMessage || '').trim(), onClick: openChat } : null,
       needsAttention: isUnread || isWaitingReply || transitOverdue || rejected || handoff.actionNeeded,
       dot: DOT_BY_COLUMN[col?.id || ''] || 'bg-gray-300',
     };
@@ -2431,6 +2435,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
         {(() => {
           const needsAdminCount = baseScopedTickets.filter(t => { const h = getAdminHandoff(t); return (h.owner === 'ADMIN' || h.owner === 'BRANCH') && h.actionNeeded; }).length;
           const needsHumanReplyCount = baseScopedTickets.filter(isTicketWaitingHumanReply).length;
+          const aiUnreadCount = baseScopedTickets.filter(isBotRepliedUnread).length;
           const fromTechCount = baseScopedTickets.filter(t => t.status === 'Waiting Pricing' || t.status === 'Completed' || t.status === 'Void' || (t.status === 'Waiting Sparepart' && t.costStatus === 'Needs Pricing')).length;
           const approvedCount = baseScopedTickets.filter(isCostApprovedTicket).length;
           const pendingCostCount = baseScopedTickets.filter(isCostPendingTicket).length;
@@ -2439,6 +2444,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
           const focusTabs: Array<{ id: typeof focusFilter; label: string; count: number; dotColor?: string; show?: boolean }> = [
             { id: 'ALL', label: 'Semua', count: baseScopedTickets.length, show: true },
             { id: 'NEEDS_REPLY', label: 'Wajib Dijawab', count: needsHumanReplyCount, dotColor: 'bg-rose-500', show: true },
+            { id: 'AI_UNREAD', label: 'Cek Jawaban AI', count: aiUnreadCount, dotColor: 'bg-amber-500', show: aiUnreadCount > 0 || focusFilter === 'AI_UNREAD' },
             { id: 'NEEDS_ADMIN', label: 'Perlu Aksi Admin', count: needsAdminCount, dotColor: 'bg-black', show: true },
             { id: 'FROM_TECH', label: 'Dari Teknisi', count: fromTechCount, dotColor: 'bg-neutral-500', show: true },
             { id: 'COST_PENDING', label: 'Belum ACC Biaya', count: pendingCostCount, dotColor: 'bg-amber-500', show: true },
@@ -2630,18 +2636,26 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                             </div>
                           )}
 
-                          {/* Chat pelanggan belum dibalas — tipis & jelas */}
+                          {/* Chat pelanggan belum dibalas / dijawab AI perlu dicek */}
                           {m.chat && (
                             <button
                               type="button"
                               onClick={(e) => { e.stopPropagation(); m.chat!.onClick(); }}
-                              className={`w-full flex items-center justify-between gap-2 rounded-lg px-3 py-1.5 text-left transition border ${m.chat.fresh ? 'bg-rose-50 border-rose-200 hover:bg-rose-100 text-rose-700' : 'bg-amber-50 border-amber-200 hover:bg-amber-100 text-amber-800'}`}
+                              className={`w-full flex items-center justify-between gap-2 rounded-lg px-3 py-1.5 text-left transition border ${
+                                m.chat.botCheck
+                                  ? 'bg-amber-50 border-amber-200 hover:bg-amber-100 text-amber-900'
+                                  : m.chat.fresh
+                                  ? 'bg-rose-50 border-rose-200 hover:bg-rose-100 text-rose-700'
+                                  : 'bg-amber-50 border-amber-200 hover:bg-amber-100 text-amber-800'
+                              }`}
                             >
                               <span className="flex items-center gap-1.5 min-w-0 text-xs font-semibold">
                                 <MessageSquare size={13} className="shrink-0" />
-                                <span className="truncate">{m.chat.fresh ? 'Chat baru:' : 'Belum dibalas:'} {m.chat.text || 'Pesan pelanggan'}</span>
+                                <span className="truncate">
+                                  {m.chat.botCheck ? 'Dijawab AI · Cek:' : m.chat.fresh ? 'Chat baru:' : 'Belum dibalas:'} {m.chat.text || 'Pesan pelanggan'}
+                                </span>
                               </span>
-                              <span className="text-[11px] font-bold shrink-0">Balas</span>
+                              <span className="text-[11px] font-bold shrink-0">{m.chat.botCheck ? 'Cek' : 'Balas'}</span>
                             </button>
                           )}
 

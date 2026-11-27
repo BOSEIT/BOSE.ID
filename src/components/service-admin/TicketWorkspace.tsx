@@ -156,24 +156,19 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
     setEditingMessageId(null);
     setEditingIssue(false); setEditingTechNotes(false); setEditingProduct(false);
     setEditingSerialNumber(false); setEditingCustomerInfo(false); setEditingLocation(false); setIsEditingKelengkapan(false);
-    // Di mode desk (antrean split-view), unread chat hanya dihapus saat staf benar-benar membuka tab Chat-nya.
-    if (readOnly || isTechnician || variant === 'desk') return;
-    const cleared: Record<string, boolean> = {};
-    if (ticket?.unreadAdmin) cleared.unreadAdmin = false;
-    if (ticket?.unreadAdminInternal) cleared.unreadAdminInternal = false;
-    if (Object.keys(cleared).length) updateDoc(doc(db, 'tickets', ticket.id), cleared).catch(() => {});
+    // Unread chat TIDAK dihapus saat admin cuma buka info/proses — hanya hilang saat benar-benar buka tab Chat-nya.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ticket?.id]);
 
   useEffect(() => {
-    if (variant !== 'desk' || readOnly || isTechnician || !selectedTicket?.id) return;
+    if (readOnly || isTechnician || !selectedTicket?.id) return;
     const cleared: Record<string, boolean> = {};
     if (chatTab === 'customer' && selectedTicket.unreadAdmin) cleared.unreadAdmin = false;
     if (chatTab === 'internal' && selectedTicket.unreadAdminInternal) cleared.unreadAdminInternal = false;
     if (Object.keys(cleared).length) {
       updateDoc(doc(db, 'tickets', selectedTicket.id), cleared).catch(() => {});
     }
-  }, [variant, readOnly, isTechnician, chatTab, selectedTicket?.id, selectedTicket?.unreadAdmin, selectedTicket?.unreadAdminInternal]);
+  }, [readOnly, isTechnician, chatTab, selectedTicket?.id, selectedTicket?.unreadAdmin, selectedTicket?.unreadAdminInternal]);
 
   useEffect(() => {
     if (!selectedTicket?.id) return;
@@ -1439,8 +1434,19 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
                     {/* Selalu kelihatan, termasuk di tiket lama yang pesan otomatisnya belum memuat ketentuan. */}
                     {chatTab === 'customer' && (() => {
                       const replyPriority = getHumanReplyBadge(selectedTicket);
+                      const lastByBot = selectedTicket.lastMessageSender === 'bot';
                       return (
                         <>
+                          {lastByBot && !replyPriority.active && (
+                            <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-amber-950">
+                              <p className="text-xs font-black uppercase tracking-wider">
+                                🤖 Dijawab Otomatis oleh AI — Perlu Dicek After Sales
+                              </p>
+                              <p className="text-[11px] font-medium mt-0.5 leading-snug">
+                                Pesan terakhir ditangani AI. Mohon cek kesesuaian jawabannya dan kirim balasan koreksi di bawah bila ada kekeliruan.
+                              </p>
+                            </div>
+                          )}
                           {replyPriority.active && (
                             <div className={`rounded-2xl border px-4 py-3 flex items-start justify-between gap-3 ${
                               replyPriority.level === 'customer_pushed'
