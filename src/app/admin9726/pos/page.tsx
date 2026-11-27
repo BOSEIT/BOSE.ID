@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { db, auth } from '@/lib/firebase';
 import { doc, getDoc, getDocs, collection, setDoc, query, where, increment, updateDoc, addDoc } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -40,6 +40,17 @@ export default function AdminPOS() {
   // STATE LIVE SEARCH CUSTOMER & GUEST
   const [searchCustomerInput, setSearchCustomerInput] = useState('');
   const [showCustomerSuggestions, setShowCustomerSuggestions] = useState(false);
+  // Daftar pelanggan (ratusan akun) baru dimuat saat kasir mulai mengetik nama, sekali per sesi kasir.
+  const customersRequested = useRef(false);
+  useEffect(() => {
+    if (customersRequested.current || !searchCustomerInput.trim()) return;
+    customersRequested.current = true;
+    getDocs(collection(db, "users"))
+      .then((snap) => setCustomersList(snap.docs
+        .map(d => ({ id: d.id, ...(d.data() as any) }))
+        .filter(c => !c.role || c.role === 'CUSTOMER')))
+      .catch(() => { customersRequested.current = false; });
+  }, [searchCustomerInput]);
   const [guestEmail, setGuestEmail] = useState('');
   const [taxRate, setTaxRate] = useState(11);
 
@@ -199,12 +210,6 @@ export default function AdminPOS() {
       const userData = userDoc.data();
       const currentStoreId = userData?.storeId || 'gudang-utama';
       setUserStoreId(currentStoreId);
-
-      const custSnap = await getDocs(collection(db, "users"));
-      const mappedCustomers = custSnap.docs
-        .map(d => ({ id: d.id, ...(d.data() as any) }))
-        .filter(c => !c.role || c.role === 'CUSTOMER');
-      setCustomersList(mappedCustomers);
 
 // 4. Ambil Katalog Sanity & Stok Firebase — stok disegarkan dulu dari Accurate (maks 10 detik)
       await Promise.race([

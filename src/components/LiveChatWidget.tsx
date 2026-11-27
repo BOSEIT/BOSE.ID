@@ -78,6 +78,17 @@ function WaIcon({ size = 16, className = '' }: { size?: number; className?: stri
   );
 }
 
+// Cache nama produk di sessionStorage; kegagalan penyimpanan diabaikan.
+async function cachedNames(key: string, load: () => Promise<string[]>): Promise<string[]> {
+  try {
+    const hit = JSON.parse(sessionStorage.getItem(key) || 'null');
+    if (hit && Date.now() - hit.at < 3_600_000) return hit.names;
+  } catch { /* cache rusak → muat ulang */ }
+  const names = await load();
+  try { if (names.length) sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), names })); } catch { /* penuh */ }
+  return names;
+}
+
 export default function LiveChatWidget() {
   const isChatFocused = useChatFocusStore((s) => s.isChatFocused);
   const [isOpen, setIsOpen] = useState(false);
@@ -353,8 +364,9 @@ export default function LiveChatWidget() {
           ? fetch(`https://${SANITY_PROJECT}.apicdn.sanity.io/v2024-01-01/data/query/${SANITY_DATASET}?query=${encodeURIComponent('*[_type == "product"]{ name }')}`)
               .then(r => r.json()).then(d => (d?.result || []).map((p: any) => String(p.name || '').trim())).catch(() => [])
           : Promise.resolve([]),
-        getDocs(query(collection(db, 'service_products'), where('brand', '==', srvBrand)))
-          .then(snap => snap.docs.filter(d => !d.data().isPartBom).map(d => String(d.data().name || '').trim())).catch(() => []),
+        // Nama produk servis jarang berubah: disimpan 1 jam di tab ini supaya tidak membaca ±300 dokumen tiap dibuka.
+        cachedNames(`bose-srv-products-${srvBrand}`, () => getDocs(query(collection(db, 'service_products'), where('brand', '==', srvBrand)))
+          .then(snap => snap.docs.filter(d => !d.data().isPartBom).map(d => String(d.data().name || '').trim()))).catch(() => [] as string[]),
       ]).then(([sanityNames, fbNames]) => {
         const merged = Array.from(new Set([...sanityNames, ...fbNames].filter(Boolean))).sort((a, b) => a.localeCompare(b));
         setSrvProducts(merged);

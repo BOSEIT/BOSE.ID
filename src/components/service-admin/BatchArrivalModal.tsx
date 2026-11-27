@@ -1,5 +1,6 @@
 "use client";
 
+import EnterSearchInput from '@/components/admin/EnterSearchInput';
 import { useState, useMemo } from 'react';
 import { db, storage, auth } from '@/lib/firebase';
 import { doc, updateDoc, serverTimestamp, addDoc, collection, query, where, getDocs } from 'firebase/firestore';
@@ -383,11 +384,10 @@ export default function BatchArrivalModal({
           {/* Cari Manual */}
           <div className="relative flex-1 min-w-[180px]">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-            <input
-              type="text"
-              placeholder="Cari ID tiket / nama / SN..."
+            <EnterSearchInput
+              placeholder="Cari ID tiket / nama / SN ↵"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onSearch={(term) => setSearchQuery(term)}
               className="w-full pl-8 pr-3 py-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium focus:outline-none focus:border-indigo-600"
             />
           </div>

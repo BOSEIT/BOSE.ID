@@ -1,5 +1,6 @@
 'use client';
 
+import EnterSearchInput from '@/components/admin/EnterSearchInput';
 import React, { useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import toast from 'react-hot-toast';
@@ -133,7 +134,7 @@ export default function SparepartPOPanel({
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [poNumberFilter, setPoNumberFilter] = useState<string>('ALL');
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
+  const [pageSize, setPageSize] = useState(10);
   const [isExpanded, setIsExpanded] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -857,12 +858,11 @@ export default function SparepartPOPanel({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 pt-3 border-t border-slate-100">
             <div className="lg:col-span-6 relative">
               <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                placeholder="Cari No. PO, SKU, Nama Produk, Related Produk, HS Code, Req By, Note..."
+              <EnterSearchInput
+                placeholder="Cari No. PO, SKU, Nama Produk, Related Produk, HS Code, Req By, Note ↵"
                 value={search}
-                onChange={e => {
-                  setSearch(e.target.value);
+                onSearch={(term) => {
+                  setSearch(term);
                   setCurrentPage(1);
                 }}
                 className="w-full bg-slate-50 border border-slate-200 pl-10 pr-8 py-2.5 rounded-xl text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-950 focus:bg-white transition"

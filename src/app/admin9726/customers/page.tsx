@@ -1,5 +1,7 @@
   "use client";
 
+  import TablePagination from '@/components/service-admin/TablePagination';
+import EnterSearchInput from '@/components/admin/EnterSearchInput';
   import { useEffect, useState } from 'react';
   import { db, auth } from '@/lib/firebase';
   import { collection, getDocs, doc, deleteDoc, updateDoc, query, where, limit } from 'firebase/firestore';
@@ -66,6 +68,8 @@
     
     // [+] STATE SUB-TAB
     const [directoryTab, setDirectoryTab] = useState<'STAFF' | 'CUSTOMERS'>('STAFF');
+    const [directoryPage, setDirectoryPage] = useState(1);
+    useEffect(() => { setDirectoryPage(1); }, [searchTerm, directoryTab]);
 
     // State untuk Modal Edit Otoritas
     const [selectedUser, setSelectedUser] = useState<any>(null);
@@ -420,6 +424,9 @@
 
     if (loading) return <div className="p-10 font-bold animate-pulse text-gray-500">Menarik data pelanggan...</div>;
 
+    const directoryPages = Math.max(1, Math.ceil(filteredUsers.length / 10));
+    const safeDirectoryPage = Math.min(directoryPage, directoryPages);
+
     return (
       <div className="pb-20">
         <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-8 gap-4">
@@ -430,11 +437,10 @@
           
           <div className="relative w-full md:w-[350px]">
             <Search className="absolute left-3 top-3 text-gray-400" size={18} />
-            <input 
-              type="text" 
-              placeholder="Search by Name or Email..." 
+            <EnterSearchInput 
+              placeholder="Search by Name or Email ↵" 
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
+              onSearch={(term) => setSearchTerm(term)}
               className="w-full pl-10 pr-4 py-2.5 border border-gray-200 rounded-lg text-sm font-medium outline-none focus:border-black focus:ring-1 focus:ring-black transition-all shadow-sm"
             />
           </div>
@@ -523,7 +529,7 @@
                     </td>
                   </tr>
                 ) : (
-                  filteredUsers.map((user) => {
+                  filteredUsers.slice((safeDirectoryPage - 1) * 10, safeDirectoryPage * 10).map((user) => {
                     const isSelected = selectedUids.includes(user.id);
                     return (
                     <tr key={user.id} className={`border-b border-gray-100 transition-colors ${isSelected ? 'bg-blue-50/40' : user.isApproved === false ? 'bg-yellow-50/50' : 'hover:bg-gray-50'}`}>
@@ -643,6 +649,7 @@
               </tbody>
             </table>
           </div>
+          <TablePagination currentPage={safeDirectoryPage} totalPages={directoryPages} totalItems={filteredUsers.length} pageSize={10} onPageChange={setDirectoryPage} itemLabel="akun" />
         </div>
 
         {/* [+] FITUR BARU: MODAL CUSTOMER 360 VIEW (PREMIUM CLEAN WHITE) */}

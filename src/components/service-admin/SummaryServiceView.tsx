@@ -1,5 +1,6 @@
 "use client";
 
+import EnterSearchInput from '@/components/admin/EnterSearchInput';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { auth } from '@/lib/firebase';
 import {
@@ -1206,13 +1207,11 @@ export default function SummaryServiceView({
 
                 <div className="relative w-full sm:w-64">
                   <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                  <input
-                    type="text"
+                  <EnterSearchInput
                     value={pendingModal.search}
-                    onChange={e =>
-                      setPendingModal(prev => (prev ? { ...prev, search: e.target.value } : null))
+                    onSearch={(term) => setPendingModal(prev => (prev ? { ...prev, search: term } : null))
                     }
-                    placeholder="Cari nama, produk, teknisi..."
+                    placeholder="Cari nama, produk, teknisi ↵"
                     className="w-full h-8 pl-8 pr-3 rounded-xl border border-gray-200 bg-white text-xs text-gray-900 outline-none focus:border-black"
                   />
                 </div>
@@ -1587,11 +1586,10 @@ export default function SummaryServiceView({
                 <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                   <div className="relative flex-1">
                     <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
-                    <input
-                      type="text"
+                    <EnterSearchInput
                       value={sparepartModal.search}
-                      onChange={e => setSparepartModal(prev => (prev ? { ...prev, search: e.target.value } : null))}
-                      placeholder="Cari ID tiket, pelanggan, produk, atau isi log..."
+                      onSearch={(term) => setSparepartModal(prev => (prev ? { ...prev, search: term } : null))}
+                      placeholder="Cari ID tiket, pelanggan, produk, atau isi log ↵"
                       className="w-full h-9 pl-9 pr-3 rounded-xl bg-gray-50 border border-gray-200 text-xs text-gray-900 placeholder:text-gray-400 outline-none focus:bg-white focus:border-black transition"
                     />
                   </div>

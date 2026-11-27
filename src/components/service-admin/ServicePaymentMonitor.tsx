@@ -1,5 +1,6 @@
 "use client";
 
+import EnterSearchInput from '@/components/admin/EnterSearchInput';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { collection, getDocs, query } from 'firebase/firestore';
 import { getAllTickets } from '@/lib/firestoreSaver';
@@ -280,7 +281,7 @@ export default function ServicePaymentMonitor({
   } | null>(null);
   const [busyTicketId, setBusyTicketId] = useState<string | null>(null);
 
-  const itemsPerPage = 20;
+  const itemsPerPage = 10;
   const isReadOnly = isFrontlinerAgent(agent);
   const dokuEnabled = isDokuClientEnabled();
 
@@ -648,11 +649,10 @@ export default function ServicePaymentMonitor({
         <div className="flex flex-col sm:flex-row gap-2.5">
           <div className="relative flex-1">
             <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
-            <input
-              type="text"
+            <EnterSearchInput
               value={searchQuery}
-              onChange={(e) => { setSearchQuery(e.target.value); setCurrentPage(1); }}
-              placeholder="Cari ID Tiket, nama pelanggan, produk, no. HP, atau Ref DOKU..."
+              onSearch={(term) => { setSearchQuery(term); setCurrentPage(1); }}
+              placeholder="Cari ID Tiket, nama pelanggan, produk, no. HP, atau Ref DOKU ↵"
               className="w-full h-9 pl-9 pr-3 rounded-xl border border-gray-200 bg-gray-50 text-xs font-medium outline-none focus:bg-white focus:border-black transition"
             />
           </div>

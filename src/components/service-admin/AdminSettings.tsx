@@ -1,5 +1,6 @@
 "use client";
 
+import EnterSearchInput from '@/components/admin/EnterSearchInput';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { PageHeader } from './ui';
 import { db, auth } from "@/lib/firebase";
@@ -92,16 +93,16 @@ export default function AdminSettings({
   const [sparepartCategoryFilter, setSparepartCategoryFilter] = useState('All');
   const [sparepartStockFilter, setSparepartStockFilter] = useState<'ALL' | 'LOW' | 'EMPTY' | 'ON_ORDER'>('ALL');
   const [sparepartPage, setSparepartPage] = useState(1);
-  const [sparepartPageSize, setSparepartPageSize] = useState(20);
+  const [sparepartPageSize, setSparepartPageSize] = useState(10);
 
   const [overviewPage, setOverviewPage] = useState(1);
-  const OVERVIEW_PAGE_SIZE = 20;
+  const OVERVIEW_PAGE_SIZE = 10;
 
   // Search, filter & pagination buat Riwayat Pemakaian
   const [usageLogSearch, setUsageLogSearch] = useState('');
   const [usageSourceFilter, setUsageSourceFilter] = useState('ALL');
   const [usageLogPage, setUsageLogPage] = useState(1);
-  const [usageLogPageSize, setUsageLogPageSize] = useState(25);
+  const [usageLogPageSize, setUsageLogPageSize] = useState(10);
 
   // Modal Riwayat Customer per Sparepart (Customer A, B, C, D...)
   const [partCustomerModal, setPartCustomerModal] = useState<{ id: string; name: string; partNumber?: string; brand?: string } | null>(null);
@@ -963,11 +964,10 @@ export default function AdminSettings({
                 <div className="flex flex-col sm:flex-row gap-2">
                   <div className="relative flex-1">
                     <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                    <input
-                      type="text"
-                      placeholder="Cari nama produk atau SKU..."
+                    <EnterSearchInput
+                      placeholder="Cari nama produk atau SKU ↵"
                       value={productSearch}
-                      onChange={(e) => setProductSearch(e.target.value)}
+                      onSearch={(term) => setProductSearch(term)}
                       className="w-full pl-8 pr-3 py-2 bg-white border border-gray-200 rounded-lg text-xs font-bold focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/10 transition"
                     />
                   </div>
@@ -1264,11 +1264,10 @@ export default function AdminSettings({
 
                       <div className="relative w-full sm:w-72">
                         <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
-                        <input
-                          type="text"
-                          placeholder="Cari nama, SKU, produk, HS Code..."
+                        <EnterSearchInput
+                          placeholder="Cari nama, SKU, produk, HS Code ↵"
                           value={sparepartSearch}
-                          onChange={(e) => { setSparepartSearch(e.target.value); setSparepartPage(1); }}
+                          onSearch={(term) => { setSparepartSearch(term); setSparepartPage(1); }}
                           className="w-full pl-9 pr-8 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:border-green-500 focus:bg-white transition"
                         />
                         {sparepartSearch && (
@@ -1631,7 +1630,7 @@ export default function AdminSettings({
                     totalPages={totalSparepartPages}
                     totalItems={filteredSpareparts.length}
                     pageSize={sparepartPageSize}
-                    pageSizeOptions={[15, 20, 50, 100]}
+                    pageSizeOptions={[10, 25, 50, 100]}
                     onPageChange={setSparepartPage}
                     onPageSizeChange={(size) => { setSparepartPageSize(size); setSparepartPage(1); }}
                     itemLabel="sparepart"
@@ -1714,11 +1713,10 @@ export default function AdminSettings({
 
                       <div className="relative">
                         <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                        <input
-                          type="text"
-                          placeholder="Cari part, SKU, No. PO, tiket, customer..."
+                        <EnterSearchInput
+                          placeholder="Cari part, SKU, No. PO, tiket, customer ↵"
                           value={usageLogSearch}
-                          onChange={e => { setUsageLogSearch(e.target.value); setUsageLogPage(1); }}
+                          onSearch={(term) => { setUsageLogSearch(term); setUsageLogPage(1); }}
                           className="bg-white border border-gray-200 pl-8 pr-7 py-2 rounded-xl text-xs font-bold text-black focus:outline-none focus:ring-2 focus:ring-black placeholder:text-gray-400 w-56 sm:w-72"
                         />
                         {usageLogSearch && (
@@ -1868,7 +1866,7 @@ export default function AdminSettings({
                         totalPages={totalLogPages}
                         totalItems={filteredLogs.length}
                         pageSize={usageLogPageSize}
-                        pageSizeOptions={[15, 25, 50, 100]}
+                        pageSizeOptions={[10, 25, 50, 100]}
                         onPageChange={setUsageLogPage}
                         onPageSizeChange={(size) => { setUsageLogPageSize(size); setUsageLogPage(1); }}
                         itemLabel="mutasi"
@@ -2038,11 +2036,10 @@ export default function AdminSettings({
               <div className="p-3 border-b border-gray-100 bg-white shrink-0">
                 <div className="relative">
                   <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                  <input
-                    type="text"
-                    placeholder="Cari nama customer, toko, tiket servis, SN..."
+                  <EnterSearchInput
+                    placeholder="Cari nama customer, toko, tiket servis, SN ↵"
                     value={partCustomerSearch}
-                    onChange={e => setPartCustomerSearch(e.target.value)}
+                    onSearch={(term) => setPartCustomerSearch(term)}
                     className="w-full bg-gray-50 border border-gray-200 pl-9 pr-8 py-2 rounded-xl text-xs font-bold text-black focus:outline-none focus:ring-2 focus:ring-black placeholder:text-gray-400"
                   />
                   {partCustomerSearch && (

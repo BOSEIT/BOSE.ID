@@ -1,3 +1,4 @@
+import { cached } from '@/lib/serverCache';
 import { NextResponse } from 'next/server';
 import { dbAdmin, verifyAdminRequest } from '@/lib/firebaseAdmin';
 import { toDateObj, type ServiceTicketRecord } from '@/lib/serviceSummaryMetrics';
@@ -26,7 +27,7 @@ export async function GET(request: Request) {
       ? yearParam
       : new Date().getFullYear();
 
-    const snap = await dbAdmin.collection('tickets').where('status', '==', 'Closed').get();
+    const snap = await cached('tickets-closed', 3 * 60_000, () => dbAdmin.collection('tickets').where('status', '==', 'Closed').get());
 
     const tickets: ServiceTicketRecord[] = [];
     for (const d of snap.docs) {

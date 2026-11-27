@@ -1,5 +1,6 @@
 "use client";
 
+import EnterSearchInput from '@/components/admin/EnterSearchInput';
 import { useEffect, useRef, useState } from 'react';
 import { db, auth } from '@/lib/firebase';
 import {
@@ -135,7 +136,7 @@ function ReviewsTab() {
       <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-6 gap-4">
         <div className="relative w-full md:w-80">
           <Search className="absolute left-3 top-3 text-gray-400" size={16} />
-          <input type="text" placeholder="Cari ulasan atau nama kustomer..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)}
+          <EnterSearchInput placeholder="Cari ulasan atau nama kustomer ↵" value={searchTerm} onSearch={(term) => setSearchTerm(term)}
             className="w-full pl-9 pr-4 py-2.5 border border-gray-300 rounded-lg text-sm font-medium outline-none focus:border-black transition-all shadow-sm" />
         </div>
         <div className="bg-white px-6 py-3 rounded-lg border border-gray-200 shadow-sm flex items-center gap-4">

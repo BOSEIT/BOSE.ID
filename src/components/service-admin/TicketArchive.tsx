@@ -1,8 +1,11 @@
 "use client";
 
-import { Fragment, useState, useEffect } from 'react';
+import { Fragment, useState, useEffect, useRef } from 'react';
+import { getAllTickets } from '@/lib/firestoreSaver';
+import EnterSearchInput from '@/components/admin/EnterSearchInput';
+import { ARCHIVE_PAGE_SIZE, archiveOfAgent, browseArchive, countArchive, isArchived, searchArchive, type ArchivePage, type ArchiveTicket } from '@/lib/archiveQuery';
 import { db } from "@/lib/firebase";
-import { collection, query, getDocs, where, deleteDoc, doc, updateDoc, serverTimestamp, addDoc } from 'firebase/firestore';
+import { collection, deleteDoc, doc, updateDoc, serverTimestamp, addDoc } from 'firebase/firestore';
 import { Archive, ChevronRight, Ban, Trash2, Search, CheckCircle2, RotateCcw, RefreshCw, ChevronLeft, Printer, Clock, Wrench } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { PremiumConfirm } from '@/lib/premiumAlert';
@@ -30,42 +33,92 @@ interface TicketArchiveProps {
 }
 
 export default function TicketArchive({ agent, scope, activeBrandFilter }: TicketArchiveProps) {
-  const [tickets, setTickets] = useState<any[]>([]);
-  const [searchTerm, setSearchTerm] = useState('');
+  const [searchTerm, setSearchTerm] = useState(''); // kata kunci yang dipakai (diisi saat Enter)
   const [filterMonth, setFilterMonth] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [timesOpenId, setTimesOpenId] = useState<string | null>(null);
   const [techFilterMode, setTechFilterMode] = useState<'all' | 'mine'>('all');
-  const itemsPerPage = 20;
+  // Telusuri: halaman diambil satu-satu dari database.
+  const [pages, setPages] = useState<ArchivePage[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
+  // Daftar yang sudah lengkap di browser: hasil cari cepat, arsip saya, atau seluruh arsip.
+  const [list, setList] = useState<ArchiveTicket[] | null>(null);
+  const [searchAll, setSearchAll] = useState(false);
+  const requestRef = useRef(0);
+  const itemsPerPage = ARCHIVE_PAGE_SIZE;
+  const mine = scope === 'tech' && techFilterMode === 'mine';
+  const submitted = !searchAll && searchTerm.length >= 3 ? searchTerm : ''; // cari cepat ke database
+  const mode: 'all' | 'search' | 'mine' | 'browse' = searchAll ? 'all' : submitted ? 'search' : mine ? 'mine' : 'browse';
+  const filter = { brand: activeBrandFilter, month: filterMonth };
 
-  // [+] EFISIENSI: arsip = data historis, ga perlu realtime live-sync terus-menerus.
-  // Tarik sekali saat dibuka, bisa refresh manual kalau butuh data terbaru.
-  const fetchArchive = async () => {
-    if (!agent) return;
+  const load = async (work: () => Promise<void>) => {
+    const id = ++requestRef.current;
     setIsLoading(true);
-    try {
-      // Catatan: agentEmail sengaja difilter di client supaya teknisi bisa beralih
-      // antara lihat riwayat semua teknisi (buat tracking unit) dan kerjaan sendiri.
-      const q = query(collection(db, "tickets"), where("status", "in", ["Closed", "Cancelled"]));
-      const snapshot = await getDocs(q);
-      let data = snapshot.docs.map(document => ({ id: document.id, ...document.data() as any }));
-      data.sort((a, b) => (b.updatedAt?.toMillis() || 0) - (a.updatedAt?.toMillis() || 0));
-      setTickets(data);
-    } catch (err: any) {
-      console.warn("Archive fetch error:", err.message);
-    } finally {
-      setIsLoading(false);
+    setLoadError('');
+    try { await work(); }
+    catch (err: any) {
+      console.warn('Archive fetch error:', err.message);
+      if (id === requestRef.current) setLoadError('Gagal memuat arsip. Coba Refresh.');
     }
+    if (id === requestRef.current) setIsLoading(false);
   };
 
+  const fetchArchive = (force = false) => {
+    if (!agent) return;
+    setCurrentPage(1);
+    setPages([]);
+    setList(null);
+    setTotal(null);
+    load(async () => {
+      const id = requestRef.current;
+      const current = () => id === requestRef.current;
+      if (mode === 'all') {
+        const all = await getAllTickets({ force });
+        if (current()) setList(all.docs.map(d => ({ ...d.data, id: d.id }) as ArchiveTicket).filter(isArchived));
+      } else if (mode === 'search') {
+        const found = await searchArchive(db, submitted);
+        if (current()) setList(found);
+      } else if (mode === 'mine') {
+        const own = await archiveOfAgent(db, agent.email);
+        if (current()) setList(own);
+      } else {
+        const [first, count] = await Promise.all([browseArchive(db, filter), countArchive(db, filter).catch(() => null)]);
+        if (current()) { setPages([first]); setTotal(count); }
+      }
+    });
+  };
+
+  // Hanya mode "telusuri" yang bergantung pada brand & bulan; daftar lengkap disaring di browser.
+  const queryKey = `${agent?.email}|${scope}|${mode}|${mode === 'search' ? submitted : ''}|${mode === 'browse' ? `${activeBrandFilter}|${filterMonth}` : ''}`;
   useEffect(() => {
     fetchArchive();
-  }, [agent, scope]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queryKey]);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, filterMonth, activeBrandFilter]);
+  }, [searchTerm, filterMonth, activeBrandFilter, techFilterMode]);
+
+  const goNext = () => {
+    if (mode !== 'browse' || currentPage < pages.length) { setCurrentPage(p => p + 1); return; }
+    const cursor = pages[pages.length - 1]?.next;
+    if (!cursor) return;
+    load(async () => {
+      const id = requestRef.current;
+      const next = await browseArchive(db, filter, cursor);
+      if (id !== requestRef.current) return;
+      setPages(prev => [...prev, next]);
+      setCurrentPage(p => p + 1);
+    });
+  };
+
+  const removeFromLists = (id: string) => {
+    setPages(prev => prev.map(pg => ({ ...pg, rows: pg.rows.filter(t => t.id !== id) })));
+    setList(prev => prev && prev.filter(t => t.id !== id));
+    setTotal(prev => (prev === null ? prev : Math.max(0, prev - 1)));
+  };
 
   const handleReopen = async (ticket: any) => {
     const id = ticket.id;
@@ -73,7 +126,7 @@ export default function TicketArchive({ agent, scope, activeBrandFilter }: Ticke
     // mis. unit udah diperbaiki → langsung serah terima, bukan balik ke antrean).
     if (isCancelledTicket(ticket)) {
       if (await promptRestoreCancelledTicket(ticket, agent?.name || agent?.email || 'Admin')) {
-        setTickets(prev => prev.filter(t => t.id !== id));
+        removeFromLists(id);
       }
       return;
     }
@@ -124,7 +177,7 @@ export default function TicketArchive({ agent, scope, activeBrandFilter }: Ticke
         text: `${agent?.role || 'Admin'} membuka kembali tiket dari Arsip.`, createdAt: serverTimestamp(),
       });
       // [+] Data ini gak lagi realtime, jadi hapus optimis dari list lokal (statusnya udah bukan Closed/Cancelled).
-      setTickets(prev => prev.filter(t => t.id !== id));
+      removeFromLists(id);
       toast.success("Tiket berhasil dibuka kembali.", { id: toastId });
     } catch (error) {
       toast.error("Gagal membuka kembali tiket.", { id: toastId });
@@ -143,21 +196,23 @@ export default function TicketArchive({ agent, scope, activeBrandFilter }: Ticke
     const toastId = toast.loading("Menghapus data tiket...");
     try {
       await deleteDoc(doc(db, "tickets", id));
-      setTickets(prev => prev.filter(t => t.id !== id));
+      removeFromLists(id);
       toast.success("Tiket berhasil dihapus permanen.", { id: toastId });
     } catch (error) {
       toast.error("Gagal menghapus tiket.", { id: toastId });
     }
   };
 
-  const filteredTickets = tickets.filter(t => {
+  const matches = (t: ArchiveTicket) => {
+    if (!isArchived(t)) return false;
     if (activeBrandFilter !== 'All' && t.brand !== activeBrandFilter) return false;
     if (scope === 'tech' && techFilterMode === 'mine' && t.agentEmail !== agent?.email) return false;
     
     // Bulan arsip = bulan tiket DIBUAT, bukan bulan tiket selesai atau masuk arsip.
     if (filterMonth && createdMonthKey(t) !== filterMonth) return false;
 
-    if (!searchTerm) return true;
+    // Hasil cari cepat sudah cocok dari database; teks bebas hanya di "semua arsip" / "arsip saya".
+    if (mode === 'search' || !searchTerm) return true;
     const term = searchTerm.toLowerCase().trim();
     const termNoDash = term.replace(/-/g, '');
     const inv = (t.invoiceNumber || '').toLowerCase();
@@ -185,10 +240,23 @@ export default function TicketArchive({ agent, scope, activeBrandFilter }: Ticke
       ((t.partApprovedItems || []).some((p: any) => p.name?.toLowerCase().includes(term))) ||
       matchAmount
     );
-  });
+  };
 
+  const filteredTickets = (list ?? [])
+    .filter(matches)
+    .sort((a, b) => (b.updatedAt?.toMillis?.() || 0) - (a.updatedAt?.toMillis?.() || 0));
   const totalPages = Math.max(1, Math.ceil(filteredTickets.length / itemsPerPage));
-  const paginatedTickets = filteredTickets.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+  const paginatedTickets = mode === 'browse'
+    ? pages[currentPage - 1]?.rows ?? []
+    : filteredTickets.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+  const hasNext = mode === 'browse'
+    ? currentPage < pages.length || !!pages[pages.length - 1]?.next
+    : currentPage < totalPages;
+  const summary = mode === 'browse'
+    ? `${total !== null ? `${total} tiket · Halaman ${currentPage} / ${Math.max(1, Math.ceil(total / itemsPerPage))}` : `Halaman ${currentPage}`}`
+    : `${filteredTickets.length} tiket · Halaman ${currentPage} / ${totalPages}`;
+  const tooShort = !searchAll && !mine && searchTerm.length > 0 && searchTerm.length < 3;
+  const emptyText = isLoading ? 'Memuat arsip…' : loadError || (mode === 'search' ? 'Tidak ketemu lewat cari cepat. Coba "Cari di semua arsip".' : 'Tidak ada data arsip yang cocok.');
 
   return (
     <div className="p-4 md:p-8 h-full flex flex-col bg-[#F8FAFC]">
@@ -206,20 +274,34 @@ export default function TicketArchive({ agent, scope, activeBrandFilter }: Ticke
           </div>
         )}
         <div className="mb-4 md:mb-6">
+        {tooShort && <p className="mb-2 text-xs font-semibold text-amber-800">Ketik minimal 3 huruf atau angka, lalu Enter.</p>}
         <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 md:gap-3 w-full">
-           <button onClick={fetchArchive} disabled={isLoading} title="Refresh data" className="w-full sm:w-auto bg-white hover:bg-gray-50 border border-gray-200 text-gray-600 px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-all active:scale-95 disabled:opacity-50 shrink-0">
+           <button onClick={() => fetchArchive(true)} disabled={isLoading} title="Refresh data" className="w-full sm:w-auto bg-white hover:bg-gray-50 border border-gray-200 text-gray-600 px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-all active:scale-95 disabled:opacity-50 shrink-0">
              <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''}/> {isLoading ? '' : 'Refresh'}
            </button>
            <div className="relative w-full sm:w-64 md:w-72">
               <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" />
-              <input
-                type="text"
-                placeholder="Cari ID, invoice, nama, SN..."
+              <EnterSearchInput
+                placeholder={searchAll ? 'Cari di semua arsip, Enter' : 'Tiket / SN / HP / nama, Enter'}
+                aria-label="Cari arsip"
                 value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
+                onSearch={setSearchTerm}
                 className="w-full pl-10 pr-4 py-2.5 bg-white border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-black focus:ring-2 focus:ring-black/5 transition"
               />
            </div>
+
+           {(searchTerm || searchAll) && (
+             <button type="button" onClick={() => { setSearchTerm(''); setSearchAll(false); }}
+               className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-gray-200 bg-white text-xs font-semibold text-gray-600 hover:border-black">
+               Tutup pencarian
+             </button>
+           )}
+           {!searchAll && searchTerm && (
+             <button type="button" onClick={() => setSearchAll(true)} title="Memuat seluruh arsip: untuk nama tengah, catatan teknisi, sparepart, atau nominal"
+               className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-black text-white text-xs font-semibold">
+               Cari di semua arsip
+             </button>
+           )}
 
            <MonthPicker value={filterMonth} onChange={setFilterMonth} label="Tiket Dibuat" />
         </div>
@@ -369,11 +451,11 @@ export default function TicketArchive({ agent, scope, activeBrandFilter }: Ticke
                   </Fragment>
                 )
               })}
-              {filteredTickets.length === 0 && (
+              {paginatedTickets.length === 0 && (
                 <tr>
                   <td colSpan={7} className="text-center py-20">
                     <Archive size={40} className="mx-auto text-gray-200 mb-4" />
-                    <p className="text-gray-400 text-xs font-bold">Tidak ada data arsip yang cocok.</p>
+                    <p className="text-gray-400 text-xs font-bold">{emptyText}</p>
                   </td>
                 </tr>
               )}
@@ -418,23 +500,23 @@ export default function TicketArchive({ agent, scope, activeBrandFilter }: Ticke
               </div>
             );
           })}
-          {filteredTickets.length === 0 && (
+          {paginatedTickets.length === 0 && (
             <div className="text-center py-16">
               <Archive size={36} className="mx-auto text-gray-200 mb-3" />
-              <p className="text-gray-400 text-sm">Tidak ada data arsip yang cocok.</p>
+              <p className="text-gray-400 text-sm">{emptyText}</p>
             </div>
           )}
         </div>
-        {filteredTickets.length > 0 && (
+        {(paginatedTickets.length > 0 || currentPage > 1) && (
           <div className="flex items-center justify-between px-6 py-4 border-t border-gray-100 shrink-0">
             <p className="text-xs font-bold text-gray-400">
-              {filteredTickets.length} tiket &middot; Halaman {currentPage} / {totalPages}
+              {summary}
             </p>
             <div className="flex items-center gap-2">
               <button aria-label="Halaman sebelumnya" onClick={() => setCurrentPage(p => Math.max(1, p - 1))} disabled={currentPage === 1} className="p-2 rounded-lg border border-gray-200 text-gray-500 hover:bg-gray-50 disabled:opacity-30 disabled:cursor-not-allowed transition">
                 <ChevronLeft size={16} />
               </button>
-              <button aria-label="Halaman berikutnya" onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))} disabled={currentPage === totalPages} className="p-2 rounded-lg border border-gray-200 text-gray-500 hover:bg-gray-50 disabled:opacity-30 disabled:cursor-not-allowed transition">
+              <button aria-label="Halaman berikutnya" onClick={goNext} disabled={!hasNext || isLoading} className="p-2 rounded-lg border border-gray-200 text-gray-500 hover:bg-gray-50 disabled:opacity-30 disabled:cursor-not-allowed transition">
                 <ChevronRight size={16} />
               </button>
             </div>

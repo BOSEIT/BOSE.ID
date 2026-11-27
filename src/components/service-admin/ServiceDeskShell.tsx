@@ -1,5 +1,6 @@
 "use client";
 
+import EnterSearchInput from '@/components/admin/EnterSearchInput';
 import React, { useEffect, useRef } from 'react';
 import {
   ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Inbox, Search, X,
@@ -233,12 +234,11 @@ export default function ServiceDeskShell<T extends { id: string }>({
 
             <div className="relative">
               <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
-              <input
+              <EnterSearchInput
                 ref={searchInputRef}
-                type="text"
                 value={searchQuery}
-                onChange={(e) => onSearchChange(e.target.value)}
-                placeholder={searchPlaceholder}
+                onSearch={(term) => onSearchChange(term)}
+                placeholder={`${searchPlaceholder} ↵`}
                 className="w-full h-8 pl-8 pr-7 bg-slate-50 border border-gray-200 rounded-lg text-xs font-medium text-gray-900 placeholder:text-gray-400 focus:outline-none focus:bg-white focus:border-gray-900 transition"
               />
               {searchQuery && (

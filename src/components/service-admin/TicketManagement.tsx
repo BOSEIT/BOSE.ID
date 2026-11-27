@@ -1,5 +1,6 @@
 "use client";
 
+import EnterSearchInput from '@/components/admin/EnterSearchInput';
 import { useState, useEffect, useRef, useMemo, useDeferredValue, useCallback, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { db, auth, storage } from "@/lib/firebase";
@@ -153,7 +154,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
   const [focusFilter, setFocusFilter] = useState<'ALL' | 'NEEDS_ADMIN' | 'NEEDS_REPLY' | 'FROM_TECH' | 'COST_APPROVED' | 'COST_PENDING' | 'STALE_30D'>('ALL');
   const [colQuickFilter, setColQuickFilter] = useState<Record<string, string>>({}); // Filter cepat per kolom (Konfirmasi Biaya / Selesai Service)
   const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 15; 
+  const itemsPerPage = 10; 
 
   // Kepadatan tampilan: Standar / Nyaman (tulisan & tombol lebih besar). Tersimpan per perangkat.
   const [comfortMode, setComfortMode] = useState(false);
@@ -167,7 +168,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
       return next;
     });
   };
-  const [listLimit, setListLimit] = useState(50);
+  const [listLimit, setListLimit] = useState(10);
   // Urutan kartu: prioritas/garansi selalu paling atas, lalu sesuai pilihan ini.
   const [sortMode, setSortMode] = useState<'oldest' | 'newest' | 'activity'>('oldest');
   useEffect(() => {
@@ -2353,11 +2354,10 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
 
           <div className="relative flex-1 max-w-md">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-            <input
-              type="text"
+            <EnterSearchInput
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari ID, invoice, nama, SN, HP…"
+              onSearch={(term) => setSearchQuery(term)}
+              placeholder="Cari ID, invoice, nama, SN, HP ↵"
               className="w-full h-9 pl-9 pr-8 bg-gray-50/80 border border-gray-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:bg-white focus:border-black transition"
             />
             {searchQuery && (
@@ -2872,8 +2872,8 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
             })}
             {listTickets.length > listLimit && (
               <div className="p-4 text-center">
-                <button type="button" onClick={() => setListLimit(l => l + 50)} className="h-10 px-5 rounded-xl border border-gray-200 text-sm font-semibold text-gray-700 hover:bg-gray-50">
-                  Tampilkan 50 lagi <span className="text-gray-400 font-normal">({listTickets.length - listLimit} tersisa)</span>
+                <button type="button" onClick={() => setListLimit(l => l + 10)} className="h-10 px-5 rounded-xl border border-gray-200 text-sm font-semibold text-gray-700 hover:bg-gray-50">
+                  Tampilkan 10 lagi <span className="text-gray-400 font-normal">({listTickets.length - listLimit} tersisa)</span>
                 </button>
               </div>
             )}

@@ -1,5 +1,6 @@
 "use client";
 
+import { getStoresCached } from '@/lib/storesCache';
 import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
@@ -450,7 +451,7 @@ export default function ProductDetail({ product, content }: { product: any; cont
 
       if (isLive && product._id) {
         const pSnap = await getDoc(doc(db, "products", product._id));
-        const storesSnap = await getDocs(collection(db, "stores"));
+        const storeRows = await getStoresCached();
 
         if (pSnap.exists()) {
           const pData = pSnap.data();
@@ -467,8 +468,9 @@ export default function ProductDetail({ product, content }: { product: any; cont
           let totalReserved = 0;
           const storeAvailability: any[] = [];
 
-          storesSnap.docs.forEach(sDoc => {
-            const storeData = sDoc.data();
+          storeRows.forEach(sDoc => {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const storeData = sDoc.data as any;
             allColors.forEach(color => {
               const sns: any[] = registry[sDoc.id]?.[color] || [];
               let readyQty = sns.filter((sn: any) => sn.status === 'READY_FOR_SALE').length;

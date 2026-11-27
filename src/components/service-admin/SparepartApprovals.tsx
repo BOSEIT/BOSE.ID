@@ -1,5 +1,6 @@
 "use client";
 
+import EnterSearchInput from '@/components/admin/EnterSearchInput';
 import { useState, useEffect, useMemo } from 'react';
 import { db } from "@/lib/firebase";
 import { collection, query, onSnapshot, where, limit } from 'firebase/firestore';
@@ -402,11 +403,10 @@ export default function SparepartApprovals({
             {/* SEARCH BAR */}
             <div className="relative w-full md:w-80">
               <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
-              <input
-                type="text"
-                placeholder="Cari ID, Nama, No. HP, PIN, Invoice, SN, Part Number..."
+              <EnterSearchInput
+                placeholder="Cari ID, Nama, No. HP, PIN, Invoice, SN, Part Number ↵"
                 value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
+                onSearch={(term) => setSearchTerm(term)}
                 className="w-full bg-white border border-gray-200 pl-10 pr-9 py-2.5 rounded-xl text-xs font-bold text-black focus:outline-none focus:ring-2 focus:ring-black placeholder:text-gray-400 shadow-xs"
               />
               {searchTerm && (

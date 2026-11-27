@@ -1,5 +1,6 @@
 "use client";
 
+import EnterSearchInput from '@/components/admin/EnterSearchInput';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { collection, getDocs, query } from 'firebase/firestore';
 import { getAllTickets } from '@/lib/firestoreSaver';
@@ -283,7 +284,7 @@ const GROUPS: ReportDefinition['group'][] = [
   'Sparepart & Gudang',
 ];
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 10;
 
 export default function ServiceReportsHub({ activeBrandFilter, brands, embedded = false }: ServiceReportsHubProps) {
   const currentYear = useMemo(() => new Date().getFullYear(), []);
@@ -548,11 +549,10 @@ export default function ServiceReportsHub({ activeBrandFilter, brands, embedded 
             <div className="flex items-center gap-2 w-full md:w-auto">
               <div className="relative flex-1 md:w-64">
                 <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                <input
-                  type="text"
+                <EnterSearchInput
                   value={directorySearch}
-                  onChange={e => setDirectorySearch(e.target.value)}
-                  placeholder="Cari laporan..."
+                  onSearch={(term) => setDirectorySearch(term)}
+                  placeholder="Cari laporan ↵"
                   className="w-full h-10 pl-9 pr-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-semibold text-gray-800 outline-none focus:bg-white focus:border-black transition"
                 />
               </div>

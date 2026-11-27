@@ -1,5 +1,6 @@
 "use client";
 
+import EnterSearchInput from '@/components/admin/EnterSearchInput';
 import React, { useEffect, useState } from 'react';
 import { PremiumAlert, PremiumConfirm, PremiumToast } from '@/lib/premiumAlert';
 import Swal from 'sweetalert2';
@@ -913,7 +914,7 @@ export default function AdminInventory() {
           <div className="flex flex-col sm:flex-row gap-3">
             <div className="relative flex-1 max-w-sm">
               <Search className="absolute left-3.5 top-3 text-gray-300" size={15} />
-              <input type="text" placeholder="Cari produk..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)}
+              <EnterSearchInput placeholder="Cari produk ↵" value={searchTerm} onSearch={(term) => setSearchTerm(term)}
                 className="w-full pl-10 pr-4 py-2.5 bg-white/80 backdrop-blur-xl border border-white/80 rounded-xl text-sm font-semibold outline-none focus:border-black/20 transition-all shadow-[0_2px_12px_rgba(0,0,0,0.05)] placeholder:text-gray-300" />
             </div>
             <div className="flex gap-2 flex-wrap">

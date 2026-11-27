@@ -1,5 +1,6 @@
 "use client";
 
+import EnterSearchInput from '@/components/admin/EnterSearchInput';
 import { useState, useEffect, useRef, useMemo, useDeferredValue, useSyncExternalStore } from 'react';
 import { db, auth } from "@/lib/firebase";
 import { collection, query, onSnapshot, doc, updateDoc, serverTimestamp, addDoc, getDoc, increment, where, runTransaction } from 'firebase/firestore';
@@ -88,7 +89,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
   const isFirstLoad = useRef(true);
 
   const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 15; 
+  const itemsPerPage = 10; 
 
   const [confirmModal, setConfirmModal] = useState<{ isOpen: boolean; ticketId: string; action: string; message: string; autoMessage: string; silent?: boolean }>({ isOpen: false, ticketId: '', action: '', message: '', autoMessage: '' });
   // isEditMode: revisi catatan yang udah pernah dikirim — submit-nya cuma update
@@ -1609,11 +1610,10 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
 
         <div className="max-md:hidden relative w-full xl:w-72 shrink-0">
           <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input 
-            type="text" 
-            placeholder="Cari ID / Inv / Nama / Unit..." 
+          <EnterSearchInput 
+            placeholder="Cari ID / Inv / Nama / Unit ↵" 
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onSearch={(term) => setSearchQuery(term)}
             className="w-full pl-9 pr-4 py-2 bg-white border border-gray-200 rounded-xl text-xs font-semibold focus:outline-none focus:border-black transition"
           />
         </div>

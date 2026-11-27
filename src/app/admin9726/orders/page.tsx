@@ -1,5 +1,6 @@
 "use client";
 
+import EnterSearchInput from '@/components/admin/EnterSearchInput';
 import { useEffect, useState, useMemo, useRef } from 'react';
 import { db, auth } from '@/lib/firebase';
 import { collection, query, orderBy, getDocs, doc, updateDoc, getDoc, where, addDoc, increment, limit, onSnapshot, startAfter, runTransaction } from 'firebase/firestore';
@@ -40,7 +41,7 @@ export default function AdminOrders() {
   const [dateTo, setDateTo] = useState('');
 
   const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 15;
+  const itemsPerPage = 10;
   const [isLive, setIsLive] = useState(false); // [+] Poin 5: State Live Mode
 
   const [userRole, setUserRole] = useState('');
@@ -173,12 +174,12 @@ export default function AdminOrders() {
         baseQ = query(collection(db, "orders"), where("orderId", "==", historySearchTerm.trim().toUpperCase()));
       } else if (userRole === 'ADMIN' && userStoreId) {
         baseQ = (reset || !lastHistoryDoc)
-          ? query(collection(db, "orders"), where("storeId", "==", userStoreId), where("status", "in", historyStatuses), orderBy("createdAt", "desc"), limit(20))
-          : query(collection(db, "orders"), where("storeId", "==", userStoreId), where("status", "in", historyStatuses), orderBy("createdAt", "desc"), startAfter(lastHistoryDoc), limit(20));
+          ? query(collection(db, "orders"), where("storeId", "==", userStoreId), where("status", "in", historyStatuses), orderBy("createdAt", "desc"), limit(10))
+          : query(collection(db, "orders"), where("storeId", "==", userStoreId), where("status", "in", historyStatuses), orderBy("createdAt", "desc"), startAfter(lastHistoryDoc), limit(10));
       } else {
         baseQ = (reset || !lastHistoryDoc)
-          ? query(collection(db, "orders"), where("status", "in", historyStatuses), orderBy("createdAt", "desc"), limit(20))
-          : query(collection(db, "orders"), where("status", "in", historyStatuses), orderBy("createdAt", "desc"), startAfter(lastHistoryDoc), limit(20));
+          ? query(collection(db, "orders"), where("status", "in", historyStatuses), orderBy("createdAt", "desc"), limit(10))
+          : query(collection(db, "orders"), where("status", "in", historyStatuses), orderBy("createdAt", "desc"), startAfter(lastHistoryDoc), limit(10));
       }
 
       const snap = await getDocs(baseQ);
@@ -192,7 +193,7 @@ export default function AdminOrders() {
         if (snap.docs.length > 0) setLastHistoryDoc(snap.docs[snap.docs.length - 1]);
       }
 
-      setHasMoreHistory(!isOrderIdSearch && snap.docs.length === 20);
+      setHasMoreHistory(!isOrderIdSearch && snap.docs.length === 10);
     } catch (err) {
       console.error("Gagal memuat riwayat pesanan:", err);
     } finally {
@@ -830,11 +831,10 @@ export default function AdminOrders() {
         <div className="px-5 py-4 border-b border-gray-100 flex flex-col sm:flex-row gap-3 items-start sm:items-center">
           <div className="relative flex-1 w-full">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={14} />
-            <input
-              type="text"
-              placeholder="Cari Order ID atau Nama Customer..."
+            <EnterSearchInput
+              placeholder="Cari Order ID atau Nama Customer ↵"
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
+              onSearch={(term) => setSearchTerm(term)}
               className="pl-9 pr-4 py-2.5 w-full border border-gray-200 rounded-xl text-[13px] font-medium outline-none focus:border-gray-400 transition-colors bg-gray-50/50 placeholder:text-gray-400"
             />
           </div>
@@ -1174,11 +1174,10 @@ export default function AdminOrders() {
           <div className="px-5 py-4 flex flex-col sm:flex-row gap-3 items-start sm:items-center">
             <div className="relative flex-1 w-full">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={14} />
-              <input
-                type="text"
-                placeholder="Cari Order ID atau Nama Customer..."
+              <EnterSearchInput
+                placeholder="Cari Order ID atau Nama Customer ↵"
                 value={historySearchTerm}
-                onChange={(e) => setHistorySearchTerm(e.target.value)}
+                onSearch={(term) => setHistorySearchTerm(term)}
                 className="pl-9 pr-4 py-2.5 w-full border border-gray-200 rounded-xl text-[13px] font-medium outline-none focus:border-gray-400 transition-colors bg-gray-50/50 placeholder:text-gray-400"
               />
             </div>
@@ -1215,8 +1214,8 @@ export default function AdminOrders() {
         {/* History Stats */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
           {[
-            { label: 'Total Riwayat', value: filteredHistoryOrders.length, color: 'text-gray-800', bg: 'bg-white' },
-            { label: 'Revenue Selesai', value: `Rp ${filteredHistoryOrders.filter(o => o.status === 'COMPLETED').reduce((s, o) => s + (o.totalAmount || 0), 0).toLocaleString('id-ID')}`, color: 'text-emerald-700', bg: 'bg-emerald-50' },
+            { label: 'Riwayat Dimuat', value: filteredHistoryOrders.length, color: 'text-gray-800', bg: 'bg-white' },
+            { label: 'Revenue Selesai (dimuat)', value: `Rp ${filteredHistoryOrders.filter(o => o.status === 'COMPLETED').reduce((s, o) => s + (o.totalAmount || 0), 0).toLocaleString('id-ID')}`, color: 'text-emerald-700', bg: 'bg-emerald-50' },
             { label: 'Delivered', value: filteredHistoryOrders.filter(o => o.status === 'COMPLETED').length, color: 'text-green-700', bg: 'bg-green-50' },
             { label: 'Dibatalkan', value: filteredHistoryOrders.filter(o => o.status === 'CANCELLED').length, color: 'text-red-700', bg: 'bg-red-50' },
           ].map(stat => (

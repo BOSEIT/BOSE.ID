@@ -1,3 +1,4 @@
+import { cached } from '@/lib/serverCache';
 import { NextResponse } from 'next/server';
 import { dbAdmin, verifyAdminRequest } from '@/lib/firebaseAdmin';
 import {
@@ -98,7 +99,7 @@ export async function GET(request: Request) {
   const targetMonthKey = `${year}-${String(monthIdx + 1).padStart(2, '0')}`;
 
   try {
-    const snap = await dbAdmin.collection('tickets').get();
+    const snap = await cached('tickets-all', 3 * 60_000, () => dbAdmin.collection('tickets').get());
     const candidates: Array<ServiceTicketRecord & { _createdMk: string }> = [];
 
     for (const d of snap.docs) {

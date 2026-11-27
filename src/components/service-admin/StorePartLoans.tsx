@@ -1,5 +1,6 @@
 'use client';
 
+import EnterSearchInput from '@/components/admin/EnterSearchInput';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   ArrowLeftRight, Plus, Search, X, CheckCircle2, RotateCcw,
@@ -87,7 +88,7 @@ export default function StorePartLoans() {
 
   // Pagination State (Default 25 rows)
   const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
+  const [pageSize, setPageSize] = useState(10);
 
   // Modal State: Create Loan
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -856,11 +857,10 @@ export default function StorePartLoans() {
             {/* SEARCH INPUT */}
             <div className="lg:col-span-6 relative">
               <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                placeholder="Cari Customer, Part Number, No PJ, Toko, Invoice, SN..."
+              <EnterSearchInput
+                placeholder="Cari Customer, Part Number, No PJ, Toko, Invoice, SN ↵"
                 value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
+                onSearch={(term) => setSearchTerm(term)}
                 className="w-full bg-slate-50/80 border border-slate-200 pl-10 pr-9 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-950 focus:bg-white placeholder:text-slate-400 transition"
               />
               {searchTerm && (
@@ -1286,7 +1286,7 @@ export default function StorePartLoans() {
                     onChange={e => setPageSize(Number(e.target.value))}
                     className="bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-black cursor-pointer shadow-2xs"
                   >
-                    <option value={15}>15 baris</option>
+                    <option value={10}>10 baris</option>
                     <option value={25}>25 baris</option>
                     <option value={50}>50 baris</option>
                     <option value={100}>100 baris</option>

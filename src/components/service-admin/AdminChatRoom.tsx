@@ -1,5 +1,6 @@
 "use client";
 
+import EnterSearchInput from '@/components/admin/EnterSearchInput';
 import React, { useState, useEffect } from 'react';
 import { db } from '@/lib/firebase';
 import { collection, query, onSnapshot, where } from 'firebase/firestore';
@@ -206,7 +207,7 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
           </h2>
           <div className="relative mb-2">
             <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" />
-            <input type="text" placeholder="Cari Nama, Email, ID, Invoice, PIN..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="w-full pl-10 pr-4 py-3 max-md:h-11 bg-gray-50 border border-transparent rounded-xl text-xs font-semibold focus:outline-none focus:border-gray-300 focus:bg-white transition" />
+            <EnterSearchInput placeholder="Cari Nama, Email, ID, Invoice, PIN ↵" value={searchQuery} onSearch={(term) => setSearchQuery(term)} className="w-full pl-10 pr-4 py-3 max-md:h-11 bg-gray-50 border border-transparent rounded-xl text-xs font-semibold focus:outline-none focus:border-gray-300 focus:bg-white transition" />
           </div>
           <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="w-full px-3 py-2 max-md:h-11 bg-white border border-gray-200 rounded-lg text-xs font-bold text-gray-600 focus:outline-none focus:border-indigo-400 cursor-pointer mb-3">
              <option value="All">Semua Status</option>
