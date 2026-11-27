@@ -488,8 +488,8 @@ export function buildConsultationFollowUpReply(
   ) {
     return {
       text: en
-        ? `Our ${isBreville ? 'Breville' : 'Bose'} Central Service Center is located at:\n${SERVICE_CENTER_ADDRESS}\n\nIf you are far from PIK or outside Jakarta, you can ship via courier (write your *Ticket ID* on the package) or drop it off at the nearest official Bose store (e.g. PIM, Plaza Senayan, Lippo Mall Puri, MOI) to be forwarded to PIK.`
-        : `Service Center Pusat ${isBreville ? 'Breville' : 'Bose'} berada di:\n${SERVICE_CENTER_ADDRESS}\n\nJika lokasi Anda jauh dari PIK atau di luar kota:\n• Anda dapat mengirimkan unit langsung via ekspedisi/kurir ke alamat PIK di atas (cantumkan *ID Tiket* di luar paket).\n• Atau unit bisa *dititipkan ke store resmi ${isBreville ? 'Bose/Breville' : 'Bose'} terdekat* (mis. PIM, Plaza Senayan, Lippo Mall Puri, MOI, PIK, dll.) untuk dibantu pickup ke Service Center Pusat, dan saat selesai bisa diambil kembali di store tersebut.`,
+        ? `For dropping off or sending your unit, you have 3 options:\n1. *Bring directly to Service Center:*\n${SERVICE_CENTER_ADDRESS}\n2. *Drop off at the nearest official Bose store* (e.g. PIM, Plaza Senayan, Lippo Mall Puri, MOI, PIK) to be forwarded to our center.\n3. *Ship via courier/expedition* to our Service Center address above with recipient name: *Bose Service Center* (write your *Ticket ID* on the outside of the package).`
+        : `Untuk drop atau kirim unit servis, ${name} bisa pilih salah satu dari 3 cara ini:\n• *Dibawa langsung ke Service Center:*\n${SERVICE_CENTER_ADDRESS}\n• *Dititipkan ke toko Bose terdekat* (mis. Plaza Indonesia, Pondok Indah Mall, Plaza Senayan, Lippo Mall Puri, MOI, PIK, dll.) untuk dibantu kirim ke pusat.\n• *Dikirim melalui jasa ekspedisi* ke alamat kami di atas dengan *nama penerima: Bose Service Center* (cantumkan *ID Tiket* di luar paket).`,
       escalateToHuman: false,
       intent: 'location_dropoff',
     };
@@ -608,9 +608,9 @@ export function buildConsultationFollowUpReply(
   if (hasAny(t, ['garansi', 'warranty', 'klaim', 'invoice', 'nota', 'bon', 'bukti pembelian', 'luar negeri', 'tokopedia', 'shopee', 'beli dimana', 'blibli', 'erafone'])) {
     return {
       text: en
-        ? `Official ${isBreville ? 'Breville' : 'Bose'} Indonesia Warranty Policy:\n• *1 year* official warranty from purchase date at authorized Indonesian stores.\n• Please attach your purchase receipt/invoice using the *Ajukan Garansi* (shield icon) button or check your serial number at *bose.id/warranty*.\n• Overseas purchases or out-of-warranty units are handled as paid repair (or Trade-In if unrepairable).`
-        : `Ketentuan Garansi Resmi ${isBreville ? 'Breville' : 'Bose'} Indonesia:\n• Masa garansi resmi *1 tahun* sejak tanggal pembelian dari distributor/toko resmi Indonesia (store resmi Bose, website bose.id, maupun official store Tokopedia/Shopee/Blibli PT Prima Audio Indonesia).\n• Anda bisa mengecek S/N terlebih dahulu di *bose.id/warranty* atau melampirkan *bukti pembelian / invoice* lewat tombol *Ajukan Garansi* (ikon perisai).\n• Untuk pembelian luar negeri (LN) atau lewat masa 1 tahun, perbaikan ditangani sebagai layanan berbayar (non-garansi) atau opsi Trade-In diskon 15% bila unit unrepairable.`,
-      escalateToHuman: true,
+        ? `Warranty Policy (${isBreville ? 'Breville' : 'Bose'} Indonesia):\n• *Repair Warranty:* Every repaired unit receives a *2-month warranty for the same issue/damage*.\n• *Official Product Warranty:* *1 year* from purchase date at authorized Indonesian stores (please attach your purchase receipt/invoice via *Ajukan Garansi* or check your serial number at *bose.id/warranty*).\n• Overseas purchases or out-of-warranty units are handled as paid repair (or 15% Trade-In if unrepairable).`
+        : `Ketentuan Garansi ${isBreville ? 'Breville' : 'Bose'} Indonesia:\n• *Garansi Perbaikan (Service):* Unit yang sudah selesai diperbaiki mendapatkan *Garansi 2 bulan dengan kerusakan yang sama*.\n• *Garansi Resmi Produk:* Masa garansi *1 tahun* sejak tanggal pembelian dari distributor/toko resmi Indonesia (store resmi, bose.id, maupun official store Tokopedia/Shopee/Blibli PT Prima Audio Indonesia). Cek S/N di *bose.id/warranty* atau lampirkan *invoice pembelian* lewat tombol *Ajukan Garansi* (ikon perisai).\n• Untuk pembelian luar negeri (LN) atau lewat masa garansi resmi, penanganan dilakukan sebagai servis berbayar (non-garansi) atau Trade-In diskon 15% bila unit unrepairable.`,
+      escalateToHuman: hasAny(t, ['klaim', 'invoice', 'nota', 'bon', 'bukti pembelian']),
       intent: 'warranty',
     };
   }
