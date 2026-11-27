@@ -11,7 +11,7 @@ import { SlidersHorizontal } from 'lucide-react';
 import { MessageSquare, Wrench, Package, ChevronRight, ChevronLeft, ChevronDown, X, CheckCircle2, DollarSign, RotateCcw, GripHorizontal, Activity, ShieldCheck, ShieldAlert, Flame, Ban, Plus, Search, UserCheck, Upload, Calendar, AlertTriangle, AlertCircle, Eye, Send, Info, Pencil, Archive, Glasses, MoreVertical, Copy, Barcode, Store, Clock, ExternalLink, Zap, Printer, FileText, Mail, Palette, Bell } from 'lucide-react';
 import TicketDrawer from './TicketDrawer';
 import ProcessTicketModal from './ProcessTicketModal';
-import TicketByDateModal from './TicketByDateModal';
+import TicketByDateModal, { formatDateFilterLabel, PRE_PHYSICAL_STATUSES, toLocalDateKey, type DateFilterSelection } from './TicketByDateModal';
 import type { TicketWorkspaceEdit, TicketWorkspaceTab } from './TicketWorkspace';
 import ColumnGuideModal, { type ColumnGuide } from './ColumnGuideModal';
 import { TicketActionIcon, useTicketActions } from './useTicketActions';
@@ -133,6 +133,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
   const [stores, setStores] = useState<any[]>([]); // [+] Buat resolve kode cabang jadi nama toko
   const [marks, setMarks] = useState<any[]>([]); // [+] Mark/label kustom buat tiket Walk-In, dikelola dari System Settings
   const [byDateModalOpen, setByDateModalOpen] = useState(false);
+  const [dateFilter, setDateFilter] = useState<DateFilterSelection | null>(null);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [duplicateModalOpen, setDuplicateModalOpen] = useState(false);
   const [checkInIds, setCheckInIds] = useState<string[]>([]);
@@ -1503,7 +1504,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
     return sla.totalClass.includes('red') || sla.techClass.includes('red');
   };
 
-  const baseScopedTickets = useMemo(() => {
+  const preDateScopedTickets = useMemo(() => {
     return tickets.filter(t => {
       if (t.status === 'Closed' || t.status === 'Cancelled') return false;
       if (activeBrandFilter !== 'All' && t.brand !== activeBrandFilter) return false;
@@ -1549,6 +1550,16 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
       return true;
     });
   }, [tickets, activeBrandFilter, onlyUnreadFilter, storeScopeFilter, agent, ticketTypeFilter, deferredSearch]);
+
+  const baseScopedTickets = useMemo(() => {
+    if (!dateFilter) return preDateScopedTickets;
+    return preDateScopedTickets.filter(t => {
+      if (!dateFilter.includePreService && PRE_PHYSICAL_STATUSES.has(String(t.status || ''))) return false;
+      const dayKey = toLocalDateKey(toMillis(t.createdAt || t.updatedAt));
+      if (!dayKey) return false;
+      return dateFilter.key.length === 7 ? dayKey.startsWith(`${dateFilter.key}-`) : dayKey === dateFilter.key;
+    });
+  }, [preDateScopedTickets, dateFilter]);
 
   const matchesFocusFilter = (t: any): boolean => {
     if (focusFilter === 'ALL') return true;
@@ -1601,8 +1612,8 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
     : tone === 'amber' ? 'bg-amber-50 text-amber-800 border-amber-200'
     : tone === 'sky' ? 'bg-sky-50 text-sky-700 border-sky-200'
     : 'bg-gray-100 text-gray-600 border-gray-200';
-  const activeFilterCount = (storeScopeFilter !== 'ALL' ? 1 : 0) + (ticketTypeFilter !== 'ALL' ? 1 : 0) + (onlyUnreadFilter ? 1 : 0) + (focusFilter !== 'ALL' ? 1 : 0);
-  const resetFilters = () => { setStoreScopeFilter('ALL'); setTicketTypeFilter('ALL'); setOnlyUnreadFilter(false); setFocusFilter('ALL'); };
+  const activeFilterCount = (storeScopeFilter !== 'ALL' ? 1 : 0) + (ticketTypeFilter !== 'ALL' ? 1 : 0) + (onlyUnreadFilter ? 1 : 0) + (focusFilter !== 'ALL' ? 1 : 0) + (dateFilter ? 1 : 0);
+  const resetFilters = () => { setStoreScopeFilter('ALL'); setTicketTypeFilter('ALL'); setOnlyUnreadFilter(false); setFocusFilter('ALL'); setDateFilter(null); };
 
   // Satu model per tiket: dipakai kartu Papan & baris List supaya tombol dan menunya selalu sama.
   const getCardModel = (ticket: any) => {
@@ -2386,15 +2397,19 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
           </Dropdown>
 
           <div className="ml-auto flex items-center gap-2 shrink-0">
-            {/* BY DATE — Pop-up Kalender Open Ticket & Bottleneck Inspector */}
+            {/* BY DATE — Pop-up Kalender Filter Kanban */}
             <button
               type="button"
               onClick={() => setByDateModalOpen(true)}
-              className="flex items-center gap-1.5 h-9 px-3 rounded-lg border border-black/15 bg-white text-xs font-semibold text-black hover:border-black transition"
-              title="Buka kalender tiket open berdasarkan tanggal & cek kendala keterlambatan"
+              className={`flex items-center gap-1.5 h-9 px-3 rounded-lg border text-xs font-semibold transition ${
+                dateFilter
+                  ? 'border-black bg-black text-white'
+                  : 'border-black/15 bg-white text-black hover:border-black'
+              }`}
+              title="Pilih tanggal / bulan tiket open untuk ditampilkan di papan Kanban"
             >
-              <Calendar size={14} className="text-black/60" />
-              <span>By Date</span>
+              <Calendar size={14} className={dateFilter ? 'text-white/80' : 'text-black/60'} />
+              <span>{dateFilter ? formatDateFilterLabel(dateFilter.key) : 'By Date'}</span>
             </button>
 
             {/* AKSI */}
@@ -2503,6 +2518,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
         {activeFilterCount > 0 && (
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-xs font-semibold text-black/45">Filter aktif:</span>
+            {dateFilter && <FilterChip label={`Tanggal: ${formatDateFilterLabel(dateFilter.key)}`} onClear={() => setDateFilter(null)} />}
             {storeScopeFilter !== 'ALL' && <FilterChip label={`Cabang: ${storeScopeFilter === 'MY_STORE' ? 'saya' : getStoreName(storeScopeFilter)}`} onClear={() => setStoreScopeFilter('ALL')} />}
             {ticketTypeFilter !== 'ALL' && <FilterChip label={`Tipe: ${ticketTypeFilter === 'CUSTOMER' ? 'Pelanggan' : 'Stok'}`} onClear={() => setTicketTypeFilter('ALL')} />}
             {onlyUnreadFilter && <FilterChip label="Chat belum dibalas" onClear={() => setOnlyUnreadFilter(false)} />}
@@ -2764,10 +2780,9 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
       <TicketByDateModal
         isOpen={byDateModalOpen}
         onClose={() => setByDateModalOpen(false)}
-        tickets={baseScopedTickets}
-        getStoreName={getStoreName}
-        onSelectTicket={(ticket) => setProcessTicket(ticket)}
-        onOpenChat={(ticket) => setQuickChatTicket(ticket)}
+        tickets={preDateScopedTickets}
+        activeSelection={dateFilter}
+        onApplyDateFilter={setDateFilter}
       />
 
       {duplicateModalOpen && (

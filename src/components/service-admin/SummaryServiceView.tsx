@@ -1147,32 +1147,32 @@ export default function SummaryServiceView({
 
         return (
           <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="bg-white w-full max-w-6xl max-h-[88vh] rounded-3xl shadow-2xl border border-gray-200 flex flex-col overflow-hidden">
-              {/* Header */}
-              <div className="px-5 py-4 bg-rose-600 text-white flex items-start justify-between gap-3 shrink-0">
-                <div className="flex items-start gap-2.5">
-                  <AlertTriangle size={20} className="shrink-0 mt-0.5 text-rose-100" />
-                  <div>
-                    <h3 className="text-sm sm:text-base font-black">
-                      Daftar Tiket Belum 100% Selesai — {pendingModal.category === 'ALL' ? 'Semua Kategori (CE · PRO · BRV)' : pendingModal.category} ({pendingModal.monthLabel})
-                    </h3>
-                    <p className="text-xs text-rose-100 mt-0.5">
-                      Ditemukan {pendingModalItems.length} tiket aktif yang masih berjalan (otomatis hilang saat selesai/Closed; status Consultation, Awaiting Device &amp; final Cancelled dikecualikan, Cancel Perbaikan/Waiting Cancel tetap dipantau).
-                    </p>
-                  </div>
+            <div className="bg-white w-full max-w-6xl max-h-[88vh] rounded-xl border border-black/15 shadow-2xl flex flex-col overflow-hidden">
+              {/* Header Editorial Monochrome */}
+              <div className="px-5 py-4 bg-white border-b border-black/10 flex items-start justify-between gap-3 shrink-0">
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-black/45">
+                    Summary Service · Pending Queue
+                  </p>
+                  <h3 className="text-sm sm:text-base font-bold text-black mt-0.5">
+                    Daftar Tiket Belum Selesai — {pendingModal.category === 'ALL' ? 'Semua Kategori (CE · PRO · BRV)' : pendingModal.category} ({pendingModal.monthLabel})
+                  </h3>
+                  <p className="text-xs text-black/55 mt-0.5">
+                    {pendingModalItems.length} unit aktif di workshop / cabang (otomatis keluar saat selesai; Consultation, Awaiting Device &amp; Cancelled final dikecualikan).
+                  </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setPendingModal(null)}
-                  className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white transition"
+                  className="w-8 h-8 rounded-lg border border-black/15 hover:border-black text-black/60 hover:text-black flex items-center justify-center transition"
                 >
-                  <X size={16} />
+                  <X size={15} />
                 </button>
               </div>
 
               {/* Filter & Search Bar */}
-              <div className="px-5 py-3 bg-gray-50 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
-                <div className="inline-flex flex-wrap p-1 bg-white rounded-xl border border-gray-200 gap-0.5">
+              <div className="px-5 py-3 bg-[#FAFAFA] border-b border-black/10 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+                <div className="inline-flex flex-wrap gap-1">
                   {[
                     { id: 'all' as const, label: 'Semua', count: counts.all },
                     { id: 'pending_part' as const, label: 'Pending Part', count: counts.pending_part },
@@ -1185,18 +1185,18 @@ export default function SummaryServiceView({
                       onClick={() =>
                         setPendingModal(prev => (prev ? { ...prev, filterMode: f.id } : null))
                       }
-                      className={`px-3 py-1 rounded-lg text-xs font-bold transition inline-flex items-center gap-1.5 ${
+                      className={`px-3 py-1 rounded-md text-xs font-semibold border transition inline-flex items-center gap-1.5 ${
                         pendingModal.filterMode === f.id
-                          ? 'bg-rose-600 text-white'
-                          : 'text-gray-600 hover:text-black'
+                          ? 'bg-black text-white border-black'
+                          : 'bg-white text-black/70 border-black/15 hover:border-black hover:text-black'
                       }`}
                     >
                       <span>{f.label}</span>
                       <span
-                        className={`text-[10px] px-1.5 py-0.2 rounded-full tabular-nums ${
+                        className={`text-[10px] font-mono px-1 rounded-sm tabular-nums ${
                           pendingModal.filterMode === f.id
-                            ? 'bg-white/25 text-white'
-                            : 'bg-gray-100 text-gray-600'
+                            ? 'bg-white/20 text-white'
+                            : 'bg-neutral-100 text-black/60'
                         }`}
                       >
                         {f.count}
@@ -1206,13 +1206,13 @@ export default function SummaryServiceView({
                 </div>
 
                 <div className="relative w-full sm:w-64">
-                  <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                  <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-black/40" />
                   <EnterSearchInput
                     value={pendingModal.search}
                     onSearch={(term) => setPendingModal(prev => (prev ? { ...prev, search: term } : null))
                     }
                     placeholder="Cari nama, produk, teknisi ↵"
-                    className="w-full h-8 pl-8 pr-3 rounded-xl border border-gray-200 bg-white text-xs text-gray-900 outline-none focus:border-black"
+                    className="w-full h-8 pl-8 pr-3 rounded-lg border border-black/15 bg-white text-xs text-black outline-none focus:border-black"
                   />
                 </div>
               </div>
@@ -1220,65 +1220,65 @@ export default function SummaryServiceView({
               {/* Body */}
               <div className="flex-1 overflow-auto custom-scrollbar">
                 {filtered.length === 0 ? (
-                  <div className="p-10 text-center text-xs text-gray-500">
+                  <div className="p-10 text-center text-xs text-black/45">
                     Tidak ada tiket yang cocok dengan filter ini.
                   </div>
                 ) : (
                   <table className="w-full border-collapse text-xs">
-                    <thead className="sticky top-0 z-10 bg-gray-100 text-gray-700 border-b border-gray-200">
+                    <thead className="sticky top-0 z-10 bg-neutral-50 text-[10px] uppercase tracking-[0.12em] text-black/50 border-b border-black/10">
                       <tr>
-                        <th className="text-left px-3.5 py-2.5 font-black">Kat</th>
-                        <th className="text-left px-3 py-2.5 font-black">Tgl Masuk</th>
-                        <th className="text-left px-3 py-2.5 font-black">Tiket</th>
-                        <th className="text-left px-3 py-2.5 font-black">Pelanggan</th>
-                        <th className="text-left px-3 py-2.5 font-black">Produk &amp; Cabang</th>
-                        <th className="text-left px-3 py-2.5 font-black">Teknisi</th>
-                        <th className="text-left px-3 py-2.5 font-black">Status</th>
-                        <th className="text-left px-3 py-2.5 font-black">Pending Part / Catatan</th>
-                        <th className="text-right px-3 py-2.5 font-black">Umur</th>
-                        <th className="text-right px-3.5 py-2.5 font-black">Aksi</th>
+                        <th className="text-left px-3.5 py-2.5 font-semibold">Kat</th>
+                        <th className="text-left px-3 py-2.5 font-semibold">Tgl Masuk</th>
+                        <th className="text-left px-3 py-2.5 font-semibold">Tiket</th>
+                        <th className="text-left px-3 py-2.5 font-semibold">Pelanggan</th>
+                        <th className="text-left px-3 py-2.5 font-semibold">Produk &amp; Cabang</th>
+                        <th className="text-left px-3 py-2.5 font-semibold">Teknisi</th>
+                        <th className="text-left px-3 py-2.5 font-semibold">Status</th>
+                        <th className="text-left px-3 py-2.5 font-semibold">Catatan Ringkas</th>
+                        <th className="text-right px-3 py-2.5 font-semibold">Umur</th>
+                        <th className="text-right px-3.5 py-2.5 font-semibold">Aksi</th>
                       </tr>
                     </thead>
-                    <tbody>
+                    <tbody className="divide-y divide-black/5">
                       {filtered.map(item => {
                         const hasWa = !!normalizePhone(item.phone);
                         return (
                           <tr
                             key={item.id}
-                            className="border-b border-gray-100 hover:bg-rose-50/40"
+                            className="hover:bg-neutral-50/80 transition"
                           >
-                            <td className="px-3.5 py-2.5 font-black text-gray-900 whitespace-nowrap">
-                              <span className="px-2 py-0.5 rounded-md bg-gray-100 text-[11px]">
+                            <td className="px-3.5 py-2.5 font-mono font-semibold text-black whitespace-nowrap">
+                              <span className="px-1.5 py-0.5 rounded-sm bg-neutral-100 text-[10px]">
                                 {item.category}
                               </span>
                             </td>
-                            <td className="px-3 py-2.5 whitespace-nowrap text-gray-700 tabular-nums">
+                            <td className="px-3 py-2.5 whitespace-nowrap text-black/70 font-mono tabular-nums">
                               {item.dateIn}
                             </td>
-                            <td className="px-3 py-2.5 whitespace-nowrap font-mono text-[11px] font-bold text-black">
+                            <td className="px-3 py-2.5 whitespace-nowrap font-mono text-[11px] font-semibold text-black">
                               <div>{item.id}</div>
                               {!!item.liveTicket?.invoiceNumber && (
-                                <div className="text-[10px] font-normal text-gray-500">
+                                <div className="text-[10px] font-normal text-black/45">
                                   Inv: {String(item.liveTicket.invoiceNumber)}
                                 </div>
                               )}
                             </td>
-                            <td className="px-3 py-2.5 font-bold text-gray-900">
+                            <td className="px-3 py-2.5 font-semibold text-black">
                               <div>{item.customerName}</div>
                               {item.phone && (
-                                <div className="text-[10px] font-normal text-gray-500 font-mono">{item.phone}</div>
+                                <div className="text-[10px] font-normal text-black/45 font-mono">{item.phone}</div>
                               )}
                             </td>
-                            <td className="px-3 py-2.5 text-gray-700">
-                              <div className="font-semibold text-gray-900">{item.productName}</div>
-                              <div className="text-[11px] text-gray-500">{item.store}</div>
+                            <td className="px-3 py-2.5 text-black/75">
+                              <div className="font-semibold text-black">{item.productName}</div>
+                              <div className="text-[11px] text-black/45">{item.store}</div>
                             </td>
                             <td className="px-3 py-2.5 whitespace-nowrap">
                               <span
-                                className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                                className={`px-2 py-0.5 rounded-sm text-[11px] font-medium ${
                                   item.technician === 'Belum ditugaskan'
-                                    ? 'bg-rose-100 text-rose-700'
-                                    : 'bg-blue-50 text-blue-800'
+                                    ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                    : 'bg-neutral-100 text-black'
                                 }`}
                               >
                                 {item.technician}
@@ -1286,27 +1286,27 @@ export default function SummaryServiceView({
                             </td>
                             <td className="px-3 py-2.5 whitespace-nowrap">
                               <span
-                                className={`px-2 py-0.5 rounded-md text-[11px] font-bold border ${
+                                className={`px-2 py-0.5 rounded-sm text-[11px] font-medium border ${
                                   item.isWaitingApproval
-                                    ? 'bg-purple-50 text-purple-800 border-purple-200'
-                                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                                    ? 'bg-neutral-100 text-black border-black/15'
+                                    : 'bg-white text-black/80 border-black/15'
                                 }`}
                               >
                                 {item.techStatus}
                               </span>
                             </td>
-                            <td className="px-3 py-2.5 text-gray-700 max-w-[230px]">
+                            <td className="px-3 py-2.5 text-black/70 max-w-[240px]" title={item.reason || undefined}>
                               {item.pendingPart && (
-                                <span className="inline-block px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 font-bold text-[11px] mr-1">
+                                <span className="inline-block px-1.5 py-0.5 rounded-sm bg-neutral-100 border border-black/10 text-black font-semibold text-[10px] mb-1">
                                   {item.pendingPart}
                                 </span>
                               )}
                               {item.reason && (
-                                <span className="text-[11px] text-gray-600">{item.reason}</span>
+                                <p className="text-[11px] text-black/60 line-clamp-2 leading-snug">{item.reason}</p>
                               )}
-                              {!item.pendingPart && !item.reason && <span className="text-gray-300">-</span>}
+                              {!item.pendingPart && !item.reason && <span className="text-black/25">-</span>}
                             </td>
-                            <td className="px-3 py-2.5 text-right whitespace-nowrap font-black tabular-nums text-rose-700">
+                            <td className="px-3 py-2.5 text-right whitespace-nowrap font-mono font-bold tabular-nums text-rose-600">
                               {item.ageDays != null ? `${item.ageDays} hr` : '-'}
                             </td>
                             <td className="px-3.5 py-2.5 text-right whitespace-nowrap">
