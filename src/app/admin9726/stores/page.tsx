@@ -1,5 +1,6 @@
 "use client";
 
+import AdminPageTitle from '@/components/admin/AdminPageTitle';
 import { useEffect, useState } from 'react';
 import { normalizePhone } from '@/lib/phone';
 import { db, auth } from '@/lib/firebase';
@@ -335,10 +336,7 @@ export default function AdminStores() {
     <div className="pb-20">
       <div className="flex justify-between items-end mb-8">
         <div>
-          <h1 className="text-3xl font-black uppercase tracking-tighter flex items-center gap-3">
-            <Store size={28} /> Branch Management
-          </h1>
-          <p className="text-sm text-gray-500 font-medium mt-1">Kelola cabang, penempatan staf, dan kesehatan stok.</p>
+          <AdminPageTitle title="Cabang" desc="Kelola cabang, penempatan staf, dan kesehatan stok." />
         </div>
         <button onClick={() => setShowAddForm(true)} className="bg-black text-white px-6 py-3 rounded-lg font-bold text-xs uppercase tracking-widest hover:bg-gray-800 transition flex items-center gap-2">
           <Plus size={16} /> Setup New Store

@@ -1,5 +1,6 @@
 "use client";
 
+import AdminPageTitle from '@/components/admin/AdminPageTitle';
 import { useEffect, useState } from 'react';
 import { db, auth } from '@/lib/firebase';
 import { PremiumAlert, PremiumConfirm } from '@/lib/premiumAlert';
@@ -177,10 +178,7 @@ export default function AdminPromos() {
     <div className="pb-20">
       <div className="flex justify-between items-end mb-8">
         <div>
-          <h1 className="text-3xl font-black uppercase tracking-tighter flex items-center gap-3">
-            <Ticket size={28} /> Voucher Campaign
-          </h1>
-          <p className="text-sm text-gray-500 font-medium mt-1">Atur kode promo, kuota, channel (online/offline/toko tertentu), dan tanggal berlaku.</p>
+          <AdminPageTitle title="Voucher Campaign" desc="Atur kode promo, kuota, channel (online/offline/toko tertentu), dan tanggal berlaku." />
         </div>
         <button onClick={openCreate} className="bg-black text-white px-6 py-3 rounded-lg font-bold text-xs uppercase tracking-widest hover:bg-gray-800 transition flex items-center gap-2 shadow-sm">
           <Plus size={16} /> Create Voucher

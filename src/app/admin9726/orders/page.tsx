@@ -1,5 +1,6 @@
 "use client";
 
+import AdminPageTitle from '@/components/admin/AdminPageTitle';
 import EnterSearchInput from '@/components/admin/EnterSearchInput';
 import { useEffect, useState, useMemo, useRef } from 'react';
 import { db, auth } from '@/lib/firebase';
@@ -784,8 +785,7 @@ export default function AdminOrders() {
     <div className="pb-20">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-6 gap-4">
         <div>
-          <h1 className="text-3xl font-black uppercase tracking-tighter">Order Management</h1>
-          <p className="text-sm text-gray-500 font-medium mt-1">Kelola pesanan masuk, logistik, dan analitik data.</p>
+          <AdminPageTitle title="Order Web" desc="Kelola pesanan masuk, logistik, dan analitik data." />
         </div>
       </div>
 
@@ -819,7 +819,7 @@ export default function AdminOrders() {
       <div className="flex justify-end mb-4">
         <button
           onClick={handleExportCSV}
-          className="bg-green-600 text-white px-5 py-2.5 rounded-lg font-bold text-[11px] uppercase tracking-widest hover:bg-green-700 transition flex items-center gap-2 shadow-sm"
+          className="bg-[#131317] text-white px-5 py-2.5 rounded-lg font-bold text-[11px] uppercase tracking-widest hover:bg-black transition flex items-center gap-2 shadow-sm"
         >
           <Download size={16} /> Export to CSV
         </button>
@@ -995,15 +995,15 @@ export default function AdminOrders() {
       {/* STATS BAR */}
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 mb-6">
         {[
-          { label: 'Total Order', value: orderStats.total, color: 'text-gray-800', bg: 'bg-white' },
-          { label: 'Revenue', value: `Rp ${orderStats.revenue.toLocaleString('id-ID')}`, color: 'text-emerald-700', bg: 'bg-emerald-50' },
-          { label: 'Pending', value: orderStats.pending, color: 'text-yellow-700', bg: 'bg-yellow-50' },
-          { label: 'Paid', value: orderStats.paid, color: 'text-blue-700', bg: 'bg-blue-50' },
-          { label: 'Shipped', value: orderStats.shipped, color: 'text-indigo-700', bg: 'bg-indigo-50' },
-          { label: 'Delivered', value: orderStats.completed, color: 'text-green-700', bg: 'bg-green-50' },
-          { label: 'Belum Route', value: orderStats.unrouted, color: 'text-orange-700', bg: 'bg-orange-50' },
+          { label: 'Total Order', value: orderStats.total, color: 'text-gray-900', bg: 'bg-white' },
+          { label: 'Revenue', value: `Rp ${orderStats.revenue.toLocaleString('id-ID')}`, color: 'text-gray-900', bg: 'bg-white' },
+          { label: 'Pending', value: orderStats.pending, color: 'text-amber-700', bg: 'bg-white' },
+          { label: 'Paid', value: orderStats.paid, color: 'text-gray-900', bg: 'bg-white' },
+          { label: 'Shipped', value: orderStats.shipped, color: 'text-gray-900', bg: 'bg-white' },
+          { label: 'Delivered', value: orderStats.completed, color: 'text-gray-900', bg: 'bg-white' },
+          { label: 'Belum Route', value: orderStats.unrouted, color: 'text-amber-700', bg: 'bg-white' },
         ].map(stat => (
-          <div key={stat.label} className={`${stat.bg} border border-white/60 rounded-2xl p-4 shadow-sm`}>
+          <div key={stat.label} className={`${stat.bg} border border-gray-100 rounded-2xl p-4 shadow-sm`}>
             <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1">{stat.label}</p>
             <p className={`text-xl font-black ${stat.color}`}>{stat.value}</p>
           </div>
@@ -1214,12 +1214,12 @@ export default function AdminOrders() {
         {/* History Stats */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
           {[
-            { label: 'Riwayat Dimuat', value: filteredHistoryOrders.length, color: 'text-gray-800', bg: 'bg-white' },
-            { label: 'Revenue Selesai (dimuat)', value: `Rp ${filteredHistoryOrders.filter(o => o.status === 'COMPLETED').reduce((s, o) => s + (o.totalAmount || 0), 0).toLocaleString('id-ID')}`, color: 'text-emerald-700', bg: 'bg-emerald-50' },
-            { label: 'Delivered', value: filteredHistoryOrders.filter(o => o.status === 'COMPLETED').length, color: 'text-green-700', bg: 'bg-green-50' },
-            { label: 'Dibatalkan', value: filteredHistoryOrders.filter(o => o.status === 'CANCELLED').length, color: 'text-red-700', bg: 'bg-red-50' },
+            { label: 'Riwayat Dimuat', value: filteredHistoryOrders.length, color: 'text-gray-900', bg: 'bg-white' },
+            { label: 'Revenue Selesai (dimuat)', value: `Rp ${filteredHistoryOrders.filter(o => o.status === 'COMPLETED').reduce((s, o) => s + (o.totalAmount || 0), 0).toLocaleString('id-ID')}`, color: 'text-gray-900', bg: 'bg-white' },
+            { label: 'Delivered', value: filteredHistoryOrders.filter(o => o.status === 'COMPLETED').length, color: 'text-gray-900', bg: 'bg-white' },
+            { label: 'Dibatalkan', value: filteredHistoryOrders.filter(o => o.status === 'CANCELLED').length, color: 'text-red-700', bg: 'bg-white' },
           ].map(stat => (
-            <div key={stat.label} className={`${stat.bg} border border-white/60 rounded-2xl p-4 shadow-sm`}>
+            <div key={stat.label} className={`${stat.bg} border border-gray-100 rounded-2xl p-4 shadow-sm`}>
               <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1">{stat.label}</p>
               <p className={`text-xl font-black ${stat.color}`}>{stat.value}</p>
             </div>

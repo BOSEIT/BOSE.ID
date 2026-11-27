@@ -1,5 +1,6 @@
 "use client";
 
+import AdminPageTitle from '@/components/admin/AdminPageTitle';
 import { useEffect, useState } from 'react';
 import { db, auth } from '@/lib/firebase';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -109,8 +110,7 @@ export default function PartRequestsPage() {
   return (
     <div className="p-4 sm:p-8 max-w-5xl mx-auto space-y-8">
       <div>
-        <h1 className="text-2xl font-black uppercase tracking-tight">Request Sparepart</h1>
-        <p className="text-xs text-gray-500 mt-1">Minta kiriman sparepart / aksesoris dari gudang pusat ke toko. Warehouse ACC & kirim, lalu toko konfirmasi diterima.</p>
+        <AdminPageTitle title="Request Sparepart" desc="Minta kiriman sparepart / aksesoris dari gudang pusat ke toko. Warehouse ACC & kirim, lalu toko konfirmasi diterima." />
       </div>
 
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 sm:p-6 space-y-5">

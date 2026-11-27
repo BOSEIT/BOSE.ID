@@ -1,5 +1,6 @@
 "use client";
 
+import AdminPageTitle from '@/components/admin/AdminPageTitle';
 import { useEffect, useRef, useState } from 'react';
 import { Download, Printer, RefreshCw } from 'lucide-react';
 import { getLabelOffsetMm, getSavedPrinter, listPrinters, MAX_LABEL_OFFSET_MM, printSheets, saveLabelOffsetMm, savePrinter, type PrintKind } from '@/lib/qzPrint';
@@ -84,8 +85,7 @@ export default function PrinterSettingsPage() {
   return (
     <div className="max-w-3xl mx-auto p-6 space-y-6">
       <div>
-        <h1 className="text-xl font-black text-gray-900">Pengaturan Printer</h1>
-        <p className="text-sm text-gray-500 mt-1">Atur sekali di tiap komputer toko supaya label dan surat langsung keluar di printer yang benar.</p>
+        <AdminPageTitle title="Printer" desc="Atur sekali di tiap komputer toko supaya label dan surat langsung keluar di printer yang benar." />
       </div>
 
       <section className="bg-white border border-gray-200 rounded-2xl p-5">

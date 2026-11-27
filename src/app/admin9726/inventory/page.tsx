@@ -1,5 +1,6 @@
 "use client";
 
+import AdminPageTitle from '@/components/admin/AdminPageTitle';
 import EnterSearchInput from '@/components/admin/EnterSearchInput';
 import React, { useEffect, useState } from 'react';
 import { PremiumAlert, PremiumConfirm, PremiumToast } from '@/lib/premiumAlert';
@@ -653,15 +654,7 @@ export default function AdminInventory() {
       {/* HEADER */}
       <div className="mb-8 flex flex-col md:flex-row justify-between items-start md:items-center gap-5 pt-2">
         <div>
-          <div className="flex items-center gap-3 mb-1">
-            <div className="w-9 h-9 bg-black rounded-xl flex items-center justify-center shadow-lg">
-              <Package size={18} className="text-white" />
-            </div>
-            <h1 className="text-2xl font-black tracking-tight text-[#0f0f13]">Inventory Control</h1>
-          </div>
-          <p className="text-[12px] text-gray-400 font-semibold ml-12">
-            Lokasi aktif: <span className="text-black font-black uppercase tracking-wider">{viewingStoreId.replace(/-/g, ' ')}</span>
-          </p>
+          <AdminPageTitle title="Inventory" desc={<>Lokasi aktif: <span className="text-black font-semibold uppercase">{viewingStoreId.replace(/-/g, ' ')}</span></>} />
         </div>
         {userRole === 'SUPERADMIN' && (
           <div className="flex items-center gap-3 bg-white/70 backdrop-blur-xl border border-white/80 rounded-2xl px-4 py-2.5 shadow-[0_2px_20px_rgba(0,0,0,0.06)]">
@@ -716,22 +709,19 @@ export default function AdminInventory() {
       {activeTab === 'DASHBOARD' && (
         <div className="animate-in fade-in duration-300 space-y-6">
           {/* Valuation hero */}
-          <div className="relative overflow-hidden rounded-3xl p-8 text-white shadow-2xl"
-            style={{ background: 'linear-gradient(135deg, #0f0f13 0%, #1e293b 60%, #0f172a 100%)' }}>
-            <div className="absolute -top-16 -right-16 w-64 h-64 bg-white/5 rounded-full blur-3xl" />
-            <div className="absolute -bottom-10 -left-10 w-48 h-48 bg-blue-500/10 rounded-full blur-3xl" />
-            <p className="text-[11px] font-black uppercase tracking-[0.2em] text-slate-400 mb-3">Total Warehouse Valuation</p>
+          <div className="rounded-3xl p-8 bg-white border border-gray-200">
+            <p className="text-[11px] font-black uppercase tracking-[0.2em] text-gray-500 mb-3">Total Warehouse Valuation</p>
             <p className="text-5xl font-black tracking-tighter mb-1">
-              Rp <span className="text-white">{totalAssets.toLocaleString('id-ID')}</span>
+              Rp <span>{totalAssets.toLocaleString('id-ID')}</span>
             </p>
-            <p className="text-slate-400 text-xs font-medium mt-3">Estimasi nilai aset · Harga Jual × Stok Fisik · Lokasi: <span className="text-white font-bold uppercase">{viewingStoreId.replace(/-/g, ' ')}</span></p>
-            <div className="mt-6 pt-5 border-t border-white/10 grid grid-cols-2 gap-4">
+            <p className="text-gray-500 text-xs font-medium mt-3">Estimasi nilai aset · Harga Jual × Stok Fisik · Lokasi: <span className="text-black font-bold uppercase">{viewingStoreId.replace(/-/g, ' ')}</span></p>
+            <div className="mt-6 pt-5 border-t border-gray-100 grid grid-cols-2 gap-4">
               <div>
-                <p className="text-slate-400 text-[10px] uppercase tracking-widest font-bold">Total SKU</p>
+                <p className="text-gray-500 text-[10px] uppercase tracking-widest font-bold">Total SKU</p>
                 <p className="text-2xl font-black mt-1">{products.reduce((acc, p) => acc + p.variants.length, 0)}</p>
               </div>
               <div>
-                <p className="text-slate-400 text-[10px] uppercase tracking-widest font-bold">Total Unit</p>
+                <p className="text-gray-500 text-[10px] uppercase tracking-widest font-bold">Total Unit</p>
                 <p className="text-2xl font-black mt-1">{Object.values(stockInputs).reduce((a: number, b) => a + (b as number), 0)}</p>
               </div>
             </div>

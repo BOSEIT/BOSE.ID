@@ -1,5 +1,6 @@
 "use client";
 
+import AdminPageTitle from '@/components/admin/AdminPageTitle';
 import { useEffect, useState, useMemo } from 'react';
 import { PremiumAlert, PremiumConfirm } from '@/lib/premiumAlert';
 import { db, auth } from '@/lib/firebase';
@@ -561,8 +562,7 @@ export default function AdminDashboard() {
       {/* ── HEADER ──────────────────────────────────────────────────────── */}
       <div className="mb-6 flex flex-col xl:flex-row justify-between items-start xl:items-end gap-6">
         <div>
-          <h1 className="text-4xl font-black uppercase tracking-tighter text-[#131317]">Command Center</h1>
-          <p className="text-sm text-gray-500 font-medium mt-1">Enterprise Business Intelligence & Sales Analytics.</p>
+          <AdminPageTitle title="Ringkasan Penjualan" desc="Angka penjualan dan order." />
         </div>
         <div className="flex flex-col md:flex-row items-start md:items-center gap-3 flex-wrap w-full xl:w-auto">
 
@@ -691,11 +691,11 @@ export default function AdminDashboard() {
               <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-0.5">Gross Revenue</p>
               <p className="text-lg font-black tracking-tighter text-[#131317] break-all">Rp {analytics.revenue.toLocaleString('id-ID')}</p>
             </div>
-            <div className="bg-gradient-to-br from-emerald-50 to-green-100 p-5 rounded-[20px] border border-green-200 shadow-sm flex flex-col gap-2">
-              <div className="w-8 h-8 bg-white text-green-700 rounded-full flex items-center justify-center border border-green-200"><DollarSign size={16} /></div>
-              <p className="text-[10px] font-bold text-green-600 uppercase tracking-widest mb-0.5">Net Product (Bersih)</p>
-              <p className="text-lg font-black tracking-tighter text-green-800 break-all">Rp {analytics.productOnlyRevenue.toLocaleString('id-ID')}</p>
-              <p className="text-[10px] text-green-600">Ongkir: Rp {analytics.shippingRevenue.toLocaleString('id-ID')}</p>
+            <div className="bg-white p-5 rounded-[20px] border border-gray-100 shadow-sm flex flex-col gap-2">
+              <div className="w-8 h-8 bg-gray-50 text-black rounded-full flex items-center justify-center border border-gray-100"><DollarSign size={16} /></div>
+              <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-0.5">Net Product (Bersih)</p>
+              <p className="text-lg font-black tracking-tighter text-[#131317] break-all">Rp {analytics.productOnlyRevenue.toLocaleString('id-ID')}</p>
+              <p className="text-[10px] text-gray-400">Ongkir: Rp {analytics.shippingRevenue.toLocaleString('id-ID')}</p>
             </div>
             <div className="bg-white p-5 rounded-[20px] border border-gray-100 shadow-sm flex flex-col gap-2">
               <div className="flex items-center justify-between">
@@ -743,9 +743,9 @@ export default function AdminDashboard() {
           </div>
 
           {/* ── Web & Tracking Intelligence Summary Card ── */}
-          <div className="bg-gradient-to-r from-[#131317] via-[#1f1f26] to-[#131317] text-white p-5 md:p-6 rounded-[22px] shadow-lg mb-8 border border-white/10 flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
+          <div className="bg-white p-5 md:p-6 rounded-[22px] mb-8 border border-gray-200 flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
             <div className="flex items-start sm:items-center gap-4">
-              <div className="w-11 h-11 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0 text-emerald-400">
+              <div className="w-11 h-11 rounded-2xl bg-gray-50 border border-gray-200 flex items-center justify-center shrink-0 text-black">
                 <Globe size={22} />
               </div>
               <div>
@@ -754,26 +754,26 @@ export default function AdminDashboard() {
                     <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                     <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
                   </span>
-                  <span className="text-[10px] font-black uppercase tracking-widest text-emerald-400">Tracking Engine Live</span>
-                  <span className="text-white/20 hidden sm:inline">•</span>
-                  <span className="text-[10px] font-mono text-gray-300 bg-white/10 px-2 py-0.5 rounded">GTM: {process.env.NEXT_PUBLIC_GTM_ID || 'GTM-MMKW7WQ4'}</span>
-                  <span className="text-[10px] font-mono text-gray-300 bg-white/10 px-2 py-0.5 rounded">GA4: {process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID || 'G-YS0HYGZ8YG'}</span>
+                  <span className="text-[10px] font-black uppercase tracking-widest text-emerald-700">Tracking Engine Live</span>
+                  <span className="text-gray-300 hidden sm:inline">•</span>
+                  <span className="text-[10px] font-mono text-gray-500 bg-gray-100 px-2 py-0.5 rounded">GTM: {process.env.NEXT_PUBLIC_GTM_ID || 'GTM-MMKW7WQ4'}</span>
+                  <span className="text-[10px] font-mono text-gray-500 bg-gray-100 px-2 py-0.5 rounded">GA4: {process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID || 'G-YS0HYGZ8YG'}</span>
                 </div>
-                <h3 className="text-base md:text-lg font-black tracking-tight text-white">Google Tag Manager &amp; Analytics Hub</h3>
-                <p className="text-xs text-gray-400 mt-0.5">Pantauan data traffic pengunjung, event konversi e-commerce, dan compliance privasi live.</p>
+                <h3 className="text-base md:text-lg font-black tracking-tight text-[#131317]">Google Tag Manager &amp; Analytics Hub</h3>
+                <p className="text-xs text-gray-500 mt-0.5">Pantauan data traffic pengunjung, event konversi e-commerce, dan compliance privasi live.</p>
               </div>
             </div>
 
             <div className="flex items-center gap-2.5 w-full md:w-auto justify-end shrink-0">
               <button
                 onClick={() => setDashboardTab('WEB')}
-                className="px-4 py-2.5 bg-white/10 hover:bg-white/15 text-white rounded-xl text-[11px] font-bold uppercase tracking-wider transition border border-white/10"
+                className="px-4 py-2.5 bg-white hover:bg-gray-50 text-[#131317] rounded-xl text-[11px] font-bold uppercase tracking-wider transition border border-gray-200"
               >
                 Tab Web
               </button>
               <Link
                 href="/admin9726/analytics"
-                className="flex items-center gap-1.5 px-4 py-2.5 bg-white text-[#131317] hover:bg-gray-100 rounded-xl text-[11px] font-black uppercase tracking-wider transition shadow-md hover:-translate-y-0.5"
+                className="flex items-center gap-1.5 px-4 py-2.5 bg-[#131317] text-white hover:bg-black rounded-xl text-[11px] font-black uppercase tracking-wider transition shadow-md hover:-translate-y-0.5"
               >
                 Dashboard Lengkap →
               </Link>

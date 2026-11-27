@@ -1,5 +1,6 @@
 "use client";
 
+import AdminPageTitle from '@/components/admin/AdminPageTitle';
 import { useEffect, useMemo, useState } from 'react';
 import { db, auth } from '@/lib/firebase';
 import { doc, getDoc } from 'firebase/firestore';
@@ -271,8 +272,7 @@ export default function StoreReviewsPage() {
     <div className="max-w-6xl">
       <div className="flex items-start justify-between mb-6">
         <div>
-          <h1 className="text-2xl font-black tracking-tighter uppercase">Store Reviews</h1>
-          <p className="text-sm text-gray-500 mt-1">Rating &amp; jumlah review Google per cabang — target: rating ≥ {RATING_TARGET}, pertumbuhan review ≥ {GROWTH_TARGET}/bulan.</p>
+          <AdminPageTitle title="Review Toko" desc={<>Rating &amp; jumlah review Google per cabang — target: rating ≥ {RATING_TARGET}, pertumbuhan review ≥ {GROWTH_TARGET}/bulan.</>} />
         </div>
         <div className="flex items-center gap-3 shrink-0">
           <button

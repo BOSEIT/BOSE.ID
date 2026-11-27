@@ -1,6 +1,7 @@
   "use client";
 
   import TablePagination from '@/components/service-admin/TablePagination';
+import AdminPageTitle from '@/components/admin/AdminPageTitle';
 import EnterSearchInput from '@/components/admin/EnterSearchInput';
   import { useEffect, useState } from 'react';
   import { db, auth } from '@/lib/firebase';
@@ -431,8 +432,7 @@ import EnterSearchInput from '@/components/admin/EnterSearchInput';
       <div className="pb-20">
         <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-8 gap-4">
           <div>
-            <h1 className="text-3xl font-black uppercase tracking-tighter">Directory & Authorities</h1>
-            <p className="text-sm text-gray-500 font-medium mt-1">Kelola data pelanggan dan verifikasi hak akses staf cabang toko.</p>
+            <AdminPageTitle title="User & Staf" desc="Kelola data pelanggan dan verifikasi hak akses staf cabang toko." />
           </div>
           
           <div className="relative w-full md:w-[350px]">

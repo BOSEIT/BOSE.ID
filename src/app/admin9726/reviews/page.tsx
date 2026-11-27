@@ -1,5 +1,6 @@
 "use client";
 
+import AdminPageTitle from '@/components/admin/AdminPageTitle';
 import EnterSearchInput from '@/components/admin/EnterSearchInput';
 import { useEffect, useRef, useState } from 'react';
 import { db, auth } from '@/lib/firebase';
@@ -9,7 +10,7 @@ import {
 } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
 import { useRouter } from 'next/navigation';
-import { Star, Trash2, Search, Package, MessageCircle, Send, CheckCheck, Users } from 'lucide-react';
+import { Star, Trash2, Search, Package, MessageCircle, Send, CheckCheck } from 'lucide-react';
 import { PremiumAlert, PremiumConfirm } from '@/lib/premiumAlert';
 import { createClient } from 'next-sanity';
 
@@ -54,12 +55,8 @@ export default function CustomerOrganizationPage() {
   return (
     <div className="pb-20">
       {/* Page Header */}
-      <div className="flex items-center gap-4 mb-6">
-        <Users size={24} />
-        <div>
-          <h1 className="text-2xl font-black uppercase tracking-tight">Customer Organization</h1>
-          <p className="text-[13px] text-gray-500 mt-0.5">Kelola ulasan produk dan konsultasi pra-pembelian dari pelanggan.</p>
-        </div>
+      <div className="mb-6">
+        <AdminPageTitle title="Reviews & Chat" desc="Kelola ulasan produk dan konsultasi pra-pembelian dari pelanggan." />
       </div>
 
       {/* Tab switcher */}

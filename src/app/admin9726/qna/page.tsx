@@ -1,5 +1,6 @@
 "use client";
 
+import AdminPageTitle from '@/components/admin/AdminPageTitle';
 import { useEffect, useState } from 'react';
 import { auth } from '@/lib/firebase';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -49,8 +50,7 @@ export default function AdminQna() {
 
   return (
     <div className="p-4 md:p-8 max-w-[1000px] mx-auto">
-      <h1 className="text-2xl font-bold text-gray-900">Q&amp;A Produk</h1>
-      <p className="text-sm text-gray-500 mt-1">Pertanyaan pelanggan dari halaman produk. Jawaban tampil publik di bawah pertanyaannya.</p>
+      <AdminPageTitle title="Q&A Produk" desc="Pertanyaan pelanggan dari halaman produk. Jawaban tampil publik di bawah pertanyaannya." />
       <div className="mt-5 flex gap-2">
         {([['pending', `Menunggu (${pendingCount})`], ['answered', 'Dijawab'], ['all', 'Semua']] as const).map(([k, l]) => (
           <button key={k} onClick={() => setFilter(k)} className={`px-4 py-2 rounded-full text-sm font-semibold border ${filter === k ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'}`}>{l}</button>

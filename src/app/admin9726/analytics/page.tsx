@@ -1,5 +1,6 @@
 "use client";
 
+import AdminPageTitle from '@/components/admin/AdminPageTitle';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { db, auth } from '@/lib/firebase';
@@ -189,12 +190,7 @@ export default function WebAnalyticsDashboard() {
             </span>
           </div>
 
-          <h1 className="text-3xl md:text-4xl font-black uppercase tracking-tight text-[#131317]">
-            Web &amp; Tag Analytics
-          </h1>
-          <p className="text-xs md:text-sm text-gray-500 font-medium mt-1">
-            Pantauan lalu lintas Google Analytics 4 dan manajemen Pixel iklan bose.id terpadu.
-          </p>
+          <AdminPageTitle title="Analitik Web & Tag" desc="Pantauan lalu lintas Google Analytics 4 dan manajemen Pixel iklan bose.id terpadu." />
         </div>
 
         {/* Action Buttons */}
@@ -280,18 +276,18 @@ export default function WebAnalyticsDashboard() {
             {/* Realtime Live */}
             <div 
               onClick={() => loadData(true)}
-              className="bg-gradient-to-br from-[#131317] to-[#24242d] text-white p-5 rounded-2xl shadow-sm hover:shadow-md border border-white/10 flex flex-col justify-between transition-all hover:-translate-y-0.5 cursor-pointer group"
+              className="bg-white p-5 rounded-2xl shadow-sm hover:shadow-md border border-gray-900 flex flex-col justify-between transition-all hover:-translate-y-0.5 cursor-pointer group"
             >
               <div className="flex items-center justify-between mb-3">
-                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-400">Live Saat Ini (30m)</span>
+                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700">Live Saat Ini (30m)</span>
                 <span className="flex h-2.5 w-2.5 relative">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                   <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400"></span>
                 </span>
               </div>
               <div>
-                <p className="text-3xl font-black text-white group-hover:scale-105 transition-transform origin-left">{realtimeUsers}</p>
-                <p className="text-[11px] text-gray-400 mt-1 font-medium">Klik untuk refresh</p>
+                <p className="text-3xl font-black text-[#131317] group-hover:scale-105 transition-transform origin-left">{realtimeUsers}</p>
+                <p className="text-[11px] text-gray-500 mt-1 font-medium">Klik untuk refresh</p>
               </div>
             </div>
 
@@ -674,22 +670,22 @@ export default function WebAnalyticsDashboard() {
       {activeTab === 'TAG_MANAGER' && (
         <div className="space-y-8">
           {/* BANNER EDUKASI YANG SANGAT JELAS */}
-          <div className="bg-gradient-to-r from-[#131317] via-[#1e1e28] to-[#131317] text-white p-6 md:p-8 rounded-3xl shadow-lg border border-white/10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+          <div className="bg-white p-6 md:p-8 rounded-3xl border border-gray-200 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
             <div className="max-w-2xl">
-              <span className="text-[10px] font-black uppercase tracking-widest text-emerald-400 bg-emerald-500/10 px-3 py-1 rounded-full border border-emerald-500/20">
+              <span className="text-[10px] font-black uppercase tracking-widest text-gray-600 bg-gray-100 px-3 py-1 rounded-full border border-gray-200">
                 Pusat Kendali Pixel Iklan &amp; GTM
               </span>
-              <h2 className="text-2xl font-black uppercase tracking-tight text-white mt-2">
+              <h2 className="text-2xl font-black uppercase tracking-tight text-[#131317] mt-2">
                 Kelola Semua Tag Iklan Tanpa Buka Web Luar
               </h2>
-              <p className="text-xs text-gray-300 mt-1 leading-relaxed">
+              <p className="text-xs text-gray-500 mt-1 leading-relaxed">
                 Tinggal masukkan ID Pixel di bawah ini dan klik <strong>Simpan Perubahan</strong>. Website bose.id akan otomatis mengaktifkan pelacakan iklan untuk semua pengunjung tanpa perlu mengedit kodingan atau buka Google Tag Manager eksternal.
               </p>
             </div>
             <button
               onClick={saveTagSettings}
               disabled={savingSettings}
-              className="flex items-center gap-2 bg-white text-[#131317] hover:bg-gray-100 px-6 py-3.5 rounded-xl font-black text-xs uppercase tracking-wider transition shadow-md hover:-translate-y-0.5 cursor-pointer disabled:opacity-50 shrink-0"
+              className="flex items-center gap-2 bg-[#131317] text-white hover:bg-black px-6 py-3.5 rounded-xl font-black text-xs uppercase tracking-wider transition shadow-md hover:-translate-y-0.5 cursor-pointer disabled:opacity-50 shrink-0"
             >
               <Save size={16} />
               {savingSettings ? 'Menyimpan...' : 'Simpan Semua Perubahan'}
