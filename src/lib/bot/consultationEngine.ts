@@ -60,8 +60,13 @@ const norm = (s: string) =>
     .replace(/\s+/g, ' ')
     .trim();
 
+const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const hasAny = (text: string, patterns: (string | RegExp)[]) =>
-  patterns.some(p => (typeof p === 'string' ? text.includes(p) : p.test(text)));
+  patterns.some(p => {
+    if (typeof p !== 'string') return p.test(text);
+    // Gunakan batas kata agar kata seperti "balik" tidak memicu keyword "bali"
+    return new RegExp(`\\b${escRe(p)}\\b`, 'i').test(text);
+  });
 
 function firstNameOf(userName?: string): string {
   const clean = String(userName || '').trim();
@@ -374,12 +379,39 @@ export function buildConsultationFollowUpReply(
     };
   }
 
-  // Terima kasih / penutup
+  const statusStr = String(ctx.status || 'Consultation');
+  const isPostWorkshopPhase = [
+    'Completed', 'Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store', 'Shipped to Customer', 'Cancelled - Pending Payment',
+  ].includes(statusStr);
+
+  // Pelanggan melapor unit sudah diambil di toko/cabang atau memberi alamat pengiriman balik → langsung eskalasi ke After Sales
+  if (
+    hasAny(t, [
+      /\b(sudah|sdh)\s*(di\s*)?ambil\b/,
+      /\b(tidak ada|belum ada|ga ada|gak ada)\s*(info|update|konfirmasi)\b/,
+      /\b(dikirim|kirim)\s*ke\s*alamat\b/,
+      /\balamat\s*(saya|pengiriman|rumah|kirim)\b/,
+      /\b(rt|rw|kecamatan|kelurahan|kode\s*pos)\b/,
+    ])
+  ) {
+    return {
+      text: en
+        ? `Thank you for the update, ${name}. Our After Sales team has been notified to check and follow up directly in this ticket room.`
+        : `Baik ${name}, terima kasih konfirmasinya. Pesan ini sudah kami catat dan diteruskan ke tim After Sales untuk ditindaklanjuti langsung di ruang chat ini ya.`,
+      escalateToHuman: true,
+      intent: 'escalate_human',
+    };
+  }
+
+  // Terima kasih / penutup — JANGAN sarankan kirim resi kalau status bukan Konsultasi!
   if (hasAny(t, [/\b(makasih|terima kasih|terimakasih|thanks|thank you|tq|thx|oke siap|siap kak|noted|baik terima kasih)\b/]) && t.split(' ').length <= 10) {
+    const stillConsultation = !ctx.status || statusStr === 'Consultation';
     return {
       text: en
         ? `You're welcome, ${name}! If there is anything else you need for *${product}*, feel free to message here anytime.`
-        : `Sama-sama ${name}! 😊 Jika unit sudah dikirim dan status masih Konsultasi, jangan lupa unggah foto resi lewat tombol *"Kirim Unit"* di atas dan cantumkan *ID Tiket* di luar paket ya.`,
+        : stillConsultation
+        ? `Sama-sama ${name}! 😊 Jika unit sudah dikirim dan status masih Konsultasi, jangan lupa unggah foto resi lewat tombol *"Kirim Unit"* di atas dan cantumkan *ID Tiket* di luar paket ya.`
+        : `Sama-sama ${name}! 😊 Bila ada hal lain terkait *${product}* yang perlu dibantu, silakan kabari kami lagi di sini ya.`,
       escalateToHuman: false,
       intent: 'thanks',
     };
@@ -449,8 +481,11 @@ export function buildConsultationFollowUpReply(
     };
   }
 
-  // Tanya alamat, lokasi Service Center, atau titip ke store terdekat
-  if (hasAny(t, ['alamat', 'lokasi', 'dimana', 'kemana', 'ke mana', 'kirim ke', 'pik', 'bawa ke', 'antar ke', 'titip', 'cabang', 'toko terdekat', 'store', 'pim', 'pondok indah', 'plaza senayan', 'bintaro', 'bandung', 'medan', 'surabaya', 'bali', 'puri', 'moi', 'jam buka', 'operasional', 'buka jam', 'sabtu', 'minggu', 'where is', 'address', 'location'])) {
+  // Tanya alamat, lokasi Service Center, atau titip ke store terdekat (hanya di tahap pra-servis / kirim masuk, bukan serah terima balik)
+  if (
+    !isPostWorkshopPhase &&
+    hasAny(t, ['alamat', 'lokasi', 'dimana', 'kemana', 'ke mana', 'kirim ke', 'pik', 'bawa ke', 'antar ke', 'titip', 'cabang', 'toko terdekat', 'store', 'pim', 'pondok indah', 'plaza senayan', 'bintaro', 'bandung', 'medan', 'surabaya', 'bali', 'puri', 'moi', 'jam buka', 'operasional', 'buka jam', 'sabtu', 'minggu', 'where is', 'address', 'location'])
+  ) {
     return {
       text: en
         ? `Our ${isBreville ? 'Breville' : 'Bose'} Central Service Center is located at:\n${SERVICE_CENTER_ADDRESS}\n\nIf you are far from PIK or outside Jakarta, you can ship via courier (write your *Ticket ID* on the package) or drop it off at the nearest official Bose store (e.g. PIM, Plaza Senayan, Lippo Mall Puri, MOI) to be forwarded to PIK.`

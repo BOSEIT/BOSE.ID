@@ -1,17 +1,17 @@
 "use client";
 
 import EnterSearchInput from '@/components/admin/EnterSearchInput';
-import { useState, useEffect, useRef, useMemo, useDeferredValue, useCallback, useSyncExternalStore } from 'react';
+import { useState, useEffect, useRef, useMemo, useDeferredValue, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { db, auth, storage } from "@/lib/firebase";
 import { collection, query, onSnapshot, doc, updateDoc, serverTimestamp, addDoc, getDocs, where, getDoc, writeBatch, limit } from 'firebase/firestore';
 import { activeTickets } from '@/lib/firestoreSaver';
 import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { SlidersHorizontal } from 'lucide-react';
-import { MessageSquare, Wrench, Package, ChevronRight, ChevronLeft, ChevronDown, X, CheckCircle2, DollarSign, LayoutList, Kanban, RotateCcw, GripHorizontal, Activity, ShieldCheck, ShieldAlert, Flame, Ban, Plus, Search, UserCheck, Upload, Calendar, AlertTriangle, AlertCircle, Eye, Send, Info, Pencil, Archive, Glasses, MoreVertical, Copy, Barcode, Store, Clock, ExternalLink, Zap, Printer, FileText, Mail, Palette, Bell, Sparkles } from 'lucide-react';
+import { MessageSquare, Wrench, Package, ChevronRight, ChevronLeft, ChevronDown, X, CheckCircle2, DollarSign, RotateCcw, GripHorizontal, Activity, ShieldCheck, ShieldAlert, Flame, Ban, Plus, Search, UserCheck, Upload, Calendar, AlertTriangle, AlertCircle, Eye, Send, Info, Pencil, Archive, Glasses, MoreVertical, Copy, Barcode, Store, Clock, ExternalLink, Zap, Printer, FileText, Mail, Palette, Bell } from 'lucide-react';
 import TicketDrawer from './TicketDrawer';
 import ProcessTicketModal from './ProcessTicketModal';
-import EnterpriseServiceDesk from './EnterpriseServiceDesk';
+import TicketByDateModal from './TicketByDateModal';
 import type { TicketWorkspaceEdit, TicketWorkspaceTab } from './TicketWorkspace';
 import ColumnGuideModal, { type ColumnGuide } from './ColumnGuideModal';
 import { TicketActionIcon, useTicketActions } from './useTicketActions';
@@ -42,10 +42,7 @@ import { outstandingCancelFee } from '@/lib/ticketCancel';
 import { buildHandoffSignal, formatHandoffAgo, getAdminHandoff, handoffTimestampMs, isAdminCompletedReadyTicket, isCostApprovedTicket, isCostPendingTicket, isNoRepairOutcome, isUnreadHandoffFor } from '@/lib/ticketHandoff';
 import { triggerTicketWa } from '@/lib/ticketWaClient';
 import { getTicketAgeDays } from '@/lib/slaCheck';
-import { createViewModeStore, type ServiceViewMode } from '@/lib/serviceDeskHelpers';
 import { isTicketPendingPart } from '@/lib/serviceSummaryMetrics';
-
-const adminViewModeStore = createViewModeStore('admin_ticket_view_mode_v1', 'admin-ticket-view-change', 'kanban');
 
 const sanityClient = createClient({
   projectId: process.env.NEXT_PUBLIC_SANITY_PROJECT_ID || '',
@@ -135,8 +132,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
   const [tickets, setTickets] = useState<any[]>([]);
   const [stores, setStores] = useState<any[]>([]); // [+] Buat resolve kode cabang jadi nama toko
   const [marks, setMarks] = useState<any[]>([]); // [+] Mark/label kustom buat tiket Walk-In, dikelola dari System Settings
-  const viewMode = useSyncExternalStore(adminViewModeStore.subscribe, adminViewModeStore.getSnapshot, adminViewModeStore.getServerSnapshot);
-  const setViewMode = (mode: ServiceViewMode) => adminViewModeStore.setMode(mode);
+  const [byDateModalOpen, setByDateModalOpen] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [duplicateModalOpen, setDuplicateModalOpen] = useState(false);
   const [checkInIds, setCheckInIds] = useState<string[]>([]);
@@ -168,7 +164,6 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
       return next;
     });
   };
-  const [listLimit, setListLimit] = useState(10);
   // Urutan kartu: prioritas/garansi selalu paling atas, lalu sesuai pilihan ini.
   const [sortMode, setSortMode] = useState<'oldest' | 'newest' | 'activity'>('oldest');
   useEffect(() => {
@@ -229,7 +224,6 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
     return () => window.removeEventListener('scroll', handleScroll, true);
   }, [actionMenuState]);
 
-  const [listStatusFilter, setListStatusFilter] = useState('All'); // [+] Filter kategori khusus tampilan List
   // STATE WALK-IN TICKET
   const [walkInModal, setWalkInModal] = useState(false);
   const [isSubmittingWalkIn, setIsSubmittingWalkIn] = useState(false);
@@ -443,7 +437,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
       const now = Date.now();
       const isGracePeriod = (now - mountTimeRef.current) < 3000;
 
-      if (initialLoadedRef.current && !isGracePeriod && adminViewModeStore.getSnapshot() !== 'desk') {
+      if (initialLoadedRef.current && !isGracePeriod) {
         snapshot.docChanges().forEach(change => {
           const t: any = { id: change.doc.id, ...change.doc.data() };
           if (change.type === 'added') {
@@ -1581,15 +1575,9 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
   };
 
   const filteredTickets = useMemo(() => {
-    return baseScopedTickets.filter(t => {
-      if (!matchesFocusFilter(t)) return false;
-      if (viewMode === 'list' && listStatusFilter !== 'All') {
-        if (!isTicketInAdminColumn(t, listStatusFilter)) return false;
-      }
-      return true;
-    });
+    return baseScopedTickets.filter(t => matchesFocusFilter(t));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [baseScopedTickets, focusFilter, viewMode, listStatusFilter]);
+  }, [baseScopedTickets, focusFilter]);
 
   const columnTicketsMap = useMemo(() => {
     const map: Record<string, any[]> = {};
@@ -1611,8 +1599,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
     : tone === 'sky' ? 'bg-sky-50 text-sky-700 border-sky-200'
     : 'bg-gray-100 text-gray-600 border-gray-200';
   const activeFilterCount = (storeScopeFilter !== 'ALL' ? 1 : 0) + (ticketTypeFilter !== 'ALL' ? 1 : 0) + (onlyUnreadFilter ? 1 : 0) + (focusFilter !== 'ALL' ? 1 : 0);
-  const resetFilters = () => { setStoreScopeFilter('ALL'); setTicketTypeFilter('ALL'); setOnlyUnreadFilter(false); setFocusFilter('ALL'); setListStatusFilter('All'); };
-  const listTickets = useMemo(() => sortByPriority(filteredTickets), [filteredTickets, sortMode]);
+  const resetFilters = () => { setStoreScopeFilter('ALL'); setTicketTypeFilter('ALL'); setOnlyUnreadFilter(false); setFocusFilter('ALL'); };
 
   // Satu model per tiket: dipakai kartu Papan & baris List supaya tombol dan menunya selalu sama.
   const getCardModel = (ticket: any) => {
@@ -1699,7 +1686,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
   };
 
   return (
-    <div className={viewMode === 'desk' ? 'relative h-full flex flex-col bg-white overflow-hidden' : 'relative p-4 pb-2 max-md:p-0 max-md:bg-[#F8FAFC] h-full flex flex-col'}>
+    <div className="relative p-4 md:p-5 pb-2 max-md:p-0 bg-[#FAFAFA] h-full flex flex-col">
       {/* MODALS */}
       {ticketActions.modals}
 
@@ -2264,20 +2251,6 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
         </div>
       )}
 
-      {viewMode === 'desk' ? (
-        <EnterpriseServiceDesk
-          agent={agent}
-          activeBrandFilter={activeBrandFilter}
-          setActiveTab={setActiveTab}
-          setSelectedChatTicketId={setSelectedChatTicketId}
-          readOnly={readOnly}
-          onSwitchMode={setViewMode}
-          onOpenWalkIn={() => { setWalkInForm(f => ({ ...f, originStore: agent.storeId || '' })); setWalkInModal(true); }}
-          onOpenDuplicate={() => setDuplicateModalOpen(true)}
-          duplicateCount={duplicateCount}
-        />
-      ) : (
-        <>
       {/* HEADER HP: cari + filter, aksi cepat, lalu tab tahap */}
       <MobileSearchBar
         value={searchQuery}
@@ -2288,20 +2261,19 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
       >
         {readOnly && <span className="shrink-0 h-9 px-3 rounded-full bg-gray-100 text-gray-600 text-[13px] font-semibold flex items-center gap-1.5"><Eye size={14}/> Lihat Saja</span>}
         {(replyCount > 0 || onlyUnreadFilter) && <MobileChip label="Chat menunggu" count={replyCount} tone={onlyUnreadFilter ? 'active' : 'alert'} onClick={() => setOnlyUnreadFilter(v => !v)} />}
+        <MobileChip icon={<Calendar size={15}/>} label="By Date" count={baseScopedTickets.length} onClick={() => setByDateModalOpen(true)} />
         <MobileChip icon={<Package size={15}/>} label="Paket Cabang" count={inTransitCount} onClick={() => setBatchArrivalModalOpen(true)} />
         <MobileChip icon={<Copy size={15}/>} label="Cek Dobel" count={duplicateCount} onClick={() => setDuplicateModalOpen(true)} />
       </MobileSearchBar>
 
-      {viewMode === 'kanban' && (
-        <MobileStageTabs
-          activeIndex={activeIndex}
-          onSelect={goToColumn}
-          tabs={columns.map(col => {
-            const colTickets = columnTicketsMap[col.id] || [];
-            return { id: col.id, title: col.title, icon: col.icon, count: colTickets.length, unread: colTickets.filter(needsReply).length };
-          })}
-        />
-      )}
+      <MobileStageTabs
+        activeIndex={activeIndex}
+        onSelect={goToColumn}
+        tabs={columns.map(col => {
+          const colTickets = columnTicketsMap[col.id] || [];
+          return { id: col.id, title: col.title, icon: col.icon, count: colTickets.length, unread: colTickets.filter(needsReply).length };
+        })}
+      />
 
       {/* Walk-In selalu dalam jangkauan jempol */}
       <button
@@ -2330,38 +2302,35 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
           <SheetField label="Tipe tiket">
             <SheetSegmented value={ticketTypeFilter} onChange={(v) => setTicketTypeFilter(v as typeof ticketTypeFilter)} options={[{ id: 'ALL', label: 'Semua' }, { id: 'CUSTOMER', label: 'Pelanggan' }, { id: 'INTERNAL', label: 'Stok' }]} />
           </SheetField>
-          <SheetField label="Tampilan">
-            <SheetSegmented value={viewMode} onChange={(v) => setViewMode(v as ServiceViewMode)} options={[{ id: 'kanban', label: 'Papan' }, { id: 'list', label: 'List' }, { id: 'desk', label: 'Flow Baru' }]} />
-          </SheetField>
           <div className="divide-y divide-gray-100">
             <SheetToggle label="Mode Nyaman" hint="Tulisan dan tombol lebih besar" checked={comfortMode} onChange={toggleComfortMode} />
           </div>
         </MobileSheet>
       )}
 
-      {/* ── TOOLBAR DESKTOP: Clean single-container command bar (Linear/Stripe style) ── */}
-      <div className="max-md:hidden shrink-0 mb-3 bg-white border border-gray-200/80 rounded-2xl px-3.5 py-2.5 shadow-2xs space-y-2.5">
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-2 shrink-0 mr-1">
-            <h1 className="text-base font-extrabold text-gray-900 tracking-tight">Ticket Manager</h1>
-            <span className="px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 text-[11px] font-bold tabular-nums">
+      {/* ── TOOLBAR DESKTOP: Editorial Monochrome Command Bar ── */}
+      <div className="max-md:hidden shrink-0 mb-3 bg-white border border-black/10 rounded-xl px-4 py-3 space-y-2.5">
+        <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 shrink-0 mr-1">
+            <h1 className="text-base font-bold text-black tracking-tight">Ticket Manager</h1>
+            <span className="px-2 py-0.5 rounded-sm bg-neutral-100 border border-black/10 text-black font-mono text-[11px] font-semibold tabular-nums">
               {baseScopedTickets.length} open
             </span>
           </div>
           {readOnly && (
-            <span className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-gray-100 text-gray-600 text-xs font-semibold shrink-0"><Eye size={13}/> Lihat saja</span>
+            <span className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-neutral-100 text-black/65 text-xs font-semibold shrink-0"><Eye size={13}/> Lihat saja</span>
           )}
 
           <div className="relative flex-1 max-w-md">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-black/40" />
             <EnterSearchInput
               value={searchQuery}
               onSearch={(term) => setSearchQuery(term)}
               placeholder="Cari ID, invoice, nama, SN, HP ↵"
-              className="w-full h-9 pl-9 pr-8 bg-gray-50/80 border border-gray-200 rounded-xl text-xs sm:text-sm focus:outline-none focus:bg-white focus:border-black transition"
+              className="w-full h-9 pl-9 pr-8 bg-[#FAFAFA] border border-black/15 rounded-lg text-xs sm:text-sm focus:outline-none focus:bg-white focus:border-black transition"
             />
             {searchQuery && (
-              <button type="button" onClick={() => setSearchQuery('')} aria-label="Hapus pencarian" className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full text-gray-400 hover:text-black hover:bg-gray-200/60 flex items-center justify-center"><X size={13}/></button>
+              <button type="button" onClick={() => setSearchQuery('')} aria-label="Hapus pencarian" className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full text-black/40 hover:text-black hover:bg-neutral-200/70 flex items-center justify-center"><X size={13}/></button>
             )}
           </div>
 
@@ -2370,7 +2339,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
             label="Filter tiket"
             align="left"
             panelClassName="w-[300px] p-3"
-            triggerClassName={`flex items-center gap-1.5 h-9 px-3 rounded-xl border text-xs font-semibold transition ${activeFilterCount > 0 ? 'border-black bg-black text-white' : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50'}`}
+            triggerClassName={`flex items-center gap-1.5 h-9 px-3 rounded-lg border text-xs font-semibold transition ${activeFilterCount > 0 ? 'border-black bg-black text-white' : 'border-black/15 bg-white text-black hover:border-black'}`}
             trigger={(open) => (<><SlidersHorizontal size={14} /><span>Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span><Chevron open={open} /></>)}
           >
             {() => (
@@ -2413,28 +2382,22 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
           </Dropdown>
 
           <div className="ml-auto flex items-center gap-2 shrink-0">
-            {/* Papan / List / Flow Baru */}
-            <div className="flex bg-gray-100 p-0.5 rounded-xl border border-gray-200/60" role="group" aria-label="Tampilan">
-              {([['kanban', 'Papan'], ['list', 'List']] as const).map(([id, label]) => (
-                <button key={id} type="button" onClick={() => setViewMode(id)} aria-pressed={viewMode === id} className={`h-8 px-2.5 rounded-[10px] text-xs font-bold transition ${viewMode === id ? 'bg-white shadow-2xs text-black' : 'text-gray-500 hover:text-black'}`}>{label}</button>
-              ))}
-              <button
-                type="button"
-                onClick={() => setViewMode('desk')}
-                aria-pressed={false}
-                className="h-8 px-2.5 rounded-[10px] text-xs font-bold transition flex items-center gap-1 text-gray-600 hover:text-indigo-700 hover:bg-white/80"
-                title="Ubah ke tampilan Enterprise Flow Baru (bisa balik kapan saja)"
-              >
-                <Sparkles size={12} className="text-indigo-600" />
-                <span>Flow Baru</span>
-              </button>
-            </div>
+            {/* BY DATE — Pop-up Kalender Open Ticket & Bottleneck Inspector */}
+            <button
+              type="button"
+              onClick={() => setByDateModalOpen(true)}
+              className="flex items-center gap-1.5 h-9 px-3 rounded-lg border border-black/15 bg-white text-xs font-semibold text-black hover:border-black transition"
+              title="Buka kalender tiket open berdasarkan tanggal & cek kendala keterlambatan"
+            >
+              <Calendar size={14} className="text-black/60" />
+              <span>By Date</span>
+            </button>
 
             {/* AKSI */}
             <Dropdown
               label="Aksi"
               panelClassName="w-[280px]"
-              triggerClassName="relative flex items-center gap-1.5 h-9 px-3 rounded-xl border border-gray-200 bg-white text-xs font-semibold text-gray-700 hover:bg-gray-50 transition"
+              triggerClassName="relative flex items-center gap-1.5 h-9 px-3 rounded-lg border border-black/15 bg-white text-xs font-semibold text-black hover:border-black transition"
               trigger={(open) => (
                 <>
                   <span>Aksi</span><Chevron open={open} />
@@ -2457,14 +2420,14 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
             <button
               type="button"
               onClick={() => { setWalkInForm(f => ({ ...f, originStore: agent.storeId || '' })); setWalkInModal(true); }}
-              className="flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-black hover:bg-gray-800 text-white text-xs font-bold transition active:scale-95 shrink-0"
+              className="flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-black hover:bg-neutral-800 text-white text-xs font-semibold transition active:scale-95 shrink-0"
             >
               <Plus size={14} /> Walk-In
             </button>
           </div>
         </div>
 
-        {/* Saved Views Strip (Linear style: minimal chrome, dot status indicators, & quick chat alert) */}
+        {/* Saved Views Strip */}
         {(() => {
           const needsAdminCount = baseScopedTickets.filter(t => { const h = getAdminHandoff(t); return (h.owner === 'ADMIN' || h.owner === 'BRANCH') && h.actionNeeded; }).length;
           const needsHumanReplyCount = baseScopedTickets.filter(isTicketWaitingHumanReply).length;
@@ -2476,15 +2439,15 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
           const focusTabs: Array<{ id: typeof focusFilter; label: string; count: number; dotColor?: string; show?: boolean }> = [
             { id: 'ALL', label: 'Semua', count: baseScopedTickets.length, show: true },
             { id: 'NEEDS_REPLY', label: 'Wajib Dijawab', count: needsHumanReplyCount, dotColor: 'bg-rose-500', show: true },
-            { id: 'NEEDS_ADMIN', label: 'Perlu Aksi Admin', count: needsAdminCount, dotColor: 'bg-indigo-500', show: true },
-            { id: 'FROM_TECH', label: 'Dari Teknisi', count: fromTechCount, dotColor: 'bg-violet-500', show: true },
-            { id: 'COST_PENDING', label: 'Belum ACC Biaya', count: pendingCostCount, dotColor: 'bg-purple-500', show: true },
-            { id: 'COST_APPROVED', label: 'Sudah ACC · Teknisi', count: approvedCount, dotColor: 'bg-emerald-500', show: true },
-            { id: 'STALE_30D', label: '>30 Hari', count: stale30Count, dotColor: 'bg-amber-500', show: stale30Count > 0 },
+            { id: 'NEEDS_ADMIN', label: 'Perlu Aksi Admin', count: needsAdminCount, dotColor: 'bg-black', show: true },
+            { id: 'FROM_TECH', label: 'Dari Teknisi', count: fromTechCount, dotColor: 'bg-neutral-500', show: true },
+            { id: 'COST_PENDING', label: 'Belum ACC Biaya', count: pendingCostCount, dotColor: 'bg-amber-500', show: true },
+            { id: 'COST_APPROVED', label: 'Sudah ACC · Teknisi', count: approvedCount, dotColor: 'bg-emerald-600', show: true },
+            { id: 'STALE_30D', label: '>30 Hari', count: stale30Count, dotColor: 'bg-rose-600', show: stale30Count > 0 },
           ];
 
           return (
-            <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-100 flex-wrap">
+            <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-black/10 flex-wrap">
               <div className="flex items-center gap-1 flex-wrap">
                 {focusTabs.filter(tab => tab.show).map(tab => {
                   const active = focusFilter === tab.id;
@@ -2493,17 +2456,17 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                       key={tab.id}
                       type="button"
                       onClick={() => setFocusFilter(f => (tab.id !== 'ALL' && f === tab.id ? 'ALL' : tab.id))}
-                      className={`h-7 px-2.5 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1.5 ${
+                      className={`h-7 px-2.5 rounded-md text-xs font-semibold transition inline-flex items-center gap-1.5 ${
                         active
-                          ? 'bg-gray-900 text-white shadow-2xs'
-                          : 'text-gray-600 hover:text-black hover:bg-gray-100/80'
+                          ? 'bg-black text-white'
+                          : 'text-black/60 hover:text-black hover:bg-neutral-100'
                       }`}
                     >
                       {tab.dotColor && (
                         <span className={`w-1.5 h-1.5 rounded-full ${active ? 'bg-white' : tab.dotColor}`} />
                       )}
                       <span>{tab.label}</span>
-                      <span className={`tabular-nums text-[11px] font-bold ${active ? 'text-gray-300' : 'text-gray-400'}`}>
+                      <span className={`tabular-nums font-mono text-[11px] font-semibold ${active ? 'text-white/75' : 'text-black/40'}`}>
                         {tab.count}
                       </span>
                     </button>
@@ -2516,10 +2479,10 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                   type="button"
                   onClick={() => setOnlyUnreadFilter(v => !v)}
                   aria-pressed={onlyUnreadFilter}
-                  className={`flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-bold transition ${
+                  className={`flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-semibold transition ${
                     onlyUnreadFilter
                       ? 'bg-rose-600 text-white'
-                      : 'bg-rose-50 text-rose-700 hover:bg-rose-100'
+                      : 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100'
                   }`}
                 >
                   <span className={`w-1.5 h-1.5 rounded-full ${onlyUnreadFilter ? 'bg-white' : 'bg-rose-500'}`} />
@@ -2533,36 +2496,22 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
         {/* Chip filter aktif */}
         {activeFilterCount > 0 && (
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-semibold text-gray-400">Filter aktif:</span>
+            <span className="text-xs font-semibold text-black/45">Filter aktif:</span>
             {storeScopeFilter !== 'ALL' && <FilterChip label={`Cabang: ${storeScopeFilter === 'MY_STORE' ? 'saya' : getStoreName(storeScopeFilter)}`} onClear={() => setStoreScopeFilter('ALL')} />}
             {ticketTypeFilter !== 'ALL' && <FilterChip label={`Tipe: ${ticketTypeFilter === 'CUSTOMER' ? 'Pelanggan' : 'Stok'}`} onClear={() => setTicketTypeFilter('ALL')} />}
             {onlyUnreadFilter && <FilterChip label="Chat belum dibalas" onClear={() => setOnlyUnreadFilter(false)} />}
-            {activeBrandFilter !== 'All' && <span className="text-xs text-gray-400">· Brand: {activeBrandFilter} (ubah di bar atas)</span>}
-            <button type="button" onClick={resetFilters} className="text-xs font-semibold text-gray-500 hover:text-black underline underline-offset-2">Reset</button>
+            {activeBrandFilter !== 'All' && <span className="text-xs text-black/45">· Brand: {activeBrandFilter} (ubah di bar atas)</span>}
+            <button type="button" onClick={resetFilters} className="text-xs font-semibold text-black/60 hover:text-black underline underline-offset-2">Reset</button>
           </div>
         )}
       </div>
 
-      {/* Kategori status — hanya List (Papan sudah terpisah lewat kolom) */}
-      {viewMode === 'list' && (
-        <div className="flex gap-2 overflow-x-auto pb-3 no-scrollbar shrink-0 max-md:bg-white max-md:px-3 max-md:pb-2.5">
-          <button onClick={() => setListStatusFilter('All')} className={`h-9 px-4 rounded-full text-sm font-semibold flex-shrink-0 transition-colors border ${listStatusFilter === 'All' ? 'bg-black text-white border-black' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-400'}`}>
-            Semua
-          </button>
-          {columns.map(col => (
-            <button key={col.id} onClick={() => setListStatusFilter(col.id)} className={`h-9 px-4 rounded-full text-sm font-semibold flex-shrink-0 flex items-center gap-2 transition-colors border ${listStatusFilter === col.id ? 'bg-black text-white border-black' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-400'}`}>
-              <col.icon size={14}/> {col.title}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {viewMode === 'kanban' && (
-        <div
-          ref={boardScrollRef}
-          onScroll={handleBoardScroll}
-          className="relative flex gap-3 overflow-x-auto pb-3 custom-scrollbar flex-1 min-h-0 scroll-smooth p-2.5 rounded-2xl bg-slate-100 max-md:gap-0 max-md:p-0 max-md:rounded-none max-md:bg-transparent max-md:snap-x max-md:snap-mandatory max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden"
-        >
+      {/* PAPAN KANBAN */}
+      <div
+        ref={boardScrollRef}
+        onScroll={handleBoardScroll}
+        className="relative flex gap-3 overflow-x-auto pb-3 custom-scrollbar flex-1 min-h-0 scroll-smooth p-2.5 rounded-xl bg-[#F4F4F5] border border-black/10 max-md:gap-0 max-md:p-0 max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:snap-x max-md:snap-mandatory max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden"
+      >
           {columns.map(col => {
             const allColTickets = columnTicketsMap[col.id] || [];
             const quickFilters = COLUMN_QUICK_FILTERS[col.id];
@@ -2581,12 +2530,12 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
               <section
                 key={col.id}
                 aria-label={col.title}
-                className={`${comfortMode ? 'w-[400px]' : 'w-[320px]'} max-md:w-full max-md:snap-start max-md:snap-always shrink-0 flex flex-col rounded-2xl bg-slate-50 border border-slate-200 overflow-hidden max-md:!rounded-none max-md:!border-0 max-md:!bg-transparent`}
+                className={`${comfortMode ? 'w-[400px]' : 'w-[320px]'} max-md:w-full max-md:snap-start max-md:snap-always shrink-0 flex flex-col rounded-xl bg-white/90 border border-black/10 overflow-hidden max-md:!rounded-none max-md:!border-0 max-md:!bg-transparent`}
               >
-                <div className="max-md:hidden px-4 py-3 flex justify-between items-center border-b border-slate-200 bg-white shrink-0">
+                <div className="max-md:hidden px-4 py-3 flex justify-between items-center border-b border-black/10 bg-white shrink-0">
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <col.icon size={comfortMode ? 18 : 15} className="text-gray-400 shrink-0" />
-                    <h2 className={`${comfortMode ? 'text-base' : 'text-sm'} font-bold text-gray-800 truncate`}>
+                    <col.icon size={comfortMode ? 18 : 15} className="text-black/45 shrink-0" />
+                    <h2 className={`${comfortMode ? 'text-base' : 'text-[13px]'} font-semibold text-black truncate`}>
                       {col.title}
                     </h2>
                     <button
@@ -2594,32 +2543,32 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                       onClick={(e) => { e.stopPropagation(); setActiveColumnGuide(ADMIN_COLUMN_GUIDES[col.id] || null); }}
                       aria-label={`Panduan kolom ${col.title}`}
                       title={`Penjelasan fungsi & flow ${col.title}`}
-                      className="p-1 rounded-full text-gray-400 hover:text-amber-600 hover:bg-amber-50 transition shrink-0"
+                      className="p-1 rounded-full text-black/35 hover:text-black hover:bg-neutral-100 transition shrink-0"
                     >
-                      <AlertCircle size={14} />
+                      <AlertCircle size={13} />
                     </button>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     {unreadColCount > 0 && (
-                      <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-rose-500 text-white" title="Chat menunggu balasan">{unreadColCount}</span>
+                      <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-rose-600 text-white" title="Chat menunggu balasan">{unreadColCount}</span>
                     )}
-                    <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">
+                    <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-sm bg-neutral-100 text-black/70 tabular-nums">
                       {!isSearching && colTickets.length > currentLimit ? `${visibleTickets.length}/${allColTickets.length}` : allColTickets.length}
                     </span>
                   </div>
                 </div>
                 <div className="md:hidden px-3 pt-2.5 flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-gray-600 truncate">{col.title}</span>
+                  <span className="text-xs font-bold text-black/65 truncate">{col.title}</span>
                   <button
                     type="button"
                     onClick={(e) => { e.stopPropagation(); setActiveColumnGuide(ADMIN_COLUMN_GUIDES[col.id] || null); }}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-white border border-gray-200 text-[11px] font-bold text-gray-600 hover:text-amber-700"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-white border border-black/15 text-[11px] font-semibold text-black/70 hover:text-black"
                   >
                     <AlertCircle size={12} /> Info Status
                   </button>
                 </div>
                 {quickFilters && (
-                  <div className="px-3 py-2 border-b border-slate-200 bg-white shrink-0 max-md:px-3 max-md:!bg-transparent max-md:!border-0">
+                  <div className="px-3 py-2 border-b border-black/10 bg-white shrink-0 max-md:px-3 max-md:!bg-transparent max-md:!border-0">
                     <ColumnFilterChips
                       comfort={comfortMode}
                       value={activeQuick?.id || 'all'}
@@ -2666,18 +2615,18 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                         tabIndex={0}
                         onClick={() => setProcessTicket(ticket)}
                         onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) setProcessTicket(ticket); }}
-                        className={`relative rounded-2xl border border-l-4 ${h.accentBorder} bg-white cursor-pointer transition hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-black/30 ${
-                          m.chat?.fresh ? 'border-rose-300 ring-1 ring-rose-200' : unreadHandoff ? 'border-amber-300 ring-1 ring-amber-200/70' : 'border-gray-200 hover:border-gray-300'
+                        className={`relative rounded-xl border border-l-[3px] ${h.accentBorder} bg-white cursor-pointer transition hover:border-black/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/30 ${
+                          m.chat?.fresh ? 'border-rose-300 ring-1 ring-rose-200' : unreadHandoff ? 'border-amber-300 ring-1 ring-amber-200/70' : 'border-black/10'
                         } ${activeActionMenuTicketId === ticket.id ? 'z-40 ring-2 ring-black/20' : ''}`}
                       >
                         <div className={`${comfortMode ? 'p-4 space-y-3' : 'p-3.5 space-y-2.5'}`}>
                           {unreadHandoff && (
-                            <div className="flex items-center justify-between gap-1.5 rounded-xl bg-amber-50 border border-amber-200 px-2.5 py-1 text-[11px] font-bold text-amber-900">
+                            <div className="flex items-center justify-between gap-1.5 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1 text-[11px] font-semibold text-amber-900">
                               <span className="flex items-center gap-1 min-w-0">
                                 <Bell size={11} className="text-amber-600 shrink-0" />
                                 <span className="truncate">BARU{ticket.lastHandoffNote ? `: ${ticket.lastHandoffNote}` : ''}</span>
                               </span>
-                              {ticket.lastHandoffAt && <span className="text-[10px] text-amber-700 shrink-0">{formatHandoffAgo(ticket.lastHandoffAt)}</span>}
+                              {ticket.lastHandoffAt && <span className="text-[10px] font-mono text-amber-700 shrink-0">{formatHandoffAgo(ticket.lastHandoffAt)}</span>}
                             </div>
                           )}
 
@@ -2686,9 +2635,9 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                             <button
                               type="button"
                               onClick={(e) => { e.stopPropagation(); m.chat!.onClick(); }}
-                              className={`w-full flex items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-left transition border ${m.chat.fresh ? 'bg-rose-50 border-rose-200 hover:bg-rose-100 text-rose-700' : 'bg-amber-50 border-amber-200 hover:bg-amber-100 text-amber-800'}`}
+                              className={`w-full flex items-center justify-between gap-2 rounded-lg px-3 py-1.5 text-left transition border ${m.chat.fresh ? 'bg-rose-50 border-rose-200 hover:bg-rose-100 text-rose-700' : 'bg-amber-50 border-amber-200 hover:bg-amber-100 text-amber-800'}`}
                             >
-                              <span className="flex items-center gap-1.5 min-w-0 text-xs font-bold">
+                              <span className="flex items-center gap-1.5 min-w-0 text-xs font-semibold">
                                 <MessageSquare size={13} className="shrink-0" />
                                 <span className="truncate">{m.chat.fresh ? 'Chat baru:' : 'Belum dibalas:'} {m.chat.text || 'Pesan pelanggan'}</span>
                               </span>
@@ -2698,19 +2647,19 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
 
                           {/* Tier 1: Pemicu Bola / Status + Umur + Menu */}
                           <div className="flex items-center justify-between gap-2">
-                            <span className={`inline-flex items-center gap-1.5 min-w-0 px-2 py-0.5 rounded-full border ${comfortMode ? 'text-xs' : 'text-[11px]'} font-bold truncate ${badgeToneCls(h.badgeTone)}`}>
+                            <span className={`inline-flex items-center gap-1.5 min-w-0 px-2 py-0.5 rounded-sm border ${comfortMode ? 'text-xs' : 'text-[11px]'} font-semibold truncate ${badgeToneCls(h.badgeTone)}`}>
                               {(h.justUpdatedFromOther || unreadHandoff) && <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0" />}
                               <span className="truncate">{h.badgeLabel}</span>
                             </span>
                             <span className="flex items-center gap-1 shrink-0">
-                              <span className="text-[11px] text-gray-400 font-medium" title={getFullDate(ticket.createdAt)}>{getTimeElapsed(ticket.createdAt)}</span>
+                              <span className="text-[11px] font-mono text-black/45 tabular-nums" title={getFullDate(ticket.createdAt)}>{getTimeElapsed(ticket.createdAt)}</span>
                               <button
                                 type="button"
                                 data-action-menu
                                 onClick={(e) => { e.preventDefault(); e.stopPropagation(); openCardMenu(e, ticket, m.menuSections); }}
                                 aria-label="Menu pintas"
                                 aria-haspopup="menu"
-                                className={`w-7 h-7 max-md:w-9 max-md:h-9 -mr-1 rounded-lg flex items-center justify-center transition ${activeActionMenuTicketId === ticket.id ? 'bg-black text-white' : 'text-gray-400 hover:bg-gray-100 hover:text-black'}`}
+                                className={`w-7 h-7 max-md:w-9 max-md:h-9 -mr-1 rounded-lg flex items-center justify-center transition ${activeActionMenuTicketId === ticket.id ? 'bg-black text-white' : 'text-black/40 hover:bg-neutral-100 hover:text-black'}`}
                               >
                                 <MoreVertical size={15} />
                               </button>
@@ -2719,28 +2668,28 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
 
                           {/* Tier 2: Produk + Pelanggan · Toko · #ID */}
                           <div className="select-text">
-                            <h3 className={`font-bold text-gray-900 truncate leading-snug ${comfortMode ? 'text-base' : 'text-sm'} max-md:text-[15px]`}>
+                            <h3 className={`font-semibold text-black truncate leading-snug ${comfortMode ? 'text-base' : 'text-sm'} max-md:text-[15px]`}>
                               {ticket.productName}
                             </h3>
-                            <p className={`${comfortMode ? 'text-xs' : 'text-[11px]'} text-gray-500 truncate mt-0.5`}>
-                              <span className="font-medium text-gray-700">{ticket.userName || 'Walk-In'}</span>
+                            <p className={`${comfortMode ? 'text-xs' : 'text-[11px]'} text-black/50 truncate mt-0.5`}>
+                              <span className="font-medium text-black/75">{ticket.userName || 'Walk-In'}</span>
                               <span> · {getStoreName(ticket.location || ticket.originStore)}</span>
-                              <span className="font-mono text-gray-400"> · #{ticket.id.slice(0, 10)}</span>
+                              <span className="font-mono text-black/40"> · #{ticket.id.slice(0, 10)}</span>
                             </p>
                           </div>
 
                           {/* Penanda kritis maksimal 2 agar kartu tetap lega */}
                           {(m.isVoid || m.isPartDiscontinued || (!m.isVoid && m.isCancelled) || m.customMark || m.chips.length > 0) && (
                             <div className="flex items-center gap-1.5 flex-wrap">
-                              {m.isVoid && <span className="inline-flex items-center h-5 px-1.5 rounded bg-slate-900 text-white text-[10px] font-bold tracking-wider">VOID</span>}
-                              {m.isPartDiscontinued && <span className="inline-flex items-center h-5 px-1.5 rounded bg-rose-600 text-white text-[10px] font-bold tracking-wider">DISCONT</span>}
+                              {m.isVoid && <span className="inline-flex items-center h-5 px-1.5 rounded-sm bg-black text-white text-[10px] font-mono font-bold tracking-wider">VOID</span>}
+                              {m.isPartDiscontinued && <span className="inline-flex items-center h-5 px-1.5 rounded-sm bg-rose-600 text-white text-[10px] font-mono font-bold tracking-wider">DISCONT</span>}
                               {!m.isVoid && m.isCancelled && (
-                                <span className="inline-flex items-center h-5 px-1.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">
+                                <span className="inline-flex items-center h-5 px-1.5 rounded-sm bg-rose-50 border border-rose-200 text-rose-700 text-[10px] font-mono font-bold">
                                   {ticket.status === 'Cancel Perbaikan' ? 'COPOT PART' : 'BATAL'}
                                 </span>
                               )}
                               {m.customMark && (
-                                <span className={`inline-flex items-center h-5 px-2 rounded-md text-[10px] font-bold border ${MARK_COLORS[m.customMark.color] || MARK_COLORS.gray}`}>
+                                <span className={`inline-flex items-center h-5 px-2 rounded-sm text-[10px] font-semibold border ${MARK_COLORS[m.customMark.color] || MARK_COLORS.gray}`}>
                                   {m.customMark.name}
                                 </span>
                               )}
@@ -2749,28 +2698,28 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                           )}
 
                           {/* Tier 3: Biaya / PIC · SLA + 1 Tombol "Proses" */}
-                          <div className="pt-2.5 border-t border-gray-100 flex items-center justify-between gap-2">
-                            <div className="min-w-0 text-[11px] text-gray-500 space-y-0.5">
+                          <div className="pt-2.5 border-t border-black/5 flex items-center justify-between gap-2">
+                            <div className="min-w-0 text-[11px] text-black/50 space-y-0.5 tabular-nums">
                               {ticket.totalCost > 0 ? (
-                                <p className="font-bold text-gray-800 truncate">Rp {Number(ticket.totalCost).toLocaleString('id-ID')}</p>
+                                <p className="font-semibold text-black truncate">Rp {Number(ticket.totalCost).toLocaleString('id-ID')}</p>
                               ) : ticket.agentEmail ? (
-                                <p className="truncate"><span className="text-gray-400">Tech</span> <span className="font-semibold text-gray-700">{ticket.agentName || ticket.agentEmail.split('@')[0]}</span></p>
+                                <p className="truncate"><span className="text-black/40">Tech</span> <span className="font-semibold text-black/75">{ticket.agentName || ticket.agentEmail.split('@')[0]}</span></p>
                               ) : null}
                               {(sla.total || sla.tech) && (
-                                <p className="truncate" title="Total umur tiket · waktu di teknisi">
-                                  {sla.total && <span className={sla.totalClass.includes('red') ? 'text-rose-600 font-bold' : sla.totalClass.includes('amber') ? 'text-amber-600 font-semibold' : ''}>Total {sla.total}</span>}
-                                  {sla.tech && <span className={sla.techClass.includes('red') ? 'text-rose-600 font-bold' : sla.techClass.includes('amber') ? 'text-amber-600 font-semibold' : ''}>{sla.total ? ' · ' : ''}Tech {sla.tech}</span>}
+                                <p className="truncate font-mono text-[10px]" title="Total umur tiket · waktu di teknisi">
+                                  {sla.total && <span className={sla.totalClass.includes('red') ? 'text-rose-600 font-bold' : sla.totalClass.includes('amber') ? 'text-amber-700 font-semibold' : ''}>Total {sla.total}</span>}
+                                  {sla.tech && <span className={sla.techClass.includes('red') ? 'text-rose-600 font-bold' : sla.techClass.includes('amber') ? 'text-amber-700 font-semibold' : ''}>{sla.total ? ' · ' : ''}Tech {sla.tech}</span>}
                                 </p>
                               )}
                             </div>
                             <button
                               type="button"
                               onClick={(e) => { e.stopPropagation(); setProcessTicket(ticket); }}
-                              className={`shrink-0 flex items-center gap-1 rounded-xl font-bold transition active:scale-95 ${
+                              className={`shrink-0 flex items-center gap-1 rounded-lg font-semibold transition active:scale-95 ${
                                 ctaStrong
-                                  ? 'bg-gray-900 hover:bg-black text-white shadow-xs'
-                                  : 'bg-white border border-gray-300 hover:border-black text-gray-800'
-                              } ${comfortMode ? 'h-10 px-4 text-xs sm:text-sm' : 'h-8 px-3.5 text-xs'}`}
+                                  ? 'bg-black hover:bg-neutral-800 text-white'
+                                  : 'bg-white border border-black/15 hover:border-black text-black'
+                              } ${comfortMode ? 'h-10 px-4 text-xs sm:text-sm' : 'h-8 px-3 text-xs'}`}
                             >
                               <span>Proses</span>
                               <ChevronRight size={13} />
@@ -2786,9 +2735,9 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                       <button
                         type="button"
                         onClick={() => setColumnCardLimits(prev => ({ ...prev, [col.id]: (prev[col.id] || INITIAL_COL_LIMIT) + 10 }))}
-                        className="w-full h-10 rounded-xl bg-white hover:bg-gray-50 text-gray-700 border border-gray-200 text-sm font-semibold transition"
+                        className="w-full h-10 rounded-lg bg-white hover:border-black text-black border border-black/15 text-xs font-semibold transition"
                       >
-                        Tampilkan 10 lagi <span className="text-gray-400 font-normal">({remainingCount} tersisa)</span>
+                        Tampilkan 10 lagi <span className="text-black/45 font-normal">({remainingCount} tersisa)</span>
                       </button>
                     </div>
                   )}
@@ -2797,91 +2746,15 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
             );
           })}
         </div>
-      )}
 
-      {viewMode === 'list' && (
-        <div className="bg-white border border-gray-200 rounded-2xl max-md:rounded-none max-md:border-x-0 max-md:border-b-0 flex-1 min-h-0 overflow-hidden flex flex-col">
-          <div className="hidden md:grid grid-cols-12 gap-4 px-4 py-3 bg-gray-50 border-b border-gray-100 text-xs font-semibold text-gray-500">
-            <div className="col-span-3">Tiket & pelanggan</div>
-            <div className="col-span-3">Perangkat & keluhan</div>
-            <div className="col-span-2">Dibuat</div>
-            <div className="col-span-2">Status</div>
-            <div className="col-span-2 text-right">Aksi</div>
-          </div>
-          <div className="flex-1 overflow-y-auto custom-scrollbar max-md:pb-20">
-            {listTickets.length === 0 && (
-              <div className="text-center py-16 text-sm text-gray-400">
-                Tidak ada tiket yang cocok.
-                {activeFilterCount > 0 && <button type="button" onClick={resetFilters} className="ml-2 font-semibold text-gray-600 underline underline-offset-2 hover:text-black">Reset filter</button>}
-              </div>
-            )}
-            {listTickets.slice(0, listLimit).map(ticket => {
-              const m = getCardModel(ticket);
-              const created = getShortDateTime(ticket.createdAt);
-              const isInternal = ticket.ticketType === 'INTERNAL_STOCK_REPAIR';
-              return (
-                <div
-                  key={ticket.id}
-                  onClick={() => setProcessTicket(ticket)}
-                  className="grid grid-cols-1 md:grid-cols-12 gap-2 md:gap-4 px-4 py-3.5 border-b border-gray-100 md:items-center hover:bg-gray-50 transition cursor-pointer"
-                >
-                  <div className="md:col-span-3 min-w-0 select-text">
-                    <p className="text-sm font-semibold text-gray-900 truncate">{isInternal ? (ticket.snReference?.sn || ticket.serialNumber || 'SN Internal') : (ticket.userName || 'Pelanggan')}</p>
-                    <p className="text-xs text-gray-400 font-mono truncate">#{ticket.id.slice(0, 14)}{ticket.invoiceNumber ? ` · ${ticket.invoiceNumber}` : ''}</p>
-                    {!isInternal && ticket.phone && <p className="text-xs text-gray-500">{ticket.phone}</p>}
-                  </div>
-                  <div className="md:col-span-3 min-w-0">
-                    <p className="text-sm font-medium text-gray-800 truncate">{ticket.productName}</p>
-                    <p className="text-xs text-gray-500 line-clamp-1 mt-0.5">{ticket.issueSummary}</p>
-                    <p className="text-xs text-gray-400 truncate mt-0.5">{getStoreName(ticket.location || ticket.originStore)}{ticket.mark && getMark(ticket.mark) ? ` · ${getMark(ticket.mark)?.name}` : ''}{ticket.unitOrigin === 'LN' ? ' · LN' : ''}</p>
-                  </div>
-                  <div className="md:col-span-2 text-xs text-gray-500">
-                    <p className="font-medium text-gray-700">{created.date}</p>
-                    <p className="text-gray-400">{created.time} WIB · {getTimeElapsed(ticket.createdAt)}</p>
-                  </div>
-                  <div className="md:col-span-2 space-y-1.5">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-700"><span className={`w-2 h-2 rounded-full ${m.dot}`} />{statusLabel(ticket)}</span>
-                      {m.isVoid && <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-900 text-white text-[10px] font-bold tracking-wider">VOID</span>}
-                      {m.isPartDiscontinued && <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-bold tracking-wider">DISCONTINUED</span>}
-                      {!m.isVoid && m.isCancelled && <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold">{ticket.status === 'Cancel Perbaikan' ? 'COPOT PART' : 'BATAL'}</span>}
-                    </div>
-                    {m.chips.length > 0 && <div className="flex flex-wrap gap-1">{m.chips.slice(0, 3).map((c, i) => <Chip key={i} tone={c.tone}>{c.text}</Chip>)}</div>}
-                  </div>
-                  <div className="md:col-span-2 flex items-center justify-end gap-1.5">
-                    <button
-                      type="button"
-                      onClick={(e) => { e.stopPropagation(); setProcessTicket(ticket); }}
-                      className={`h-9 px-3.5 rounded-xl text-xs font-bold flex items-center gap-1 transition active:scale-95 max-md:h-10 ${m.handoff.actionNeeded ? 'bg-gray-900 hover:bg-black text-white' : 'bg-white border border-gray-300 hover:border-black text-gray-800'}`}
-                    >
-                      <span>Proses</span>
-                      <ChevronRight size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      data-action-menu
-                      onClick={(e) => { e.preventDefault(); e.stopPropagation(); openCardMenu(e, ticket, m.menuSections); }}
-                      aria-label="Semua aksi tiket"
-                      className={`w-9 h-9 rounded-lg flex items-center justify-center transition ${activeActionMenuTicketId === ticket.id ? 'bg-black text-white' : 'text-gray-400 hover:bg-gray-100 hover:text-black'}`}
-                    >
-                      <MoreVertical size={16} />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-            {listTickets.length > listLimit && (
-              <div className="p-4 text-center">
-                <button type="button" onClick={() => setListLimit(l => l + 10)} className="h-10 px-5 rounded-xl border border-gray-200 text-sm font-semibold text-gray-700 hover:bg-gray-50">
-                  Tampilkan 10 lagi <span className="text-gray-400 font-normal">({listTickets.length - listLimit} tersisa)</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-        </>
-      )}
+      <TicketByDateModal
+        isOpen={byDateModalOpen}
+        onClose={() => setByDateModalOpen(false)}
+        tickets={baseScopedTickets}
+        getStoreName={getStoreName}
+        onSelectTicket={(ticket) => setProcessTicket(ticket)}
+        onOpenChat={(ticket) => setQuickChatTicket(ticket)}
+      />
 
       {duplicateModalOpen && (
         <DuplicateTicketsModal

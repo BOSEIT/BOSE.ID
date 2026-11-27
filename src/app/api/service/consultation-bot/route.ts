@@ -3,10 +3,12 @@ import admin from 'firebase-admin';
 import { dbAdmin } from '@/lib/firebaseAdmin';
 import { authorizeTicketRequest } from '@/lib/serviceTicketAuth';
 import { sameCustomer, sameUnit } from '@/lib/ticketMerge';
+import { sendPushToAfterSales } from '@/lib/pushNotify';
 import {
   buildConsultationFollowUpReply,
   buildInitialConsultationReply,
 } from '@/lib/bot/consultationEngine';
+import { runServiceAiReply, type AiChatHistoryItem } from '@/lib/bot/serviceAiAgent';
 
 const FACTUAL_SELF_SERVICE_INTENTS = new Set([
   'status_check',
@@ -15,8 +17,17 @@ const FACTUAL_SELF_SERVICE_INTENTS = new Set([
   'shipping_confirm',
   'sla_eta',
   'accessories_to_send',
-  'approval_ui_issue',
   'thanks',
+]);
+
+const HANDOVER_STAGE_STATUSES = new Set([
+  'Completed',
+  'Ready to Pickup',
+  'Ready to Ship',
+  'Shipped to Store',
+  'Arrived at Store',
+  'Shipped to Customer',
+  'Cancelled - Pending Payment',
 ]);
 
 function toMs(ts: any): number {
@@ -84,6 +95,12 @@ export async function POST(request: Request) {
     // Jika staf manusia baru saja membalas (< 30 menit lalu), biarkan staf melanjutkan langsung tanpa disela bot
     if (humanActiveRecently) {
       await ticketRef.update({ needsHumanReply: true, unreadAdmin: true, waitingReply: true, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+      sendPushToAfterSales({
+        title: `Chat Lanjutan · #${ticketId.slice(0, 10)}`,
+        body: `${ticket.userName || 'Pelanggan'} (${ticket.productName || 'Unit'}): ${String(body.message || 'Pesan baru').slice(0, 90)}`,
+        url: `/admin9726/service?chatTicketId=${encodeURIComponent(ticketId)}`,
+        tag: `ticket-chat-${ticketId}`,
+      }).catch(() => {});
       return NextResponse.json({ ok: true, skipped: 'human_active_recently' });
     }
 
@@ -145,15 +162,94 @@ export async function POST(request: Request) {
       siblingActiveTicket,
     };
 
-    const botReply =
-      mode === 'initial'
-        ? buildInitialConsultationReply(ctx)
-        : buildConsultationFollowUpReply(String(body.message || ''), ctx);
+    const userMessage = String(body.message || '').trim();
+    let botReply = buildInitialConsultationReply(ctx);
 
-    // Di luar tahap Consultation (atau bila staf sudah pernah ambil alih), bot HANYA membalas pertanyaan faktual
-    // (cek status, alamat, resi, SLA, garansi, pembayaran) — tidak menimpa chat dengan fallback generik.
-    const isFreshConsultation = ticket.status === 'Consultation' && !hasHumanAdminReply;
-    if (mode === 'reply' && !isFreshConsultation && !FACTUAL_SELF_SERVICE_INTENTS.has(botReply.intent)) {
+    if (mode === 'reply') {
+      const history: AiChatHistoryItem[] = msgSnap.docs
+        .map(d => d.data())
+        .filter(m => typeof m.text === 'string' && m.text.trim())
+        .slice(-10)
+        .map(m => ({
+          sender: m.isSystem ? 'system' : m.isBot || m.senderId === 'bot' ? 'bot' : m.isAdmin ? 'admin' : 'customer',
+          text: String(m.text).trim(),
+        }));
+
+      let customPlaybookNote = '';
+      try {
+        const pbSnap = await dbAdmin.collection('settings').doc('service_ai_playbook').get();
+        if (pbSnap.exists) {
+          customPlaybookNote = String(pbSnap.data()?.notes || '').trim();
+        }
+      } catch {
+        // Optional Firestore playbook override
+      }
+
+      const aiReply = await runServiceAiReply(userMessage, {
+        ...ctx,
+        ticketId,
+        isExchange: Boolean(ticket.isExchange),
+        isWarranty: Boolean(ticket.isWarranty),
+        paymentPreference: ticket.paymentPreference || '',
+        locationName: ticket.location || ticket.originStore || '',
+        history,
+        customPlaybookNote,
+      });
+
+      botReply = aiReply || buildConsultationFollowUpReply(userMessage, ctx);
+    }
+
+    const notifyAfterSales = () => {
+      sendPushToAfterSales({
+        title: `Perlu Balasan After Sales · #${ticketId.slice(0, 10)}`,
+        body: `${ticket.userName || 'Pelanggan'} (${ticket.productName || 'Unit'}): ${userMessage.slice(0, 100) || 'Butuh penanganan staf'}`,
+        url: `/admin9726/service?chatTicketId=${encodeURIComponent(ticketId)}`,
+        tag: `ticket-chat-${ticketId}`,
+      }).catch(() => {});
+    };
+
+    // Di tahap serah-terima / tukar unit / setelah ada campur tangan admin:
+    // Bot hanya mengirim balasan langsung kalau intent benar-benar faktual (mis. cek status) DAN bukan eskalasi.
+    // Bila perlu After Sales (seperti alamat kirim balik atau konfirmasi ambil unit di GI), diam/tandai & kirim Push Notif.
+    const isFreshConsultation = ticket.status === 'Consultation' && !hasHumanAdminReply && !ticket.isExchange;
+    const isHandoverOrExchange = HANDOVER_STAGE_STATUSES.has(String(ticket.status || '')) || Boolean(ticket.isExchange);
+    const shouldSkipChatWall =
+      mode === 'reply' &&
+      ((!isFreshConsultation && !FACTUAL_SELF_SERVICE_INTENTS.has(botReply.intent)) ||
+        (isHandoverOrExchange && botReply.escalateToHuman));
+
+    if (shouldSkipChatWall) {
+      // Kalau di fase serah-terima customer belum pernah dapat konfirmasi eskalasi dari bot tepat sebelum pesan ini,
+      // boleh kirim sekali saja konfirmasi singkat jika belum ada bot eskalasi beruntun; kalau sudah, langsung hening + notif.
+      const lastBotDoc = [...msgSnap.docs].reverse().find(d => d.data().isBot === true)?.data();
+      const alreadyEscalatedRecently = lastBotDoc?.intent === 'escalate_human';
+
+      if (isHandoverOrExchange && !alreadyEscalatedRecently && botReply.text) {
+        const botName = ticket.brand === 'Breville' ? 'Asisten Breville Care' : 'Asisten Bose Service';
+        const now = admin.firestore.FieldValue.serverTimestamp();
+        await ticketRef.collection('messages').add({
+          text: botReply.text,
+          senderId: 'bot',
+          senderName: botName,
+          isAdmin: true,
+          isBot: true,
+          isSystem: false,
+          intent: 'escalate_human',
+          createdAt: now,
+        });
+        await ticketRef.update({
+          lastMessage: botReply.text.slice(0, 300),
+          lastMessageSender: 'bot',
+          botLastIntent: 'escalate_human',
+          needsHumanReply: true,
+          unreadAdmin: true,
+          waitingReply: true,
+          updatedAt: now,
+        });
+        notifyAfterSales();
+        return NextResponse.json({ ok: true, intent: 'escalate_human', escalateToHuman: true, ai: true });
+      }
+
       await ticketRef.update({
         needsHumanReply: true,
         unreadAdmin: true,
@@ -161,6 +257,7 @@ export async function POST(request: Request) {
         botLastIntent: botReply.intent,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       });
+      notifyAfterSales();
       return NextResponse.json({ ok: true, skipped: 'needs_human_only', intent: botReply.intent });
     }
 
@@ -195,6 +292,9 @@ export async function POST(request: Request) {
     };
 
     await ticketRef.update(metaPatch);
+    if (botReply.escalateToHuman) {
+      notifyAfterSales();
+    }
 
     return NextResponse.json({
       ok: true,
