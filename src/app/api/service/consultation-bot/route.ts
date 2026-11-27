@@ -4,14 +4,17 @@ import { dbAdmin } from '@/lib/firebaseAdmin';
 import { authorizeTicketRequest } from '@/lib/serviceTicketAuth';
 import { sameCustomer, sameUnit } from '@/lib/ticketMerge';
 import { sendPushToAfterSales } from '@/lib/pushNotify';
+import { billedTotal } from '@/lib/serviceBilling';
 import {
   buildConsultationFollowUpReply,
   buildInitialConsultationReply,
 } from '@/lib/bot/consultationEngine';
-import { runServiceAiReply, type AiChatHistoryItem } from '@/lib/bot/serviceAiAgent';
+import { runServiceAiReply, type AiChatHistoryItem, type SanitizedCostItem } from '@/lib/bot/serviceAiAgent';
 
 const FACTUAL_SELF_SERVICE_INTENTS = new Set([
   'status_check',
+  'cost_detail',
+  'diagnosis_detail',
   'location_dropoff',
   'shipping_confirm',
   'service_eligibility',
@@ -34,10 +37,11 @@ const HANDOVER_STAGE_STATUSES = new Set([
   'Cancelled - Pending Payment',
 ]);
 
-function toMs(ts: any): number {
-  if (!ts) return 0;
-  if (typeof ts?.toMillis === 'function') return ts.toMillis();
-  if (typeof ts?._seconds === 'number') return ts._seconds * 1000;
+function toMs(ts: unknown): number {
+  if (!ts || typeof ts !== 'object') return 0;
+  const obj = ts as { toMillis?: () => number; _seconds?: number };
+  if (typeof obj.toMillis === 'function') return obj.toMillis();
+  if (typeof obj._seconds === 'number') return obj._seconds * 1000;
   return 0;
 }
 
@@ -80,9 +84,24 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, skipped: 'ticket_finished' });
     }
 
-    // Jika customer sudah menekan "Minta Staf Balas", bot berhenti membalas agar tidak mengganggu antrean manusia
+    // Jika customer menekan "Minta Staf Balas", tahan bot sementara agar staf manusia sempat membalas.
+    // Namun agar bisa kembali ke AI: jika sudah > 2 jam atau staf sempat update tiket/biaya setelah permintaan staf,
+    // AI otomatis aktif kembali untuk membantu pertanyaan customer berikutnya.
+    let autoResumedFromHumanRequest = false;
     if (ticket.humanRequested === true) {
-      return NextResponse.json({ ok: true, skipped: 'human_requested' });
+      const reqMs = toMs(ticket.humanRequestedAt) || toMs(ticket.updatedAt);
+      const staleWait = reqMs > 0 && Date.now() - reqMs > 2 * 60 * 60 * 1000;
+      const updatedAfterReq = reqMs > 0 && (toMs(ticket.costSubmittedAt) > reqMs || toMs(ticket.answeredAt) > reqMs);
+      if (!staleWait && !updatedAfterReq) {
+        sendPushToAfterSales({
+          title: `Menunggu Balasan Staf · #${ticketId.slice(0, 10)}`,
+          body: `${ticket.userName || 'Pelanggan'} (${ticket.productName || 'Unit'}): ${String(body.message || 'Menunggu balasan After Sales').slice(0, 90)}`,
+          url: `/admin9726/service?chatTicketId=${encodeURIComponent(ticketId)}`,
+          tag: `ticket-chat-${ticketId}`,
+        }).catch(() => {});
+        return NextResponse.json({ ok: true, skipped: 'human_requested' });
+      }
+      autoResumedFromHumanRequest = true;
     }
 
     const msgSnap = await ticketRef.collection('messages').orderBy('createdAt', 'asc').get();
@@ -94,9 +113,9 @@ export async function POST(request: Request) {
     const lastHumanMs = hasHumanAdminReply
       ? toMs(humanAdminMsgs[humanAdminMsgs.length - 1].data().createdAt)
       : 0;
-    const humanActiveRecently = lastHumanMs > 0 && Date.now() - lastHumanMs < 30 * 60 * 1000;
+    const humanActiveRecently = lastHumanMs > 0 && Date.now() - lastHumanMs < 10 * 60 * 1000;
 
-    // Jika staf manusia baru saja membalas (< 30 menit lalu), biarkan staf melanjutkan langsung tanpa disela bot
+    // Jika staf manusia baru saja membalas (< 10 menit lalu), biarkan staf melanjutkan langsung tanpa disela AI
     if (humanActiveRecently) {
       await ticketRef.update({ needsHumanReply: true, unreadAdmin: true, waitingReply: true, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
       sendPushToAfterSales({
@@ -132,15 +151,15 @@ export async function POST(request: Request) {
       }
       if (queries.length > 0) {
         const snaps = await Promise.all(queries);
-        const candidates = new Map<string, any>();
+        const candidates = new Map<string, Record<string, unknown> & { id: string; status?: string; mergedIntoTicketId?: string; dropOffStoreName?: string; location?: string }>();
         snaps.forEach(s => s.docs.forEach(d => candidates.set(d.id, { id: d.id, ...d.data() })));
         for (const cand of candidates.values()) {
           if (cand.id === ticketId || cand.mergedIntoTicketId) continue;
-          if (['Consultation', 'Closed', 'Cancelled', 'Void'].includes(cand.status)) continue;
+          if (['Consultation', 'Closed', 'Cancelled', 'Void'].includes(String(cand.status || ''))) continue;
           if (sameCustomer(ticket, cand) && sameUnit(ticket, cand)) {
             siblingActiveTicket = {
               id: cand.id,
-              status: cand.status,
+              status: String(cand.status || ''),
               dropOffStoreName: cand.dropOffStoreName || cand.location || '',
             };
             break;
@@ -148,6 +167,23 @@ export async function POST(request: Request) {
         }
       }
     }
+
+    const effectiveCost = billedTotal(ticket);
+    const sanitizedCostItems: SanitizedCostItem[] = Array.isArray(ticket.costDetails)
+      ? ticket.costDetails
+          .filter((it): it is Record<string, unknown> => Boolean(it && typeof it === 'object' && 'name' in it && (it as { name?: unknown }).name))
+          .map((it) => ({
+            name: String(it.name),
+            price: Number(it.price || 0),
+            qty: Math.max(1, Number(it.qty || 1)),
+            ...(it.isFree ? { isFree: true } : {}),
+          }))
+      : [];
+    const neededParts: string[] = Array.isArray(ticket.partApproval?.items)
+      ? (ticket.partApproval.items as Array<{ name?: unknown }>).map(p => String(p?.name || '')).filter(Boolean)
+      : Array.isArray(ticket.neededSpareparts)
+      ? (ticket.neededSpareparts as Array<{ name?: unknown } | string>).map(p => String(typeof p === 'string' ? p : p?.name || '')).filter(Boolean)
+      : [];
 
     const ctx = {
       brand: ticket.brand,
@@ -157,7 +193,7 @@ export async function POST(request: Request) {
       userName: ticket.userName,
       status: ticket.status,
       costStatus: ticket.costStatus,
-      totalCost: ticket.totalCost,
+      totalCost: effectiveCost,
       paymentStatus: ticket.paymentStatus,
       paymentConfirmed: ticket.paymentConfirmed,
       hasShippingProof: Boolean(ticket.shippingProofUrl),
@@ -168,6 +204,7 @@ export async function POST(request: Request) {
 
     const userMessage = String(body.message || '').trim();
     let botReply = buildInitialConsultationReply(ctx);
+    let answeredByAi = false;
 
     if (mode === 'reply') {
       const history: AiChatHistoryItem[] = msgSnap.docs
@@ -180,10 +217,14 @@ export async function POST(request: Request) {
         }));
 
       let customPlaybookNote = '';
+      let learnedRules: string[] = [];
       try {
         const pbSnap = await dbAdmin.collection('settings').doc('service_ai_playbook').get();
         if (pbSnap.exists) {
           customPlaybookNote = String(pbSnap.data()?.notes || '').trim();
+          if (Array.isArray(pbSnap.data()?.learnedRules)) {
+            learnedRules = pbSnap.data()!.learnedRules.map((r: unknown) => String(r)).filter(Boolean);
+          }
         }
       } catch {
         // Optional Firestore playbook override
@@ -196,11 +237,25 @@ export async function POST(request: Request) {
         isWarranty: Boolean(ticket.isWarranty),
         paymentPreference: ticket.paymentPreference || '',
         locationName: ticket.location || ticket.originStore || '',
+        effectiveCost,
+        costDiscount: Number(ticket.costDiscount || 0),
+        cancelFee: Number(ticket.cancelFee || 0),
+        costItems: sanitizedCostItems,
+        techNotes: String(ticket.techNotes || '').trim() || undefined,
+        neededSpareparts: neededParts,
+        rejectionReason: String(ticket.rejectionReason || '').trim() || undefined,
+        scheduledShipDate: String(ticket.scheduledShipDate || '').trim() || undefined,
         history,
         customPlaybookNote,
+        learnedRules,
       });
 
-      botReply = aiReply || buildConsultationFollowUpReply(userMessage, ctx);
+      if (aiReply) {
+        answeredByAi = true;
+        botReply = aiReply;
+      } else {
+        botReply = buildConsultationFollowUpReply(userMessage, ctx);
+      }
     }
 
     const notifyAfterSales = () => {
@@ -213,14 +268,16 @@ export async function POST(request: Request) {
     };
 
     // Di tahap serah-terima / tukar unit / setelah ada campur tangan admin:
-    // Bot hanya mengirim balasan langsung kalau intent benar-benar faktual (mis. cek status) DAN bukan eskalasi.
-    // Bila perlu After Sales (seperti alamat kirim balik atau konfirmasi ambil unit di GI), diam/tandai & kirim Push Notif.
+    // - Bila memakai AI dan AI menilai faktual (escalateToHuman=false), izinkan menjawab (sambil unreadAdmin tetap menyala).
+    // - Bila AI/bot menilai butuh After Sales (escalateToHuman=true) atau fallback di luar intent faktual, tahan agar tidak spam & kirim Push Notif.
     const isFreshConsultation = ticket.status === 'Consultation' && !hasHumanAdminReply && !ticket.isExchange;
     const isHandoverOrExchange = HANDOVER_STAGE_STATUSES.has(String(ticket.status || '')) || Boolean(ticket.isExchange);
     const shouldSkipChatWall =
       mode === 'reply' &&
-      ((!isFreshConsultation && !FACTUAL_SELF_SERVICE_INTENTS.has(botReply.intent)) ||
-        (isHandoverOrExchange && botReply.escalateToHuman));
+      (answeredByAi
+        ? !isFreshConsultation && botReply.escalateToHuman
+        : (!isFreshConsultation && !FACTUAL_SELF_SERVICE_INTENTS.has(botReply.intent)) ||
+          (isHandoverOrExchange && botReply.escalateToHuman));
 
     if (shouldSkipChatWall) {
       // Kalau di fase serah-terima customer belum pernah dapat konfirmasi eskalasi dari bot tepat sebelum pesan ini,
@@ -248,6 +305,7 @@ export async function POST(request: Request) {
           needsHumanReply: true,
           unreadAdmin: true,
           waitingReply: true,
+          ...(autoResumedFromHumanRequest ? { humanRequested: false, humanRequestReason: null, humanRequestedAt: null } : {}),
           updatedAt: now,
         });
         notifyAfterSales();
@@ -258,6 +316,7 @@ export async function POST(request: Request) {
         needsHumanReply: true,
         unreadAdmin: true,
         waitingReply: true,
+        ...(autoResumedFromHumanRequest ? { humanRequested: false, humanRequestReason: null, humanRequestedAt: null } : {}),
         botLastIntent: botReply.intent,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       });
@@ -292,6 +351,7 @@ export async function POST(request: Request) {
       unreadAdmin: true,
       waitingReply: botReply.escalateToHuman,
       needsHumanReply: botReply.escalateToHuman,
+      ...(autoResumedFromHumanRequest ? { humanRequested: false, humanRequestReason: null, humanRequestedAt: null } : {}),
       ...(siblingActiveTicket ? { duplicateHintTicketId: siblingActiveTicket.id } : {}),
     };
 

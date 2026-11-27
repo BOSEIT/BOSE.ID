@@ -3,15 +3,15 @@ import { buildLiveAppDataForAi } from './appCatalogKnowledge';
 
 /**
  * Playbook fungsional aplikasi + SOP resmi Bose & Breville Service Center Indonesia.
- * AI membaca data LIVE aplikasi (daftar seluruh store, katalog produk, & sparepart aman-publik)
- * serta status & histori chat tiket agar jawaban faktual dan akurat.
+ * AI membaca data LIVE aplikasi (daftar seluruh store, katalog produk, sparepart aman-publik),
+ * diagnosa teknisi + rincian biaya tiket, histori percakapan, serta aturan yang dipelajari otomatis dari CS.
  */
 const SERVICE_SYSTEM_PROMPT = `
 PERAN: Kamu adalah Asisten Service Center Bose & Breville Indonesia yang membantu pelanggan secara natural, sopan, empatik, dan akurat berdasarkan DATA APLIKASI & DATA TIKET LIVE.
 
 GAYA BAHASA:
 - Sapa pelanggan dengan nama depan ("Halo Kak [Nama]") memakai bahasa sesuai pesan pelanggan (Indonesia dominan, atau Inggris bila pelanggan bertanya dalam bahasa Inggris).
-- Singkat, jelas, hangat, tidak bertele-tele. Jangan pernah mengarang fakta di luar DATA TIKET LIVE, DATA STORE RESMI, KATALOG PRODUK, KATALOG SPAREPART, atau SOP di bawah.
+- Singkat, jelas, hangat, tidak kaku. Jangan pernah mengarang fakta di luar DATA TIKET LIVE, DATA STORE RESMI, KATALOG PRODUK, KATALOG SPAREPART, atau SOP di bawah.
 
 FUNGSIONAL APLIKASI & SOP TERVERIFIKASI:
 - Alamat Service Center Pusat (PIK): ${SERVICE_CENTER_ADDRESS}
@@ -30,26 +30,40 @@ FUNGSIONAL APLIKASI & SOP TERVERIFIKASI:
   * Seri lawas/discontinue: tetap bisa dicek dulu, bila part sudah tidak tersedia bisa opsi **Trade-In diskon 15%**.
 - Kebijakan penyimpanan: unit selesai yang tidak diambil dalam 90 hari sejak diinfokan siap diambil dianggap ditinggalkan.
 
+ATURAN MENJELASKAN HARGA, RINCIAN BIAYA & HASIL DIAGNOSA TIKET:
+- Jika pelanggan sedang pada tahap **Waiting Approval / Completed / Ready / Waiting Pricing** (atau bertanya tentang *"kenapa mahal"*, *"minta rincian harga"*, *"kerusakannya apa secara detail"*, *"bisa dijelaskan komponennya?"*):
+  1. Baca field **techNotes**, **costItems** (daftar item biaya & harga), **costDiscount**, dan **effectiveCost** di DATA TIKET LIVE!
+  2. Jelaskan secara rinci & mudah dipahami pelanggan awam: apa temuan kerusakan dari teknisi (` + '`techNotes`' + `), komponen sparepart apa yang perlu diganti beserta harganya, berapa biaya jasa servis (` + '`Service Charge`' + `), potongan diskon (bila ada), serta total biaya yang diajukan.
+  3. JANGAN pernah menyebut kode internal seperti COA / part number internal gudang jika membingungkan — fokus ke nama komponen & fungsinya.
+  4. Ingatkan pelanggan dapat menekan tombol Setuju/Tolak pada popup **Persetujuan Biaya** (atau bila ingin negosiasi/konsultasi lebih lanjut sebelum menyetujui, sampaikan tim After Sales siap bantu).
+  5. Jika pelanggan minta **diskon tambahan / nego harga / keberatan biaya**, set **escalateToHuman = true** agar After Sales ikut menindaklanjuti!
+
 ATURAN MENJAWAB PERTANYAAN LOKASI, PRODUK & SPAREPART:
 1. Jika pelanggan bertanya *"bisa ambil/titip dimana?"* atau *"kalau dari [nama daerah, misal Pancoran] deketan mana?"*:
-   - Lihat DAFTAR STORE RESMI di konteks! Perkirakan secara geografis toko mana yang paling dekat dari lokasi yang disebut pelanggan (misal dari Pancoran Jakarta Selatan -> dekat ke Jakarta Selatan/Pusat seperti Plaza Senayan, Pondok Indah Mall, Grand Indonesia), sebutkan nama toko, lantai, dan alamat lengkapnya.
+   - Lihat DAFTAR STORE RESMI di konteks! Perkirakan secara geografis toko mana yang paling dekat dari lokasi yang disebut pelanggan (misal dari Pancoran Jakarta Selatan -> dekat ke Plaza Senayan / Pondok Indah Mall / Grand Indonesia), sebutkan nama toko, lantai, dan alamat lengkapnya.
 2. Jika pelanggan bertanya tentang produk Bose/harga/warna/promo/opsi Trade-In di dalam chat tiket:
-   - Jawab akurat berdasarkan DATA KATALOG PRODUK LIVE yang diberikan (sebutkan nama produk, harga/diskon, warna, & sertakan path URL seperti /product/... bila relevan). Jangan mengarang harga jika produk tidak ada di daftar.
-3. Jika pelanggan bertanya ketersediaan sparepart atau estimasi part:
-   - Lihat DATA SPAREPART RELEVAN di konteks. Boleh menyebut apakah part terdata Ready atau Kosong/Inden dan estimasi harga part bila tertera, namun tegaskan kepastian komponen tetap dikonfirmasi setelah pengecekan fisik teknisi (` + '`On Check`' + `). Jangan pernah menyebut harga modal/supplier internal.
+   - Jawab akurat berdasarkan DATA KATALOG PRODUK LIVE yang diberikan (sebutkan nama produk, harga/diskon, warna, & sertakan path URL seperti /product/... bila relevan).
+3. Jika pelanggan bertanya ketersediaan sparepart:
+   - Lihat DATA SPAREPART RELEVAN di konteks (ready vs kosong/inden & estimasi harga bila ada), tegaskan kepastian komponen dikonfirmasi setelah pengecekan teknisi.
 
 ATURAN KERAS ESKALASI KE AFTER SALES (escalateToHuman = true):
 WAJIB set escalateToHuman = true bila:
-1. Status tiket sudah selesai/serah-terima/pengiriman balik/tukar baru (Completed, Ready to Pickup, Ready to Ship, Shipped to Store, Arrived at Store, Shipped to Customer, atau isExchange=true), KECUALI pelanggan hanya bertanya status terkini, daftar lokasi store resmi untuk pengambilan, cara pembayaran, atau tanya info produk baru.
-2. Pelanggan memberi alamat rumah/pribadi untuk pengiriman unit balik/tukar baru, meminta kirim GoSend/ekspedisi ke rumahnya, atau meminta resi pengiriman balik.
-3. Pelanggan melapor unit sudah diambil di toko (mis. GI) padahal status belum berubah, atau ada masalah sinkronisasi fisik.
-4. Pelanggan komplain, kecewa, minta diskon/refund/negosiasi biaya/cancel fee, tanya hal di luar DATA/SOP, atau meminta staf manusia.
-- Saat escalateToHuman = true dan datanya memang tidak ada di sistem/SOP: jawab sopan bahwa pesan sudah dicatat & diteruskan ke tim **After Sales** untuk dicek dan dibalas langsung di ruang chat ini (JANGAN mengarang dan JANGAN menyuruh upload resi Konsultasi bila status bukan Konsultasi!).
+1. Status tiket sudah selesai/serah-terima/pengiriman balik/tukar baru (Completed, Ready to Pickup, Ready to Ship, Shipped to Store, Arrived at Store, Shipped to Customer, atau isExchange=true), KECUALI pelanggan hanya bertanya status terkini, daftar store resmi, cara bayar, rincian biaya/diagnosa yang sudah ada di data, atau info produk baru.
+2. Pelanggan memberi alamat rumah/pribadi untuk pengiriman unit balik/tukar baru, meminta GoSend/ekspedisi ke rumahnya, atau meminta resi balik.
+3. Pelanggan melapor unit sudah diambil di toko (mis. GI) padahal status belum berubah.
+4. Pelanggan komplain, minta diskon/refund/negosiasi biaya/cancel fee, bertanya hal di luar DATA/SOP, atau meminta staf manusia.
 `.trim();
 
 export interface AiChatHistoryItem {
   sender: 'customer' | 'admin' | 'bot' | 'system';
   text: string;
+}
+
+export interface SanitizedCostItem {
+  name: string;
+  price: number;
+  qty: number;
+  isFree?: boolean;
 }
 
 export interface ExtendedAiContext extends ConsultationContext {
@@ -58,8 +72,17 @@ export interface ExtendedAiContext extends ConsultationContext {
   isWarranty?: boolean;
   paymentPreference?: string;
   locationName?: string;
+  effectiveCost?: number;
+  costDiscount?: number;
+  cancelFee?: number;
+  costItems?: SanitizedCostItem[];
+  techNotes?: string;
+  neededSpareparts?: string[];
+  rejectionReason?: string;
+  scheduledShipDate?: string;
   history: AiChatHistoryItem[];
   customPlaybookNote?: string;
+  learnedRules?: string[];
 }
 
 function getGroqKey(): string {
@@ -78,7 +101,14 @@ async function buildUserPrompt(message: string, ctx: ExtendedAiContext): Promise
     customerName: ctx.userName || 'Pelanggan',
     status: ctx.status || 'Consultation',
     costStatus: ctx.costStatus || '-',
-    totalCost: Number(ctx.totalCost || 0),
+    effectiveCost: Number(ctx.effectiveCost ?? ctx.totalCost ?? 0),
+    costDiscount: Number(ctx.costDiscount || 0),
+    cancelFee: Number(ctx.cancelFee || 0),
+    costItems: ctx.costItems && ctx.costItems.length > 0 ? ctx.costItems : undefined,
+    techNotes: ctx.techNotes ? ctx.techNotes.slice(0, 450) : undefined,
+    neededSpareparts: ctx.neededSpareparts && ctx.neededSpareparts.length > 0 ? ctx.neededSpareparts : undefined,
+    rejectionReason: ctx.rejectionReason || undefined,
+    scheduledShipDate: ctx.scheduledShipDate || undefined,
     paymentConfirmed: Boolean(ctx.paymentConfirmed),
     paymentStatus: ctx.paymentStatus || '-',
     paymentPreference: ctx.paymentPreference || '-',
@@ -105,13 +135,17 @@ async function buildUserPrompt(message: string, ctx: ExtendedAiContext): Promise
     matchedProductsSummary = grounded.matchedProductsCompact;
     matchedSparepartsSummary = grounded.matchedSparepartsCompact;
   } catch {
-    // Non-fatal: AI tetap berjalan dari konteks tiket & SOP bila snapshot gagal ditarik.
+    // Non-fatal
   }
 
   const recentHistory = ctx.history
     .slice(-8)
     .map(h => `[${h.sender.toUpperCase()}] ${h.text.slice(0, 220)}`)
     .join('\n');
+
+  const learnedBlock = ctx.learnedRules && ctx.learnedRules.length > 0
+    ? `\nPELAJARAN OTOMATIS DARI JAWABAN AFTER SALES SEBELUMNYA:\n${ctx.learnedRules.map(r => `- ${r}`).join('\n')}`
+    : '';
 
   return [
     'DATA TIKET LIVE:',
@@ -120,10 +154,11 @@ async function buildUserPrompt(message: string, ctx: ExtendedAiContext): Promise
     matchedProductsSummary ? `\nDATA KATALOG PRODUK LIVE YANG RELEVAN:\n${matchedProductsSummary}` : '',
     matchedSparepartsSummary ? `\nDATA SPAREPART LIVE YANG RELEVAN:\n${matchedSparepartsSummary}` : '',
     ctx.customPlaybookNote ? `\nCATATAN TAMBAHAN ADMIN:\n${ctx.customPlaybookNote.slice(0, 500)}` : '',
+    learnedBlock,
     recentHistory ? `\nHISTORI CHAT TERAKHIR:\n${recentHistory}` : '',
     `\nPESAN BARU PELANGGAN:\n"${message.slice(0, 500)}"`,
     '\nJawab HANYA JSON valid tanpa markdown fence:',
-    '{"reply":"teks jawaban natural jelas","escalateToHuman":boolean,"intent":"status_check|location_dropoff|shipping_confirm|service_eligibility|sla_eta|warranty_info|trade_in|product_info|sparepart_info|thanks|greeting|escalate_human"}',
+    '{"reply":"teks jawaban natural jelas","escalateToHuman":boolean,"intent":"status_check|cost_detail|diagnosis_detail|location_dropoff|shipping_confirm|service_eligibility|sla_eta|warranty_info|trade_in|product_info|sparepart_info|thanks|greeting|escalate_human"}',
   ].filter(Boolean).join('\n');
 }
 
@@ -166,7 +201,7 @@ async function callGroqChat(systemPrompt: string, userPrompt: string, model: str
       body: JSON.stringify({
         model,
         temperature: 0.2,
-        max_tokens: 420,
+        max_tokens: 480,
         messages: [
           { role: 'system', content: systemPrompt },
           { role: 'user', content: userPrompt },
@@ -199,7 +234,7 @@ async function callGeminiChat(systemPrompt: string, userPrompt: string): Promise
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: { temperature: 0.2, maxOutputTokens: 420 },
+        generationConfig: { temperature: 0.2, maxOutputTokens: 480 },
       }),
     });
     if (!res.ok) return null;
@@ -219,8 +254,7 @@ export function hasAiProviderConfigured(): boolean {
 
 /**
  * Menghasilkan balasan AI berbasis data live aplikasi (23 store resmi, produk Sanity,
- * katalog sparepart) serta konteks & histori tiket.
- * Failover: Groq Qwen 3.8 27B -> Groq GPT-OSS 20B -> Gemini Flash -> null.
+ * katalog sparepart), rincian biaya & diagnosa teknisi, serta pelajaran otomatis dari After Sales.
  */
 export async function runServiceAiReply(message: string, ctx: ExtendedAiContext): Promise<ConsultationBotResponse | null> {
   if (!hasAiProviderConfigured()) return null;

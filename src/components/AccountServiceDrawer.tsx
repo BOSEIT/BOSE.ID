@@ -157,20 +157,12 @@ export default function AccountServiceDrawer({ initialTicket, user, onClose, onT
         }),
       }).catch(() => {});
 
-      if (!media && !ticket?.humanRequested && ticket?.status && !['Closed', 'Cancelled', 'Void'].includes(ticket.status)) {
-        const humanMsgs = messages.filter(
-          m => m.isAdmin === true && !m.isSystem && !m.isBot && m.senderId !== 'bot' && m.senderId !== 'system'
-        );
-        const lastHumanTs = humanMsgs.length ? humanMsgs[humanMsgs.length - 1]?.createdAt : null;
-        const lastHumanMs = typeof lastHumanTs?.toMillis === 'function' ? lastHumanTs.toMillis() : (lastHumanTs?.seconds ? lastHumanTs.seconds * 1000 : 0);
-        const humanActiveRecently = lastHumanMs > 0 && Date.now() - lastHumanMs < 30 * 60 * 1000;
-        if (!humanActiveRecently) {
-          fetch('/api/service/consultation-bot', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ticketId, pin, mode: 'reply', message: trimmed }),
-          }).catch(() => {});
-        }
+      if (!media && ticket?.status && !['Closed', 'Cancelled', 'Void'].includes(ticket.status)) {
+        fetch('/api/service/consultation-bot', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ticketId, pin, mode: 'reply', message: trimmed }),
+        }).catch(() => {});
       }
     } catch {
       PremiumToast.fire({ icon: 'error', title: 'Gagal mengirim pesan' });

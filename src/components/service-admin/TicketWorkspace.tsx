@@ -259,9 +259,10 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
 
     try {
       if (chatTab === 'customer') {
+        const sentText = newMessage.trim();
         await addDoc(collection(db, `tickets/${selectedTicket.id}/messages`), messageData);
         await updateDoc(doc(db, "tickets", selectedTicket.id), {
-          lastMessage: fileUrl ? `[File] ${fileName}` : newMessage.trim(),
+          lastMessage: fileUrl ? `[File] ${fileName}` : sentText,
           updatedAt: serverTimestamp(),
           unreadCustomer: true,
           unreadAdmin: false,
@@ -273,6 +274,17 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
           lastMessageSender: 'admin',
           answeredAt: serverTimestamp()
         });
+        if (sentText.length >= 12 && !fileUrl) {
+          auth.currentUser?.getIdToken()
+            .then(token =>
+              fetch('/api/service/ai-learn', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                body: JSON.stringify({ ticketId: selectedTicket.id, adminReply: sentText }),
+              })
+            )
+            .catch(() => {});
+        }
       } else if (chatTab === 'internal') {
         await addDoc(collection(db, `tickets/${selectedTicket.id}/internalMessages`), messageData);
         // updatedAt dipakai Front Desk buat "bump ke atas" kartu yang baru ada aktivitas —

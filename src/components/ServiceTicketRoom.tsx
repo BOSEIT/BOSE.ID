@@ -324,26 +324,19 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
         }),
       }).catch(() => {});
 
-      // Bot Service (gratis, rule-based): bantu jawab cepat di semua tahap aktif jika customer belum push minta staf & staf belum balas <30 menit
-      if (!fileUrl && !ticket?.humanRequested && ticket?.status && !['Closed', 'Cancelled', 'Void'].includes(ticket.status)) {
-        const humanMsgs = messages.filter(
-          m => m.isAdmin === true && !m.isSystem && !m.isBot && m.senderId !== 'bot' && m.senderId !== 'system'
-        );
-        const lastHumanTs = humanMsgs.length ? humanMsgs[humanMsgs.length - 1]?.createdAt : null;
-        const lastHumanMs = typeof lastHumanTs?.toMillis === 'function' ? lastHumanTs.toMillis() : (lastHumanTs?.seconds ? lastHumanTs.seconds * 1000 : 0);
-        const humanActiveRecently = lastHumanMs > 0 && Date.now() - lastHumanMs < 30 * 60 * 1000;
-        if (!humanActiveRecently) {
-          fetch('/api/service/consultation-bot', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              ticketId: id,
-              pin,
-              mode: 'reply',
-              message: finalMessage,
-            }),
-          }).catch(() => {});
-        }
+      // Asisten AI / Bot Service: biarkan server consultation-bot memutuskan kapan menahan (saat human aktif / baru minta staf)
+      // dan kapan kembali aktif otomatis (setelah staf balas / jeda >10m / status berpindah).
+      if (!fileUrl && ticket?.status && !['Closed', 'Cancelled', 'Void'].includes(ticket.status)) {
+        fetch('/api/service/consultation-bot', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ticketId: id,
+            pin,
+            mode: 'reply',
+            message: finalMessage,
+          }),
+        }).catch(() => {});
       }
 
       // Auto-Reply toko lagi tutup — cuma sekali per "sesi nunggu", jangan spam tiap
