@@ -10,6 +10,7 @@ import { Archive, ChevronRight, Ban, Trash2, Search, CheckCircle2, RotateCcw, Re
 import toast from 'react-hot-toast';
 import { PremiumConfirm } from '@/lib/premiumAlert';
 import { promptRestoreCancelledTicket } from '@/lib/ticketRestore';
+import { saveReplacementSerial } from '@/lib/ticketOps';
 import TicketStageTimes from './TicketStageTimes';
 import MonthPicker from './MonthPicker';
 import { PageHeader } from './ui';
@@ -118,6 +119,14 @@ export default function TicketArchive({ agent, scope, activeBrandFilter }: Ticke
     setPages(prev => prev.map(pg => ({ ...pg, rows: pg.rows.filter(t => t.id !== id) })));
     setList(prev => prev && prev.filter(t => t.id !== id));
     setTotal(prev => (prev === null ? prev : Math.max(0, prev - 1)));
+  };
+
+  const handleFillSerial = async (ticket: any) => {
+    const serial = await saveReplacementSerial(ticket, agent);
+    if (!serial) return;
+    const patch = (t: ArchiveTicket) => (t.id === ticket.id ? { ...t, replacementSerial: serial } : t);
+    setPages(prev => prev.map(pg => ({ ...pg, rows: pg.rows.map(patch) })));
+    setList(prev => prev && prev.map(patch));
   };
 
   const handleReopen = async (ticket: any) => {
@@ -412,6 +421,13 @@ export default function TicketArchive({ agent, scope, activeBrandFilter }: Ticke
                             Tukar Baru
                           </span>
                         )}
+                        {t.isExchange && (t.replacementSerial ? (
+                          <span className="w-full text-[11px] font-mono text-gray-500">SN pengganti: {t.replacementSerial}</span>
+                        ) : t.status === 'Closed' && (
+                          <button onClick={() => handleFillSerial(t)} className="text-[11px] font-bold text-black underline underline-offset-2">
+                            Isi SN pengganti
+                          </button>
+                        ))}
                       </div>
                     </td>
                     <td className="p-5 text-[11px] font-bold text-indigo-600">

@@ -63,6 +63,14 @@ const clean = (v: unknown, max = 300) => String(v ?? '').trim().slice(0, max);
 export const cleanSerial = (v: unknown) => clean(v, 40).replace(/\s+/g, '').toUpperCase();
 const SERIAL = /^[A-Z0-9-]{6,40}$/;
 
+/** Pesan salah untuk SN pengganti, atau null kalau valid. */
+export function replacementSerialError(raw: unknown, oldSerial: unknown): string | null {
+  const serial = cleanSerial(raw);
+  if (!SERIAL.test(serial)) return 'Nomor seri unit pengganti belum valid.';
+  if (serial === cleanSerial(oldSerial)) return 'Nomor seri pengganti tidak boleh sama dengan unit lama.';
+  return null;
+}
+
 export class RuleError extends Error {}
 const need = (cond: unknown, message: string) => { if (!cond) throw new RuleError(message); };
 
@@ -115,8 +123,8 @@ export function applyAction(a: Actor, r: Replacement, action: Action, raw: Recor
       const driver = clean(raw.driver, 80);
       need(dip, 'Nomor DIP wajib diisi.');
       need(doNumber, 'Nomor DO wajib diisi.');
-      need(SERIAL.test(serial), 'Nomor seri unit pengganti belum valid.');
-      need(serial !== r.oldSerial, 'Nomor seri pengganti tidak boleh sama dengan unit lama.');
+      const serialError = replacementSerialError(serial, r.oldSerial);
+      need(!serialError, serialError ?? '');
       need(driver, 'Nama driver / kurir wajib diisi.');
       return { status: 'SHIPPED', dipNumber: dip, doNumber, replacementSerial: serial, driver, ...log('Dikirim', `DO ${doNumber} · SN ${serial} · ${driver}`) };
     }

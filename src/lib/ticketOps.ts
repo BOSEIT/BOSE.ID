@@ -2,6 +2,8 @@ import { auth, db } from '@/lib/firebase';
 import { addDoc, collection, doc, getDocs, query, serverTimestamp, updateDoc, where } from 'firebase/firestore';
 import toast from 'react-hot-toast';
 import { PremiumConfirm } from '@/lib/premiumAlert';
+import Swal from 'sweetalert2';
+import { cleanSerial, replacementSerialError } from '@/lib/replacement';
 import { buildWaitingTimeFields } from '@/lib/ticketTiming';
 import { cancelReturnFields, cancelReturnMessage, isOnTechBench, isUnitWithUs, preCancelSnapshot, returnStatusFor } from '@/lib/ticketCancel';
 import { buildTransitionFields, resolveTargetStatus, transitionBlockReason, transitionInternalNote } from '@/lib/ticketTransitionFields';
@@ -280,14 +282,59 @@ export async function markExchange(ticket: any, agent: any, fromCostApproval = f
   }
 }
 
+// Meminta SN unit pengganti. null = batal. Satu SN hanya boleh dipakai satu tiket.
+async function askReplacementSerial(ticket: any, confirmButtonText: string): Promise<string | null> {
+  const res = await PremiumConfirm.fire({
+    title: 'Nomor Seri Unit Pengganti',
+    text: `Unit lama: ${ticket.serialNumber || '-'}. Ketik atau scan SN unit baru yang diserahkan.`,
+    input: 'text',
+    inputAttributes: { autocapitalize: 'characters', autocomplete: 'off', maxlength: '60' },
+    confirmButtonText,
+    showLoaderOnConfirm: true,
+    preConfirm: async (value: string) => {
+      const invalid = replacementSerialError(value, ticket.serialNumber);
+      if (invalid) { Swal.showValidationMessage(invalid); return false; }
+      const serial = cleanSerial(value);
+      try {
+        const used = await getDocs(query(collection(db, 'tickets'), where('replacementSerial', '==', serial)));
+        const other = used.docs.find(d => d.id !== ticket.id);
+        if (other) { Swal.showValidationMessage(`SN ini sudah tercatat di tiket ${other.id}.`); return false; }
+      } catch {
+        Swal.showValidationMessage('Gagal memeriksa SN. Coba lagi.');
+        return false;
+      }
+      return serial;
+    },
+  });
+  return res.isConfirmed && res.value ? String(res.value) : null;
+}
+
+// Mengisi SN pengganti tiket tukar baru yang sudah terlanjur diarsipkan.
+export async function saveReplacementSerial(ticket: any, agent: any): Promise<string | null> {
+  const serial = await askReplacementSerial(ticket, 'Simpan');
+  if (!serial) return null;
+  try {
+    await updateDoc(doc(db, 'tickets', ticket.id), { replacementSerial: serial, updatedAt: serverTimestamp() });
+    await logToTicket(ticket.id, `${agentName(agent)} mencatat SN unit pengganti: ${serial}.`);
+    toast.success('SN pengganti tersimpan.');
+    return serial;
+  } catch {
+    toast.error('Gagal menyimpan SN pengganti.');
+    return null;
+  }
+}
+
 export async function finishExchange(ticket: any, agent: any) {
+  // Klaim lewat alur ganti unit sudah membawa SN dari gudang, tidak perlu ditanya lagi.
+  const serial = ticket.replacementSerial || await askReplacementSerial(ticket, 'Selesai & Arsipkan');
+  if (!serial) return;
   const toastId = toast.loading('Mengarsipkan tiket...');
   try {
     await updateDoc(doc(db, 'tickets', ticket.id), {
-      status: 'Closed', completedAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      status: 'Closed', completedAt: serverTimestamp(), updatedAt: serverTimestamp(), replacementSerial: serial,
       closedAt: serverTimestamp(), closedByEmail: agent?.email || agent?.uid || null, closedByName: agentName(agent),
     });
-    await logToTicket(ticket.id, 'Unit TUKAR BARU telah diambil pelanggan. Tiket selesai dan diarsipkan.');
+    await logToTicket(ticket.id, `Unit TUKAR BARU (SN ${serial}) telah diambil pelanggan. Tiket selesai dan diarsipkan.`);
     toast.success('Tiket selesai dan diarsipkan!', { id: toastId });
   } catch {
     toast.error('Gagal mengarsipkan.', { id: toastId });
