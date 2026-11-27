@@ -153,14 +153,14 @@ export function PageHeader({
   badge?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 md:gap-6 mb-5 max-md:mb-3">
+    <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 md:gap-6 mb-6 pb-4 border-b border-black/10 max-md:mb-4">
       <div className="min-w-0">
-        <h1 className="text-xl font-bold text-black flex items-center gap-2.5 flex-wrap">
-          {Icon && <Icon size={20} className="text-gray-400 shrink-0" />}
+        <h1 className="text-2xl md:text-[32px] leading-tight font-bold tracking-[-0.03em] text-black flex items-center gap-2.5 flex-wrap">
+          {Icon && <Icon size={20} className="text-neutral-400 shrink-0" />}
           <span>{title}</span>
           {badge}
         </h1>
-        {description && <p className="text-sm text-gray-500 mt-1">{description}</p>}
+        {description && <p className="text-xs md:text-sm text-neutral-500 mt-1">{description}</p>}
       </div>
       {actions && <div className="flex items-center gap-2 flex-wrap shrink-0">{actions}</div>}
     </div>
@@ -170,8 +170,8 @@ export function PageHeader({
 /** Pembungkus isi halaman: padding & latar seragam, scroll di dalam. */
 export function PageBody({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
   return (
-    <div className="h-full overflow-y-auto custom-scrollbar bg-[#F8FAFC]">
-      <div className={`p-4 md:p-8 ${wide ? '' : 'max-w-6xl'} mx-auto`}>{children}</div>
+    <div className="h-full overflow-y-auto custom-scrollbar bg-[#FAFAFA]">
+      <div className={`p-4 md:p-8 ${wide ? '' : 'max-w-[1360px]'} mx-auto`}>{children}</div>
     </div>
   );
 }

@@ -10,15 +10,15 @@ export function canAccessPath(role: string, permissions: Record<string, boolean>
   if (!seg || seg === 'ringkasan') return true; // Beranda & Ringkasan (isi Ringkasan menyesuaikan role)
   if (seg === 'ganti-unit') return true; // semua staf bisa mengajukan; siapa boleh apa ditegakkan server (lib/replacement)
   const superOnly = ['stores', 'customers', 'staff'];
-  const adminLevel = ['orders', 'pos', 'promos', 'reviews', 'qna', 'inventory', 'store-reviews', 'analytics', 'po', 'stock-alerts'];
+  const adminLevel = ['orders', 'pos', 'promos', 'reviews', 'inventory', 'store-reviews', 'analytics', 'po', 'stock-alerts'];
   const service = ['service', 'printer', 'warranty'];
   const isSuper = role === 'SUPERADMIN';
   const isAdminLevel = isSuper || role === 'ADMIN';
+  if (seg === 'chat' || seg === 'qna') return false;
   if (superOnly.includes(seg)) return isSuper;
   if (adminLevel.includes(seg)) return isAdminLevel;
   if (seg === 'part-requests') return permissions ? !!permissions.partRequest : isAdminLevel;
   if (service.includes(seg)) return isAdminLevel || role === 'AFTER_SALES' || role === 'TECH';
-  if (seg === 'chat') return isSuper || role === 'AFTER_SALES';
   return isAdminLevel; // halaman lain yang belum dipetakan: default tertutup untuk non-admin
 }
 
@@ -140,8 +140,7 @@ export function getAdminGroups(role: string, permissions: Record<string, boolean
         page('inventory', 'Inventory', 'Stok produk per toko', '/admin9726/inventory', isAdminLevel, counts.stockAlerts),
       ]],
       ['Pelanggan', [
-        page('reviews', 'Reviews & Chat', 'Ulasan produk dan chat pelanggan', '/admin9726/reviews', isAdminLevel),
-        page('qna', 'Q&A Produk', 'Jawab pertanyaan soal produk', '/admin9726/qna', isAdminLevel),
+        page('reviews', 'Ulasan Produk', 'Moderasi ulasan dan rating produk', '/admin9726/reviews', isAdminLevel),
         page('store-reviews', 'Review Toko', 'Ulasan untuk toko', '/admin9726/store-reviews', isAdminLevel),
       ]],
       ['Laporan penjualan', [

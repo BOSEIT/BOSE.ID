@@ -182,16 +182,19 @@ export default function TechDashboard({
     : 'Semua Waktu';
 
   return (
-    <div className="h-full flex flex-col bg-[#F8FAFC] overflow-y-auto custom-scrollbar">
+    <div className="h-full flex flex-col bg-[#FAFAFA] overflow-y-auto custom-scrollbar">
       {/* HEADER */}
-      <div className="px-4 md:px-8 pt-5 md:pt-7 pb-4 shrink-0">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-xl font-bold text-black flex items-center gap-3">
-              <ShieldCheck className="text-indigo-600" size={24} /> {isSelf ? 'Performa Saya' : 'Performa Teknisi'}
+      <div className="px-4 md:px-8 pt-6 md:pt-8 pb-5 max-w-[1360px] w-full mx-auto shrink-0 border-b border-black/10">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-black/45">
+              Service Center · Teknisi
+            </p>
+            <h1 className="text-[26px] md:text-[32px] font-bold tracking-[-0.03em] text-black leading-tight">
+              {isSelf ? 'Performa Saya' : 'Performa Teknisi'}
             </h1>
-            <p className="text-sm text-gray-500 mt-1">
-              {viewAgent.name || viewAgent.email.split('@')[0]} · Periode: <b className="text-black">{monthTitle}</b>
+            <p className="text-xs text-black/55">
+              {viewAgent.name || viewAgent.email.split('@')[0]} · Periode: <strong className="text-black font-semibold">{monthTitle}</strong>
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -199,26 +202,26 @@ export default function TechDashboard({
               <select
                 value={activeBrandFilterLocal}
                 onChange={(e) => setActiveBrandFilterLocal(e.target.value)}
-                className="bg-white border border-gray-200 text-gray-700 text-xs font-bold py-2.5 px-3 rounded-xl outline-none focus:border-indigo-500 transition cursor-pointer"
+                className="h-9 bg-white border border-black/15 text-black text-xs font-semibold px-3 rounded-lg outline-none focus:border-black transition cursor-pointer"
               >
                 <option value="All">Semua Merk</option>
                 {brands.map(b => <option key={b.id} value={b.name}>{b.name}</option>)}
               </select>
             )}
-            <div className="flex items-center gap-2 bg-white px-3 py-2 rounded-xl border border-gray-200">
-              <CalendarDays size={14} className="text-gray-400" />
+            <div className="h-9 flex items-center gap-2 bg-white px-3 rounded-lg border border-black/15">
+              <CalendarDays size={13} className="text-black/45" />
               <input
                 type="month"
                 value={selectedMonth}
                 onChange={(e) => setSelectedMonth(e.target.value)}
-                className="bg-transparent text-xs font-bold text-gray-700 outline-none cursor-pointer"
+                className="bg-transparent text-xs font-semibold text-black outline-none cursor-pointer tabular-nums"
               />
               {selectedMonth && (
                 <button
                   type="button"
                   onClick={() => setSelectedMonth('')}
                   title="Tampilkan semua waktu"
-                  className="text-gray-400 hover:text-black"
+                  className="text-black/40 hover:text-black"
                 >
                   <X size={13} />
                 </button>
@@ -227,7 +230,7 @@ export default function TechDashboard({
             <button
               type="button"
               onClick={() => setSelectedMonth(selectedMonth === currentMonthKey ? '' : currentMonthKey)}
-              className={`px-3 py-2.5 rounded-xl text-xs font-bold border transition ${selectedMonth === currentMonthKey ? 'bg-indigo-50 border-indigo-200 text-indigo-700' : 'bg-white border-gray-200 text-gray-600 hover:text-black'}`}
+              className={`h-9 px-3 rounded-lg text-xs font-semibold border transition ${selectedMonth === currentMonthKey ? 'bg-black border-black text-white' : 'bg-white border-black/15 text-black/70 hover:border-black hover:text-black'}`}
             >
               {selectedMonth === currentMonthKey ? 'Semua Waktu' : 'Bulan Ini'}
             </button>
@@ -235,19 +238,19 @@ export default function TechDashboard({
         </div>
       </div>
 
-      <div className="px-4 md:px-8 pb-8 space-y-5 shrink-0">
+      <div className="px-4 md:px-8 py-6 max-w-[1360px] w-full mx-auto space-y-6 shrink-0">
         {/* ALERT CANCEL PERBAIKAN (KLIK BUKA DETAIL) */}
         {cancelPerbaikanCount > 0 && (
-          <div className="bg-red-50 border-2 border-red-400 rounded-2xl p-4 shadow-2xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+          <div className="bg-rose-50/70 border border-rose-300 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="p-2.5 bg-red-600 text-white rounded-xl shrink-0">
-                <AlertTriangle size={20} />
+              <div className="p-2 bg-rose-600 text-white rounded-lg shrink-0">
+                <AlertTriangle size={16} />
               </div>
               <div>
-                <h3 className="text-sm font-black text-red-800">
+                <h3 className="text-xs font-semibold text-rose-900">
                   Ada {cancelPerbaikanCount} Tiket Cancel Perbaikan
                 </h3>
-                <p className="text-xs text-red-700 mt-0.5">
+                <p className="text-xs text-rose-700 mt-0.5">
                   Unit dibatalkan — segera copot sparepart yang terpasang lalu konfirmasi di Workspace.
                 </p>
               </div>
@@ -258,7 +261,7 @@ export default function TechDashboard({
                   key={t.id}
                   type="button"
                   onClick={() => setDetailTicket(t)}
-                  className="text-xs font-bold bg-white hover:bg-red-100 text-red-800 border border-red-200 px-3 py-1.5 rounded-xl transition"
+                  className="text-xs font-mono font-semibold bg-white hover:bg-rose-100 text-rose-800 border border-rose-200 px-3 py-1.5 rounded-lg transition"
                 >
                   #{t.id.slice(0, 10)} →
                 </button>
@@ -267,137 +270,132 @@ export default function TechDashboard({
           </div>
         )}
 
-        {/* STAT CARDS: LIVE + PERIODE */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        {/* STAT CARDS HAIRLINE GRID (2x4) */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 bg-white border border-black/10 rounded-xl overflow-hidden divide-y sm:divide-y-0 sm:divide-x divide-black/10">
           {[
-            { label: `Total Tiket (${selectedMonth ? monthTitle : 'Semua'})`, value: totalAssigned, icon: Ticket, color: 'bg-blue-50 text-blue-600', border: 'border-gray-200/80' },
-            { label: 'Sedang Dikerjakan (Live)', value: inProgress, icon: Wrench, color: 'bg-purple-50 text-purple-600', border: 'border-gray-200/80' },
-            { label: 'Tunggu Part / Harga (Live)', value: waitingPart + waitingPricing, sub: `${waitingPart} part · ${waitingPricing} harga`, icon: Timer, color: 'bg-orange-50 text-orange-600', border: 'border-gray-200/80' },
-            { label: `SLA Breach (Live)`, value: slaBreachCount, icon: AlertTriangle, color: slaBreachCount > 0 ? 'bg-red-50 text-red-600' : 'bg-gray-100 text-gray-400', border: slaBreachCount > 0 ? 'border-red-300' : 'border-gray-200/80' },
-            { label: `Selesai (${completionRate}%)`, value: completed, icon: CheckCircle, color: 'bg-emerald-50 text-emerald-600', border: 'border-gray-200/80' },
-            { label: `Skor ${selectedMonth ? monthTitle : 'Bulan Ini'}`, value: `${weightedScorePeriod} pts`, icon: Star, color: 'bg-indigo-50 text-indigo-600', border: 'border-gray-200/80' },
-            { label: 'Void / Part Discontinued', value: voidCount, icon: Ban, color: 'bg-slate-100 text-slate-600', border: 'border-gray-200/80' },
-            { label: 'Klaim Garansi / Prioritas', value: `${warrantyCount} / ${priorityCount}`, icon: ShieldCheck, color: 'bg-amber-50 text-amber-600', border: 'border-gray-200/80' },
-          ].map(({ label, value, sub, icon: Icon, color, border }) => (
-            <div key={label} className={`bg-white rounded-2xl border ${border} p-4 flex items-center gap-3.5 shadow-2xs`}>
-              <div className={`p-2.5 rounded-xl ${color} shrink-0`}><Icon size={18} /></div>
-              <div className="min-w-0">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400 truncate">{label}</p>
-                <p className="text-2xl font-black text-black leading-tight">{value}</p>
-                {sub && <p className="text-[10px] text-gray-500 mt-0.5">{sub}</p>}
+            { label: `Total Tiket (${selectedMonth ? monthTitle : 'Semua'})`, value: totalAssigned, icon: Ticket },
+            { label: 'Sedang Dikerjakan (Live)', value: inProgress, icon: Wrench },
+            { label: 'Tunggu Part / Harga (Live)', value: waitingPart + waitingPricing, sub: `${waitingPart} part · ${waitingPricing} harga`, icon: Timer },
+            { label: 'SLA Breach (Live)', value: slaBreachCount, icon: AlertTriangle, danger: slaBreachCount > 0 },
+            { label: `Selesai (${completionRate}%)`, value: completed, icon: CheckCircle },
+            { label: `Skor ${selectedMonth ? monthTitle : 'Bulan Ini'}`, value: `${weightedScorePeriod} pts`, icon: Star },
+            { label: 'Void / Discontinued', value: voidCount, icon: Ban },
+            { label: 'Klaim Garansi / Prioritas', value: `${warrantyCount} / ${priorityCount}`, icon: ShieldCheck },
+          ].map(({ label, value, sub, icon: Icon, danger }) => (
+            <div key={label} className="p-4 md:p-5 border-b border-black/10 flex flex-col justify-between gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-black/45 truncate">{label}</p>
+                <Icon size={13} className="text-black/35 shrink-0" />
               </div>
+              <p className={`text-2xl font-bold tracking-tight tabular-nums leading-tight ${danger ? 'text-rose-600' : 'text-black'}`}>{value}</p>
+              {sub && <p className="text-[11px] text-black/50 tabular-nums">{sub}</p>}
             </div>
           ))}
         </div>
 
         {/* MIDDLE ROW: Completion Rate + Kesulitan + Waktu */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div className="bg-white rounded-2xl border border-gray-200/80 p-5 shadow-2xs flex flex-col justify-center items-center">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400 mb-3">Tingkat Penyelesaian</p>
+          <div className="bg-white rounded-xl border border-black/10 p-5 flex flex-col justify-center items-center">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-black/45 mb-3">Tingkat Penyelesaian</p>
             <div className="relative w-24 h-24">
               <svg viewBox="0 0 36 36" className="w-full h-full -rotate-90">
-                <circle cx="18" cy="18" r="15.9" fill="none" stroke="#f3f4f6" strokeWidth="3" />
+                <circle cx="18" cy="18" r="15.9" fill="none" stroke="#f0f0f2" strokeWidth="2.5" />
                 <circle
                   cx="18"
                   cy="18"
                   r="15.9"
                   fill="none"
-                  stroke="#6366f1"
-                  strokeWidth="3"
+                  stroke="#111111"
+                  strokeWidth="2.5"
                   strokeDasharray={`${completionRate} ${100 - completionRate}`}
                   strokeLinecap="round"
                 />
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center">
-                <span className="text-xl font-black text-black">{completionRate}%</span>
+                <span className="text-xl font-bold tracking-tight text-black tabular-nums">{completionRate}%</span>
               </div>
             </div>
-            <p className="text-xs text-gray-500 font-medium mt-2">{completed} dari {totalAssigned} tiket selesai</p>
+            <p className="text-xs text-black/55 font-medium mt-2 tabular-nums">{completed} dari {totalAssigned} tiket selesai</p>
           </div>
 
-          <div className="bg-white rounded-2xl border border-gray-200/80 p-5 shadow-2xs flex flex-col justify-center gap-3">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400">Distribusi Kategori Kesulitan</p>
+          <div className="bg-white rounded-xl border border-black/10 p-5 flex flex-col justify-center gap-3.5">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-black/45">Distribusi Kategori Kesulitan</p>
             {difficultyDistribution.map(({ level, label, count }) => (
               <div key={level}>
-                <div className="flex justify-between mb-1">
-                  <span className="text-xs font-semibold text-gray-700">{level} · {label} ({DIFFICULTY_POINTS[level]} pts)</span>
-                  <span className="text-xs font-black text-black">{count}</span>
+                <div className="flex justify-between mb-1.5 text-xs">
+                  <span className="font-medium text-black/75">{level} · {label} ({DIFFICULTY_POINTS[level]} pts)</span>
+                  <span className="font-semibold text-black tabular-nums">{count}</span>
                 </div>
-                <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
+                <div className="h-1.5 bg-neutral-100 rounded-full overflow-hidden">
                   <div
-                    className={`h-full rounded-full transition-all ${level === 1 ? 'bg-emerald-500' : level === 2 ? 'bg-amber-400' : 'bg-rose-500'}`}
+                    className={`h-full rounded-full transition-all ${level === 1 ? 'bg-neutral-400' : level === 2 ? 'bg-neutral-600' : 'bg-black'}`}
                     style={{ width: `${ticketsWithDifficulty.length > 0 ? (count / ticketsWithDifficulty.length) * 100 : 0}%` }}
                   />
                 </div>
               </div>
             ))}
             {ticketsWithDifficulty.length === 0 && (
-              <p className="text-xs text-gray-400 italic">Belum ada tiket dengan kategori kesulitan tercatat.</p>
+              <p className="text-xs text-black/35 italic">Belum ada tiket dengan kategori kesulitan tercatat.</p>
             )}
           </div>
 
-          <div className="bg-white rounded-2xl border border-gray-200/80 p-5 shadow-2xs flex flex-col justify-between gap-3">
+          <div className="bg-white rounded-xl border border-black/10 p-5 flex flex-col justify-between gap-3">
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400 mb-3 flex items-center gap-1.5">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-black/45 mb-3 flex items-center gap-1.5">
                 <Clock size={12} /> Rata-rata Waktu Kerja Aktif
               </p>
               <div className="space-y-2.5">
                 {avgTimeByDifficulty.map(({ level, label, avgHours }) => (
-                  <div key={level} className="flex items-center justify-between text-xs py-1 border-b border-gray-50 last:border-b-0">
-                    <span className="flex items-center gap-2 font-semibold text-gray-700">
-                      <span className={`w-2 h-2 rounded-full shrink-0 ${level === 1 ? 'bg-emerald-500' : level === 2 ? 'bg-amber-400' : 'bg-rose-500'}`} />
+                  <div key={level} className="flex items-center justify-between text-xs py-1 border-b border-black/5 last:border-b-0">
+                    <span className="flex items-center gap-2 font-medium text-black/75">
+                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${level === 1 ? 'bg-neutral-400' : level === 2 ? 'bg-neutral-600' : 'bg-black'}`} />
                       {level} · {label}
                     </span>
-                    <span className="font-black text-black">{avgHours != null ? `${avgHours.toFixed(1)} jam` : '—'}</span>
+                    <span className="font-semibold text-black tabular-nums">{avgHours != null ? `${avgHours.toFixed(1)} jam` : '—'}</span>
                   </div>
                 ))}
               </div>
             </div>
-            <p className="text-[11px] text-gray-400">*Tidak termasuk waktu tunggu harga, ACC biaya, maupun tunggu sparepart.</p>
+            <p className="text-[11px] text-black/45">*Tidak termasuk waktu tunggu harga, ACC biaya, maupun tunggu sparepart.</p>
           </div>
         </div>
 
         {/* WEEKLY CHART */}
-        <div className="bg-white rounded-2xl border border-gray-200/80 p-5 shadow-2xs">
+        <div className="bg-white rounded-xl border border-black/10 p-5">
           <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
             <div>
-              <p className="text-sm font-black text-black flex items-center gap-2">
-                <TrendingUp size={16} className="text-indigo-600" /> Aktivitas 7 Hari Terakhir
-              </p>
-              <p className="text-xs text-gray-500">Tiket masuk antrean vs selesai diperbaiki per hari (WIB)</p>
+              <p className="text-sm font-semibold text-black">Aktivitas 7 Hari Terakhir</p>
+              <p className="text-xs text-black/50 mt-0.5">Tiket masuk antrean vs selesai diperbaiki per hari (WIB)</p>
             </div>
-            <div className="flex items-center gap-4 text-xs font-semibold text-gray-500">
-              <span className="flex items-center gap-1.5"><span className="w-3 h-2 rounded-full bg-indigo-500 inline-block" />Selesai</span>
-              <span className="flex items-center gap-1.5"><span className="w-3 h-2 rounded-full bg-gray-200 inline-block" />Masuk</span>
+            <div className="flex items-center gap-4 text-xs font-medium text-black/65">
+              <span className="flex items-center gap-1.5"><span className="w-2.5 h-2 rounded-xs bg-black inline-block" />Selesai</span>
+              <span className="flex items-center gap-1.5"><span className="w-2.5 h-2 rounded-xs bg-neutral-300 inline-block" />Masuk</span>
             </div>
           </div>
           <ResponsiveContainer width="100%" height={160}>
             <BarChart data={weeklyData} barCategoryGap="30%" barGap={3}>
-              <XAxis dataKey="label" tick={{ fontSize: 11, fontWeight: 600, fill: '#6b7280' }} axisLine={false} tickLine={false} />
-              <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#9ca3af' }} axisLine={false} tickLine={false} width={24} />
+              <XAxis dataKey="label" tick={{ fontSize: 11, fontWeight: 500, fill: '#737373' }} axisLine={false} tickLine={false} />
+              <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#737373' }} axisLine={false} tickLine={false} width={24} />
               <Tooltip
-                contentStyle={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, fontSize: 11, fontWeight: 700 }}
-                cursor={{ fill: '#f9fafb' }}
+                contentStyle={{ background: '#fff', border: '1px solid #E5E5E7', borderRadius: 8, fontSize: 11, fontWeight: 600, boxShadow: 'none' }}
+                cursor={{ fill: '#FAFAFA' }}
               />
-              <Bar dataKey="masuk" name="Masuk" fill="#e5e7eb" radius={[4, 4, 0, 0]} />
-              <Bar dataKey="selesai" name="Selesai" fill="#6366f1" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="masuk" name="Masuk" fill="#D4D4D8" radius={[2, 2, 0, 0]} />
+              <Bar dataKey="selesai" name="Selesai" fill="#111111" radius={[2, 2, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>
 
         {/* RIWAYAT TABLE (KLIK BARIS BUKA DRAWER) */}
-        <div className="bg-white rounded-2xl border border-gray-200/80 shadow-2xs overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between gap-2 bg-gray-50/70">
-            <div className="flex items-center gap-2">
-              <Award size={16} className="text-gray-500" />
-              <h3 className="text-sm font-black text-black">Riwayat Tiket ({monthTitle})</h3>
-            </div>
-            <span className="text-xs font-bold text-gray-600 bg-white border border-gray-200 px-2.5 py-0.5 rounded-lg">{periodTickets.length} tiket</span>
+        <div className="bg-white rounded-xl border border-black/10 overflow-hidden">
+          <div className="px-5 py-4 border-b border-black/10 flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-black">Riwayat Tiket ({monthTitle})</h3>
+            <span className="text-xs font-mono font-semibold text-black/70 bg-neutral-100 px-2.5 py-0.5 rounded-sm tabular-nums">{periodTickets.length} tiket</span>
           </div>
           <div className="overflow-auto custom-scrollbar max-h-[55vh] md:max-h-[380px]">
-            <table className="w-full min-w-[600px] text-left text-sm">
-              <thead className="sticky top-0 bg-white z-10 border-b border-gray-100">
-                <tr className="text-[11px] text-gray-500 font-bold uppercase tracking-wider">
+            <table className="w-full min-w-[600px] text-left text-xs">
+              <thead className="sticky top-0 bg-neutral-50 z-10 border-b border-black/10">
+                <tr className="text-[10px] text-black/45 font-semibold uppercase tracking-[0.12em]">
                   <th className="px-5 py-3">Ticket ID</th>
                   <th className="px-5 py-3">Customer</th>
                   <th className="px-5 py-3">Perangkat &amp; Lokasi</th>
@@ -405,7 +403,7 @@ export default function TechDashboard({
                   <th className="px-5 py-3">Status</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y divide-black/5">
                 {periodTickets.map(t => {
                   const isCancelPerbaikan = t.status === 'Cancel Perbaikan';
                   const cancelled = isCancelledTicket(t) && !isCancelPerbaikan;
@@ -416,37 +414,35 @@ export default function TechDashboard({
                     : t.noFaultFound ? 'Unit Aman'
                     : FINISHED_STATUSES.includes(t.status) ? 'Selesai'
                     : t.status;
-                  const statusClass = isCancelPerbaikan ? 'bg-red-100 border-red-300 text-red-800 font-bold'
+                  const statusClass = isCancelPerbaikan ? 'bg-rose-50 border-rose-200 text-rose-700 font-semibold'
                     : cancelled ? 'bg-rose-50 border-rose-200 text-rose-700'
-                    : (t.voidCheck || t.status === 'Void') ? 'bg-slate-900 border-slate-900 text-white'
+                    : (t.voidCheck || t.status === 'Void') ? 'bg-black border-black text-white'
                     : t.partDiscontinued ? 'bg-rose-600 border-rose-600 text-white'
-                    : t.noFaultFound ? 'bg-teal-600 border-teal-600 text-white'
-                    : FINISHED_STATUSES.includes(t.status) ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                    : t.status === 'In Repair' ? 'bg-purple-50 border-purple-200 text-purple-700'
-                    : t.status === 'On Check' ? 'bg-blue-50 border-blue-200 text-blue-700'
-                    : 'bg-gray-100 border-gray-200 text-gray-700';
+                    : t.noFaultFound ? 'bg-neutral-800 border-neutral-800 text-white'
+                    : FINISHED_STATUSES.includes(t.status) ? 'bg-neutral-100 border-black/10 text-black'
+                    : 'bg-white border-black/15 text-black/75';
 
                   return (
                     <tr
                       key={t.id}
                       onClick={() => setDetailTicket(t)}
-                      className="hover:bg-gray-50 transition-colors cursor-pointer"
+                      className="hover:bg-neutral-50/80 transition-colors cursor-pointer"
                     >
                       <td className="px-5 py-3.5">
-                        <p className="text-xs font-mono font-bold text-black">{t.id.slice(0, 14)}</p>
-                        <p className="text-[11px] text-gray-400 mt-0.5">{toDateObj(t.updatedAt)?.toLocaleDateString('id-ID') || ''}</p>
+                        <p className="text-xs font-mono font-semibold text-black">{t.id.slice(0, 14)}</p>
+                        <p className="text-[11px] text-black/40 mt-0.5 font-mono">{toDateObj(t.updatedAt)?.toLocaleDateString('id-ID') || ''}</p>
                       </td>
                       <td className="px-5 py-3.5">
-                        <p className="text-xs font-bold text-gray-900 line-clamp-1">{t.userName || t.guestName || 'Pelanggan'}</p>
+                        <p className="text-xs font-semibold text-black line-clamp-1">{t.userName || t.guestName || 'Pelanggan'}</p>
                       </td>
                       <td className="px-5 py-3.5">
-                        <p className="text-xs font-bold text-gray-900 line-clamp-1">{t.productName}</p>
+                        <p className="text-xs font-semibold text-black line-clamp-1">{t.productName}</p>
                         <div className="flex flex-wrap gap-1 mt-1">
-                          {t.brand && <span className="text-[10px] font-bold text-gray-500 uppercase bg-gray-100 px-1.5 py-0.5 rounded">{t.brand}</span>}
-                          {t.location && <span className="text-[10px] font-bold text-blue-600 uppercase bg-blue-50 px-1.5 py-0.5 rounded">📍 {t.location}</span>}
-                          {t.isWarranty && <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">Garansi</span>}
+                          {t.brand && <span className="text-[10px] font-medium text-black/60 uppercase bg-neutral-100 px-1.5 py-0.5 rounded-sm">{t.brand}</span>}
+                          {t.location && <span className="text-[10px] font-medium text-black/65 uppercase border border-black/10 px-1.5 py-0.5 rounded-sm">{t.location}</span>}
+                          {t.isWarranty && <span className="text-[10px] font-medium text-black/70 bg-neutral-100 px-1.5 py-0.5 rounded-sm border border-black/10">Garansi</span>}
                           {typeof t.difficulty === 'number' && !t.voidCheck && !t.partDiscontinued && (
-                            <span className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded border ${t.difficulty === 1 ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : t.difficulty === 2 ? 'text-amber-700 bg-amber-50 border-amber-200' : 'text-rose-700 bg-rose-50 border-rose-200'}`}>
+                            <span className="text-[10px] font-mono font-medium uppercase px-1.5 py-0.5 rounded-sm border border-black/10 bg-white text-black/75">
                               {t.difficulty} · {DIFFICULTY_LABELS[t.difficulty]}
                             </span>
                           )}
@@ -454,14 +450,14 @@ export default function TechDashboard({
                       </td>
                       <td className="px-5 py-3.5 max-w-[220px]">
                         {t.techNotes
-                          ? <p className="text-xs text-gray-600 line-clamp-2">&ldquo;{t.techNotes}&rdquo;</p>
-                          : <p className="text-xs italic text-gray-300">Belum ada diagnosa</p>}
+                          ? <p className="text-xs text-black/65 line-clamp-2">&ldquo;{t.techNotes}&rdquo;</p>
+                          : <p className="text-xs italic text-black/30">Belum ada diagnosa</p>}
                       </td>
                       <td className="px-5 py-3.5">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className={`text-[10px] font-bold uppercase px-2.5 py-1 rounded-lg border w-max ${statusClass}`}>{statusLabel}</span>
+                          <span className={`text-[10px] font-semibold uppercase px-2 py-0.5 rounded-sm border w-max ${statusClass}`}>{statusLabel}</span>
                           {isSLABreached(t) && (
-                            <span className="flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-1 rounded-lg border border-red-200 bg-red-50 text-red-600" title="Melewati batas SLA">
+                            <span className="flex items-center gap-1 text-[10px] font-mono font-semibold uppercase px-2 py-0.5 rounded-sm border border-rose-200 bg-rose-50 text-rose-700" title="Melewati batas SLA">
                               <AlertTriangle size={10} /> SLA
                             </span>
                           )}
@@ -472,7 +468,7 @@ export default function TechDashboard({
                 })}
                 {periodTickets.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="text-center py-10 text-xs font-bold text-gray-400">
+                    <td colSpan={5} className="text-center py-10 text-xs font-medium text-black/40">
                       Belum ada tiket pada periode ini
                     </td>
                   </tr>

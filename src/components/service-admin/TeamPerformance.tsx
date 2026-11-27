@@ -27,19 +27,17 @@ interface TeamPerformanceProps {
 
 const initials = (name: string) => name.trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
 
-const StatCard = ({ label, value, subtext, badge, icon: Icon, colorClass }: any) => (
-  <div className="bg-white rounded-2xl border border-gray-100 p-5 shadow-sm flex items-center gap-4">
-    <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${colorClass}`}>
-      <Icon size={20} />
+const StatCard = ({ label, value, subtext, badge, icon: Icon, valueClass = 'text-black' }: any) => (
+  <div className="bg-white p-4 md:p-5 flex flex-col justify-between gap-2 min-w-0">
+    <div className="flex items-center justify-between gap-2">
+      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-black/45 truncate">{label}</p>
+      {Icon && <Icon size={14} className="text-black/35 shrink-0" />}
     </div>
-    <div className="min-w-0 flex-1">
-      <div className="flex items-center justify-between gap-1">
-        <p className="text-xs font-bold text-gray-400 truncate">{label}</p>
-        {badge && <div>{badge}</div>}
-      </div>
-      <p className="text-xl font-bold text-black">{value}</p>
-      {subtext && <p className="text-[10px] font-bold text-gray-400 mt-0.5">{subtext}</p>}
+    <div className="flex items-baseline justify-between gap-2 flex-wrap">
+      <p className={`text-2xl font-bold tracking-tight tabular-nums ${valueClass}`}>{value}</p>
+      {badge && <div>{badge}</div>}
     </div>
+    {subtext && <p className="text-[11px] text-black/50 truncate">{subtext}</p>}
   </div>
 );
 
@@ -459,41 +457,41 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
   }
 
   return (
-    <div className="h-full flex flex-col bg-[#F8FAFC] overflow-y-auto custom-scrollbar">
-      <div className="px-4 md:px-8 pt-5 md:pt-8 shrink-0">
+    <div className="h-full flex flex-col bg-[#FAFAFA] overflow-y-auto custom-scrollbar">
+      <div className="px-4 md:px-8 pt-6 md:pt-8 max-w-[1360px] w-full mx-auto shrink-0">
         <PageHeader icon={Gauge} title="Team Performance" description="Performa dan perbandingan staf Teknisi & After Sales per bulan, lengkap dengan persentase." />
       </div>
 
-      <div className="px-4 md:px-8 pb-8 space-y-6">
+      <div className="px-4 md:px-8 pb-8 max-w-[1360px] w-full mx-auto space-y-6">
         {/* TOP CONTROLS: ROLE TABS + MONTH SELECTOR + STORE FILTER */}
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          {/* Role Switcher */}
-          <div className="flex bg-white p-1 rounded-xl w-max shadow-sm border border-gray-100">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-black/10 pt-2">
+          {/* Underline Role Switcher */}
+          <div className="flex items-center gap-6 -mb-px">
             <button
               onClick={() => setRoleTab('TECH')}
-              className={`flex items-center gap-2 px-5 py-2 rounded-lg text-xs font-bold transition ${roleTab === 'TECH' ? 'bg-violet-600 text-white shadow-sm' : 'text-gray-500 hover:text-black'}`}
+              className={`flex items-center gap-2 pb-3 text-xs font-semibold border-b-2 transition ${roleTab === 'TECH' ? 'border-black text-black' : 'border-transparent text-black/45 hover:text-black'}`}
             >
-              <Wrench size={14}/> Teknisi
+              <Wrench size={14} /> Teknisi
             </button>
             <button
               onClick={() => setRoleTab('AFTER_SALES')}
-              className={`flex items-center gap-2 px-5 py-2 rounded-lg text-xs font-bold transition ${roleTab === 'AFTER_SALES' ? 'bg-teal-600 text-white shadow-sm' : 'text-gray-500 hover:text-black'}`}
+              className={`flex items-center gap-2 pb-3 text-xs font-semibold border-b-2 transition ${roleTab === 'AFTER_SALES' ? 'border-black text-black' : 'border-transparent text-black/45 hover:text-black'}`}
             >
-              <Headset size={14}/> After Sales
+              <Headset size={14} /> After Sales
             </button>
           </div>
 
           {/* Month Picker & Compare Mode & Store Filter */}
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2 pb-2.5">
             {/* Month Picker */}
-            <div className="flex items-center bg-white rounded-xl border border-gray-100 shadow-sm p-1">
+            <div className="flex items-center bg-white rounded-lg border border-black/15 p-0.5 h-9">
               <button aria-label="Bulan Sebelumnya"
                 onClick={() => {
                   if (selectedMonth === 'ALL') setSelectedMonth(currentMonthKey);
                   else setSelectedMonth(getPrevMonth(selectedMonth));
                 }}
                 title="Bulan Sebelumnya"
-                className="p-1.5 text-gray-400 hover:text-black hover:bg-gray-100 rounded-lg transition"
+                className="p-1.5 text-black/45 hover:text-black hover:bg-neutral-100 rounded transition"
               >
                 <ChevronLeft size={14} />
               </button>
@@ -504,7 +502,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                 onChange={(e) => {
                   if (e.target.value) setSelectedMonth(e.target.value);
                 }}
-                className="bg-transparent text-xs font-bold text-gray-800 px-2 py-1 outline-none cursor-pointer"
+                className="bg-transparent text-xs font-semibold text-black px-2 py-1 outline-none cursor-pointer tabular-nums"
               />
 
               <button aria-label="Bulan Berikutnya"
@@ -513,7 +511,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                   else setSelectedMonth(getNextMonth(selectedMonth));
                 }}
                 title="Bulan Berikutnya"
-                className="p-1.5 text-gray-400 hover:text-black hover:bg-gray-100 rounded-lg transition"
+                className="p-1.5 text-black/45 hover:text-black hover:bg-neutral-100 rounded transition"
               >
                 <ChevronRight size={14} />
               </button>
@@ -522,14 +520,14 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
             {/* Quick buttons */}
             <button
               onClick={() => setSelectedMonth(currentMonthKey)}
-              className={`px-3 py-2 rounded-xl text-xs font-bold border shadow-sm transition ${selectedMonth === currentMonthKey ? 'bg-indigo-50 border-indigo-200 text-indigo-700' : 'bg-white border-gray-100 text-gray-500 hover:text-black'}`}
+              className={`h-9 px-3 rounded-lg text-xs font-semibold border transition ${selectedMonth === currentMonthKey ? 'bg-black border-black text-white' : 'bg-white border-black/15 text-black/65 hover:border-black hover:text-black'}`}
             >
               Bulan Ini
             </button>
 
             <button
               onClick={() => setSelectedMonth('ALL')}
-              className={`px-3 py-2 rounded-xl text-xs font-bold border shadow-sm transition ${selectedMonth === 'ALL' ? 'bg-indigo-50 border-indigo-200 text-indigo-700' : 'bg-white border-gray-100 text-gray-500 hover:text-black'}`}
+              className={`h-9 px-3 rounded-lg text-xs font-semibold border transition ${selectedMonth === 'ALL' ? 'bg-black border-black text-white' : 'bg-white border-black/15 text-black/65 hover:border-black hover:text-black'}`}
             >
               Semua Waktu
             </button>
@@ -538,21 +536,21 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
             {selectedMonth !== 'ALL' && (
               <button
                 onClick={() => setCompareMode(!compareMode)}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border shadow-sm transition ${compareMode ? 'bg-violet-50 border-violet-200 text-violet-700' : 'bg-white border-gray-100 text-gray-400 hover:text-gray-700'}`}
+                className={`h-9 flex items-center gap-1.5 px-3 rounded-lg text-xs font-semibold border transition ${compareMode ? 'bg-black border-black text-white' : 'bg-white border-black/15 text-black/60 hover:border-black hover:text-black'}`}
                 title="Bandingkan performa dengan bulan sebelumnya"
               >
                 <ArrowUpDown size={13} />
-                <span>Bandingkan vs {formatMonthLabel(prevMonthKey)}</span>
+                <span>vs {formatMonthLabel(prevMonthKey)}</span>
               </button>
             )}
 
             {/* Store filter */}
-            <div className="flex items-center gap-2 bg-white px-3 py-2 rounded-xl border border-gray-100 shadow-sm">
-              <Store size={14} className="text-gray-400"/>
+            <div className="h-9 flex items-center gap-2 bg-white px-3 rounded-lg border border-black/15">
+              <Store size={13} className="text-black/45" />
               <select
                 value={storeFilter}
                 onChange={(e) => setStoreFilter(e.target.value)}
-                className="bg-transparent text-xs font-bold text-gray-700 outline-none cursor-pointer"
+                className="bg-transparent text-xs font-semibold text-black outline-none cursor-pointer"
               >
                 <option value="All">Semua Cabang</option>
                 {stores.map(st => <option key={st.id} value={st.id}>{st.name || st.id}</option>)}
@@ -564,46 +562,44 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
               onClick={() => fetchTickets()}
               disabled={ticketsLoading}
               title={ticketsUpdatedAt ? `Update terakhir: ${ticketsUpdatedAt.toLocaleTimeString('id-ID')}` : 'Refresh data'}
-              className="flex items-center gap-2 bg-white px-3 py-2 rounded-xl border border-gray-100 shadow-sm text-xs font-bold text-gray-500 hover:text-black transition disabled:opacity-50"
+              className="h-9 flex items-center gap-1.5 bg-white px-3 rounded-lg border border-black/15 text-xs font-semibold text-black/75 hover:border-black hover:text-black transition disabled:opacity-50"
             >
-              <RefreshCw size={14} className={ticketsLoading ? 'animate-spin' : ''}/>
+              <RefreshCw size={13} className={ticketsLoading ? 'animate-spin' : ''} />
               {ticketsLoading ? 'Memuat...' : 'Refresh'}
             </button>
           </div>
         </div>
 
         {/* Status Indicator */}
-        <div className="flex items-center justify-between text-[11px] font-bold text-gray-400 -mt-2">
+        <div className="flex items-center justify-between text-[11px] font-medium text-black/50 -mt-3">
           <span>
-            Periode aktif: <strong className="text-gray-700">{formatMonthLabel(selectedMonth)}</strong>
+            Periode aktif: <strong className="text-black font-semibold">{formatMonthLabel(selectedMonth)}</strong>
             {compareMode && selectedMonth !== 'ALL' && (
-              <span className="ml-2 text-violet-600 font-semibold">(Dibandingkan vs {formatMonthLabel(prevMonthKey)})</span>
+              <span className="ml-2 text-black/70">(vs {formatMonthLabel(prevMonthKey)})</span>
             )}
           </span>
           {ticketsUpdatedAt && (
-            <span>Data tiket per: {ticketsUpdatedAt.toLocaleTimeString('id-ID')}</span>
+            <span className="font-mono text-[10px]">Data tiket per: {ticketsUpdatedAt.toLocaleTimeString('id-ID')}</span>
           )}
         </div>
 
-        {/* STAT CARDS DENGAN PERSENTASE */}
-        <div className={`grid grid-cols-2 lg:grid-cols-4 ${roleTab === 'TECH' ? 'xl:grid-cols-5' : ''} gap-4`}>
+        {/* STAT CARDS HAIRLINE STRIP */}
+        <div className={`grid grid-cols-2 lg:grid-cols-4 ${roleTab === 'TECH' ? 'xl:grid-cols-5' : ''} bg-white border border-black/10 rounded-xl overflow-hidden divide-y md:divide-y-0 md:divide-x divide-black/10`}>
           {roleTab === 'TECH' ? (
             <>
               <StatCard
                 label="Total Teknisi"
                 value={teamStats.totalStaff}
                 icon={Users}
-                colorClass="bg-violet-50 text-violet-600"
                 subtext="Staff teknisi cabang"
               />
               <StatCard
                 label={`Skor Tim (${selectedMonth === 'ALL' ? 'Total' : formatMonthLabel(selectedMonth)})`}
                 value={`${teamStats.totalScorePeriod} Poin`}
                 icon={Star}
-                colorClass="bg-amber-50 text-amber-600"
                 badge={
                   compareMode && selectedMonth !== 'ALL' ? (
-                    <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-0.5 ${teamStats.scoreGrowth >= 0 ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'}`}>
+                    <span className={`text-[10px] font-mono font-semibold flex items-center gap-0.5 ${teamStats.scoreGrowth >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
                       {teamStats.scoreGrowth >= 0 ? <TrendingUp size={10} /> : <TrendingDown size={10} />}
                       {teamStats.scoreGrowth >= 0 ? `+${teamStats.scoreGrowth}%` : `${teamStats.scoreGrowth}%`} MoM
                     </span>
@@ -615,10 +611,9 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                 label={`Selesai (${selectedMonth === 'ALL' ? 'Total' : formatMonthLabel(selectedMonth)})`}
                 value={`${teamStats.totalCompletedPeriod} Tiket`}
                 icon={CheckCircle}
-                colorClass="bg-emerald-50 text-emerald-600"
                 badge={
                   compareMode && selectedMonth !== 'ALL' ? (
-                    <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-0.5 ${teamStats.completedGrowth >= 0 ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'}`}>
+                    <span className={`text-[10px] font-mono font-semibold flex items-center gap-0.5 ${teamStats.completedGrowth >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
                       {teamStats.completedGrowth >= 0 ? <TrendingUp size={10} /> : <TrendingDown size={10} />}
                       {teamStats.completedGrowth >= 0 ? `+${teamStats.completedGrowth}%` : `${teamStats.completedGrowth}%`} MoM
                     </span>
@@ -630,18 +625,17 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                 label="Sedang Dikerjakan"
                 value={teamStats.totalActive}
                 icon={Clock}
-                colorClass="bg-blue-50 text-blue-600"
                 subtext="Tiket aktif teknisi"
               />
               <StatCard
                 label="SLA Breach (Aktif)"
                 value={teamStats.totalSlaBreached}
                 icon={AlertTriangle}
-                colorClass={(teamStats.totalSlaBreached ?? 0) > 0 ? 'bg-red-50 text-red-600' : 'bg-gray-100 text-gray-400'}
+                valueClass={(teamStats.totalSlaBreached ?? 0) > 0 ? 'text-rose-600' : 'text-black'}
                 badge={
                   (teamStats.totalSlaBreached ?? 0) > 0 ? (
-                    <span className="text-[10px] font-bold bg-red-100 text-red-700 px-1.5 py-0.5 rounded">
-                      {teamStats.slaBreachRate}% dari aktif
+                    <span className="text-[10px] font-mono font-semibold bg-rose-50 border border-rose-200 text-rose-700 px-1.5 py-0.5 rounded-sm">
+                      {teamStats.slaBreachRate}% aktif
                     </span>
                   ) : undefined
                 }
@@ -654,17 +648,15 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                 label="Total After Sales"
                 value={teamStats.totalStaff}
                 icon={Users}
-                colorClass="bg-teal-50 text-teal-600"
                 subtext="Staff front desk"
               />
               <StatCard
                 label={`Ditutup (${selectedMonth === 'ALL' ? 'Total' : formatMonthLabel(selectedMonth)})`}
                 value={`${teamStats.totalClosedPeriod} Tiket`}
                 icon={CheckCircle}
-                colorClass="bg-emerald-50 text-emerald-600"
                 badge={
                   compareMode && selectedMonth !== 'ALL' ? (
-                    <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-0.5 ${teamStats.closedGrowth >= 0 ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'}`}>
+                    <span className={`text-[10px] font-mono font-semibold flex items-center gap-0.5 ${teamStats.closedGrowth >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
                       {teamStats.closedGrowth >= 0 ? <TrendingUp size={10} /> : <TrendingDown size={10} />}
                       {teamStats.closedGrowth >= 0 ? `+${teamStats.closedGrowth}%` : `${teamStats.closedGrowth}%`} MoM
                     </span>
@@ -676,14 +668,12 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                 label="Total Ditutup (Semua Waktu)"
                 value={teamStats.totalClosed}
                 icon={Ticket}
-                colorClass="bg-blue-50 text-blue-600"
                 subtext="Tiket closed permanen"
               />
               <StatCard
                 label="Rata-rata Waktu Tim"
                 value={teamStats.teamAvgHours != null ? `${teamStats.teamAvgHours.toFixed(1)} jam` : '—'}
                 icon={Clock}
-                colorClass="bg-amber-50 text-amber-600"
                 subtext="Penanganan di luar perbaikan"
               />
             </>
@@ -692,55 +682,55 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
 
         {/* PODIUM TOP 3 DENGAN PERSENTASE KONTRIBUSI */}
         {podium.length > 0 && (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 bg-white border border-black/10 rounded-xl overflow-hidden divide-y sm:divide-y-0 sm:divide-x divide-black/10">
             {podium.map((s: any, idx: number) => (
               <button
                 key={s.email}
                 onClick={() => setSelectedStaff({ email: s.email, name: s.name, role: roleTab, storeId: s.storeId })}
-                className="text-left bg-white rounded-2xl border border-gray-100 shadow-sm p-5 hover:shadow-md hover:-translate-y-0.5 transition-all"
+                className="text-left p-5 hover:bg-neutral-50/80 transition flex flex-col justify-between gap-4"
               >
-                <div className="flex items-center justify-between mb-3">
-                  <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${medalColors[idx]}`}>
-                    {idx === 0 ? <Trophy size={14}/> : <Medal size={14}/>}
+                <div className="flex items-center justify-between w-full">
+                  <div className={`w-7 h-7 rounded-sm flex items-center justify-center font-mono font-bold text-xs shrink-0 ${idx === 0 ? 'bg-black text-white' : 'bg-neutral-100 text-black/70 border border-black/10'}`}>
+                    {idx === 0 ? <Trophy size={13} /> : <Medal size={13} />}
                   </div>
-                  <span className="text-xs font-bold text-gray-300">#{idx + 1}</span>
+                  <span className="font-mono text-xs font-semibold text-black/35">#{String(idx + 1).padStart(2, '0')}</span>
                 </div>
-                <div className="flex items-center gap-3 mb-3">
-                  <div className={`w-11 h-11 rounded-full flex items-center justify-center font-bold text-sm shrink-0 ${roleTab === 'TECH' ? 'bg-violet-100 text-violet-700' : 'bg-teal-100 text-teal-700'}`}>
+                <div className="flex items-center gap-3">
+                  <div className={`w-10 h-10 rounded-full flex items-center justify-center font-semibold text-xs shrink-0 ${idx === 0 ? 'bg-black text-white' : 'bg-neutral-100 text-black'}`}>
                     {initials(s.name)}
                   </div>
                   <div className="min-w-0">
-                    <p className="font-bold text-black text-sm truncate">{s.name}</p>
-                    <p className="text-[10px] text-gray-400 font-bold">
-                      Kontribusi Tim: <span className="font-bold text-gray-700">{roleTab === 'TECH' ? `${s.scoreShare}%` : `${s.closedShare}%`}</span>
+                    <p className="font-semibold text-black text-sm truncate">{s.name}</p>
+                    <p className="text-[11px] text-black/50 tabular-nums">
+                      Kontribusi: <strong className="font-semibold text-black">{roleTab === 'TECH' ? `${s.scoreShare}%` : `${s.closedShare}%`}</strong>
                     </p>
                   </div>
                 </div>
                 {roleTab === 'TECH' ? (
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-gray-400">
+                  <div className="flex items-center justify-between pt-3 border-t border-black/5 w-full">
+                    <span className="text-[11px] font-medium text-black/50">
                       Skor {selectedMonth === 'ALL' ? 'Total' : 'Periode'}
                     </span>
                     <div className="text-right">
-                      <span className="text-lg font-bold text-violet-600 block">{s.scorePeriod}</span>
+                      <span className="text-lg font-bold text-black tabular-nums block">{s.scorePeriod}</span>
                       {compareMode && selectedMonth !== 'ALL' && (
-                        <span className={`text-[10px] font-bold flex items-center justify-end gap-0.5 ${s.scoreGrowthPct >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                          {s.scoreGrowthPct >= 0 ? <TrendingUp size={9}/> : <TrendingDown size={9}/>}
+                        <span className={`text-[10px] font-mono font-semibold flex items-center justify-end gap-0.5 ${s.scoreGrowthPct >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
+                          {s.scoreGrowthPct >= 0 ? <TrendingUp size={9} /> : <TrendingDown size={9} />}
                           {s.scoreGrowthPct >= 0 ? `+${s.scoreGrowthPct}%` : `${s.scoreGrowthPct}%`} MoM
                         </span>
                       )}
                     </div>
                   </div>
                 ) : (
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-gray-400">
+                  <div className="flex items-center justify-between pt-3 border-t border-black/5 w-full">
+                    <span className="text-[11px] font-medium text-black/50">
                       Ditutup {selectedMonth === 'ALL' ? 'Total' : 'Periode'}
                     </span>
                     <div className="text-right">
-                      <span className="text-lg font-bold text-teal-600 block">{s.closedPeriod}</span>
+                      <span className="text-lg font-bold text-black tabular-nums block">{s.closedPeriod}</span>
                       {compareMode && selectedMonth !== 'ALL' && (
-                        <span className={`text-[10px] font-bold flex items-center justify-end gap-0.5 ${s.closedGrowthPct >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                          {s.closedGrowthPct >= 0 ? <TrendingUp size={9}/> : <TrendingDown size={9}/>}
+                        <span className={`text-[10px] font-mono font-semibold flex items-center justify-end gap-0.5 ${s.closedGrowthPct >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
+                          {s.closedGrowthPct >= 0 ? <TrendingUp size={9} /> : <TrendingDown size={9} />}
                           {s.closedGrowthPct >= 0 ? `+${s.closedGrowthPct}%` : `${s.closedGrowthPct}%`} MoM
                         </span>
                       )}
@@ -753,13 +743,13 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
         )}
 
         {/* COMPARISON CHART */}
-        <div className="bg-white rounded-2xl border border-gray-100 p-6 shadow-sm">
+        <div className="bg-white rounded-xl border border-black/10 p-6">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div>
-              <p className="text-sm font-bold uppercase tracking-widest text-black">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-black">
                 Perbandingan {roleTab === 'TECH' ? 'Skor Kinerja Teknisi' : 'Tiket Ditutup After Sales'}
               </p>
-              <p className="text-[10px] text-gray-400 font-bold mt-0.5">
+              <p className="text-xs text-black/50 mt-0.5">
                 {roleTab === 'TECH'
                   ? `Skor berbobot kategori kesulitan repair (Void/Part Disc. dikecualikan). ${compareMode && selectedMonth !== 'ALL' ? 'Menampilkan ' + formatMonthLabel(selectedMonth) + ' vs ' + formatMonthLabel(prevMonthKey) : ''}`
                   : `Tiket yang berhasil ditutup CS. ${compareMode && selectedMonth !== 'ALL' ? 'Menampilkan ' + formatMonthLabel(selectedMonth) + ' vs ' + formatMonthLabel(prevMonthKey) : ''}`
@@ -767,14 +757,14 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
               </p>
             </div>
             {selectedMonth !== 'ALL' && (
-              <div className="flex items-center gap-4 text-xs font-bold">
+              <div className="flex items-center gap-4 text-xs font-medium text-black/70">
                 <div className="flex items-center gap-1.5">
-                  <span className={`w-3 h-3 rounded ${roleTab === 'TECH' ? 'bg-violet-600' : 'bg-teal-600'}`} />
+                  <span className="w-2.5 h-2.5 rounded-xs bg-black" />
                   <span>{formatMonthLabel(selectedMonth)}</span>
                 </div>
                 {compareMode && (
-                  <div className="flex items-center gap-1.5 text-gray-500">
-                    <span className="w-3 h-3 rounded bg-slate-400" />
+                  <div className="flex items-center gap-1.5 text-black/50">
+                    <span className="w-2.5 h-2.5 rounded-xs bg-neutral-400" />
                     <span>{formatMonthLabel(prevMonthKey)} (Bulan Lalu)</span>
                   </div>
                 )}
@@ -785,77 +775,77 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
           {chartData.length > 0 ? (
             <ResponsiveContainer width="100%" height={Math.max(140, chartData.length * 48)}>
               <BarChart data={chartData} layout="vertical" margin={{ left: 10, right: 30, top: 10, bottom: 10 }}>
-                <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11 }} />
-                <YAxis type="category" dataKey="name" width={140} tick={{ fontSize: 11, fontWeight: 700 }} />
+                <XAxis type="number" allowDecimals={false} tick={{ fontSize: 11, fill: '#737373' }} axisLine={false} tickLine={false} />
+                <YAxis type="category" dataKey="name" width={140} tick={{ fontSize: 11, fontWeight: 600, fill: '#111111' }} axisLine={false} tickLine={false} />
                 <Tooltip
                   formatter={(value: any, name: any) => [
                     `${value} ${roleTab === 'TECH' ? 'Poin' : 'Tiket'}`,
                     name
                   ]}
-                  contentStyle={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, fontSize: 11, fontWeight: 700 }}
-                  cursor={{ fill: '#f9fafb' }}
+                  contentStyle={{ background: '#fff', border: '1px solid #E5E5E7', borderRadius: 8, fontSize: 11, fontWeight: 600, boxShadow: 'none' }}
+                  cursor={{ fill: '#FAFAFA' }}
                 />
                 <Bar
                   dataKey="current"
                   name={selectedMonth === 'ALL' ? 'Semua Waktu' : formatMonthLabel(selectedMonth)}
-                  fill={roleTab === 'TECH' ? '#7c3aed' : '#0d9488'}
-                  radius={[0, 4, 4, 0]}
+                  fill="#111111"
+                  radius={[0, 2, 2, 0]}
                 />
                 {compareMode && selectedMonth !== 'ALL' && (
                   <Bar
                     dataKey="prev"
                     name={formatMonthLabel(prevMonthKey)}
-                    fill="#94a3b8"
-                    radius={[0, 4, 4, 0]}
+                    fill="#A3A3A3"
+                    radius={[0, 2, 2, 0]}
                   />
                 )}
               </BarChart>
             </ResponsiveContainer>
           ) : (
-            <p className="text-center py-10 text-xs font-bold text-gray-300">Belum ada staff di role ini</p>
+            <p className="text-center py-10 text-xs font-medium text-black/35">Belum ada staff di role ini</p>
           )}
         </div>
 
         {/* STAFF LIST TABLE DENGAN PERSENTASE */}
-        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-x-auto">
-          <table className="w-full min-w-[640px] text-left text-sm">
+        <div className="bg-white rounded-xl border border-black/10 overflow-x-auto">
+          <table className="w-full min-w-[640px] text-left text-xs">
             <thead>
-              <tr className="text-xs text-gray-400 font-bold border-b border-gray-100 bg-gray-50">
-                <th className="px-6 py-3">Nama</th>
+              <tr className="text-[10px] uppercase tracking-[0.12em] text-black/45 font-semibold border-b border-black/10 bg-neutral-50">
+                <th className="px-5 py-3">Nama</th>
                 {roleTab === 'TECH' ? (
                   <>
-                    <th className="px-6 py-3"><Star size={11} className="inline mr-1"/>Skor Periode</th>
-                    <th className="px-6 py-3"><Zap size={11} className="inline mr-1"/>Wkt Penyelesaian</th>
-                    <th className="px-6 py-3"><CheckCircle size={11} className="inline mr-1"/>Selesai (Rate)</th>
-                    <th className="px-6 py-3"><Percent size={11} className="inline mr-1"/>Share Beban</th>
-                    <th className="px-6 py-3"><Clock size={11} className="inline mr-1"/>Aktif</th>
-                    <th className="px-6 py-3"><AlertTriangle size={11} className="inline mr-1"/>SLA Breach</th>
-                    <th className="px-6 py-3"><Ban size={11} className="inline mr-1"/>Void/Part Disc.</th>
+                    <th className="px-5 py-3"><Star size={11} className="inline mr-1" />Skor Periode</th>
+                    <th className="px-5 py-3"><Zap size={11} className="inline mr-1" />Wkt Selesai</th>
+                    <th className="px-5 py-3"><CheckCircle size={11} className="inline mr-1" />Selesai (Rate)</th>
+                    <th className="px-5 py-3"><Percent size={11} className="inline mr-1" />Share Beban</th>
+                    <th className="px-5 py-3"><Clock size={11} className="inline mr-1" />Aktif</th>
+                    <th className="px-5 py-3"><AlertTriangle size={11} className="inline mr-1" />SLA Breach</th>
+                    <th className="px-5 py-3"><Ban size={11} className="inline mr-1" />Void/Disc.</th>
                   </>
                 ) : (
                   <>
-                    <th className="px-6 py-3"><CheckCircle size={11} className="inline mr-1"/>Ditutup Periode</th>
-                    <th className="px-6 py-3"><Percent size={11} className="inline mr-1"/>Share Tim</th>
-                    <th className="px-6 py-3">Total Ditutup</th>
-                    <th className="px-6 py-3"><Clock size={11} className="inline mr-1"/>Rata-rata Waktu</th>
+                    <th className="px-5 py-3"><CheckCircle size={11} className="inline mr-1" />Ditutup Periode</th>
+                    <th className="px-5 py-3"><Percent size={11} className="inline mr-1" />Share Tim</th>
+                    <th className="px-5 py-3">Total Ditutup</th>
+                    <th className="px-5 py-3"><Clock size={11} className="inline mr-1" />Rata-rata Waktu</th>
                   </>
                 )}
-                <th className="px-6 py-3 text-right">Aksi</th>
+                <th className="px-5 py-3 text-right">Aksi</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-50">
+            <tbody className="divide-y divide-black/5">
               {activeList.map((s: any) => (
-                <tr key={s.email} className="hover:bg-gray-50/60 transition-colors">
-                  <td className="px-6 py-3.5">
+                <tr key={s.email} className="hover:bg-neutral-50/80 transition-colors">
+                  <td className="px-5 py-3.5">
                     <div className="flex items-center gap-3">
-                      <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-[10px] shrink-0 ${roleTab === 'TECH' ? 'bg-violet-100 text-violet-700' : 'bg-teal-100 text-teal-700'}`}>
+                      <div className="w-8 h-8 rounded-full bg-neutral-100 text-black flex items-center justify-center font-semibold text-[10px] shrink-0">
                         {initials(s.name)}
                       </div>
                       <div>
-                        <span className="font-bold text-black block">{s.name}</span>
+                        <span className="font-semibold text-black block text-xs">{s.name}</span>
                         {s.isSupervisor && (
                           <span
-                            className="text-[10px] font-bold text-violet-600 bg-violet-50 px-1.5 py-0.5 rounded inline-block mt-0.5"
+                            className="text-[10px] font-mono text-black/60 bg-neutral-100 px-1.5 py-0.5 rounded-sm inline-block mt-0.5"
                             title="Poin supervisor diredistribusi secara adil ke teknisi reguler sesuai beban periode"
                           >
                             Supervisor{s.ownScorePeriodRaw > 0 ? ` · ${s.ownScorePeriodRaw} pts diredistribusi` : ''}
@@ -866,76 +856,76 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                   </td>
                   {roleTab === 'TECH' ? (
                     <>
-                      <td className="px-6 py-3.5">
+                      <td className="px-5 py-3.5 tabular-nums">
                         <div className="flex items-center gap-2">
-                          <span className="font-bold text-violet-600 text-base">{s.scorePeriod}</span>
+                          <span className="font-bold text-black text-sm">{s.scorePeriod}</span>
                           {compareMode && selectedMonth !== 'ALL' && (
-                            <span className={`text-[10px] font-bold px-1 py-0.5 rounded flex items-center gap-0.5 ${s.scoreGrowthPct >= 0 ? 'text-emerald-700 bg-emerald-50' : 'text-rose-700 bg-rose-50'}`}>
-                              {s.scoreGrowthPct >= 0 ? <TrendingUp size={10}/> : <TrendingDown size={10}/>}
+                            <span className={`text-[10px] font-mono font-semibold px-1 py-0.5 rounded-sm flex items-center gap-0.5 ${s.scoreGrowthPct >= 0 ? 'text-emerald-700 bg-emerald-50' : 'text-rose-700 bg-rose-50'}`}>
+                              {s.scoreGrowthPct >= 0 ? <TrendingUp size={10} /> : <TrendingDown size={10} />}
                               {s.scoreGrowthPct >= 0 ? `+${s.scoreGrowthPct}%` : `${s.scoreGrowthPct}%`}
                             </span>
                           )}
                         </div>
                       </td>
-                      <td className="px-6 py-3.5 text-gray-600">{s.avgCompletionHoursPeriod != null ? `${s.avgCompletionHoursPeriod.toFixed(1)} jam` : '—'}</td>
-                      <td className="px-6 py-3.5">
-                        <span className="font-bold text-gray-800">{s.completedPeriod}</span>
-                        <span className="text-gray-400 text-xs ml-1">({s.completionRate}%)</span>
+                      <td className="px-5 py-3.5 text-black/65 tabular-nums">{s.avgCompletionHoursPeriod != null ? `${s.avgCompletionHoursPeriod.toFixed(1)} jam` : '—'}</td>
+                      <td className="px-5 py-3.5 tabular-nums">
+                        <span className="font-semibold text-black">{s.completedPeriod}</span>
+                        <span className="text-black/45 ml-1">({s.completionRate}%)</span>
                       </td>
-                      <td className="px-6 py-3.5">
+                      <td className="px-5 py-3.5 tabular-nums">
                         <div className="flex items-center gap-2">
-                          <div className="w-16 bg-gray-100 rounded-full h-1.5 overflow-hidden">
-                            <div className="bg-violet-500 h-1.5 rounded-full" style={{ width: `${Math.min(100, s.scoreShare)}%` }} />
+                          <div className="w-16 bg-neutral-100 rounded-full h-1.5 overflow-hidden">
+                            <div className="bg-black h-1.5 rounded-full" style={{ width: `${Math.min(100, s.scoreShare)}%` }} />
                           </div>
-                          <span className="text-xs font-bold text-gray-600">{s.scoreShare}%</span>
+                          <span className="text-xs font-medium text-black/70">{s.scoreShare}%</span>
                         </div>
                       </td>
-                      <td className="px-6 py-3.5 text-gray-600">
+                      <td className="px-5 py-3.5 text-black/65 tabular-nums">
                         {s.active}
                         {s.staleActive > 0 && (
-                          <span className="ml-1.5 text-[10px] font-bold text-amber-600 bg-amber-50 border border-amber-100 px-1.5 py-0.5 rounded">
-                            {s.staleActive} &gt;3 hari
+                          <span className="ml-1.5 text-[10px] font-mono font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded-sm">
+                            {s.staleActive} &gt;3 hr
                           </span>
                         )}
                       </td>
-                      <td className="px-6 py-3.5">
+                      <td className="px-5 py-3.5 tabular-nums">
                         {s.slaBreached > 0 ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-red-600 bg-red-50 border border-red-200 px-2 py-1 rounded-lg">
-                            <AlertTriangle size={11}/> {s.slaBreached}
+                          <span className="inline-flex items-center gap-1 text-[10px] font-mono font-semibold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-sm">
+                            <AlertTriangle size={11} /> {s.slaBreached}
                           </span>
-                        ) : <span className="text-gray-300">—</span>}
+                        ) : <span className="text-black/25">—</span>}
                       </td>
-                      <td className="px-6 py-3.5 text-gray-400">{s.voidPeriod} <span className="text-[10px] text-gray-300">({s.voidOrDiscontinued})</span></td>
+                      <td className="px-5 py-3.5 text-black/50 tabular-nums">{s.voidPeriod} <span className="text-[10px] text-black/35">({s.voidOrDiscontinued})</span></td>
                     </>
                   ) : (
                     <>
-                      <td className="px-6 py-3.5">
+                      <td className="px-5 py-3.5 tabular-nums">
                         <div className="flex items-center gap-2">
-                          <span className="font-bold text-teal-600 text-base">{s.closedPeriod}</span>
+                          <span className="font-bold text-black text-sm">{s.closedPeriod}</span>
                           {compareMode && selectedMonth !== 'ALL' && (
-                            <span className={`text-[10px] font-bold px-1 py-0.5 rounded flex items-center gap-0.5 ${s.closedGrowthPct >= 0 ? 'text-emerald-700 bg-emerald-50' : 'text-rose-700 bg-rose-50'}`}>
-                              {s.closedGrowthPct >= 0 ? <TrendingUp size={10}/> : <TrendingDown size={10}/>}
+                            <span className={`text-[10px] font-mono font-semibold px-1 py-0.5 rounded-sm flex items-center gap-0.5 ${s.closedGrowthPct >= 0 ? 'text-emerald-700 bg-emerald-50' : 'text-rose-700 bg-rose-50'}`}>
+                              {s.closedGrowthPct >= 0 ? <TrendingUp size={10} /> : <TrendingDown size={10} />}
                               {s.closedGrowthPct >= 0 ? `+${s.closedGrowthPct}%` : `${s.closedGrowthPct}%`}
                             </span>
                           )}
                         </div>
                       </td>
-                      <td className="px-6 py-3.5">
+                      <td className="px-5 py-3.5 tabular-nums">
                         <div className="flex items-center gap-2">
-                          <div className="w-16 bg-gray-100 rounded-full h-1.5 overflow-hidden">
-                            <div className="bg-teal-500 h-1.5 rounded-full" style={{ width: `${Math.min(100, s.closedShare)}%` }} />
+                          <div className="w-16 bg-neutral-100 rounded-full h-1.5 overflow-hidden">
+                            <div className="bg-black h-1.5 rounded-full" style={{ width: `${Math.min(100, s.closedShare)}%` }} />
                           </div>
-                          <span className="text-xs font-bold text-gray-600">{s.closedShare}%</span>
+                          <span className="text-xs font-medium text-black/70">{s.closedShare}%</span>
                         </div>
                       </td>
-                      <td className="px-6 py-3.5 text-gray-600">{s.totalClosed}</td>
-                      <td className="px-6 py-3.5 text-gray-600">{s.avgHours != null ? `${s.avgHours.toFixed(1)} jam` : '—'}</td>
+                      <td className="px-5 py-3.5 text-black/65 tabular-nums">{s.totalClosed}</td>
+                      <td className="px-5 py-3.5 text-black/65 tabular-nums">{s.avgHours != null ? `${s.avgHours.toFixed(1)} jam` : '—'}</td>
                     </>
                   )}
-                  <td className="px-6 py-3.5 text-right">
+                  <td className="px-5 py-3.5 text-right">
                     <button
                       onClick={() => setSelectedStaff({ email: s.email, name: s.name, role: roleTab, storeId: s.storeId })}
-                      className="text-xs font-bold text-blue-600 hover:text-blue-800 transition"
+                      className="text-xs font-semibold text-black hover:underline underline-offset-4 transition"
                     >
                       Lihat Dashboard →
                     </button>
@@ -943,7 +933,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                 </tr>
               ))}
               {activeList.length === 0 && (
-                <tr><td colSpan={roleTab === 'TECH' ? 9 : 6} className="text-center py-10 text-xs font-bold text-gray-300">Belum ada staff di role ini</td></tr>
+                <tr><td colSpan={roleTab === 'TECH' ? 9 : 6} className="text-center py-10 text-xs font-medium text-black/35">Belum ada staff di role ini</td></tr>
               )}
             </tbody>
           </table>

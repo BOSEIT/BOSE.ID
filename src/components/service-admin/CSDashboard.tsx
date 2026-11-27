@@ -179,16 +179,19 @@ export default function CSDashboard({
     : 'Semua Waktu';
 
   return (
-    <div className="h-full flex flex-col bg-[#F8FAFC] overflow-y-auto custom-scrollbar">
+    <div className="h-full flex flex-col bg-[#FAFAFA] overflow-y-auto custom-scrollbar">
       {/* HEADER */}
-      <div className="px-4 md:px-8 pt-5 md:pt-7 pb-4 shrink-0">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-xl font-bold text-black flex items-center gap-3">
-              <Headset className="text-teal-600" size={24} /> {isSelf ? 'Performa Saya (CS)' : 'Performa After Sales'}
+      <div className="px-4 md:px-8 pt-6 md:pt-8 pb-5 max-w-[1360px] w-full mx-auto shrink-0 border-b border-black/10">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-black/45">
+              Service Center · After Sales
+            </p>
+            <h1 className="text-[26px] md:text-[32px] font-bold tracking-[-0.03em] text-black leading-tight">
+              {isSelf ? 'Performa Saya (CS)' : 'Performa After Sales'}
             </h1>
-            <p className="text-sm text-gray-500 mt-1">
-              {viewAgent.name || viewAgent.email.split('@')[0]} · Periode: <b className="text-black">{monthTitle}</b>
+            <p className="text-xs text-black/55">
+              {viewAgent.name || viewAgent.email.split('@')[0]} · Periode: <strong className="text-black font-semibold">{monthTitle}</strong>
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -196,26 +199,26 @@ export default function CSDashboard({
               <select
                 value={activeBrandFilterLocal}
                 onChange={(e) => setActiveBrandFilterLocal(e.target.value)}
-                className="bg-white border border-gray-200 text-gray-700 text-xs font-bold py-2.5 px-3 rounded-xl outline-none focus:border-teal-500 transition cursor-pointer"
+                className="h-9 bg-white border border-black/15 text-black text-xs font-semibold px-3 rounded-lg outline-none focus:border-black transition cursor-pointer"
               >
                 <option value="All">Semua Merk</option>
                 {brands.map(b => <option key={b.id} value={b.name}>{b.name}</option>)}
               </select>
             )}
-            <div className="flex items-center gap-2 bg-white px-3 py-2 rounded-xl border border-gray-200">
-              <CalendarDays size={14} className="text-gray-400" />
+            <div className="h-9 flex items-center gap-2 bg-white px-3 rounded-lg border border-black/15">
+              <CalendarDays size={13} className="text-black/45" />
               <input
                 type="month"
                 value={selectedMonth}
                 onChange={(e) => setSelectedMonth(e.target.value)}
-                className="bg-transparent text-xs font-bold text-gray-700 outline-none cursor-pointer"
+                className="bg-transparent text-xs font-semibold text-black outline-none cursor-pointer tabular-nums"
               />
               {selectedMonth && (
                 <button
                   type="button"
                   onClick={() => setSelectedMonth('')}
                   title="Tampilkan semua waktu"
-                  className="text-gray-400 hover:text-black"
+                  className="text-black/40 hover:text-black"
                 >
                   <X size={13} />
                 </button>
@@ -224,7 +227,7 @@ export default function CSDashboard({
             <button
               type="button"
               onClick={() => setSelectedMonth(selectedMonth === currentMonthKey ? '' : currentMonthKey)}
-              className={`px-3 py-2.5 rounded-xl text-xs font-bold border transition ${selectedMonth === currentMonthKey ? 'bg-teal-50 border-teal-200 text-teal-700' : 'bg-white border-gray-200 text-gray-600 hover:text-black'}`}
+              className={`h-9 px-3 rounded-lg text-xs font-semibold border transition ${selectedMonth === currentMonthKey ? 'bg-black border-black text-white' : 'bg-white border-black/15 text-black/70 hover:border-black hover:text-black'}`}
             >
               {selectedMonth === currentMonthKey ? 'Semua Waktu' : 'Bulan Ini'}
             </button>
@@ -232,66 +235,66 @@ export default function CSDashboard({
         </div>
       </div>
 
-      <div className="px-4 md:px-8 pb-8 space-y-5 shrink-0">
-        {/* STAT CARDS */}
-        <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3.5">
+      <div className="px-4 md:px-8 py-6 max-w-[1360px] w-full mx-auto space-y-6 shrink-0">
+        {/* STAT CARDS HAIRLINE STRIP */}
+        <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 bg-white border border-black/10 rounded-xl overflow-hidden divide-y sm:divide-y-0 sm:divide-x divide-black/10">
           {[
-            { label: 'Antrean Front Desk', value: frontDeskQueue.length, icon: Users, color: 'bg-indigo-50 text-indigo-600', border: 'border-gray-200/80' },
-            { label: 'Nyangkut >48 Jam', value: staleQueueCount, icon: AlertTriangle, color: staleQueueCount > 0 ? 'bg-red-50 text-red-600' : 'bg-gray-100 text-gray-400', border: staleQueueCount > 0 ? 'border-red-300' : 'border-gray-200/80' },
-            { label: `Ditutup (${monthTitle})`, value: totalClosed, icon: CheckCircle, color: 'bg-teal-50 text-teal-600', border: 'border-gray-200/80' },
-            { label: 'Ditutup Bulan Ini', value: closedThisMonth, icon: Ticket, color: 'bg-blue-50 text-blue-600', border: 'border-gray-200/80' },
-            { label: 'Klaim Garansi', value: warrantyCount, icon: ShieldCheck, color: 'bg-amber-50 text-amber-600', border: 'border-gray-200/80' },
-            { label: 'Tiket Prioritas', value: priorityCount, icon: Flame, color: 'bg-rose-50 text-rose-600', border: 'border-gray-200/80' },
-          ].map(({ label, value, icon: Icon, color, border }) => (
-            <div key={label} className={`bg-white rounded-2xl border ${border} p-4 flex items-center gap-3.5 shadow-2xs`}>
-              <div className={`p-2.5 rounded-xl ${color} shrink-0`}><Icon size={18} /></div>
-              <div className="min-w-0">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400 truncate">{label}</p>
-                <p className="text-2xl font-black text-black leading-tight">{value}</p>
+            { label: 'Antrean Front Desk', value: frontDeskQueue.length, icon: Users, highlight: '' },
+            { label: 'Nyangkut >48 Jam', value: staleQueueCount, icon: AlertTriangle, highlight: staleQueueCount > 0 ? 'text-rose-600' : '' },
+            { label: `Ditutup (${monthTitle})`, value: totalClosed, icon: CheckCircle, highlight: '' },
+            { label: 'Ditutup Bulan Ini', value: closedThisMonth, icon: Ticket, highlight: '' },
+            { label: 'Klaim Garansi', value: warrantyCount, icon: ShieldCheck, highlight: '' },
+            { label: 'Tiket Prioritas', value: priorityCount, icon: Flame, highlight: '' },
+          ].map(({ label, value, icon: Icon, highlight }) => (
+            <div key={label} className="p-4 md:p-5 flex flex-col justify-between gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-black/45 truncate">{label}</p>
+                <Icon size={13} className="text-black/35 shrink-0" />
               </div>
+              <p className={`text-2xl font-bold tracking-tight tabular-nums leading-tight ${highlight || 'text-black'}`}>{value}</p>
             </div>
           ))}
         </div>
 
         {/* MIDDLE ROW */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div className="bg-white rounded-2xl border border-gray-200/80 p-5 shadow-2xs flex flex-col justify-center items-center">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400 mb-2 flex items-center gap-1.5">
+          <div className="bg-white rounded-xl border border-black/10 p-5 flex flex-col justify-center items-center">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-black/45 mb-2 flex items-center gap-1.5">
               <Clock size={12} /> Rata-rata Penanganan CS
             </p>
-            <p className="text-3xl font-black text-black">{avgHandlingHours != null ? formatDuration(avgHandlingHours) : '—'}</p>
-            <p className="text-xs text-gray-500 mt-2">{ticketsWithHandlingTime.length} dari {totalClosed} tiket tercatat waktunya</p>
+            <p className="text-3xl font-bold tracking-tight text-black tabular-nums">{avgHandlingHours != null ? formatDuration(avgHandlingHours) : '—'}</p>
+            <p className="text-xs text-black/50 mt-2 tabular-nums">{ticketsWithHandlingTime.length} dari {totalClosed} tiket tercatat waktunya</p>
           </div>
 
-          <div className="bg-white rounded-2xl border border-gray-200/80 p-5 shadow-2xs flex flex-col justify-center gap-3">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400">Komposisi Tiket Ditutup</p>
+          <div className="bg-white rounded-xl border border-black/10 p-5 flex flex-col justify-center gap-3.5">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-black/45">Komposisi Tiket Ditutup</p>
             {[
-              { label: 'Klaim Garansi', val: warrantyCount, total: totalClosed, color: 'bg-amber-400' },
-              { label: 'Prioritas', val: priorityCount, total: totalClosed, color: 'bg-rose-400' },
+              { label: 'Klaim Garansi', val: warrantyCount, total: totalClosed, color: 'bg-black' },
+              { label: 'Prioritas', val: priorityCount, total: totalClosed, color: 'bg-neutral-500' },
             ].map(({ label, val, total, color }) => (
               <div key={label}>
-                <div className="flex justify-between mb-1">
-                  <span className="text-xs font-semibold text-gray-700">{label}</span>
-                  <span className="text-xs font-black text-black">{val} ({total > 0 ? Math.round((val / total) * 100) : 0}%)</span>
+                <div className="flex justify-between mb-1.5 text-xs">
+                  <span className="font-medium text-black/75">{label}</span>
+                  <span className="font-semibold text-black tabular-nums">{val} ({total > 0 ? Math.round((val / total) * 100) : 0}%)</span>
                 </div>
-                <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
+                <div className="h-1.5 bg-neutral-100 rounded-full overflow-hidden">
                   <div className={`h-full ${color} rounded-full transition-all`} style={{ width: `${total > 0 ? (val / total) * 100 : 0}%` }} />
                 </div>
               </div>
             ))}
           </div>
 
-          <div className="bg-white rounded-2xl border border-gray-200/80 p-5 shadow-2xs flex flex-col gap-2.5">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400">Status Akhir Ditutup</p>
+          <div className="bg-white rounded-xl border border-black/10 p-5 flex flex-col gap-2.5">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-black/45">Status Akhir Ditutup</p>
             {['Closed', 'Ready to Pickup', 'Ready to Ship', 'Shipped to Customer', 'Cancelled'].map(s => {
               const cnt = periodTickets.filter(t => t.status === s).length;
               return (
-                <div key={s} className="flex items-center justify-between text-xs">
-                  <span className="flex items-center gap-2 font-semibold text-gray-700">
-                    <span className={`w-2 h-2 rounded-full shrink-0 ${s === 'Cancelled' ? 'bg-rose-400' : 'bg-teal-500'}`} />
+                <div key={s} className="flex items-center justify-between text-xs py-0.5">
+                  <span className="flex items-center gap-2 font-medium text-black/75">
+                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${s === 'Cancelled' ? 'bg-rose-500' : 'bg-black'}`} />
                     {s}
                   </span>
-                  <span className="font-black text-black">{cnt}</span>
+                  <span className="font-semibold text-black tabular-nums">{cnt}</span>
                 </div>
               );
             })}
@@ -299,41 +302,38 @@ export default function CSDashboard({
         </div>
 
         {/* WEEKLY CHART */}
-        <div className="bg-white rounded-2xl border border-gray-200/80 p-5 shadow-2xs">
+        <div className="bg-white rounded-xl border border-black/10 p-5">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <p className="text-sm font-black text-black flex items-center gap-2">
-                <TrendingUp size={16} className="text-teal-600" /> Aktivitas 7 Hari Terakhir
-              </p>
-              <p className="text-xs text-gray-500">Tiket ditutup per hari (WIB)</p>
+              <p className="text-sm font-semibold text-black">Aktivitas 7 Hari Terakhir</p>
+              <p className="text-xs text-black/50 mt-0.5">Tiket ditutup per hari (WIB)</p>
             </div>
           </div>
           <ResponsiveContainer width="100%" height={160}>
             <BarChart data={weeklyData} barCategoryGap="30%" barGap={3}>
-              <XAxis dataKey="label" tick={{ fontSize: 11, fontWeight: 600, fill: '#6b7280' }} axisLine={false} tickLine={false} />
-              <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#9ca3af' }} axisLine={false} tickLine={false} width={24} />
+              <XAxis dataKey="label" tick={{ fontSize: 11, fontWeight: 500, fill: '#737373' }} axisLine={false} tickLine={false} />
+              <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#737373' }} axisLine={false} tickLine={false} width={24} />
               <Tooltip
-                contentStyle={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, fontSize: 11, fontWeight: 700 }}
-                cursor={{ fill: '#f9fafb' }}
+                contentStyle={{ background: '#fff', border: '1px solid #E5E5E7', borderRadius: 8, fontSize: 11, fontWeight: 600, boxShadow: 'none' }}
+                cursor={{ fill: '#FAFAFA' }}
               />
-              <Bar dataKey="ditutup" name="Ditutup" fill="#0d9488" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="ditutup" name="Ditutup" fill="#111111" radius={[2, 2, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>
 
         {/* ANTREAN FRONT DESK (KLIK BUKA DETAIL) */}
-        <div className="bg-white rounded-2xl border border-gray-200/80 shadow-2xs overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between gap-2 bg-gray-50/70">
+        <div className="bg-white rounded-xl border border-black/10 overflow-hidden">
+          <div className="px-5 py-4 border-b border-black/10 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Users size={16} className="text-gray-500" />
-              <h3 className="text-sm font-black text-black">Antrean Front Desk Bersama</h3>
+              <h3 className="text-sm font-semibold text-black">Antrean Front Desk Bersama</h3>
             </div>
-            <span className="text-xs font-bold text-gray-600 bg-white border border-gray-200 px-2.5 py-0.5 rounded-lg">{frontDeskQueue.length} tiket</span>
+            <span className="text-xs font-mono font-semibold text-black/70 bg-neutral-100 px-2.5 py-0.5 rounded-sm tabular-nums">{frontDeskQueue.length} tiket</span>
           </div>
           <div className="overflow-auto custom-scrollbar max-h-[55vh] md:max-h-[360px]">
-            <table className="w-full min-w-[580px] text-left text-sm">
-              <thead className="sticky top-0 bg-white z-10 border-b border-gray-100">
-                <tr className="text-[11px] text-gray-500 font-bold uppercase tracking-wider">
+            <table className="w-full min-w-[580px] text-left text-xs">
+              <thead className="sticky top-0 bg-neutral-50 z-10 border-b border-black/10">
+                <tr className="text-[10px] text-black/45 font-semibold uppercase tracking-[0.12em]">
                   <th className="px-5 py-3">Ticket ID</th>
                   <th className="px-5 py-3">Perangkat &amp; Pelanggan</th>
                   <th className="px-5 py-3">Status</th>
@@ -341,7 +341,7 @@ export default function CSDashboard({
                   <th className="px-5 py-3 text-right">Aksi</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y divide-black/5">
                 {frontDeskQueue.map(t => {
                   const ageHours = getStageAgeHours(t);
                   const isStale = ageHours >= 48;
@@ -350,24 +350,24 @@ export default function CSDashboard({
                     <tr
                       key={t.id}
                       onClick={() => setDetailTicket(t)}
-                      className="hover:bg-gray-50 transition-colors cursor-pointer"
+                      className="hover:bg-neutral-50/80 transition-colors cursor-pointer"
                     >
                       <td className="px-5 py-3.5">
-                        <p className="text-xs font-mono font-bold text-black">{t.id.slice(0, 14)}</p>
+                        <p className="text-xs font-mono font-semibold text-black">{t.id.slice(0, 14)}</p>
                       </td>
                       <td className="px-5 py-3.5">
-                        <p className="text-xs font-bold text-gray-900 line-clamp-1">{t.productName}</p>
+                        <p className="text-xs font-semibold text-black line-clamp-1">{t.productName}</p>
                         <div className="flex flex-wrap gap-1 mt-1">
-                          <span className="text-[10px] font-bold text-gray-500 uppercase bg-gray-100 px-1.5 py-0.5 rounded">{t.userName || t.guestName || 'Pelanggan'}</span>
-                          {(t.voidCheck || t.status === 'Void') && <span className="text-[10px] font-bold bg-slate-900 text-white px-1.5 py-0.5 rounded">VOID</span>}
-                          {t.brand && <span className="text-[10px] font-bold text-gray-500 uppercase bg-gray-100 px-1.5 py-0.5 rounded">{t.brand}</span>}
+                          <span className="text-[10px] font-medium text-black/60 uppercase bg-neutral-100 px-1.5 py-0.5 rounded-sm">{t.userName || t.guestName || 'Pelanggan'}</span>
+                          {(t.voidCheck || t.status === 'Void') && <span className="text-[10px] font-mono font-bold bg-black text-white px-1.5 py-0.5 rounded-sm">VOID</span>}
+                          {t.brand && <span className="text-[10px] font-medium text-black/55 uppercase border border-black/10 px-1.5 py-0.5 rounded-sm">{t.brand}</span>}
                         </div>
                       </td>
                       <td className="px-5 py-3.5">
-                        <span className="text-[10px] font-bold uppercase px-2.5 py-1 rounded-lg border w-max block bg-indigo-50 border-indigo-200 text-indigo-700">{t.status}</span>
+                        <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-sm border border-black/15 bg-white text-black w-max block">{t.status}</span>
                       </td>
-                      <td className="px-5 py-3.5">
-                        <span className={`text-xs font-bold ${isStale ? 'text-rose-600' : 'text-gray-700'}`}>{formatDuration(ageHours)}</span>
+                      <td className="px-5 py-3.5 tabular-nums">
+                        <span className={`text-xs font-semibold ${isStale ? 'text-rose-600' : 'text-black/75'}`}>{formatDuration(ageHours)}</span>
                       </td>
                       <td className="px-5 py-3.5 text-right">
                         {waPhone ? (
@@ -376,12 +376,12 @@ export default function CSDashboard({
                             target="_blank"
                             rel="noopener noreferrer"
                             onClick={(e) => e.stopPropagation()}
-                            className="inline-flex items-center gap-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-2.5 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-wider transition"
+                            className="inline-flex items-center gap-1.5 bg-white hover:border-black text-black border border-black/15 px-2.5 py-1.5 rounded-md text-[10px] font-semibold uppercase tracking-wider transition"
                           >
                             <MessageCircle size={11} /> Kirim WA
                           </a>
                         ) : (
-                          <span className="text-[10px] font-semibold text-gray-400">No HP kosong</span>
+                          <span className="text-[10px] font-medium text-black/35">No HP kosong</span>
                         )}
                       </td>
                     </tr>
@@ -389,7 +389,7 @@ export default function CSDashboard({
                 })}
                 {frontDeskQueue.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="text-center py-10 text-xs font-bold text-gray-400">Antrean kosong — semua terkendali!</td>
+                    <td colSpan={5} className="text-center py-10 text-xs font-medium text-black/40">Antrean kosong — semua terkendali!</td>
                   </tr>
                 )}
               </tbody>
@@ -398,25 +398,22 @@ export default function CSDashboard({
         </div>
 
         {/* RIWAYAT TABLE (KLIK BUKA DETAIL) */}
-        <div className="bg-white rounded-2xl border border-gray-200/80 shadow-2xs overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between gap-2 bg-gray-50/70">
-            <div className="flex items-center gap-2">
-              <Award size={16} className="text-gray-500" />
-              <h3 className="text-sm font-black text-black">Riwayat Tiket yang Saya Tutup ({monthTitle})</h3>
-            </div>
-            <span className="text-xs font-bold text-gray-600 bg-white border border-gray-200 px-2.5 py-0.5 rounded-lg">{periodTickets.length} tiket</span>
+        <div className="bg-white rounded-xl border border-black/10 overflow-hidden">
+          <div className="px-5 py-4 border-b border-black/10 flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-black">Riwayat Tiket yang Saya Tutup ({monthTitle})</h3>
+            <span className="text-xs font-mono font-semibold text-black/70 bg-neutral-100 px-2.5 py-0.5 rounded-sm tabular-nums">{periodTickets.length} tiket</span>
           </div>
           <div className="overflow-auto custom-scrollbar max-h-[55vh] md:max-h-[360px]">
-            <table className="w-full min-w-[560px] text-left text-sm">
-              <thead className="sticky top-0 bg-white z-10 border-b border-gray-100">
-                <tr className="text-[11px] text-gray-500 font-bold uppercase tracking-wider">
+            <table className="w-full min-w-[560px] text-left text-xs">
+              <thead className="sticky top-0 bg-neutral-50 z-10 border-b border-black/10">
+                <tr className="text-[10px] text-black/45 font-semibold uppercase tracking-[0.12em]">
                   <th className="px-5 py-3">Ticket ID</th>
                   <th className="px-5 py-3">Perangkat &amp; Pelanggan</th>
                   <th className="px-5 py-3">Waktu Penanganan</th>
                   <th className="px-5 py-3">Status</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y divide-black/5">
                 {periodTickets.map(t => {
                   const hasTimes = t.createdAt && t.closedAt;
                   const hours = hasTimes ? getFrontDeskHandlingHours(t) : null;
@@ -424,32 +421,32 @@ export default function CSDashboard({
                     <tr
                       key={t.id}
                       onClick={() => setDetailTicket(t)}
-                      className="hover:bg-gray-50 transition-colors cursor-pointer"
+                      className="hover:bg-neutral-50/80 transition-colors cursor-pointer"
                     >
                       <td className="px-5 py-3.5">
-                        <p className="text-xs font-mono font-bold text-black">{t.id.slice(0, 14)}</p>
-                        <p className="text-[11px] text-gray-400 mt-0.5">{toDateObj(t.closedAt)?.toLocaleDateString('id-ID') || ''}</p>
+                        <p className="text-xs font-mono font-semibold text-black">{t.id.slice(0, 14)}</p>
+                        <p className="text-[11px] text-black/40 mt-0.5 font-mono">{toDateObj(t.closedAt)?.toLocaleDateString('id-ID') || ''}</p>
                       </td>
                       <td className="px-5 py-3.5">
-                        <p className="text-xs font-bold text-gray-900 line-clamp-1">{t.productName}</p>
+                        <p className="text-xs font-semibold text-black line-clamp-1">{t.productName}</p>
                         <div className="flex flex-wrap gap-1 mt-1">
-                          <span className="text-[10px] font-bold text-gray-500 uppercase bg-gray-100 px-1.5 py-0.5 rounded">{t.userName || t.guestName || 'Pelanggan'}</span>
-                          {(t.voidCheck || t.status === 'Void') && <span className="text-[10px] font-bold bg-slate-900 text-white px-1.5 py-0.5 rounded">VOID</span>}
-                          {t.isWarranty && <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">Garansi</span>}
+                          <span className="text-[10px] font-medium text-black/60 uppercase bg-neutral-100 px-1.5 py-0.5 rounded-sm">{t.userName || t.guestName || 'Pelanggan'}</span>
+                          {(t.voidCheck || t.status === 'Void') && <span className="text-[10px] font-mono font-bold bg-black text-white px-1.5 py-0.5 rounded-sm">VOID</span>}
+                          {t.isWarranty && <span className="text-[10px] font-medium text-black/70 bg-neutral-100 px-1.5 py-0.5 rounded-sm border border-black/10">Garansi</span>}
                         </div>
                       </td>
-                      <td className="px-5 py-3.5">
-                        <p className="text-xs font-semibold text-gray-700">{hours != null ? formatDuration(hours) : '—'}</p>
+                      <td className="px-5 py-3.5 tabular-nums">
+                        <p className="text-xs font-medium text-black/75">{hours != null ? formatDuration(hours) : '—'}</p>
                       </td>
                       <td className="px-5 py-3.5">
-                        <span className="text-[10px] font-bold uppercase px-2.5 py-1 rounded-lg border w-max block bg-teal-50 border-teal-200 text-teal-700">{t.status}</span>
+                        <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-sm border border-black/15 bg-white text-black w-max block">{t.status}</span>
                       </td>
                     </tr>
                   );
                 })}
                 {periodTickets.length === 0 && (
                   <tr>
-                    <td colSpan={4} className="text-center py-10 text-xs font-bold text-gray-400">Belum ada tiket ditutup pada periode ini</td>
+                    <td colSpan={4} className="text-center py-10 text-xs font-medium text-black/40">Belum ada tiket ditutup pada periode ini</td>
                   </tr>
                 )}
               </tbody>

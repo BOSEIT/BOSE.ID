@@ -649,27 +649,37 @@ export default function AdminInventory() {
   const opVariants = products.find(p => p._id === stockOpForm.productId)?.variants || [];
 
   return (
-    <div className="pb-24 min-h-screen" style={{ background: 'linear-gradient(135deg, #f8fafc 0%, #ffffff 50%, #f1f5f9 100%)' }}>
+    <div className="max-w-[1360px] mx-auto pb-24">
 
       {/* HEADER */}
-      <div className="mb-8 flex flex-col md:flex-row justify-between items-start md:items-center gap-5 pt-2">
-        <div>
-          <AdminPageTitle title="Inventory" desc={<>Lokasi aktif: <span className="text-black font-semibold uppercase">{viewingStoreId.replace(/-/g, ' ')}</span></>} />
-        </div>
+      <div className="mb-7 flex flex-col md:flex-row justify-between items-start md:items-end gap-5">
+        <AdminPageTitle
+          eyebrow="Sales · Stok Toko"
+          title="Inventory"
+          desc={<>Lokasi aktif: <span className="text-black font-semibold uppercase">{viewingStoreId.replace(/-/g, ' ')}</span></>}
+        />
         {userRole === 'SUPERADMIN' && (
-          <div className="flex items-center gap-3 bg-white/70 backdrop-blur-xl border border-white/80 rounded-2xl px-4 py-2.5 shadow-[0_2px_20px_rgba(0,0,0,0.06)]">
-            <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest whitespace-nowrap">Lokasi</span>
-            <select value={viewingStoreId} onChange={(e) => switchToStore(e.target.value)}
-              className="text-sm font-black bg-transparent outline-none cursor-pointer text-black pr-2">
-              <option value="gudang-utama">Gudang Utama</option>
-              {storesList.map(s => <option key={s.id} value={s.id}>{s.name || s.id}</option>)}
-            </select>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <label className="flex items-center gap-2.5 h-10 px-3.5 bg-white border border-black/15 text-xs">
+              <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-[0.14em] whitespace-nowrap">Lokasi</span>
+              <select value={viewingStoreId} onChange={(e) => switchToStore(e.target.value)}
+                className="text-xs font-semibold bg-transparent outline-none cursor-pointer text-black pr-1">
+                <option value="gudang-utama">Gudang Utama</option>
+                {storesList.map(s => <option key={s.id} value={s.id}>{s.name || s.id}</option>)}
+              </select>
+            </label>
+            <button onClick={() => openStockOp('TRANSFER')} className="h-10 px-4 bg-white border border-black/15 hover:border-black text-xs font-semibold transition-colors">
+              Transfer
+            </button>
+            <button onClick={() => openStockOp('ADJUSTMENT')} className="h-10 px-4 bg-black text-white hover:bg-neutral-800 text-xs font-semibold transition-colors">
+              + Penyesuaian
+            </button>
           </div>
         )}
       </div>
 
-      {/* TAB NAVIGATION */}
-      <div className="bg-white/70 backdrop-blur-xl border border-white/80 rounded-2xl p-1.5 mb-7 flex gap-1 overflow-x-auto shadow-[0_2px_20px_rgba(0,0,0,0.05)]">
+      {/* TAB NAVIGATION — Underline Editorial */}
+      <div className="border-b border-black/10 mb-7 flex gap-7 overflow-x-auto">
         {([
           { key: 'DASHBOARD', label: 'Dashboard',     icon: LayoutDashboard },
           { key: 'STOCK',     label: 'Stock',          icon: Package },
@@ -678,8 +688,10 @@ export default function AdminInventory() {
           { key: 'ALERTS',    label: 'Stock Alerts',   icon: Bell },
         ] as const).map(tab => (
           <button key={tab.key} onClick={() => setActiveTab(tab.key)}
-            className={`flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-widest whitespace-nowrap transition-all ${
-              activeTab === tab.key ? 'bg-[#0f0f13] text-white shadow-lg' : 'text-gray-400 hover:text-black hover:bg-white/60'
+            className={`flex items-center gap-2 pb-3 text-xs whitespace-nowrap border-b-2 -mb-px transition-colors cursor-pointer ${
+              activeTab === tab.key
+                ? 'border-black text-black font-semibold'
+                : 'border-transparent text-neutral-400 hover:text-black font-medium'
             }`}>
             <tab.icon size={13} />
             {tab.label}
@@ -687,67 +699,37 @@ export default function AdminInventory() {
         ))}
       </div>
 
-      {/* TAB DESCRIPTION */}
-      {(() => {
-        const tabInfo: Record<string, { title: string; desc: string }> = {
-          DASHBOARD: { title: 'Dashboard', desc: 'Ringkasan KPI stok: valuasi aset, produk hampir habis, dan shortcut ke aksi utama.' },
-          STOCK:     { title: 'Stock', desc: 'Lihat stok per produk & varian. Gunakan tombol operasi di atas untuk Inbound, Transfer, atau Adjustment.' },
-          MOVEMENTS: { title: 'Mutations', desc: 'Log setiap pergerakan stok: transfer antar toko, penjualan, retur, dan penyesuaian opname.' },
-          RMA:       { title: 'RMA Return', desc: 'Proses pengembalian unit rusak ke Bose Corp. Track status pengiriman RMA.' },
-          ALERTS:    { title: 'Stock Alerts', desc: 'Pelanggan yang mendaftar "Notify Me" saat stok kosong. Klik "Blast" untuk kirim email sekaligus.' },
-        };
-        const info = tabInfo[activeTab];
-        return info ? (
-          <div className="mb-5 px-5 py-3.5 bg-blue-50 border border-blue-100 rounded-2xl flex items-start gap-3">
-            <div className="w-1.5 h-1.5 rounded-full bg-blue-400 mt-1.5 shrink-0" />
-            <p className="text-[12px] text-blue-700 leading-relaxed"><span className="font-black">{info.title}:</span> {info.desc}</p>
-          </div>
-        ) : null;
-      })()}
-
       {/* ── DASHBOARD ─────────────────────────────────── */}
       {activeTab === 'DASHBOARD' && (
         <div className="animate-in fade-in duration-300 space-y-6">
-          {/* Valuation hero */}
-          <div className="rounded-3xl p-8 bg-white border border-gray-200">
-            <p className="text-[11px] font-black uppercase tracking-[0.2em] text-gray-500 mb-3">Total Warehouse Valuation</p>
-            <p className="text-5xl font-black tracking-tighter mb-1">
-              Rp <span>{totalAssets.toLocaleString('id-ID')}</span>
-            </p>
-            <p className="text-gray-500 text-xs font-medium mt-3">Estimasi nilai aset · Harga Jual × Stok Fisik · Lokasi: <span className="text-black font-bold uppercase">{viewingStoreId.replace(/-/g, ' ')}</span></p>
-            <div className="mt-6 pt-5 border-t border-gray-100 grid grid-cols-2 gap-4">
-              <div>
-                <p className="text-gray-500 text-[10px] uppercase tracking-widest font-bold">Total SKU</p>
-                <p className="text-2xl font-black mt-1">{products.reduce((acc, p) => acc + p.variants.length, 0)}</p>
-              </div>
-              <div>
-                <p className="text-gray-500 text-[10px] uppercase tracking-widest font-bold">Total Unit</p>
-                <p className="text-2xl font-black mt-1">{Object.values(stockInputs).reduce((a: number, b) => a + (b as number), 0)}</p>
-              </div>
+          {/* Valuation + KPI Strip */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 border border-black/10 bg-white">
+            <div className="lg:col-span-6 p-6 md:p-8 lg:border-r max-lg:border-b border-black/10">
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-neutral-400 mb-3">Estimasi Valuasi Aset</p>
+              <p className="text-3xl md:text-5xl font-bold tracking-[-0.03em] tabular-nums text-black">
+                Rp {totalAssets.toLocaleString('id-ID')}
+              </p>
+              <p className="text-neutral-500 text-xs mt-3">
+                Harga Jual × Stok Fisik · Lokasi: <span className="text-black font-semibold uppercase">{viewingStoreId.replace(/-/g, ' ')}</span>
+              </p>
             </div>
-          </div>
-
-          {/* Alert KPI cards */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="bg-white/80 backdrop-blur-xl border border-amber-100/80 rounded-2xl p-6 shadow-[0_4px_30px_rgba(0,0,0,0.04)] relative overflow-hidden">
-              <div className="absolute top-0 right-0 w-24 h-24 bg-amber-400/10 rounded-full blur-2xl" />
-              <div className="flex items-start justify-between mb-4">
-                <div className="w-10 h-10 bg-amber-50 border border-amber-200/80 rounded-xl flex items-center justify-center"><Package size={18} className="text-amber-500" /></div>
-                <span className="text-[10px] bg-amber-100 text-amber-700 px-2.5 py-1 rounded-full font-black uppercase tracking-widest">⚠ Warning</span>
+            <div className="lg:col-span-6 grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-black/10">
+              <div className="p-6 flex flex-col justify-between">
+                <p className="text-neutral-400 text-[10px] uppercase tracking-[0.14em] font-bold">Total SKU</p>
+                <p className="text-2xl md:text-3xl font-bold tabular-nums mt-3">{products.reduce((acc, p) => acc + p.variants.length, 0)}</p>
               </div>
-              <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1">Low Stock Variants</p>
-              <p className="text-4xl font-black text-amber-500 tracking-tighter">{lowStockCount}</p>
-              <p className="text-xs text-gray-400 mt-2 font-medium">SKU dengan stok ≤ 5 unit</p>
-            </div>
-            <div className="bg-white/80 backdrop-blur-xl border border-red-100/80 rounded-2xl p-6 shadow-[0_4px_30px_rgba(0,0,0,0.04)] relative overflow-hidden">
-              <div className="absolute top-0 right-0 w-24 h-24 bg-red-400/10 rounded-full blur-2xl" />
-              <div className="flex items-start justify-between mb-4">
-                <div className="w-10 h-10 bg-red-50 border border-red-200/80 rounded-xl flex items-center justify-center"><AlertTriangle size={18} className="text-red-500" /></div>
-                <span className="text-[10px] bg-red-100 text-red-700 px-2.5 py-1 rounded-full font-black uppercase tracking-widest">Critical</span>
+              <div className="p-6 flex flex-col justify-between">
+                <p className="text-neutral-400 text-[10px] uppercase tracking-[0.14em] font-bold">Total Unit</p>
+                <p className="text-2xl md:text-3xl font-bold tabular-nums mt-3">{Object.values(stockInputs).reduce((a: number, b) => a + (b as number), 0)}</p>
               </div>
-              <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1">Out of Stock</p>
-              <p className="text-4xl font-black text-red-500 tracking-tighter">{emptyStockCount}</p>
-              <p className="text-xs text-gray-400 mt-2 font-medium">SKU yang stoknya habis</p>
+              <div className="p-6 flex flex-col justify-between">
+                <p className="text-amber-600 text-[10px] uppercase tracking-[0.14em] font-bold">Menipis (≤5)</p>
+                <p className="text-2xl md:text-3xl font-bold tabular-nums mt-3 text-amber-600">{lowStockCount}</p>
+              </div>
+              <div className="p-6 flex flex-col justify-between">
+                <p className="text-red-600 text-[10px] uppercase tracking-[0.14em] font-bold">Habis (0)</p>
+                <p className="text-2xl md:text-3xl font-bold tabular-nums mt-3 text-red-600">{emptyStockCount}</p>
+              </div>
             </div>
           </div>
 
@@ -761,38 +743,30 @@ export default function AdminInventory() {
               });
             });
             return (
-              <div className="bg-white/80 backdrop-blur-xl border border-black/[0.06] rounded-2xl overflow-hidden shadow-[0_2px_16px_rgba(0,0,0,0.04)]">
-                <div className="px-5 py-4 flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-2 h-2 rounded-full bg-amber-400 shadow-sm shadow-amber-300" />
-                    <span className="text-[11px] font-black uppercase tracking-widest text-[#0f0f13]">Stok Menipis</span>
-                  </div>
-                  <span className="text-[10px] font-black text-gray-400 bg-gray-100 px-2.5 py-1 rounded-full">{lowItems.length} SKU</span>
+              <div className="bg-white border border-black/10 overflow-hidden">
+                <div className="px-6 py-4 border-b border-black/10 flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-black">Stok Menipis (≤ 5 unit)</span>
+                  <span className="text-xs font-semibold text-neutral-500 tabular-nums">{lowItems.length} SKU</span>
                 </div>
-                <div className="divide-y divide-black/[0.04] max-h-64 overflow-y-auto">
+                <div className="divide-y divide-black/10 max-h-72 overflow-y-auto">
                   {lowItems.map((item, i) => {
                     const isCritical = item.qty <= 1;
-                    const isUrgent = item.qty <= 3;
                     return (
-                      <div key={i} className="flex items-center gap-0 hover:bg-black/[0.015] transition-colors">
-                        <div className={`w-0.5 self-stretch shrink-0 ${isCritical ? 'bg-red-400' : isUrgent ? 'bg-orange-400' : 'bg-amber-300'}`} />
-                        <div className="flex items-center justify-between flex-1 px-5 py-3">
-                          <div className="min-w-0">
-                            <p className="text-[13px] font-black text-[#0f0f13] truncate leading-tight">{item.name}</p>
-                            <p className="text-[10px] text-gray-400 font-semibold mt-0.5 truncate">{item.variant}</p>
-                          </div>
-                          <div className={`shrink-0 ml-4 w-10 h-10 rounded-2xl flex flex-col items-center justify-center ${isCritical ? 'bg-red-50' : isUrgent ? 'bg-orange-50' : 'bg-amber-50'}`}>
-                            <span className={`text-base font-black leading-none ${isCritical ? 'text-red-600' : isUrgent ? 'text-orange-500' : 'text-amber-600'}`}>{item.qty}</span>
-                            <span className={`text-[8px] font-black uppercase tracking-wide leading-none mt-0.5 ${isCritical ? 'text-red-400' : isUrgent ? 'text-orange-400' : 'text-amber-400'}`}>unit</span>
-                          </div>
+                      <div key={i} className="flex items-center justify-between px-6 py-3.5 hover:bg-neutral-50 transition-colors">
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-black truncate">{item.name}</p>
+                          <p className="text-xs text-neutral-500 truncate">{item.variant}</p>
                         </div>
+                        <span className={`shrink-0 ml-4 text-xs font-bold tabular-nums ${isCritical ? 'text-red-600' : 'text-amber-600'}`}>
+                          ● {item.qty} unit
+                        </span>
                       </div>
                     );
                   })}
                 </div>
-                <div className="px-5 py-3 border-t border-black/[0.04]">
-                  <button onClick={() => setActiveTab('STOCK')} className="text-[10px] font-black uppercase tracking-widest text-gray-400 hover:text-black transition-colors flex items-center gap-1.5">
-                    Kelola Stok <ArrowRight size={10} />
+                <div className="px-6 py-3 border-t border-black/10">
+                  <button onClick={() => setActiveTab('STOCK')} className="text-xs font-semibold text-black hover:underline underline-offset-4 flex items-center gap-1.5">
+                    Kelola semua stok <ArrowRight size={12} />
                   </button>
                 </div>
               </div>
@@ -800,16 +774,22 @@ export default function AdminInventory() {
           })()}
 
           {/* Quick-action shortcuts */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 border border-black/10 bg-white divide-x divide-black/10">
             <button onClick={() => setActiveTab('STOCK')}
-              className="flex flex-col items-center gap-2 bg-white/70 backdrop-blur-xl border border-white/80 rounded-2xl p-5 hover:border-black/20 hover:bg-white hover:shadow-md transition-all group">
-              <Package size={20} className="text-slate-400 group-hover:text-black transition-colors" />
-              <span className="text-[10px] font-black uppercase tracking-widest text-gray-400 group-hover:text-black transition-colors text-center">Stock Overview</span>
+              className="flex items-center justify-between p-5 hover:bg-neutral-50 transition-colors text-left group">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-neutral-400">Operasional</p>
+                <p className="text-sm font-semibold text-black mt-1">Buka Daftar Stok</p>
+              </div>
+              <Package size={18} className="text-neutral-400 group-hover:text-black transition-colors" />
             </button>
             <button onClick={() => setActiveTab('RMA')}
-              className="flex flex-col items-center gap-2 bg-red-50/70 backdrop-blur-xl border border-red-100 rounded-2xl p-5 hover:bg-red-50 hover:border-red-200 hover:shadow-md transition-all group">
-              <PackageX size={20} className="text-red-400 group-hover:text-red-600 transition-colors" />
-              <span className="text-[10px] font-black uppercase tracking-widest text-red-400 group-hover:text-red-600 transition-colors text-center">RMA Return</span>
+              className="flex items-center justify-between p-5 hover:bg-neutral-50 transition-colors text-left group">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-neutral-400">Bose Corp</p>
+                <p className="text-sm font-semibold text-black mt-1">RMA Return</p>
+              </div>
+              <PackageX size={18} className="text-neutral-400 group-hover:text-black transition-colors" />
             </button>
           </div>
         </div>
@@ -817,105 +797,86 @@ export default function AdminInventory() {
 
       {/* ── STOCK TAB ─────────────────────────────────── */}
       {activeTab === 'STOCK' && (
-        <div className="animate-in fade-in duration-300 space-y-5">
+        <div className="animate-in fade-in duration-300 space-y-6">
 
           {/* Stock operation command bar */}
-          <div className="rounded-2xl overflow-hidden shadow-xl" style={{ background: 'linear-gradient(135deg, #0f0f13 0%, #1e293b 100%)' }}>
-            <div className="flex items-center gap-1 p-2">
-              <button onClick={() => openStockOp('TRANSFER')}
-                className="flex-1 flex items-center gap-3 px-5 py-3.5 rounded-xl hover:bg-white/10 transition-all group text-white">
-                <div className="w-9 h-9 bg-blue-500/20 border border-blue-500/30 rounded-xl flex items-center justify-center group-hover:bg-blue-500/30 transition-colors">
-                  <ArrowRightLeft size={16} className="text-blue-400" />
-                </div>
-                <div className="text-left">
-                  <p className="text-[9px] text-white/40 uppercase tracking-[0.15em] font-black">Antar Cabang</p>
-                  <p className="text-[12px] font-black">Mutasi Stok</p>
-                </div>
-              </button>
-              <div className="w-px h-10 bg-white/10" />
-              <button onClick={() => openStockOp('ADJUSTMENT')}
-                className="flex-1 flex items-center gap-3 px-5 py-3.5 rounded-xl hover:bg-white/10 transition-all group text-white">
-                <div className="w-9 h-9 bg-slate-500/20 border border-slate-500/30 rounded-xl flex items-center justify-center group-hover:bg-slate-500/30 transition-colors">
-                  <Save size={16} className="text-slate-300" />
-                </div>
-                <div className="text-left">
-                  <p className="text-[9px] text-white/40 uppercase tracking-[0.15em] font-black">Koreksi Fisik</p>
-                  <p className="text-[12px] font-black">Stock Opname</p>
-                </div>
-              </button>
-              <div className="w-px h-10 bg-white/10" />
-              <button onClick={() => openStockOp('INTERNAL_SERVICE')}
-                className="flex-1 flex items-center gap-3 px-5 py-3.5 rounded-xl hover:bg-white/10 transition-all group text-white">
-                <div className="w-9 h-9 bg-red-500/20 border border-red-500/30 rounded-xl flex items-center justify-center group-hover:bg-red-500/30 transition-colors">
-                  <Wrench size={16} className="text-red-400" />
-                </div>
-                <div className="text-left">
-                  <p className="text-[9px] text-white/40 uppercase tracking-[0.15em] font-black">Unit Rusak</p>
-                  <p className="text-[12px] font-black">Servis Internal</p>
-                </div>
-              </button>
-              <div className="w-px h-10 bg-white/10" />
-              <button onClick={() => fetchData(auth.currentUser!.uid)}
-                className="w-12 h-12 flex items-center justify-center rounded-xl text-white/30 hover:text-white hover:bg-white/10 transition-all">
-                <RefreshCw size={16} />
-              </button>
-            </div>
+          <div className="bg-black text-white grid grid-cols-1 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-white/15">
+            <button onClick={() => openStockOp('TRANSFER')}
+              className="flex items-center gap-3 px-5 py-4 hover:bg-white/10 transition-colors text-left">
+              <ArrowRightLeft size={16} className="text-white/70 shrink-0" />
+              <div>
+                <p className="text-[10px] text-white/50 uppercase tracking-[0.14em] font-semibold">Antar Cabang</p>
+                <p className="text-xs font-semibold mt-0.5">Mutasi Stok</p>
+              </div>
+            </button>
+            <button onClick={() => openStockOp('ADJUSTMENT')}
+              className="flex items-center gap-3 px-5 py-4 hover:bg-white/10 transition-colors text-left">
+              <Save size={16} className="text-white/70 shrink-0" />
+              <div>
+                <p className="text-[10px] text-white/50 uppercase tracking-[0.14em] font-semibold">Koreksi Fisik</p>
+                <p className="text-xs font-semibold mt-0.5">Stock Opname</p>
+              </div>
+            </button>
+            <button onClick={() => openStockOp('INTERNAL_SERVICE')}
+              className="flex items-center gap-3 px-5 py-4 hover:bg-white/10 transition-colors text-left">
+              <Wrench size={16} className="text-white/70 shrink-0" />
+              <div>
+                <p className="text-[10px] text-white/50 uppercase tracking-[0.14em] font-semibold">Unit Rusak</p>
+                <p className="text-xs font-semibold mt-0.5">Servis Internal</p>
+              </div>
+            </button>
+            <button onClick={() => fetchData(auth.currentUser!.uid)}
+              className="flex items-center justify-between px-5 py-4 hover:bg-white/10 transition-colors text-left">
+              <div>
+                <p className="text-[10px] text-white/50 uppercase tracking-[0.14em] font-semibold">Sinkronisasi</p>
+                <p className="text-xs font-semibold mt-0.5">Refresh Data</p>
+              </div>
+              <RefreshCw size={15} className="text-white/70 shrink-0" />
+            </button>
           </div>
 
-          {/* Sumber stok */}
-          <div className="bg-white/70 backdrop-blur-xl border border-white/80 rounded-2xl p-4 shadow-[0_2px_12px_rgba(0,0,0,0.05)] flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center shrink-0">
-              <RefreshCw className="text-blue-500" size={18} />
-            </div>
-            <div>
-              <p className="text-xs font-black uppercase tracking-wider text-[#0f0f13]">
-                Stok cabang: <span className="underline">{storesList.find(s => s.id === viewingStoreId)?.name || viewingStoreId.replace(/-/g, ' ').toUpperCase()}</span>
-              </p>
-              <p className="text-[11px] text-gray-500 font-medium">
-                Stok mengikuti gudang Accurate SIM dan disinkron otomatis (±20 menit). Ubah stok di Accurate — perubahan manual di sini akan tertimpa saat sinkron berikutnya.
-              </p>
-            </div>
-          </div>
+          <p className="text-xs text-neutral-500 border-l-2 border-black pl-3 py-0.5">
+            Cabang <strong className="text-black uppercase">{storesList.find(s => s.id === viewingStoreId)?.name || viewingStoreId.replace(/-/g, ' ')}</strong> — stok mengikuti gudang Accurate SIM (sinkron otomatis ±20 menit).
+          </p>
 
           {/* Stats bar */}
           {(() => {
             const totalUnits = Object.values(stockInputs).reduce((a: number, b) => a + (b as number), 0);
             const criticalProducts = filteredProducts.filter(p => p.variants.some((v: string) => (stockInputs[`${p._id}___${v}`] || 0) === 0)).length;
             const lowProducts = filteredProducts.filter(p => !p.variants.some((v: string) => (stockInputs[`${p._id}___${v}`] || 0) === 0) && p.variants.some((v: string) => { const s = stockInputs[`${p._id}___${v}`] || 0; return s > 0 && s <= 5; })).length;
-            const okProducts = filteredProducts.length - criticalProducts - lowProducts;
             return (
-              <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-                {[
-                  { label: 'Total Unit', value: totalUnits.toLocaleString('id'), sub: `${filteredProducts.length} produk`, color: 'bg-[#0f0f13] text-white border-transparent' },
-                  { label: 'Menipis', value: lowProducts, sub: '≤ 5 unit/varian', color: 'bg-amber-50 text-amber-800 border-amber-200/80' },
-                  { label: 'Habis (OOS)', value: criticalProducts, sub: '0 unit (dinonaktifkan)', color: 'bg-red-50 text-red-800 border-red-200/80' },
-                ].map(s => (
-                  <div key={s.label} className={`${s.color} border rounded-2xl px-4 py-3.5`}>
-                    <p className="text-[10px] font-black uppercase tracking-widest opacity-60">{s.label}</p>
-                    <p className="text-2xl font-black mt-0.5 leading-none">{s.value}</p>
-                    <p className="text-[10px] mt-1 opacity-50 font-semibold">{s.sub}</p>
-                  </div>
-                ))}
+              <div className="grid grid-cols-3 border border-black/10 bg-white divide-x divide-black/10">
+                <div className="p-5">
+                  <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-neutral-400">Total Unit</p>
+                  <p className="text-2xl font-bold tabular-nums mt-1.5">{totalUnits.toLocaleString('id')}</p>
+                  <p className="text-[11px] text-neutral-400 mt-0.5">{filteredProducts.length} produk</p>
+                </div>
+                <div className="p-5">
+                  <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-amber-600">Menipis</p>
+                  <p className="text-2xl font-bold tabular-nums mt-1.5">{lowProducts}</p>
+                  <p className="text-[11px] text-neutral-400 mt-0.5">≤ 5 unit/varian</p>
+                </div>
+                <div className="p-5">
+                  <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-red-600">Habis (OOS)</p>
+                  <p className="text-2xl font-bold tabular-nums mt-1.5">{criticalProducts}</p>
+                  <p className="text-[11px] text-neutral-400 mt-0.5">0 unit</p>
+                </div>
               </div>
             );
           })()}
 
           {/* Search + Filter */}
-          <div className="flex flex-col sm:flex-row gap-3">
-            <div className="relative flex-1 max-w-sm">
-              <Search className="absolute left-3.5 top-3 text-gray-300" size={15} />
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <label className="flex items-center gap-2.5 flex-1 max-w-md h-10 border-b border-black/20 focus-within:border-black">
+              <Search className="text-neutral-400 shrink-0" size={15} />
               <EnterSearchInput placeholder="Cari produk ↵" value={searchTerm} onSearch={(term) => setSearchTerm(term)}
-                className="w-full pl-10 pr-4 py-2.5 bg-white/80 backdrop-blur-xl border border-white/80 rounded-xl text-sm font-semibold outline-none focus:border-black/20 transition-all shadow-[0_2px_12px_rgba(0,0,0,0.05)] placeholder:text-gray-300" />
-            </div>
-            <div className="flex gap-2 flex-wrap">
+                className="w-full bg-transparent text-sm outline-none placeholder:text-neutral-400" />
+            </label>
+            <div className="flex items-center border border-black/15 bg-white divide-x divide-black/15 w-fit">
               {([['ALL', 'Semua'], ['LOW', 'Menipis'], ['CRITICAL', 'Habis']] as const).map(([key, label]) => (
                 <button key={key} onClick={() => setStockFilter(key)}
-                  className={`px-4 py-2 rounded-xl text-[11px] font-black uppercase tracking-widest transition-all border ${
-                    stockFilter === key
-                      ? key === 'CRITICAL' ? 'bg-red-600 border-red-600 text-white shadow-lg'
-                        : key === 'LOW' ? 'bg-amber-500 border-amber-500 text-white shadow-lg'
-                        : 'bg-[#0f0f13] border-[#0f0f13] text-white shadow-lg'
-                      : 'bg-white/70 border-white/80 text-gray-500 hover:border-black/20 hover:text-black'
+                  className={`px-4 h-9 text-xs font-semibold transition-colors ${
+                    stockFilter === key ? 'bg-black text-white' : 'text-neutral-500 hover:text-black'
                   }`}>
                   {label}
                 </button>
@@ -923,7 +884,7 @@ export default function AdminInventory() {
             </div>
           </div>
 
-          {/* Product Cards */}
+          {/* Product Grid */}
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
             {stockFilteredProducts.map(p => {
               const variantData = p.variants.map((v: string) => {
@@ -935,127 +896,63 @@ export default function AdminInventory() {
               const hasLow = !hasCritical && variantData.some((v: any) => v.stock > 0 && v.stock <= 5);
 
               return (
-                <div key={p._id} className={`bg-white/70 backdrop-blur-xl border rounded-3xl shadow-[0_4px_24px_rgba(0,0,0,0.06)] overflow-hidden transition-all ${hasCritical ? 'border-red-200/80' : hasLow ? 'border-amber-200/80' : 'border-white/80'}`}>
+                <div key={p._id} className="bg-white border border-black/10 overflow-hidden">
                   <div className="p-5 flex items-center gap-4">
-                    <div className="w-14 h-14 rounded-2xl bg-gray-50 border border-black/5 flex items-center justify-center shrink-0 overflow-hidden">
+                    <div className="w-14 h-14 bg-neutral-50 border border-black/10 flex items-center justify-center shrink-0 overflow-hidden">
                       {p.imageUrl
                         ? <img src={p.imageUrl} alt={p.name} className="w-12 h-12 object-contain mix-blend-multiply" />
-                        : <Package size={22} className="text-gray-300" />}
+                        : <Package size={20} className="text-neutral-300" />}
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="font-black text-[#0f0f13] text-sm leading-tight truncate">{p.name}</p>
-                      <p className="text-[11px] text-gray-400 mt-0.5">{variantData.length} varian · {viewingStoreId.replace(/-/g, ' ').toUpperCase()}</p>
+                      <p className="font-semibold text-black text-sm leading-tight truncate">{p.name}</p>
+                      <p className="text-xs text-neutral-400 mt-1 tabular-nums">
+                        {variantData.length} varian · Total <strong className="text-black">{totalStock}</strong> unit
+                        {hasCritical ? <span className="text-red-600 ml-2 font-semibold">● Ada yg habis</span> : hasLow ? <span className="text-amber-600 ml-2 font-semibold">● Menipis</span> : ''}
+                      </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <div className="flex flex-col gap-1 items-end">
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            onClick={() => handleSetProductAllVariants(p._id, 0)}
-                            title="Matikan semua varian produk ini (Set Habis)"
-                            className="px-2 py-1 bg-red-50 hover:bg-red-600 text-red-700 hover:text-white border border-red-200 rounded-lg text-[9px] font-black uppercase tracking-wider transition-all shadow-2xs"
-                          >
-                            Matikan Semua
-                          </button>
-                        </div>
-                        <div className={`px-3 py-1.5 rounded-xl border text-center ${
-                          hasCritical 
-                            ? 'bg-red-50 border-red-200 text-red-700' 
-                            : hasLow 
-                            ? 'bg-amber-50 border-amber-200 text-amber-700' 
-                            : 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                        }`}>
-                          <p className="text-sm font-black leading-none flex items-center justify-center gap-1">
-                            {totalStock}
-                          </p>
-                          <p className="text-[8px] font-black uppercase tracking-widest opacity-60 mt-0.5">Status</p>
-                        </div>
-                      </div>
+                      <button
+                        onClick={() => handleSetProductAllVariants(p._id, 0)}
+                        title="Matikan semua varian produk ini (Set Habis)"
+                        className="px-2.5 py-1.5 border border-black/15 hover:border-red-600 hover:text-red-600 text-[11px] font-semibold transition-colors"
+                      >
+                        Set Habis
+                      </button>
                       {userRole === 'SUPERADMIN' && (
                         <button onClick={() => handleDeleteProduct(p._id, p.name)}
-                          className="p-2 rounded-xl border border-red-200/80 bg-red-50 text-red-500 hover:bg-red-100 hover:text-red-700 transition-all self-center">
+                          className="p-2 border border-black/15 text-neutral-400 hover:text-red-600 hover:border-red-600 transition-colors">
                           <Trash2 size={14} />
                         </button>
                       )}
                     </div>
                   </div>
 
-                  {/* Stock health bar */}
-                  {(() => {
-                    const okCount = variantData.filter((v: any) => v.stock > 5).length;
-                    const lowCount = variantData.filter((v: any) => v.stock > 0 && v.stock <= 5).length;
-                    const critCount = variantData.filter((v: any) => v.stock === 0).length;
-                    const total = variantData.length;
-                    return (
-                      <div className="px-5 pb-3 flex items-center gap-2">
-                        <div className="flex-1 h-1.5 rounded-full bg-slate-100 overflow-hidden flex">
-                          <div className="bg-emerald-400 h-full transition-all" style={{ width: `${(okCount / total) * 100}%` }} />
-                          <div className="bg-amber-400 h-full transition-all" style={{ width: `${(lowCount / total) * 100}%` }} />
-                          <div className="bg-red-400 h-full transition-all" style={{ width: `${(critCount / total) * 100}%` }} />
-                        </div>
-                        <p className="text-[9px] font-black text-gray-400 shrink-0">{okCount}OK · {lowCount}↓ · {critCount}✕</p>
-                      </div>
-                    );
-                  })()}
-
-                  {/* Variant pills with Quick Controls */}
-                  <div className="px-5 pb-5 flex flex-wrap gap-2.5">
+                  {/* Variant rows */}
+                  <div className="px-5 pb-4 flex flex-wrap gap-2">
                     {variantData.map((v: any) => {
                       const swatch = COLOR_SWATCHES[v.name];
                       const isLight = swatch && ['#f0f0f0', '#e2e2e2', '#eef2f5', '#a8c8e0', '#a8c0d4'].includes(swatch);
                       const isOos = v.stock === 0;
 
                       return (
-                        <div key={v.name} className={`flex items-center gap-2 p-2 px-3 rounded-2xl border transition-all ${
-                          isOos 
-                            ? 'bg-red-50/80 border-red-200 text-red-900 shadow-xs' 
-                            : v.stock <= 5 
-                            ? 'bg-amber-50/80 border-amber-200 text-amber-900 shadow-xs' 
-                            : 'bg-slate-50 border-slate-200 text-slate-800'
+                        <div key={v.name} className={`flex items-center gap-2 px-3 py-2 border text-xs ${
+                          isOos ? 'border-red-200 bg-red-50/40' : v.stock <= 5 ? 'border-amber-200 bg-amber-50/40' : 'border-black/10 bg-neutral-50/60'
                         }`}>
-                          {swatch && <span className="shrink-0 w-3.5 h-3.5 rounded-full border border-black/10 shadow-xs" style={{ background: swatch, outline: isLight ? '1px solid #d1d5db' : 'none' }} />}
-                          <span className="font-black text-xs truncate max-w-[110px]">{v.name}</span>
-                          
-                          {/* Status Badge */}
-                          <div className="shrink-0 flex items-center gap-1">
-                            {isOos ? (
-                              <span className="px-2 py-0.5 rounded-lg text-[10px] font-black bg-red-600 text-white shadow-xs">
-                                Habis (0)
-                              </span>
-                            ) : (
-                              <span className="px-2 py-0.5 rounded-lg text-[10px] font-black bg-white/90 border border-black/10 text-slate-800 shadow-xs">
-                                {v.stock} unit
-                              </span>
-                            )}
-                          </div>
-
-                          {/* Action Buttons */}
-                          <div className="flex items-center gap-1 ml-1 border-l border-black/10 pl-1.5">
+                          {swatch && <span className="shrink-0 w-3 h-3 rounded-full border border-black/15" style={{ background: swatch, outline: isLight ? '1px solid #d1d5db' : 'none' }} />}
+                          <span className="font-semibold truncate max-w-[115px]">{v.name}</span>
+                          <span className={`font-bold tabular-nums ${isOos ? 'text-red-600' : v.stock <= 5 ? 'text-amber-600' : 'text-black'}`}>
+                            {isOos ? 'Habis' : v.stock}
+                          </span>
+                          <div className="flex items-center gap-1 ml-1 pl-1.5 border-l border-black/10">
                             {!isOos && (
-                              <button
-                                onClick={() => handleSetVariantStock(p._id, v.name, 0)}
-                                title="Set Habis (0)"
-                                className="px-1.5 py-1 rounded-lg text-[9px] font-bold bg-gray-100 hover:bg-red-500 text-gray-600 hover:text-white transition-all"
-                              >
-                                Habis
-                              </button>
+                              <button onClick={() => handleSetVariantStock(p._id, v.name, 0)} title="Set Habis (0)"
+                                className="text-[10px] font-semibold text-neutral-400 hover:text-red-600 px-1">0</button>
                             )}
-
-                            <button
-                              onClick={() => handlePromptCustomStock(p._id, v.name, v.stock)}
-                              title="Edit jumlah fisik manual"
-                              className="p-1 rounded-lg text-gray-400 hover:text-black hover:bg-black/5 transition-colors"
-                            >
-                              <Edit2 size={11} />
-                            </button>
-
+                            <button onClick={() => handlePromptCustomStock(p._id, v.name, v.stock)} title="Edit jumlah fisik manual"
+                              className="p-1 text-neutral-400 hover:text-black"><Edit2 size={11} /></button>
                             {userRole === 'SUPERADMIN' && (
-                              <button
-                                onClick={() => handleApplyVariantToAllStores(p._id, v.name, v.stock)}
-                                title="Terapkan status varian ini ke SEMUA toko"
-                                className="p-1 rounded-lg text-indigo-400 hover:text-indigo-700 hover:bg-indigo-50 transition-colors"
-                              >
-                                <Globe size={11} />
-                              </button>
+                              <button onClick={() => handleApplyVariantToAllStores(p._id, v.name, v.stock)} title="Terapkan ke SEMUA toko"
+                                className="p-1 text-neutral-400 hover:text-black"><Globe size={11} /></button>
                             )}
                           </div>
                         </div>
@@ -1064,33 +961,33 @@ export default function AdminInventory() {
                   </div>
 
                   {/* Riwayat penjualan */}
-                  <div className="px-5 pb-4 border-t border-black/[0.04] pt-3 flex items-center justify-between">
+                  <div className="px-5 py-3 border-t border-black/10 flex items-center justify-between">
                     <button onClick={() => fetchSalesHistory(p._id)}
-                      className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-slate-500 hover:text-[#0f0f13] transition-colors">
-                      <FileText size={11} />
+                      className="flex items-center gap-1.5 text-xs font-semibold text-neutral-500 hover:text-black transition-colors">
+                      <FileText size={12} />
                       {salesHistoryPid === p._id ? 'Tutup Riwayat' : 'Riwayat Terjual'}
                     </button>
                   </div>
 
                   {salesHistoryPid === p._id && (
-                    <div className="border-t border-black/[0.06] bg-slate-50/70 p-5 animate-in fade-in duration-150">
-                      <p className="text-[9px] font-black uppercase tracking-[0.18em] text-gray-400 mb-3">Riwayat Penjualan — {p.name}</p>
+                    <div className="border-t border-black/10 bg-neutral-50 p-5">
+                      <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-neutral-400 mb-3">Riwayat Penjualan — {p.name}</p>
                       {!salesHistoryData[p._id] ? (
-                        <p className="text-xs text-gray-400 animate-pulse">Memuat...</p>
+                        <p className="text-xs text-neutral-400">Memuat...</p>
                       ) : salesHistoryData[p._id].length === 0 ? (
-                        <p className="text-xs text-gray-400 italic">Belum ada penjualan tercatat.</p>
+                        <p className="text-xs text-neutral-400">Belum ada penjualan tercatat.</p>
                       ) : (
-                        <div className="space-y-2 max-h-64 overflow-y-auto">
+                        <div className="divide-y divide-black/10 border border-black/10 bg-white max-h-64 overflow-y-auto">
                           {salesHistoryData[p._id].map((m: any) => (
-                            <div key={m.id} className="bg-white border border-black/[0.06] rounded-2xl px-4 py-3 flex items-center gap-4">
+                            <div key={m.id} className="px-4 py-3 flex items-center gap-4">
                               <div className="flex-1 min-w-0">
-                                <p className="text-[11px] font-black text-[#0f0f13] truncate">{m.customerName || 'Guest'}</p>
-                                <p className="text-[10px] text-gray-400 font-medium mt-0.5">{m.orderId} · {m.variant}</p>
+                                <p className="text-xs font-semibold text-black truncate">{m.customerName || 'Guest'}</p>
+                                <p className="text-[11px] text-neutral-400 mt-0.5">{m.orderId} · {m.variant}</p>
                               </div>
-                              {m.sn && <span className="font-mono text-[10px] font-bold text-slate-500 bg-slate-50 border border-black/[0.06] px-2 py-0.5 rounded-lg shrink-0">{m.sn}</span>}
+                              {m.sn && <span className="font-mono text-[11px] text-neutral-600 border border-black/10 px-2 py-0.5 shrink-0">{m.sn}</span>}
                               <div className="text-right shrink-0">
-                                <p className="text-[9px] font-black uppercase tracking-widest text-slate-400">{m.orderType || 'ONLINE'}</p>
-                                <p className="text-[9px] text-gray-400 mt-0.5">{m.timestamp ? new Date(m.timestamp).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '-'}</p>
+                                <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-neutral-400">{m.orderType || 'ONLINE'}</p>
+                                <p className="text-[11px] text-neutral-500 tabular-nums mt-0.5">{m.timestamp ? new Date(m.timestamp).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '-'}</p>
                               </div>
                             </div>
                           ))}
@@ -1104,9 +1001,9 @@ export default function AdminInventory() {
           </div>
 
           {stockFilteredProducts.length === 0 && (
-            <div className="text-center py-20 text-gray-300">
-              <Package size={40} className="mx-auto mb-3 opacity-40" />
-              <p className="font-semibold text-sm">Tidak ada produk ditemukan.</p>
+            <div className="text-center py-20 text-neutral-400 border border-black/10 bg-white">
+              <Package size={32} className="mx-auto mb-3 opacity-40" />
+              <p className="text-sm">Tidak ada produk ditemukan.</p>
             </div>
           )}
 
@@ -1115,60 +1012,51 @@ export default function AdminInventory() {
 
       {/* ── MOVEMENTS ─────────────────────────────────── */}
       {activeTab === 'MOVEMENTS' && (
-        <div className="animate-in fade-in duration-300 space-y-5">
+        <div className="animate-in fade-in duration-300 space-y-4">
           <div className="flex items-center justify-between">
-            <p className="text-[11px] text-gray-400 font-bold">50 entri terbaru</p>
+            <p className="text-xs text-neutral-400">50 entri mutasi terbaru</p>
             <button onClick={fetchMutationLogs}
-              className="flex items-center gap-2 text-[11px] font-black text-gray-400 hover:text-black transition-colors uppercase tracking-widest">
+              className="flex items-center gap-1.5 text-xs font-semibold text-neutral-500 hover:text-black transition-colors">
               <RefreshCw size={13} /> Refresh
             </button>
           </div>
-          <div className="bg-white/70 backdrop-blur-xl border border-white/80 rounded-3xl shadow-[0_8px_40px_rgba(0,0,0,0.06)] overflow-hidden">
-            <table className="w-full text-left text-sm border-collapse">
+          <div className="bg-white border border-black/10 overflow-x-auto">
+            <table className="w-full text-left text-sm border-collapse min-w-[700px]">
               <thead>
-                <tr className="border-b border-black/[0.05] text-[10px] uppercase tracking-[0.15em] text-gray-400">
-                  <th className="px-5 py-4 font-black">Waktu</th>
-                  <th className="px-5 py-4 font-black">Item & Varian</th>
-                  <th className="px-5 py-4 font-black">Rute Mutasi</th>
-                  <th className="px-5 py-4 font-black text-center">Qty</th>
-                  <th className="px-5 py-4 font-black">Eksekutor</th>
+                <tr className="border-b border-black/10 text-[11px] uppercase tracking-[0.14em] text-neutral-400">
+                  <th className="px-5 py-3.5 font-semibold">Waktu &amp; Jenis</th>
+                  <th className="px-5 py-3.5 font-semibold">Item &amp; Varian</th>
+                  <th className="px-5 py-3.5 font-semibold">Rute Mutasi</th>
+                  <th className="px-5 py-3.5 font-semibold text-right">Qty</th>
+                  <th className="px-5 py-3.5 font-semibold">Eksekutor</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-black/10">
                 {mutationLogs.length === 0 ? (
-                  <tr><td colSpan={5} className="py-16 text-center text-gray-300 font-semibold text-sm">Belum ada riwayat mutasi stok.</td></tr>
+                  <tr><td colSpan={5} className="py-16 text-center text-neutral-400 text-sm">Belum ada riwayat mutasi stok.</td></tr>
                 ) : (
-                  mutationLogs.map(log => {
-                    const typeColor: Record<string, string> = {
-                      SALE: 'bg-slate-800 text-white', INBOUND: 'bg-emerald-100 text-emerald-700',
-                      RETURN: 'bg-blue-100 text-blue-700', CANCELLATION_RESTORE: 'bg-blue-100 text-blue-700',
-                      DEDUCT: 'bg-red-100 text-red-700', ADD: 'bg-green-100 text-green-700',
-                      SENT_TO_SERVICE: 'bg-amber-100 text-amber-700', RMA_SHIPPED: 'bg-gray-100 text-gray-600',
-                      TRANSFER: 'bg-purple-100 text-purple-700', POS_SALE: 'bg-slate-800 text-white',
-                    };
-                    return (
-                      <tr key={log.id} onClick={() => setSelectedMutLog(log)}
-                        className="border-b border-black/[0.04] hover:bg-black/[0.02] transition-colors cursor-pointer">
-                        <td className="px-5 py-3.5">
-                          <p className="text-[11px] font-bold text-gray-500">{new Date(log.timestamp).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' })}</p>
-                          {log.type && <span className={`text-[8px] font-black uppercase tracking-widest px-2 py-1 rounded-lg mt-1 inline-block ${typeColor[log.type] || 'bg-gray-100 text-gray-500'}`}>{log.type.replace(/_/g, ' ')}</span>}
-                        </td>
-                        <td className="px-5 py-3.5">
-                          <p className="font-bold text-[#0f0f13] text-sm leading-tight line-clamp-1">{log.productName}</p>
-                          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">{log.variant}</p>
-                        </td>
-                        <td className="px-5 py-3.5">
-                          <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest">
-                            <span className="bg-slate-50 border border-black/[0.08] text-slate-600 px-2.5 py-1 rounded-xl max-w-[90px] truncate">{log.fromStore?.replace(/-/g, ' ') || '—'}</span>
-                            <ArrowRight size={11} className="text-gray-300 shrink-0" />
-                            <span className="bg-[#0f0f13] text-white px-2.5 py-1 rounded-xl max-w-[90px] truncate">{log.toStore?.replace(/-/g, ' ')}</span>
-                          </div>
-                        </td>
-                        <td className="p-4 text-center font-black text-[15px]">{log.qty}</td>
-                        <td className="p-4 text-xs font-bold">{log.adminName}</td>
-                      </tr>
-                    );
-                  })
+                  mutationLogs.map(log => (
+                    <tr key={log.id} onClick={() => setSelectedMutLog(log)}
+                      className="hover:bg-neutral-50 transition-colors cursor-pointer">
+                      <td className="px-5 py-3.5">
+                        <p className="text-xs text-neutral-500 tabular-nums">{new Date(log.timestamp).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' })}</p>
+                        {log.type && <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-black mt-0.5 inline-block">{log.type.replace(/_/g, ' ')}</span>}
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <p className="font-semibold text-black text-sm line-clamp-1">{log.productName}</p>
+                        <p className="text-xs text-neutral-400 mt-0.5">{log.variant}</p>
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <div className="flex items-center gap-2 text-xs">
+                          <span className="text-neutral-500 uppercase truncate max-w-[110px]">{log.fromStore?.replace(/-/g, ' ') || '—'}</span>
+                          <ArrowRight size={12} className="text-neutral-300 shrink-0" />
+                          <span className="font-semibold text-black uppercase truncate max-w-[110px]">{log.toStore?.replace(/-/g, ' ')}</span>
+                        </div>
+                      </td>
+                      <td className="px-5 py-3.5 text-right font-bold tabular-nums">{log.qty}</td>
+                      <td className="px-5 py-3.5 text-xs font-medium text-neutral-700">{log.adminName}</td>
+                    </tr>
+                  ))
                 )}
               </tbody>
             </table>
@@ -1179,52 +1067,42 @@ export default function AdminInventory() {
       {/* ── RMA ─────────────────────────────────────── */}
       {activeTab === 'RMA' && (
         <div className="animate-in fade-in duration-300 space-y-5">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white/70 backdrop-blur-xl border border-white/80 rounded-3xl p-6 shadow-[0_4px_24px_rgba(0,0,0,0.05)]">
+          <div className="bg-white border border-black/10 p-6 flex items-center justify-between gap-4">
             <div>
-              <div className="flex items-center gap-2.5 mb-1">
-                <div className="w-8 h-8 bg-red-50 border border-red-100 rounded-xl flex items-center justify-center"><Truck size={15} className="text-red-500" /></div>
-                <h2 className="font-black text-[#0f0f13] tracking-tight">RMA Return — Bose Corporation</h2>
-              </div>
-              <p className="text-xs text-gray-400 font-medium ml-10">Unit WRITTEN_OFF dikirim kembali ke Bose Corp untuk klaim garansi atau penggantian.</p>
+              <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-neutral-400">Bose Corporation</p>
+              <h2 className="text-lg font-bold tracking-tight mt-0.5">RMA Return</h2>
+              <p className="text-xs text-neutral-500 mt-0.5">Unit WRITTEN_OFF dikirim kembali ke Bose Corp untuk klaim garansi atau penggantian.</p>
             </div>
+            <button onClick={fetchRMAList} className="h-9 px-3.5 border border-black/15 hover:border-black text-xs font-semibold flex items-center gap-1.5 transition-colors">
+              <RefreshCw size={13} /> Refresh
+            </button>
           </div>
-          <div className="bg-white/70 backdrop-blur-xl border border-white/80 rounded-3xl shadow-[0_8px_40px_rgba(0,0,0,0.06)] overflow-hidden">
-            <div className="px-6 py-4 border-b border-black/[0.05] flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="w-6 h-6 bg-[#0f0f13] rounded-lg flex items-center justify-center"><PackageX size={12} className="text-white" /></div>
-                <p className="font-black text-sm uppercase tracking-widest text-[#0f0f13]">Riwayat RMA Request</p>
-              </div>
-              <button onClick={fetchRMAList} className="w-7 h-7 rounded-xl bg-slate-50 hover:bg-slate-100 flex items-center justify-center transition-colors text-gray-400 hover:text-black"><RefreshCw size={14} /></button>
-            </div>
+          <div className="bg-white border border-black/10 overflow-hidden">
             {rmaList.length === 0 ? (
-              <p className="py-10 text-center text-sm text-gray-300 font-medium">Belum ada RMA request dari cabang ini.</p>
+              <p className="py-12 text-center text-sm text-neutral-400">Belum ada RMA request dari cabang ini.</p>
             ) : (
-              <div className="divide-y divide-black/[0.04]">
+              <div className="divide-y divide-black/10">
                 {rmaList.map((rma: any) => {
-                  const rmaStatusMap: Record<string, { label: string; bg: string; text: string }> = {
-                    COMPLETED:        { label: 'Selesai',       bg: 'bg-emerald-50 border border-emerald-100', text: 'text-emerald-700' },
-                    RECEIVED_BY_BOSE: { label: 'Diterima Bose', bg: 'bg-blue-50 border border-blue-100',     text: 'text-blue-700' },
-                    SHIPPED:          { label: 'Terkirim',      bg: 'bg-amber-50 border border-amber-100',   text: 'text-amber-700' },
-                    DRAFT:            { label: 'Draft',         bg: 'bg-slate-100 border border-black/[0.06]', text: 'text-slate-500' },
+                  const rmaStatusMap: Record<string, string> = {
+                    COMPLETED: 'Selesai', RECEIVED_BY_BOSE: 'Diterima Bose', SHIPPED: 'Terkirim', DRAFT: 'Draft',
                   };
-                  const rs = rmaStatusMap[rma.status] || rmaStatusMap.DRAFT;
                   return (
-                    <div key={rma.id} className="px-6 py-4 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-black/[0.015] transition-colors">
+                    <div key={rma.id} className="px-6 py-4 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-neutral-50 transition-colors">
                       <div>
-                        <p className="font-black text-sm text-[#0f0f13] tracking-tight">{rma.rmaId}</p>
-                        <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mt-0.5">{rma.items?.length || 0} unit · {new Date(rma.createdAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })}</p>
-                        {rma.trackingNumber && <p className="text-[11px] font-bold text-blue-600 mt-1 font-mono">Resi: {rma.trackingNumber}</p>}
+                        <p className="font-mono font-bold text-sm text-black">{rma.rmaId}</p>
+                        <p className="text-xs text-neutral-500 mt-0.5 tabular-nums">{rma.items?.length || 0} unit · {new Date(rma.createdAt).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })}</p>
+                        {rma.trackingNumber && <p className="text-xs font-mono text-black mt-1">Resi: {rma.trackingNumber}</p>}
                       </div>
-                      <div className="flex items-center gap-2.5">
-                        <span className={`text-[9px] font-black uppercase tracking-[0.15em] px-2.5 py-1 rounded-lg ${rs.bg} ${rs.text}`}>{rs.label}</span>
+                      <div className="flex items-center gap-3">
+                        <span className="text-xs font-semibold text-neutral-600">{rmaStatusMap[rma.status] || 'Draft'}</span>
                         {rma.status === 'DRAFT' && (
-                          <button onClick={() => handleUpdateRMAStatus(rma, 'SHIPPED')} className="text-[10px] font-black bg-amber-50 border border-amber-200 text-amber-700 px-3 py-1.5 rounded-xl hover:bg-amber-100 transition uppercase tracking-widest">Tandai Terkirim</button>
+                          <button onClick={() => handleUpdateRMAStatus(rma, 'SHIPPED')} className="px-3.5 py-1.5 border border-black/15 hover:border-black text-xs font-semibold">Tandai Terkirim</button>
                         )}
                         {rma.status === 'SHIPPED' && (
-                          <button onClick={() => handleUpdateRMAStatus(rma, 'RECEIVED_BY_BOSE')} className="text-[10px] font-black bg-blue-50 border border-blue-200 text-blue-700 px-3 py-1.5 rounded-xl hover:bg-blue-100 transition uppercase tracking-widest">Diterima Bose Corp</button>
+                          <button onClick={() => handleUpdateRMAStatus(rma, 'RECEIVED_BY_BOSE')} className="px-3.5 py-1.5 border border-black/15 hover:border-black text-xs font-semibold">Diterima Bose Corp</button>
                         )}
                         {rma.status === 'RECEIVED_BY_BOSE' && (
-                          <button onClick={() => handleCompleteRMA(rma)} className="text-[10px] font-black bg-emerald-50 border border-emerald-200 text-emerald-700 px-3 py-1.5 rounded-xl hover:bg-emerald-100 transition uppercase tracking-widest">Selesaikan & Hapus Stok</button>
+                          <button onClick={() => handleCompleteRMA(rma)} className="px-3.5 py-1.5 bg-black text-white text-xs font-semibold">Selesaikan &amp; Hapus Stok</button>
                         )}
                       </div>
                     </div>
@@ -1238,169 +1116,165 @@ export default function AdminInventory() {
 
       {/* ── ALERTS ─────────────────────────────────── */}
       {activeTab === 'ALERTS' && (
-        <div className="animate-in fade-in duration-300 space-y-4">
-          <div className="grid grid-cols-3 gap-4 mb-6">
+        <div className="animate-in fade-in duration-300 space-y-5">
+          <div className="grid grid-cols-3 border border-black/10 bg-white divide-x divide-black/10">
             {[
               { label: 'Produk Dipantau', val: alertGroups.length },
               { label: 'Total Subscriber', val: alertGroups.reduce((s, g) => s + g.alerts.length, 0) },
               { label: 'Belum Dinotifikasi', val: alertGroups.reduce((s, g) => s + (g.alerts.length - g.notifiedCount), 0), warn: true },
             ].map(kpi => (
-              <div key={kpi.label} className={`rounded-2xl p-5 border shadow-sm ${kpi.warn && kpi.val > 0 ? 'bg-amber-50 border-amber-200' : 'bg-white border-gray-100'}`}>
-                <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1">{kpi.label}</p>
-                <p className={`text-3xl font-black ${kpi.warn && kpi.val > 0 ? 'text-amber-600' : ''}`}>{kpi.val}</p>
+              <div key={kpi.label} className="p-5">
+                <p className={`text-[10px] font-bold uppercase tracking-[0.14em] mb-1 ${kpi.warn && kpi.val > 0 ? 'text-amber-600' : 'text-neutral-400'}`}>{kpi.label}</p>
+                <p className="text-3xl font-bold tabular-nums">{kpi.val}</p>
               </div>
             ))}
           </div>
-          <div className="flex gap-2 mb-4">
-            {(['all', 'pending', 'notified'] as const).map(f => (
-              <button key={f} onClick={() => setAlertFilter(f)}
-                className={`px-4 py-2 rounded-xl text-[11px] font-black uppercase tracking-widest transition-colors ${alertFilter === f ? 'bg-[#131317] text-white' : 'bg-white border border-gray-200 text-gray-500 hover:border-gray-400'}`}>
-                {f === 'all' ? 'Semua' : f === 'pending' ? 'Belum Notif' : 'Sudah Notif'}
-              </button>
-            ))}
-            <button onClick={fetchAlertGroups} className="ml-auto flex items-center gap-2 px-4 py-2 bg-white border border-gray-200 rounded-xl text-[11px] font-bold hover:border-gray-400 transition-colors">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex border border-black/15 bg-white divide-x divide-black/15">
+              {(['all', 'pending', 'notified'] as const).map(f => (
+                <button key={f} onClick={() => setAlertFilter(f)}
+                  className={`px-4 h-9 text-xs font-semibold transition-colors ${alertFilter === f ? 'bg-black text-white' : 'text-neutral-500 hover:text-black'}`}>
+                  {f === 'all' ? 'Semua' : f === 'pending' ? 'Belum Notif' : 'Sudah Notif'}
+                </button>
+              ))}
+            </div>
+            <button onClick={fetchAlertGroups} className="flex items-center gap-2 px-4 h-9 bg-white border border-black/15 hover:border-black text-xs font-semibold transition-colors">
               <RefreshCw size={13} /> Refresh
             </button>
           </div>
           {alertsLoading ? (
-            <div className="text-center py-20 text-gray-400 font-bold animate-pulse">Memuat data...</div>
+            <div className="text-center py-16 text-neutral-400 text-sm border border-black/10 bg-white">Memuat data...</div>
           ) : alertGroups.filter(g => {
             const p = g.alerts.length - g.notifiedCount;
             if (alertFilter === 'pending') return p > 0;
             if (alertFilter === 'notified') return g.notifiedCount > 0 && p === 0;
             return true;
           }).length === 0 ? (
-            <div className="text-center py-20"><Bell size={40} className="text-gray-200 mx-auto mb-4" /><p className="text-gray-400 font-bold">Tidak ada stock alert</p></div>
+            <div className="text-center py-16 border border-black/10 bg-white"><Bell size={32} className="text-neutral-300 mx-auto mb-3" /><p className="text-neutral-400 text-sm">Tidak ada stock alert</p></div>
           ) : (
-            alertGroups.filter(g => {
-              const p = g.alerts.length - g.notifiedCount;
-              if (alertFilter === 'pending') return p > 0;
-              if (alertFilter === 'notified') return g.notifiedCount > 0 && p === 0;
-              return true;
-            }).map(group => {
-              const pendingCount = group.alerts.length - group.notifiedCount;
-              const isExp = alertExpanded[group.key];
-              return (
-                <div key={group.key} className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-                  <div className="p-5 flex items-center gap-4">
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <p className="font-black text-[15px]">{group.productName}</p>
-                        {group.color !== 'Standard' && <span className="px-2 py-0.5 bg-gray-100 text-[10px] font-bold text-gray-500 rounded-full">{group.color}</span>}
-                        {pendingCount === 0 && <span className="px-2 py-0.5 bg-green-50 text-green-600 text-[10px] font-bold rounded-full flex items-center gap-1"><CheckCircle size={10} /> Semua sudah notif</span>}
-                      </div>
-                      <div className="flex items-center gap-4 mt-1">
-                        <span className="text-[12px] text-gray-500">{group.alerts.length} subscriber</span>
-                        {pendingCount > 0 && <span className="text-[12px] text-amber-600 font-bold">{pendingCount} belum dinotifikasi</span>}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {pendingCount > 0 && (
-                        <button onClick={() => handleAlertBlast(group)} disabled={alertBlasting[group.key]}
-                          className="flex items-center gap-2 px-4 py-2 bg-[#131317] text-white rounded-xl text-[11px] font-black uppercase tracking-widest hover:bg-black transition-colors disabled:opacity-50">
-                          {alertBlasting[group.key] ? <RefreshCw size={13} className="animate-spin" /> : <Send size={13} />}
-                          Blast ({pendingCount})
-                        </button>
-                      )}
-                      <button onClick={() => handleAlertDeleteGroup(group)} className="p-2 text-gray-300 hover:text-red-500 transition-colors rounded-xl hover:bg-red-50"><Trash2 size={16} /></button>
-                      <button onClick={() => setAlertExpanded(prev => ({ ...prev, [group.key]: !isExp }))} className="p-2 text-gray-400 hover:text-black transition-colors rounded-xl hover:bg-gray-50">
-                        {isExp ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                      </button>
-                    </div>
-                  </div>
-                  {alertBlastResults[group.key] && (
-                    <div className="mx-5 mb-4 px-4 py-2 bg-gray-50 border border-gray-200 rounded-xl text-[12px] font-bold text-gray-700">{alertBlastResults[group.key]}</div>
-                  )}
-                  {isExp && (
-                    <div className="border-t border-gray-100">
-                      <div className="px-5 py-3 bg-gray-50 grid grid-cols-3 gap-4 text-[10px] font-black uppercase tracking-widest text-gray-400">
-                        <span>Email</span><span>Tanggal</span><span>Status</span>
-                      </div>
-                      {group.alerts.map((alert: any) => (
-                        <div key={alert.id} className="px-5 py-3 grid grid-cols-3 gap-4 border-t border-gray-50 items-center">
-                          <span className="text-[13px] font-medium text-gray-700 truncate">{alert.email}</span>
-                          <span className="text-[12px] text-gray-400">{alert.createdAt?.toDate ? alert.createdAt.toDate().toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'}</span>
-                          <div className="flex items-center gap-2">
-                            {alert.notified
-                              ? <span className="px-2 py-0.5 bg-green-50 text-green-600 text-[10px] font-bold rounded-full">Terkirim</span>
-                              : <span className="px-2 py-0.5 bg-amber-50 text-amber-600 text-[10px] font-bold rounded-full">Pending</span>}
-                            <button onClick={async () => { await deleteDoc(doc(db, 'stock_alerts', alert.id)); fetchAlertGroups(); }} className="text-gray-200 hover:text-red-400 transition-colors"><Trash2 size={13} /></button>
-                          </div>
+            <div className="border border-black/10 bg-white divide-y divide-black/10">
+              {alertGroups.filter(g => {
+                const p = g.alerts.length - g.notifiedCount;
+                if (alertFilter === 'pending') return p > 0;
+                if (alertFilter === 'notified') return g.notifiedCount > 0 && p === 0;
+                return true;
+              }).map(group => {
+                const pendingCount = group.alerts.length - group.notifiedCount;
+                const isExp = alertExpanded[group.key];
+                return (
+                  <div key={group.key}>
+                    <div className="p-5 flex items-center gap-4">
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className="font-semibold text-sm text-black">{group.productName}</p>
+                          {group.color !== 'Standard' && <span className="px-2 py-0.5 border border-black/10 text-[11px] text-neutral-500">{group.color}</span>}
+                          {pendingCount === 0 && <span className="text-xs text-emerald-700 font-semibold flex items-center gap-1"><CheckCircle size={12} /> Selesai notif</span>}
                         </div>
-                      ))}
+                        <div className="flex items-center gap-4 mt-1 text-xs">
+                          <span className="text-neutral-500 tabular-nums">{group.alerts.length} subscriber</span>
+                          {pendingCount > 0 && <span className="text-amber-600 font-semibold tabular-nums">{pendingCount} belum dinotifikasi</span>}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {pendingCount > 0 && (
+                          <button onClick={() => handleAlertBlast(group)} disabled={alertBlasting[group.key]}
+                            className="flex items-center gap-2 px-4 h-9 bg-black text-white text-xs font-semibold hover:bg-neutral-800 transition-colors disabled:opacity-50">
+                            {alertBlasting[group.key] ? <RefreshCw size={13} className="animate-spin" /> : <Send size={13} />}
+                            Blast ({pendingCount})
+                          </button>
+                        )}
+                        <button onClick={() => handleAlertDeleteGroup(group)} className="p-2 text-neutral-400 hover:text-red-600 transition-colors"><Trash2 size={15} /></button>
+                        <button onClick={() => setAlertExpanded(prev => ({ ...prev, [group.key]: !isExp }))} className="p-2 text-neutral-400 hover:text-black transition-colors">
+                          {isExp ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                        </button>
+                      </div>
                     </div>
-                  )}
-                </div>
-              );
-            })
+                    {alertBlastResults[group.key] && (
+                      <div className="mx-5 mb-4 px-4 py-2 bg-neutral-50 border border-black/10 text-xs font-semibold text-black">{alertBlastResults[group.key]}</div>
+                    )}
+                    {isExp && (
+                      <div className="border-t border-black/10 bg-neutral-50/50">
+                        <div className="px-5 py-2.5 grid grid-cols-3 gap-4 text-[10px] font-bold uppercase tracking-[0.14em] text-neutral-400 border-b border-black/10">
+                          <span>Email</span><span>Tanggal</span><span>Status</span>
+                        </div>
+                        {group.alerts.map((alert: any) => (
+                          <div key={alert.id} className="px-5 py-3 grid grid-cols-3 gap-4 border-b last:border-b-0 border-black/10 items-center">
+                            <span className="text-xs font-medium text-black truncate">{alert.email}</span>
+                            <span className="text-xs text-neutral-500 tabular-nums">{alert.createdAt?.toDate ? alert.createdAt.toDate().toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'}</span>
+                            <div className="flex items-center gap-2">
+                              {alert.notified
+                                ? <span className="text-xs text-emerald-700 font-semibold">● Terkirim</span>
+                                : <span className="text-xs text-amber-600 font-semibold">● Pending</span>}
+                              <button onClick={async () => { await deleteDoc(doc(db, 'stock_alerts', alert.id)); fetchAlertGroups(); }} className="text-neutral-300 hover:text-red-600 transition-colors"><Trash2 size={13} /></button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
       )}
 
       {/* MUTATION DETAIL PANEL */}
       {selectedMutLog && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center" onClick={() => setSelectedMutLog(null)}>
-          <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" />
-          <div className="relative bg-white rounded-3xl shadow-2xl w-full max-w-md mx-4 mb-4 sm:mb-0 p-6 space-y-4" onClick={e => e.stopPropagation()}>
-            <div className="flex items-start justify-between">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50" onClick={() => setSelectedMutLog(null)}>
+          <div className="relative bg-white border border-black/15 w-full max-w-md mx-4 mb-4 sm:mb-0 p-6 space-y-4" onClick={e => e.stopPropagation()}>
+            <div className="flex items-start justify-between pb-4 border-b border-black/10">
               <div>
-                <span className={`text-[9px] font-black uppercase tracking-widest px-2.5 py-1 rounded-lg inline-block ${{
-                  SALE: 'bg-slate-800 text-white', INBOUND: 'bg-emerald-100 text-emerald-700',
-                  RETURN: 'bg-blue-100 text-blue-700', CANCELLATION_RESTORE: 'bg-blue-100 text-blue-700',
-                  DEDUCT: 'bg-red-100 text-red-700', ADD: 'bg-green-100 text-green-700',
-                  SENT_TO_SERVICE: 'bg-amber-100 text-amber-700', RMA_SHIPPED: 'bg-gray-100 text-gray-600',
-                  TRANSFER: 'bg-purple-100 text-purple-700', POS_SALE: 'bg-slate-800 text-white',
-                }[selectedMutLog.type as string] || 'bg-gray-100 text-gray-500'}`}>{selectedMutLog.type?.replace(/_/g, ' ')}</span>
-                <p className="font-black text-[#0f0f13] text-base mt-2 leading-tight">{selectedMutLog.productName}</p>
-                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">{selectedMutLog.variant}</p>
+                <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-neutral-400">{selectedMutLog.type?.replace(/_/g, ' ')}</span>
+                <p className="font-bold text-black text-base mt-1 leading-tight">{selectedMutLog.productName}</p>
+                <p className="text-xs text-neutral-500 mt-0.5">{selectedMutLog.variant}</p>
               </div>
-              <button onClick={() => setSelectedMutLog(null)} className="text-gray-300 hover:text-gray-600 text-xl font-bold leading-none mt-1">✕</button>
+              <button onClick={() => setSelectedMutLog(null)} className="text-neutral-400 hover:text-black text-lg leading-none">✕</button>
             </div>
-            <div className="grid grid-cols-2 gap-3 text-sm">
-              <div className="bg-gray-50 rounded-2xl p-3">
-                <p className="text-[9px] font-black text-gray-400 uppercase tracking-widest mb-1">Waktu</p>
-                <p className="font-bold text-[#0f0f13] text-xs">{new Date(selectedMutLog.timestamp).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}</p>
+            <div className="grid grid-cols-2 gap-4 text-sm">
+              <div>
+                <p className="text-[10px] font-bold text-neutral-400 uppercase tracking-[0.14em] mb-1">Waktu</p>
+                <p className="font-medium text-black text-xs tabular-nums">{new Date(selectedMutLog.timestamp).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}</p>
               </div>
-              <div className="bg-gray-50 rounded-2xl p-3">
-                <p className="text-[9px] font-black text-gray-400 uppercase tracking-widest mb-1">Qty</p>
-                <p className="font-black text-[#0f0f13] text-xl">{selectedMutLog.qty}</p>
+              <div>
+                <p className="text-[10px] font-bold text-neutral-400 uppercase tracking-[0.14em] mb-1">Qty</p>
+                <p className="font-bold text-black text-lg tabular-nums">{selectedMutLog.qty}</p>
               </div>
-              <div className="bg-gray-50 rounded-2xl p-3 col-span-2">
-                <p className="text-[9px] font-black text-gray-400 uppercase tracking-widest mb-1.5">Rute Mutasi</p>
-                <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest">
-                  <span className="bg-white border border-black/10 text-slate-600 px-2.5 py-1 rounded-xl truncate max-w-[120px]">{selectedMutLog.fromStore?.replace(/-/g, ' ') || '—'}</span>
-                  <ArrowRight size={11} className="text-gray-300 shrink-0" />
-                  <span className="bg-[#0f0f13] text-white px-2.5 py-1 rounded-xl truncate max-w-[120px]">{selectedMutLog.toStore?.replace(/-/g, ' ') || '—'}</span>
+              <div className="col-span-2 pt-3 border-t border-black/10">
+                <p className="text-[10px] font-bold text-neutral-400 uppercase tracking-[0.14em] mb-1">Rute Mutasi</p>
+                <div className="flex items-center gap-2 text-xs font-semibold uppercase">
+                  <span className="text-neutral-500">{selectedMutLog.fromStore?.replace(/-/g, ' ') || '—'}</span>
+                  <ArrowRight size={12} className="text-neutral-400" />
+                  <span className="text-black">{selectedMutLog.toStore?.replace(/-/g, ' ') || '—'}</span>
                 </div>
               </div>
               {selectedMutLog.orderId && (
-                <div className="bg-gray-50 rounded-2xl p-3 col-span-2">
-                  <p className="text-[9px] font-black text-gray-400 uppercase tracking-widest mb-1">Order ID</p>
-                  <p className="font-black text-[#0f0f13] text-sm font-mono">{selectedMutLog.orderId}</p>
+                <div className="col-span-2">
+                  <p className="text-[10px] font-bold text-neutral-400 uppercase tracking-[0.14em] mb-1">Order ID</p>
+                  <p className="font-mono font-semibold text-black text-xs">{selectedMutLog.orderId}</p>
                 </div>
               )}
               {selectedMutLog.customerName && (
-                <div className="bg-gray-50 rounded-2xl p-3 col-span-2">
-                  <p className="text-[9px] font-black text-gray-400 uppercase tracking-widest mb-1">Customer</p>
-                  <p className="font-bold text-[#0f0f13] text-sm">{selectedMutLog.customerName}</p>
-                  {selectedMutLog.orderType && <p className="text-[9px] font-black text-gray-400 uppercase tracking-widest mt-0.5">{selectedMutLog.orderType}</p>}
+                <div className="col-span-2">
+                  <p className="text-[10px] font-bold text-neutral-400 uppercase tracking-[0.14em] mb-1">Customer</p>
+                  <p className="font-semibold text-black text-xs">{selectedMutLog.customerName}</p>
                 </div>
               )}
               {selectedMutLog.reason && (
-                <div className="bg-amber-50 border border-amber-100 rounded-2xl p-3 col-span-2">
-                  <p className="text-[9px] font-black text-amber-500 uppercase tracking-widest mb-1">Alasan Penyesuaian</p>
-                  <p className="font-bold text-amber-800 text-sm">{selectedMutLog.reason}</p>
+                <div className="col-span-2">
+                  <p className="text-[10px] font-bold text-amber-600 uppercase tracking-[0.14em] mb-1">Alasan Penyesuaian</p>
+                  <p className="font-medium text-black text-xs">{selectedMutLog.reason}</p>
                 </div>
               )}
               {selectedMutLog.rmaId && (
-                <div className="bg-gray-50 rounded-2xl p-3 col-span-2">
-                  <p className="text-[9px] font-black text-gray-400 uppercase tracking-widest mb-1">RMA ID</p>
-                  <p className="font-black text-[#0f0f13] text-sm font-mono">{selectedMutLog.rmaId}</p>
+                <div className="col-span-2">
+                  <p className="text-[10px] font-bold text-neutral-400 uppercase tracking-[0.14em] mb-1">RMA ID</p>
+                  <p className="font-mono font-semibold text-black text-xs">{selectedMutLog.rmaId}</p>
                 </div>
               )}
-              <div className="bg-gray-50 rounded-2xl p-3 col-span-2">
-                <p className="text-[9px] font-black text-gray-400 uppercase tracking-widest mb-1">Eksekutor</p>
-                <p className="font-bold text-[#0f0f13] text-sm">{selectedMutLog.adminName || '—'}</p>
+              <div className="col-span-2 pt-3 border-t border-black/10">
+                <p className="text-[10px] font-bold text-neutral-400 uppercase tracking-[0.14em] mb-1">Eksekutor</p>
+                <p className="font-semibold text-black text-xs">{selectedMutLog.adminName || '—'}</p>
               </div>
             </div>
           </div>
@@ -1409,30 +1283,24 @@ export default function AdminInventory() {
 
       {/* ── UNIFIED STOCK OPERATION MODAL ─────────────── */}
       {stockOp.open && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-md flex items-center justify-center z-50 p-4">
-          <div className="bg-white/95 backdrop-blur-xl w-full max-w-md rounded-3xl shadow-[0_32px_80px_rgba(0,0,0,0.2)] border border-white/80 overflow-hidden max-h-[92vh] flex flex-col">
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white w-full max-w-md border border-black/15 overflow-hidden max-h-[92vh] flex flex-col">
 
-            {/* Modal header with type switcher */}
-            <div className="px-7 py-5 border-b border-black/[0.06] flex-shrink-0">
+            <div className="px-6 py-5 border-b border-black/10 shrink-0">
               <div className="flex items-center justify-between mb-4">
-                <span className="font-black text-[#0f0f13] tracking-tight">Stock Operation</span>
-                <button onClick={closeStockOp} className="w-7 h-7 rounded-xl bg-slate-50 hover:bg-red-50 hover:text-red-500 flex items-center justify-center transition-colors"><X size={15} /></button>
+                <span className="font-bold text-base tracking-tight text-black">Operasi Stok</span>
+                <button onClick={closeStockOp} className="text-neutral-400 hover:text-black"><X size={16} /></button>
               </div>
-              <div className="flex gap-1 p-1 bg-slate-100/80 rounded-xl">
+              <div className="grid grid-cols-3 border border-black/15 divide-x divide-black/15">
                 {([
-                  { type: 'TRANSFER' as StockOpType, label: 'Transfer', color: 'blue' },
-                  { type: 'ADJUSTMENT' as StockOpType, label: 'Opname', color: 'slate' },
-                  { type: 'INTERNAL_SERVICE' as StockOpType, label: 'Servis Internal', color: 'red' },
+                  { type: 'TRANSFER' as StockOpType, label: 'Transfer' },
+                  { type: 'ADJUSTMENT' as StockOpType, label: 'Opname' },
+                  { type: 'INTERNAL_SERVICE' as StockOpType, label: 'Servis' },
                 ]).map(opt => (
                   <button key={opt.type}
                     onClick={() => setStockOp(prev => ({ ...prev, type: opt.type }))}
-                    className={`flex-1 py-2 rounded-lg text-[11px] font-black uppercase tracking-widest transition-all ${
-                      stockOp.type === opt.type
-                        ? opt.color === 'emerald' ? 'bg-emerald-600 text-white shadow-md'
-                          : opt.color === 'blue' ? 'bg-blue-600 text-white shadow-md'
-                          : opt.color === 'red' ? 'bg-red-600 text-white shadow-md'
-                          : 'bg-[#0f0f13] text-white shadow-md'
-                        : 'text-slate-500 hover:text-slate-700'
+                    className={`py-2 text-xs font-semibold transition-colors ${
+                      stockOp.type === opt.type ? 'bg-black text-white' : 'text-neutral-500 hover:text-black'
                     }`}>
                     {opt.label}
                   </button>
@@ -1440,37 +1308,34 @@ export default function AdminInventory() {
               </div>
             </div>
 
-            <div className="px-7 py-6 space-y-4 overflow-y-auto flex-1">
-
-              {/* Shared: Product + Variant */}
+            <div className="px-6 py-5 space-y-4 overflow-y-auto flex-1">
               <div>
-                <label className="text-[10px] font-black text-gray-400 uppercase tracking-[0.15em] mb-1.5 block">Produk</label>
+                <label className="text-[10px] font-bold text-neutral-400 uppercase tracking-[0.14em] mb-1.5 block">Produk</label>
                 <select value={stockOpForm.productId}
                   onChange={e => setStockOpForm({ ...stockOpForm, productId: e.target.value, variant: '' })}
-                  className="w-full bg-slate-50/80 border border-black/[0.08] rounded-xl px-4 py-2.5 text-sm font-bold outline-none focus:border-black/25 focus:bg-white transition-all cursor-pointer">
+                  className="w-full bg-white border border-black/15 px-3 py-2.5 text-sm font-medium outline-none focus:border-black cursor-pointer">
                   <option value="">— Pilih Barang —</option>
                   {products.map(p => <option key={p._id} value={p._id}>{p.name}</option>)}
                 </select>
               </div>
               {stockOpForm.productId && (
                 <div>
-                  <label className="text-[10px] font-black text-gray-400 uppercase tracking-[0.15em] mb-1.5 block">Varian Warna</label>
+                  <label className="text-[10px] font-bold text-neutral-400 uppercase tracking-[0.14em] mb-1.5 block">Varian Warna</label>
                   <select value={stockOpForm.variant}
                     onChange={e => setStockOpForm({ ...stockOpForm, variant: e.target.value })}
-                    className="w-full bg-slate-50/80 border border-black/[0.08] rounded-xl px-4 py-2.5 text-sm font-bold outline-none focus:border-black/25 focus:bg-white transition-all cursor-pointer">
+                    className="w-full bg-white border border-black/15 px-3 py-2.5 text-sm font-medium outline-none focus:border-black cursor-pointer">
                     <option value="">— Pilih Warna —</option>
                     {opVariants.map((v: string) => <option key={v} value={v}>{v}</option>)}
                   </select>
                 </div>
               )}
 
-              {/* TRANSFER-specific fields */}
               {stockOp.type === 'TRANSFER' && (
                 <div>
-                  <label className="text-[10px] font-black text-gray-400 uppercase tracking-[0.15em] mb-1.5 block">Cabang Tujuan</label>
+                  <label className="text-[10px] font-bold text-neutral-400 uppercase tracking-[0.14em] mb-1.5 block">Cabang Tujuan</label>
                   <select value={stockOpForm.toStoreId}
                     onChange={e => setStockOpForm({ ...stockOpForm, toStoreId: e.target.value })}
-                    className="w-full bg-slate-50/80 border border-black/[0.08] rounded-xl px-4 py-2.5 text-sm font-bold outline-none focus:border-black/25 focus:bg-white transition-all cursor-pointer">
+                    className="w-full bg-white border border-black/15 px-3 py-2.5 text-sm font-medium outline-none focus:border-black cursor-pointer">
                     <option value="">— Pilih Cabang —</option>
                     {storesList.filter(s => s.id !== viewingStoreId).map(store => (
                       <option key={store.id} value={store.id}>{store.name} ({store.type})</option>
@@ -1479,14 +1344,13 @@ export default function AdminInventory() {
                 </div>
               )}
 
-              {/* ADJUSTMENT-specific fields */}
               {stockOp.type === 'ADJUSTMENT' && (
                 <div>
-                  <label className="text-[10px] font-black text-gray-400 uppercase tracking-[0.15em] mb-2 block">Jenis Aksi</label>
-                  <div className="grid grid-cols-2 gap-2">
-                    {[{ val: 'DEDUCT', label: '(-) Kurangi', color: 'red' }, { val: 'ADD', label: '(+) Tambah', color: 'emerald' }].map(opt => (
+                  <label className="text-[10px] font-bold text-neutral-400 uppercase tracking-[0.14em] mb-2 block">Jenis Aksi</label>
+                  <div className="grid grid-cols-2 border border-black/15 divide-x divide-black/15">
+                    {[{ val: 'DEDUCT', label: '(-) Kurangi' }, { val: 'ADD', label: '(+) Tambah' }].map(opt => (
                       <button key={opt.val} onClick={() => setStockOpForm({ ...stockOpForm, adjustType: opt.val, reason: opt.val === 'ADD' ? 'Stok Awal / Pengisian Baru' : 'Barang Rusak / Cacat' })}
-                        className={`py-2.5 rounded-xl font-black text-[11px] uppercase tracking-widest border transition-all ${stockOpForm.adjustType === opt.val ? (opt.color === 'red' ? 'bg-red-600 text-white border-red-600' : 'bg-emerald-600 text-white border-emerald-600') : 'bg-slate-50 text-slate-500 border-black/[0.08] hover:bg-slate-100'}`}>
+                        className={`py-2.5 font-semibold text-xs transition-colors ${stockOpForm.adjustType === opt.val ? 'bg-black text-white' : 'bg-white text-neutral-500 hover:text-black'}`}>
                         {opt.label}
                       </button>
                     ))}
@@ -1494,42 +1358,40 @@ export default function AdminInventory() {
                 </div>
               )}
 
-              {/* INTERNAL_SERVICE-specific fields */}
               {stockOp.type === 'INTERNAL_SERVICE' && (
                 <>
                   <div>
-                    <label className="text-[10px] font-black text-gray-400 uppercase tracking-[0.15em] mb-1.5 block">Serial Number (SN)</label>
+                    <label className="text-[10px] font-bold text-neutral-400 uppercase tracking-[0.14em] mb-1.5 block">Serial Number (SN)</label>
                     <input type="text" value={stockOpForm.sn}
                       onChange={e => setStockOpForm({ ...stockOpForm, sn: e.target.value.toUpperCase() })}
                       placeholder="SN unit yang rusak"
-                      className="w-full bg-slate-50/80 border border-black/[0.08] rounded-xl px-4 py-2.5 text-sm font-black font-mono uppercase tracking-widest outline-none focus:border-black/25 focus:bg-white transition-all" />
+                      className="w-full bg-white border border-black/15 px-3 py-2.5 text-sm font-mono uppercase tracking-wider outline-none focus:border-black" />
                   </div>
                   <div>
-                    <label className="text-[10px] font-black text-gray-400 uppercase tracking-[0.15em] mb-1.5 block">Keluhan / Kerusakan</label>
+                    <label className="text-[10px] font-bold text-neutral-400 uppercase tracking-[0.14em] mb-1.5 block">Keluhan / Kerusakan</label>
                     <textarea rows={3} value={stockOpForm.issue}
                       onChange={e => setStockOpForm({ ...stockOpForm, issue: e.target.value })}
                       placeholder="Deskripsikan kerusakan unit ini..."
-                      className="w-full bg-slate-50/80 border border-black/[0.08] rounded-xl px-4 py-2.5 text-sm font-medium outline-none focus:border-black/25 focus:bg-white transition-all resize-none" />
+                      className="w-full bg-white border border-black/15 px-3 py-2.5 text-sm outline-none focus:border-black resize-none" />
                   </div>
-                  <p className="text-[10px] text-gray-400 leading-relaxed">1 unit varian ini akan dipotong dari stok sekarang, dan tiket masuk ke antrean teknisi (Papan Kerja Teknisi). Stok otomatis balik kalau hasilnya REPAIRED.</p>
+                  <p className="text-xs text-neutral-500 leading-relaxed">1 unit dipotong dari stok sekarang dan masuk antrean teknisi. Stok otomatis kembali jika hasilnya REPAIRED.</p>
                 </>
               )}
 
-              {/* Shared: Qty (nggak relevan buat Servis Internal — selalu 1 unit by SN) */}
               {stockOp.type !== 'INTERNAL_SERVICE' && (
                 <div className={stockOp.type === 'ADJUSTMENT' ? 'grid grid-cols-2 gap-3' : ''}>
                   <div>
-                    <label className="text-[10px] font-black text-gray-400 uppercase tracking-[0.15em] mb-1.5 block">Jumlah Unit (Qty)</label>
+                    <label className="text-[10px] font-bold text-neutral-400 uppercase tracking-[0.14em] mb-1.5 block">Jumlah Unit (Qty)</label>
                     <input type="number" min="1" value={stockOpForm.qty}
                       onChange={e => setStockOpForm({ ...stockOpForm, qty: parseInt(e.target.value) || 0 })}
-                      className="w-full bg-slate-50/80 border border-black/[0.08] rounded-xl px-4 py-2.5 text-sm font-black outline-none focus:border-black/25 focus:bg-white transition-all" />
+                      className="w-full bg-white border border-black/15 px-3 py-2.5 text-sm font-semibold tabular-nums outline-none focus:border-black" />
                   </div>
                   {stockOp.type === 'ADJUSTMENT' && (
                     <div>
-                      <label className="text-[10px] font-black text-gray-400 uppercase tracking-[0.15em] mb-1.5 block">Alasan</label>
+                      <label className="text-[10px] font-bold text-neutral-400 uppercase tracking-[0.14em] mb-1.5 block">Alasan</label>
                       <select value={stockOpForm.reason}
                         onChange={e => setStockOpForm({ ...stockOpForm, reason: e.target.value })}
-                        className="w-full bg-slate-50/80 border border-black/[0.08] rounded-xl px-4 py-2.5 text-sm font-bold outline-none focus:border-black/25 focus:bg-white transition-all cursor-pointer text-xs">
+                        className="w-full bg-white border border-black/15 px-3 py-2.5 text-xs font-medium outline-none focus:border-black cursor-pointer">
                         {stockOpForm.adjustType === 'DEDUCT'
                           ? (<><option value="Barang Rusak / Cacat">Rusak / Cacat</option><option value="Barang Hilang (Selisih Opname)">Hilang (Opname)</option><option value="Dialihkan jadi Unit Display">Unit Display</option></>)
                           : (<><option value="Stok Awal / Pengisian Baru">Stok Awal / Pengisian Baru</option><option value="Kelebihan Hitung (Opname)">Lebih Hitung</option><option value="Barang Hilang Ditemukan">Ditemukan Kembali</option><option value="Retur / Barang Kembali">Retur / Barang Kembali</option></>)}
@@ -1540,14 +1402,9 @@ export default function AdminInventory() {
               )}
             </div>
 
-            <div className="px-7 py-5 border-t border-black/[0.06] flex-shrink-0">
+            <div className="px-6 py-4 border-t border-black/10 shrink-0">
               <button onClick={handleStockOp} disabled={saving}
-                className={`w-full text-white py-3.5 rounded-2xl font-black text-[11px] uppercase tracking-widest hover:-translate-y-0.5 transition-all shadow-lg disabled:opacity-40 disabled:translate-y-0 ${
-                  stockOp.type === 'TRANSFER' ? 'bg-blue-600 hover:bg-blue-700'
-                  : stockOp.type === 'INTERNAL_SERVICE' ? 'bg-red-600 hover:bg-red-700'
-                  : stockOpForm.adjustType === 'DEDUCT' ? 'bg-red-600 hover:bg-red-700'
-                  : 'bg-emerald-600 hover:bg-emerald-700'
-                }`}>
+                className="w-full bg-black hover:bg-neutral-800 text-white py-3 text-xs font-semibold transition-colors disabled:opacity-40">
                 {saving ? 'Memproses...'
                   : stockOp.type === 'TRANSFER' ? 'Kirim ke Cabang Tujuan'
                   : stockOp.type === 'INTERNAL_SERVICE' ? 'Ajukan Servis & Potong Stok'

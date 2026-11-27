@@ -766,111 +766,109 @@ export default function AdminOrders() {
   };
 
   const getStatusBadge = (status: string) => {
+    const dot = (color: string, label: string) => (
+      <span className={`inline-flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap ${color}`}>
+        <span>●</span> {label}
+      </span>
+    );
     switch (status) {
-      case 'PAID': return <span className="bg-blue-100 text-blue-800 px-3 py-1 rounded-full text-[11px] font-bold tracking-wider flex items-center gap-1 w-max"><CheckCircle size={12}/> PAID</span>;
-      case 'SHIPPED': return <span className="bg-indigo-100 text-indigo-800 px-3 py-1 rounded-full text-[11px] font-bold tracking-wider flex items-center gap-1 w-max"><Truck size={12}/> SHIPPED</span>;
-      case 'COMPLETED': return <span className="bg-green-100 text-green-800 px-3 py-1 rounded-full text-[11px] font-bold tracking-wider flex items-center gap-1 w-max"><PackageCheck size={12}/> DELIVERED</span>;
-      case 'PENDING': return <span className="bg-yellow-100 text-yellow-800 px-3 py-1 rounded-full text-[11px] font-bold tracking-wider flex items-center gap-1 w-max"><Clock size={12}/> PENDING</span>;
-      case 'CANCELLED': return <span className="bg-red-100 text-red-800 px-3 py-1 rounded-full text-[11px] font-bold tracking-wider flex items-center gap-1 w-max"><XCircle size={12}/> CANCELLED</span>;
-      case 'EXPIRED': return <span className="bg-gray-200 text-gray-700 px-3 py-1 rounded-full text-[11px] font-bold tracking-wider flex items-center gap-1 w-max"><Clock size={12}/> EXPIRED</span>;
-      case 'RETURNED': return <span className="bg-orange-100 text-orange-800 px-3 py-1 rounded-full text-[11px] font-bold tracking-wider flex items-center gap-1 w-max"><RefreshCcw size={12}/> RETURNED</span>;
-      case 'REFUNDED': return <span className="bg-purple-100 text-purple-800 px-3 py-1 rounded-full text-[11px] font-bold tracking-wider flex items-center gap-1 w-max"><RefreshCcw size={12}/> REFUNDED</span>;
-      default: return <span className="bg-gray-100 text-gray-800 px-3 py-1 rounded-full text-[11px] font-bold tracking-wider w-max">{status}</span>;
+      case 'PAID': return dot('text-black', 'Paid');
+      case 'SHIPPED': return dot('text-blue-700', 'Shipped');
+      case 'COMPLETED': return dot('text-emerald-700', 'Delivered');
+      case 'PENDING': return dot('text-amber-600', 'Pending');
+      case 'CANCELLED': return dot('text-red-600', 'Cancelled');
+      case 'EXPIRED': return dot('text-neutral-400', 'Expired');
+      case 'RETURNED': return dot('text-amber-700', 'Returned');
+      case 'REFUNDED': return dot('text-neutral-600', 'Refunded');
+      default: return dot('text-neutral-600', status);
     }
   };
 
-  if (loading) return <div className="p-10 text-sm font-bold animate-pulse text-gray-500">Memuat data operasional...</div>;
+  if (loading) return <div className="max-w-[1360px] mx-auto py-16 text-sm text-neutral-400">Memuat data pesanan…</div>;
 
   return (
-    <div className="pb-20">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-6 gap-4">
-        <div>
-          <AdminPageTitle title="Order Web" desc="Kelola pesanan masuk, logistik, dan analitik data." />
-        </div>
+    <div className="max-w-[1360px] mx-auto pb-20">
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-7 gap-4">
+        <AdminPageTitle eyebrow="Sales · Jualan" title="Order Web" desc="Kelola pesanan masuk, routing cabang, dan pengiriman." />
+        {activeTab === 'ACTIVE' && (
+          <button
+            onClick={handleExportCSV}
+            className="h-10 px-4 bg-white border border-black/15 hover:border-black text-black text-xs font-semibold transition-colors flex items-center gap-2 shrink-0"
+          >
+            <Download size={14} /> Export CSV
+          </button>
+        )}
       </div>
 
-      {/* TAB SWITCHER */}
-      <div className="flex gap-2 mb-5 border-b border-gray-100 pb-5">
+      {/* TAB SWITCHER — Underline Editorial */}
+      <div className="flex gap-7 mb-6 border-b border-black/10">
         <button
           onClick={() => setActiveTab('ACTIVE')}
-          className={`px-5 py-2.5 rounded-xl text-[11px] font-bold uppercase tracking-widest transition-all flex items-center gap-2 ${
-            activeTab === 'ACTIVE' ? 'bg-[#131317] text-white shadow-md' : 'bg-gray-100 text-gray-500 hover:bg-gray-200'
+          className={`pb-3 text-xs flex items-center gap-2 border-b-2 -mb-px transition-colors cursor-pointer ${
+            activeTab === 'ACTIVE' ? 'border-black text-black font-semibold' : 'border-transparent text-neutral-400 hover:text-black font-medium'
           }`}
         >
           Pesanan Aktif
-          <span className={`rounded-full px-1.5 py-0.5 text-[9px] font-black ${activeTab === 'ACTIVE' ? 'bg-white/20' : 'bg-gray-300 text-gray-600'}`}>
-            {filteredOrders.length}
-          </span>
+          <span className="text-[11px] text-neutral-400 tabular-nums">({filteredOrders.length})</span>
         </button>
         <button
           onClick={() => {
             setActiveTab('HISTORY');
             if (historyOrders.length === 0 && userRole) fetchHistory(true);
           }}
-          className={`px-5 py-2.5 rounded-xl text-[11px] font-bold uppercase tracking-widest transition-all ${
-            activeTab === 'HISTORY' ? 'bg-[#131317] text-white shadow-md' : 'bg-gray-100 text-gray-500 hover:bg-gray-200'
+          className={`pb-3 text-xs border-b-2 -mb-px transition-colors cursor-pointer ${
+            activeTab === 'HISTORY' ? 'border-black text-black font-semibold' : 'border-transparent text-neutral-400 hover:text-black font-medium'
           }`}
         >
-          Riwayat & Arsip
+          Riwayat &amp; Arsip
         </button>
       </div>
 
       {activeTab === 'ACTIVE' && (<>
-      <div className="flex justify-end mb-4">
-        <button
-          onClick={handleExportCSV}
-          className="bg-[#131317] text-white px-5 py-2.5 rounded-lg font-bold text-[11px] uppercase tracking-widest hover:bg-black transition flex items-center gap-2 shadow-sm"
-        >
-          <Download size={16} /> Export to CSV
-        </button>
-      </div>
-
-      {/* FILTER BAR */}
-      <div ref={filterBarRef} className="bg-white border border-gray-100 rounded-2xl shadow-sm mb-6 overflow-visible">
-        {/* Row 1: Search + Date */}
-        <div className="px-5 py-4 border-b border-gray-100 flex flex-col sm:flex-row gap-3 items-start sm:items-center">
-          <div className="relative flex-1 w-full">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={14} />
+      {/* UNIFIED FILTER BAR */}
+      <div ref={filterBarRef} className="bg-white border border-black/10 mb-6 overflow-visible">
+        <div className="px-5 py-3.5 border-b border-black/10 flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+          <label className="relative flex items-center gap-2.5 flex-1 max-w-md h-9 border-b border-black/15 focus-within:border-black">
+            <Search className="text-neutral-400 shrink-0" size={14} />
             <EnterSearchInput
               placeholder="Cari Order ID atau Nama Customer ↵"
               value={searchTerm}
               onSearch={(term) => setSearchTerm(term)}
-              className="pl-9 pr-4 py-2.5 w-full border border-gray-200 rounded-xl text-[13px] font-medium outline-none focus:border-gray-400 transition-colors bg-gray-50/50 placeholder:text-gray-400"
+              className="w-full bg-transparent text-sm outline-none placeholder:text-neutral-400"
             />
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="flex gap-1">
+          </label>
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            <div className="flex border border-black/15 divide-x divide-black/15 h-9">
               {[
                 { label: 'Semua', fn: () => handleQuickDate(0) },
                 { label: '7H', fn: () => handleQuickDate(7) },
                 { label: '30H', fn: () => handleQuickDate(30) },
               ].map(({ label, fn }) => (
-                <button key={label} onClick={fn} className="px-2.5 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-widest text-gray-500 hover:bg-gray-100 transition-colors border border-gray-200">{label}</button>
+                <button key={label} onClick={fn} className="px-3 text-xs font-semibold text-neutral-600 hover:bg-neutral-50 transition-colors">{label}</button>
               ))}
             </div>
-            <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="border border-gray-200 rounded-xl px-3 py-2 text-[12px] font-medium outline-none focus:border-gray-400 bg-white cursor-pointer" />
-            <span className="text-gray-300">–</span>
-            <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="border border-gray-200 rounded-xl px-3 py-2 text-[12px] font-medium outline-none focus:border-gray-400 bg-white cursor-pointer" />
+            <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="h-9 border border-black/15 px-3 text-xs font-medium outline-none focus:border-black bg-white cursor-pointer" />
+            <span className="text-neutral-300">–</span>
+            <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="h-9 border border-black/15 px-3 text-xs font-medium outline-none focus:border-black bg-white cursor-pointer" />
           </div>
         </div>
 
         {/* Row 2: Dropdown Filters */}
-        <div className="px-5 py-3 flex items-center gap-2 flex-wrap">
-
+        <div className="px-5 py-2.5 flex items-center gap-2 flex-wrap">
           {/* Status */}
           <div className="relative">
             <button
               onClick={() => setOpenDropdown(prev => prev === 'status' ? null : 'status')}
-              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[11px] font-bold uppercase tracking-widest border transition-all ${
-                selectedStatuses.length > 0 ? 'bg-[#131317] text-white border-[#131317]' : 'bg-white text-gray-500 border-gray-200 hover:border-gray-400'
+              className={`flex items-center gap-1.5 px-3 h-8 text-xs font-semibold border transition-colors ${
+                selectedStatuses.length > 0 ? 'bg-black text-white border-black' : 'bg-white text-neutral-600 border-black/15 hover:border-black'
               }`}
             >
               Status
-              {selectedStatuses.length > 0 && <span className="bg-white/25 rounded-full w-4 h-4 text-[9px] flex items-center justify-center font-black">{selectedStatuses.length}</span>}
-              <ChevronDown size={11} className={`transition-transform duration-200 ${openDropdown === 'status' ? 'rotate-180' : ''}`} />
+              {selectedStatuses.length > 0 && <span className="tabular-nums">({selectedStatuses.length})</span>}
+              <ChevronDown size={12} className={`transition-transform duration-200 ${openDropdown === 'status' ? 'rotate-180' : ''}`} />
             </button>
             {openDropdown === 'status' && (
-              <div className="absolute top-full left-0 mt-2 z-50 bg-white border border-gray-100 rounded-2xl shadow-xl p-2 min-w-[155px]">
+              <div className="absolute top-full left-0 mt-1 z-50 bg-white border border-black/15 shadow-lg p-1.5 min-w-[160px]">
                 {[
                   { value: 'PENDING', label: 'Pending' },
                   { value: 'PAID', label: 'Paid' },
@@ -881,11 +879,11 @@ export default function AdminOrders() {
                   { value: 'RETURNED', label: 'Returned' },
                   { value: 'REFUNDED', label: 'Refunded' },
                 ].map(({ value, label }) => (
-                  <label key={value} onClick={() => { setSelectedStatuses(prev => toggleFilter(prev, value)); setCurrentPage(1); }} className="flex items-center gap-2.5 px-3 py-2 rounded-xl cursor-pointer hover:bg-gray-50 transition-colors">
-                    <div className={`w-4 h-4 rounded border-2 flex items-center justify-center shrink-0 transition-colors ${selectedStatuses.includes(value) ? 'bg-[#131317] border-[#131317]' : 'border-gray-300'}`}>
-                      {selectedStatuses.includes(value) && <span className="text-white text-[8px] leading-none font-black">✓</span>}
+                  <label key={value} onClick={() => { setSelectedStatuses(prev => toggleFilter(prev, value)); setCurrentPage(1); }} className="flex items-center gap-2.5 px-3 py-1.5 cursor-pointer hover:bg-neutral-50 transition-colors">
+                    <div className={`w-3.5 h-3.5 border flex items-center justify-center shrink-0 ${selectedStatuses.includes(value) ? 'bg-black border-black' : 'border-neutral-300'}`}>
+                      {selectedStatuses.includes(value) && <span className="text-white text-[9px] leading-none font-bold">✓</span>}
                     </div>
-                    <span className="text-[12px] font-medium text-gray-700">{label}</span>
+                    <span className="text-xs font-medium text-neutral-700">{label}</span>
                   </label>
                 ))}
               </div>
@@ -896,25 +894,25 @@ export default function AdminOrders() {
           <div className="relative">
             <button
               onClick={() => setOpenDropdown(prev => prev === 'type' ? null : 'type')}
-              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[11px] font-bold uppercase tracking-widest border transition-all ${
-                selectedTypes.length > 0 ? 'bg-[#131317] text-white border-[#131317]' : 'bg-white text-gray-500 border-gray-200 hover:border-gray-400'
+              className={`flex items-center gap-1.5 px-3 h-8 text-xs font-semibold border transition-colors ${
+                selectedTypes.length > 0 ? 'bg-black text-white border-black' : 'bg-white text-neutral-600 border-black/15 hover:border-black'
               }`}
             >
               Tipe Order
-              {selectedTypes.length > 0 && <span className="bg-white/25 rounded-full w-4 h-4 text-[9px] flex items-center justify-center font-black">{selectedTypes.length}</span>}
-              <ChevronDown size={11} className={`transition-transform duration-200 ${openDropdown === 'type' ? 'rotate-180' : ''}`} />
+              {selectedTypes.length > 0 && <span className="tabular-nums">({selectedTypes.length})</span>}
+              <ChevronDown size={12} className={`transition-transform duration-200 ${openDropdown === 'type' ? 'rotate-180' : ''}`} />
             </button>
             {openDropdown === 'type' && (
-              <div className="absolute top-full left-0 mt-2 z-50 bg-white border border-gray-100 rounded-2xl shadow-xl p-2 min-w-[160px]">
+              <div className="absolute top-full left-0 mt-1 z-50 bg-white border border-black/15 shadow-lg p-1.5 min-w-[165px]">
                 {[
                   { value: 'ONLINE', label: 'Online Delivery' },
                   { value: 'OFFLINE_POS', label: 'POS / Walk-in' },
                 ].map(({ value, label }) => (
-                  <label key={value} onClick={() => { setSelectedTypes(prev => toggleFilter(prev, value)); setCurrentPage(1); }} className="flex items-center gap-2.5 px-3 py-2 rounded-xl cursor-pointer hover:bg-gray-50 transition-colors">
-                    <div className={`w-4 h-4 rounded border-2 flex items-center justify-center shrink-0 transition-colors ${selectedTypes.includes(value) ? 'bg-[#131317] border-[#131317]' : 'border-gray-300'}`}>
-                      {selectedTypes.includes(value) && <span className="text-white text-[8px] leading-none font-black">✓</span>}
+                  <label key={value} onClick={() => { setSelectedTypes(prev => toggleFilter(prev, value)); setCurrentPage(1); }} className="flex items-center gap-2.5 px-3 py-1.5 cursor-pointer hover:bg-neutral-50 transition-colors">
+                    <div className={`w-3.5 h-3.5 border flex items-center justify-center shrink-0 ${selectedTypes.includes(value) ? 'bg-black border-black' : 'border-neutral-300'}`}>
+                      {selectedTypes.includes(value) && <span className="text-white text-[9px] leading-none font-bold">✓</span>}
                     </div>
-                    <span className="text-[12px] font-medium text-gray-700">{label}</span>
+                    <span className="text-xs font-medium text-neutral-700">{label}</span>
                   </label>
                 ))}
               </div>
@@ -925,25 +923,25 @@ export default function AdminOrders() {
           <div className="relative">
             <button
               onClick={() => setOpenDropdown(prev => prev === 'routing' ? null : 'routing')}
-              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[11px] font-bold uppercase tracking-widest border transition-all ${
-                selectedRoutings.length > 0 ? 'bg-[#131317] text-white border-[#131317]' : 'bg-white text-gray-500 border-gray-200 hover:border-gray-400'
+              className={`flex items-center gap-1.5 px-3 h-8 text-xs font-semibold border transition-colors ${
+                selectedRoutings.length > 0 ? 'bg-black text-white border-black' : 'bg-white text-neutral-600 border-black/15 hover:border-black'
               }`}
             >
               Routing
-              {selectedRoutings.length > 0 && <span className="bg-white/25 rounded-full w-4 h-4 text-[9px] flex items-center justify-center font-black">{selectedRoutings.length}</span>}
-              <ChevronDown size={11} className={`transition-transform duration-200 ${openDropdown === 'routing' ? 'rotate-180' : ''}`} />
+              {selectedRoutings.length > 0 && <span className="tabular-nums">({selectedRoutings.length})</span>}
+              <ChevronDown size={12} className={`transition-transform duration-200 ${openDropdown === 'routing' ? 'rotate-180' : ''}`} />
             </button>
             {openDropdown === 'routing' && (
-              <div className="absolute top-full left-0 mt-2 z-50 bg-white border border-gray-100 rounded-2xl shadow-xl p-2 min-w-[160px]">
+              <div className="absolute top-full left-0 mt-1 z-50 bg-white border border-black/15 shadow-lg p-1.5 min-w-[165px]">
                 {[
                   { value: 'UNROUTED', label: 'Belum Diroute' },
                   { value: 'ROUTED', label: 'Sudah Diroute' },
                 ].map(({ value, label }) => (
-                  <label key={value} onClick={() => { setSelectedRoutings(prev => toggleFilter(prev, value)); setCurrentPage(1); }} className="flex items-center gap-2.5 px-3 py-2 rounded-xl cursor-pointer hover:bg-gray-50 transition-colors">
-                    <div className={`w-4 h-4 rounded border-2 flex items-center justify-center shrink-0 transition-colors ${selectedRoutings.includes(value) ? 'bg-[#131317] border-[#131317]' : 'border-gray-300'}`}>
-                      {selectedRoutings.includes(value) && <span className="text-white text-[8px] leading-none font-black">✓</span>}
+                  <label key={value} onClick={() => { setSelectedRoutings(prev => toggleFilter(prev, value)); setCurrentPage(1); }} className="flex items-center gap-2.5 px-3 py-1.5 cursor-pointer hover:bg-neutral-50 transition-colors">
+                    <div className={`w-3.5 h-3.5 border flex items-center justify-center shrink-0 ${selectedRoutings.includes(value) ? 'bg-black border-black' : 'border-neutral-300'}`}>
+                      {selectedRoutings.includes(value) && <span className="text-white text-[9px] leading-none font-bold">✓</span>}
                     </div>
-                    <span className="text-[12px] font-medium text-gray-700">{label}</span>
+                    <span className="text-xs font-medium text-neutral-700">{label}</span>
                   </label>
                 ))}
               </div>
@@ -955,22 +953,22 @@ export default function AdminOrders() {
             <div className="relative">
               <button
                 onClick={() => setOpenDropdown(prev => prev === 'store' ? null : 'store')}
-                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[11px] font-bold uppercase tracking-widest border transition-all ${
-                  selectedStores.length > 0 ? 'bg-[#131317] text-white border-[#131317]' : 'bg-white text-gray-500 border-gray-200 hover:border-gray-400'
+                className={`flex items-center gap-1.5 px-3 h-8 text-xs font-semibold border transition-colors ${
+                  selectedStores.length > 0 ? 'bg-black text-white border-black' : 'bg-white text-neutral-600 border-black/15 hover:border-black'
                 }`}
               >
                 Toko
-                {selectedStores.length > 0 && <span className="bg-white/25 rounded-full w-4 h-4 text-[9px] flex items-center justify-center font-black">{selectedStores.length}</span>}
-                <ChevronDown size={11} className={`transition-transform duration-200 ${openDropdown === 'store' ? 'rotate-180' : ''}`} />
+                {selectedStores.length > 0 && <span className="tabular-nums">({selectedStores.length})</span>}
+                <ChevronDown size={12} className={`transition-transform duration-200 ${openDropdown === 'store' ? 'rotate-180' : ''}`} />
               </button>
               {openDropdown === 'store' && (
-                <div className="absolute top-full left-0 mt-2 z-50 bg-white border border-gray-100 rounded-2xl shadow-xl p-2 min-w-[180px]">
+                <div className="absolute top-full left-0 mt-1 z-50 bg-white border border-black/15 shadow-lg p-1.5 min-w-[180px]">
                   {storesList.map(store => (
-                    <label key={store.id} onClick={() => { setSelectedStores(prev => toggleFilter(prev, store.id)); setCurrentPage(1); }} className="flex items-center gap-2.5 px-3 py-2 rounded-xl cursor-pointer hover:bg-gray-50 transition-colors">
-                      <div className={`w-4 h-4 rounded border-2 flex items-center justify-center shrink-0 transition-colors ${selectedStores.includes(store.id) ? 'bg-[#131317] border-[#131317]' : 'border-gray-300'}`}>
-                        {selectedStores.includes(store.id) && <span className="text-white text-[8px] leading-none font-black">✓</span>}
+                    <label key={store.id} onClick={() => { setSelectedStores(prev => toggleFilter(prev, store.id)); setCurrentPage(1); }} className="flex items-center gap-2.5 px-3 py-1.5 cursor-pointer hover:bg-neutral-50 transition-colors">
+                      <div className={`w-3.5 h-3.5 border flex items-center justify-center shrink-0 ${selectedStores.includes(store.id) ? 'bg-black border-black' : 'border-neutral-300'}`}>
+                        {selectedStores.includes(store.id) && <span className="text-white text-[9px] leading-none font-bold">✓</span>}
                       </div>
-                      <span className="text-[12px] font-medium text-gray-700">{store.name}</span>
+                      <span className="text-xs font-medium text-neutral-700">{store.name}</span>
                     </label>
                   ))}
                 </div>
@@ -979,108 +977,93 @@ export default function AdminOrders() {
           )}
 
           {(selectedStatuses.length > 0 || selectedTypes.length > 0 || selectedRoutings.length > 0 || selectedStores.length > 0) && (
-            <>
-              <div className="w-px h-5 bg-gray-200 mx-1" />
-              <button
-                onClick={() => { setSelectedStatuses([]); setSelectedTypes([]); setSelectedRoutings([]); setSelectedStores([]); setCurrentPage(1); }}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-[11px] font-bold uppercase tracking-widest text-red-500 hover:bg-red-50 transition-colors border border-red-200"
-              >
-                Reset Filter
-              </button>
-            </>
+            <button
+              onClick={() => { setSelectedStatuses([]); setSelectedTypes([]); setSelectedRoutings([]); setSelectedStores([]); setCurrentPage(1); }}
+              className="px-3 h-8 text-xs font-semibold text-red-600 hover:underline underline-offset-4"
+            >
+              Reset Filter
+            </button>
           )}
         </div>
       </div>
 
-      {/* STATS BAR */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 mb-6">
+      {/* STATS STRIP — Editorial Hairline Grid */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 border border-black/10 bg-white divide-y sm:divide-y-0 sm:divide-x divide-black/10 mb-6">
         {[
-          { label: 'Total Order', value: orderStats.total, color: 'text-gray-900', bg: 'bg-white' },
-          { label: 'Revenue', value: `Rp ${orderStats.revenue.toLocaleString('id-ID')}`, color: 'text-gray-900', bg: 'bg-white' },
-          { label: 'Pending', value: orderStats.pending, color: 'text-amber-700', bg: 'bg-white' },
-          { label: 'Paid', value: orderStats.paid, color: 'text-gray-900', bg: 'bg-white' },
-          { label: 'Shipped', value: orderStats.shipped, color: 'text-gray-900', bg: 'bg-white' },
-          { label: 'Delivered', value: orderStats.completed, color: 'text-gray-900', bg: 'bg-white' },
-          { label: 'Belum Route', value: orderStats.unrouted, color: 'text-amber-700', bg: 'bg-white' },
+          { label: 'Total Order', value: orderStats.total, color: 'text-black' },
+          { label: 'Revenue', value: `Rp ${orderStats.revenue.toLocaleString('id-ID')}`, color: 'text-black' },
+          { label: 'Pending', value: orderStats.pending, color: 'text-amber-600' },
+          { label: 'Paid', value: orderStats.paid, color: 'text-black' },
+          { label: 'Shipped', value: orderStats.shipped, color: 'text-black' },
+          { label: 'Delivered', value: orderStats.completed, color: 'text-emerald-700' },
+          { label: 'Belum Route', value: orderStats.unrouted, color: 'text-amber-600' },
         ].map(stat => (
-          <div key={stat.label} className={`${stat.bg} border border-gray-100 rounded-2xl p-4 shadow-sm`}>
-            <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1">{stat.label}</p>
-            <p className={`text-xl font-black ${stat.color}`}>{stat.value}</p>
+          <div key={stat.label} className="p-4">
+            <p className="text-[10px] font-bold text-neutral-400 uppercase tracking-[0.14em] mb-1">{stat.label}</p>
+            <p className={`text-base lg:text-lg font-bold tabular-nums truncate ${stat.color}`}>{stat.value}</p>
           </div>
         ))}
       </div>
 
       {/* TABLE */}
-      <div className="bg-white/80 backdrop-blur-xl border border-white/50 rounded-[24px] shadow-[0_8px_30px_rgb(0,0,0,0.04)] overflow-hidden mb-8">
-        <div className="flex items-center justify-between px-5 py-4 bg-white/50 border-b border-gray-100">
-          <span className="text-xs font-bold text-gray-500 flex items-center gap-2"><Filter size={13} /> {filteredOrders.length} orders</span>
-          <span className="text-[10px] font-bold text-emerald-600 flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse inline-block" /> Live
+      <div className="bg-white border border-black/10 overflow-x-auto mb-8">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-black/10">
+          <span className="text-xs font-medium text-neutral-500 flex items-center gap-2 tabular-nums"><Filter size={13} /> {filteredOrders.length} orders</span>
+          <span className="text-[11px] font-semibold text-emerald-700 flex items-center gap-1.5">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse inline-block" /> Live
           </span>
         </div>
-        <table className="w-full text-left border-collapse">
+        <table className="w-full text-left border-collapse min-w-[780px]">
           <thead>
-            <tr className="bg-gray-50/80 border-b border-gray-200 text-[10px] uppercase tracking-widest text-gray-400 font-bold">
-              <th className="px-5 py-3">Order</th>
-              <th className="px-5 py-3">Customer</th>
-              <th className="px-5 py-3">Items</th>
-              <th className="px-5 py-3">Total</th>
-              <th className="px-5 py-3">Status & Routing</th>
-              <th className="px-5 py-3 text-right">Action</th>
+            <tr className="border-b border-black/10 text-[11px] uppercase tracking-[0.14em] text-neutral-400">
+              <th className="px-5 py-3.5 font-semibold">Order</th>
+              <th className="px-5 py-3.5 font-semibold">Customer</th>
+              <th className="px-5 py-3.5 font-semibold">Items</th>
+              <th className="px-5 py-3.5 font-semibold text-right">Total</th>
+              <th className="px-5 py-3.5 font-semibold">Status &amp; Routing</th>
+              <th className="px-5 py-3.5 font-semibold text-right">Aksi</th>
             </tr>
           </thead>
-          <tbody className="text-sm divide-y divide-gray-100">
+          <tbody className="text-sm divide-y divide-black/10">
             {currentOrders.length === 0 ? (
               <tr>
-                <td colSpan={6} className="p-12 text-center text-gray-400 font-medium">Tidak ada transaksi yang sesuai dengan filter.</td>
+                <td colSpan={6} className="py-12 text-center text-neutral-400">Tidak ada transaksi yang sesuai dengan filter.</td>
               </tr>
             ) : (
               currentOrders.map((order) => (
-                <tr key={order.id} className="hover:bg-gray-50/60 transition-colors group">
-                  {/* Order */}
-                  <td className="px-5 py-4">
-                    <p className="font-black text-[12px] text-[#131317] tracking-tight">{order.orderId}</p>
-                    <p className="text-[10px] text-gray-400 mt-0.5 font-medium">
+                <tr key={order.id} className="hover:bg-neutral-50 transition-colors">
+                  <td className="px-5 py-4 align-top">
+                    <p className="font-mono font-bold text-xs text-black">{order.orderId}</p>
+                    <p className="text-xs text-neutral-400 mt-0.5 tabular-nums">
                       {new Date(order.createdAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}
                     </p>
-                    <div className="mt-2">
-                      {order.type === 'OFFLINE_POS' ? (
-                        <span className="bg-purple-100 text-purple-800 border border-purple-200 px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-widest">POS</span>
-                      ) : order.address?.street === 'AMBIL DI TOKO' ? (
-                        <span className="bg-blue-100 text-blue-800 border border-blue-200 px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-widest">Pickup</span>
-                      ) : (
-                        <span className="bg-gray-100 text-gray-600 border border-gray-200 px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-widest">Online</span>
-                      )}
-                    </div>
+                    <span className="mt-1.5 inline-block text-[10px] font-bold uppercase tracking-[0.12em] text-neutral-500 border border-black/10 px-1.5 py-0.5">
+                      {order.type === 'OFFLINE_POS' ? 'POS' : order.address?.street === 'AMBIL DI TOKO' ? 'Pickup' : 'Online'}
+                    </span>
                   </td>
 
-                  {/* Customer */}
-                  <td className="px-5 py-4 max-w-[180px]">
-                    <p className="font-bold text-[12px] text-[#131317] leading-tight truncate">{order.customerName || 'Guest'}</p>
-                    <p className="text-[10px] text-gray-400 mt-0.5 truncate">{order.customerEmail || '—'}</p>
-                    <p className="text-[10px] font-semibold text-gray-600 mt-1">
-                      {order.address?.street === 'AMBIL DI TOKO'
-                        ? `📍 ${order.address.city}`
-                        : order.address?.city || '—'}
+                  <td className="px-5 py-4 max-w-[190px] align-top">
+                    <p className="font-semibold text-xs text-black truncate">{order.customerName || 'Guest'}</p>
+                    <p className="text-xs text-neutral-400 mt-0.5 truncate">{order.customerEmail || '—'}</p>
+                    <p className="text-xs text-neutral-600 mt-1 truncate">
+                      {order.address?.city || '—'}
                     </p>
                   </td>
 
-                  {/* Items */}
-                  <td className="px-5 py-4 max-w-[180px]">
+                  <td className="px-5 py-4 max-w-[200px] align-top">
                     {order.items?.slice(0, 2).map((item: any, i: number) => (
-                      <p key={i} className="text-[11px] text-gray-700 truncate leading-snug" title={`${item.name} - ${item.color}`}>
-                        <span className="font-bold">{item.quantity}×</span> {item.name}
+                      <p key={i} className="text-xs text-neutral-700 truncate leading-snug" title={`${item.name} - ${item.color}`}>
+                        <span className="font-semibold text-black tabular-nums">{item.quantity}×</span> {item.name}
                       </p>
                     ))}
                     {(order.items?.length || 0) > 2 && (
-                      <p className="text-[10px] text-gray-400 font-medium mt-0.5">+{order.items.length - 2} lainnya</p>
+                      <p className="text-xs text-neutral-400 mt-0.5">+{order.items.length - 2} lainnya</p>
                     )}
                   </td>
 
-                  {/* Total */}
-                  <td className="px-5 py-4 whitespace-nowrap">
-                    <p className="font-black text-[13px] text-[#131317]">Rp {order.totalAmount?.toLocaleString('id-ID')}</p>
-                    <p className="text-[10px] text-gray-400 mt-0.5 uppercase font-semibold">
+                  <td className="px-5 py-4 whitespace-nowrap text-right align-top">
+                    <p className="font-bold text-xs text-black tabular-nums">Rp {order.totalAmount?.toLocaleString('id-ID')}</p>
+                    <p className="text-[11px] text-neutral-400 mt-0.5 uppercase tabular-nums">
                       {order.type === 'OFFLINE_POS' || order.address?.street === 'AMBIL DI TOKO'
                         ? 'In-Store'
                         : order.courier ? `${order.courier.toUpperCase()} · Rp ${(order.shippingCost || 0).toLocaleString('id-ID')}`
@@ -1088,45 +1071,35 @@ export default function AdminOrders() {
                     </p>
                   </td>
 
-                  {/* Status & Routing */}
-                  <td className="px-5 py-4">
-                    <div className="flex flex-col gap-1.5">
+                  <td className="px-5 py-4 align-top">
+                    <div className="flex flex-col gap-1">
                       {getStatusBadge(order.status)}
                       {!!order.storeId ? (
                         <span
                           title={storesList.find(s => s.id === order.storeId)?.name || order.storeId}
-                          className={`flex items-center gap-1 px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-widest border max-w-[130px] ${
-                            order.type === 'OFFLINE_POS' ? 'bg-purple-100 text-purple-800 border-purple-200'
-                            : order.address?.street === 'AMBIL DI TOKO' ? 'bg-blue-100 text-blue-800 border-blue-200'
-                            : 'bg-green-100 text-green-800 border-green-200'
-                          }`}
+                          className="inline-flex items-center gap-1 text-[11px] text-neutral-500 max-w-[150px] truncate"
                         >
-                          <MapPin size={8} className="shrink-0" />
+                          <MapPin size={10} className="shrink-0" />
                           <span className="truncate">{storesList.find(s => s.id === order.storeId)?.name || order.storeId}</span>
                         </span>
                       ) : order.status === 'PENDING' ? (
-                        <span className="flex items-center gap-1 bg-yellow-50 text-yellow-800 border border-yellow-200 px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-widest">
-                          <Clock size={8} className="shrink-0" /> Menunggu Bayar
-                        </span>
+                        <span className="text-[11px] text-neutral-400">Menunggu bayar</span>
                       ) : (
-                        <span className="flex items-center gap-1 bg-orange-100 text-orange-800 border border-orange-200 px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-widest">
-                          <Clock size={8} className="shrink-0" /> Belum Diroute
-                        </span>
+                        <span className="text-[11px] text-amber-600 font-medium">Belum di-route</span>
                       )}
                     </div>
                   </td>
 
-                  {/* Action */}
-                  <td className="px-5 py-4 text-right">
+                  <td className="px-5 py-4 text-right align-top">
                     <button
                       onClick={() => { setSelectedOrder(order); setProcessStep('IDLE'); setScannedSNs({}); setIsDent(false); }}
-                      className={`font-bold text-[10px] uppercase tracking-widest border px-4 py-2 rounded-lg transition-all shadow-sm ${
+                      className={`text-xs font-semibold border px-3.5 py-1.5 transition-colors ${
                         ['PAID', 'PENDING', 'SHIPPED'].includes(order.status)
-                          ? 'bg-black text-white border-black hover:bg-gray-800'
-                          : 'bg-white text-black border-gray-300 hover:bg-gray-50'
+                          ? 'bg-black text-white border-black hover:bg-neutral-800'
+                          : 'bg-white text-black border-black/15 hover:border-black'
                       }`}
                     >
-                      {['PAID', 'PENDING', 'SHIPPED'].includes(order.status) ? 'Manage' : 'View'}
+                      {['PAID', 'PENDING', 'SHIPPED'].includes(order.status) ? 'Proses' : 'Lihat'}
                     </button>
                   </td>
                 </tr>
@@ -1136,27 +1109,27 @@ export default function AdminOrders() {
         </table>
         
         {totalPages > 1 && (
-          <div className="flex items-center justify-between border-t border-gray-200 p-6 bg-[#fcfcfc]">
-            <p className="text-sm text-gray-500 font-medium">
-              Showing <span className="font-bold text-black">{indexOfFirstItem + 1}</span> to <span className="font-bold text-black">{Math.min(indexOfLastItem, filteredOrders.length)}</span> of <span className="font-bold text-black">{filteredOrders.length}</span> orders
+          <div className="flex items-center justify-between border-t border-black/10 px-5 py-4 bg-white">
+            <p className="text-xs text-neutral-500 tabular-nums">
+              Menampilkan <strong className="text-black">{indexOfFirstItem + 1}–{Math.min(indexOfLastItem, filteredOrders.length)}</strong> dari <strong className="text-black">{filteredOrders.length}</strong> pesanan
             </p>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <button 
                 onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))} 
                 disabled={currentPage === 1}
-                className="p-2 border border-gray-200 bg-white rounded-lg hover:bg-gray-50 disabled:opacity-50 transition shadow-sm"
+                className="p-2 border border-black/15 bg-white hover:border-black disabled:opacity-40 transition-colors"
               >
-                <ChevronLeft size={18} />
+                <ChevronLeft size={15} />
               </button>
-              <span className="px-4 py-2 bg-white border border-gray-200 rounded-lg text-sm font-bold shadow-sm">
+              <span className="px-3.5 py-1.5 border border-black/15 text-xs font-semibold tabular-nums">
                 {currentPage} / {totalPages}
               </span>
               <button 
                 onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))} 
                 disabled={currentPage === totalPages}
-                className="p-2 border border-gray-200 bg-white rounded-lg hover:bg-gray-50 disabled:opacity-50 transition shadow-sm"
+                className="p-2 border border-black/15 bg-white hover:border-black disabled:opacity-40 transition-colors"
               >
-                <ChevronRight size={18} />
+                <ChevronRight size={15} />
               </button>
             </div>
           </div>
@@ -1170,130 +1143,122 @@ export default function AdminOrders() {
       {activeTab === 'HISTORY' && (<>
 
         {/* History Filter Bar */}
-        <div className="bg-white border border-gray-100 rounded-2xl shadow-sm mb-6">
-          <div className="px-5 py-4 flex flex-col sm:flex-row gap-3 items-start sm:items-center">
-            <div className="relative flex-1 w-full">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={14} />
-              <EnterSearchInput
-                placeholder="Cari Order ID atau Nama Customer ↵"
-                value={historySearchTerm}
-                onSearch={(term) => setHistorySearchTerm(term)}
-                className="pl-9 pr-4 py-2.5 w-full border border-gray-200 rounded-xl text-[13px] font-medium outline-none focus:border-gray-400 transition-colors bg-gray-50/50 placeholder:text-gray-400"
-              />
+        <div className="bg-white border border-black/10 mb-6 px-5 py-3.5 flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+          <label className="relative flex items-center gap-2.5 flex-1 max-w-md h-9 border-b border-black/15 focus-within:border-black">
+            <Search className="text-neutral-400 shrink-0" size={14} />
+            <EnterSearchInput
+              placeholder="Cari Order ID atau Nama Customer ↵"
+              value={historySearchTerm}
+              onSearch={(term) => setHistorySearchTerm(term)}
+              className="w-full bg-transparent text-sm outline-none placeholder:text-neutral-400"
+            />
+          </label>
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <div className="flex border border-black/15 divide-x divide-black/15 h-9">
+              {[
+                { label: 'Semua', fn: () => { setHistoryDateFrom(''); setHistoryDateTo(''); } },
+                { label: '30H', fn: () => {
+                  const t = new Date(); const p = new Date(); p.setDate(t.getDate() - 30);
+                  setHistoryDateTo(t.toISOString().split('T')[0]); setHistoryDateFrom(p.toISOString().split('T')[0]);
+                }},
+                { label: '90H', fn: () => {
+                  const t = new Date(); const p = new Date(); p.setDate(t.getDate() - 90);
+                  setHistoryDateTo(t.toISOString().split('T')[0]); setHistoryDateFrom(p.toISOString().split('T')[0]);
+                }},
+              ].map(({ label, fn }) => (
+                <button key={label} onClick={fn} className="px-3 text-xs font-semibold text-neutral-600 hover:bg-neutral-50 transition-colors">{label}</button>
+              ))}
             </div>
-            <div className="flex items-center gap-2 shrink-0 flex-wrap">
-              <div className="flex gap-1">
-                {[
-                  { label: 'Semua', fn: () => { setHistoryDateFrom(''); setHistoryDateTo(''); } },
-                  { label: '30H', fn: () => {
-                    const t = new Date(); const p = new Date(); p.setDate(t.getDate() - 30);
-                    setHistoryDateTo(t.toISOString().split('T')[0]); setHistoryDateFrom(p.toISOString().split('T')[0]);
-                  }},
-                  { label: '90H', fn: () => {
-                    const t = new Date(); const p = new Date(); p.setDate(t.getDate() - 90);
-                    setHistoryDateTo(t.toISOString().split('T')[0]); setHistoryDateFrom(p.toISOString().split('T')[0]);
-                  }},
-                ].map(({ label, fn }) => (
-                  <button key={label} onClick={fn} className="px-2.5 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-widest text-gray-500 hover:bg-gray-100 transition-colors border border-gray-200">{label}</button>
-                ))}
-              </div>
-              <input type="date" value={historyDateFrom} onChange={(e) => setHistoryDateFrom(e.target.value)} className="border border-gray-200 rounded-xl px-3 py-2 text-[12px] font-medium outline-none focus:border-gray-400 bg-white cursor-pointer" />
-              <span className="text-gray-300">–</span>
-              <input type="date" value={historyDateTo} onChange={(e) => setHistoryDateTo(e.target.value)} className="border border-gray-200 rounded-xl px-3 py-2 text-[12px] font-medium outline-none focus:border-gray-400 bg-white cursor-pointer" />
-              <button
-                onClick={() => fetchHistory(true)}
-                disabled={loadingHistory}
-                className="px-4 py-2 bg-gray-900 text-white rounded-xl text-[11px] font-bold uppercase tracking-widest hover:bg-black transition disabled:opacity-50 flex items-center gap-2"
-              >
-                <RefreshCcw size={12} className={loadingHistory ? 'animate-spin' : ''} /> Refresh
-              </button>
-            </div>
+            <input type="date" value={historyDateFrom} onChange={(e) => setHistoryDateFrom(e.target.value)} className="h-9 border border-black/15 px-3 text-xs font-medium outline-none focus:border-black bg-white cursor-pointer" />
+            <span className="text-neutral-300">–</span>
+            <input type="date" value={historyDateTo} onChange={(e) => setHistoryDateTo(e.target.value)} className="h-9 border border-black/15 px-3 text-xs font-medium outline-none focus:border-black bg-white cursor-pointer" />
+            <button
+              onClick={() => fetchHistory(true)}
+              disabled={loadingHistory}
+              className="h-9 px-4 bg-black text-white text-xs font-semibold hover:bg-neutral-800 transition-colors disabled:opacity-50 flex items-center gap-2"
+            >
+              <RefreshCcw size={12} className={loadingHistory ? 'animate-spin' : ''} /> Refresh
+            </button>
           </div>
         </div>
 
         {/* History Stats */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
+        <div className="grid grid-cols-2 sm:grid-cols-4 border border-black/10 bg-white divide-y sm:divide-y-0 sm:divide-x divide-black/10 mb-6">
           {[
-            { label: 'Riwayat Dimuat', value: filteredHistoryOrders.length, color: 'text-gray-900', bg: 'bg-white' },
-            { label: 'Revenue Selesai (dimuat)', value: `Rp ${filteredHistoryOrders.filter(o => o.status === 'COMPLETED').reduce((s, o) => s + (o.totalAmount || 0), 0).toLocaleString('id-ID')}`, color: 'text-gray-900', bg: 'bg-white' },
-            { label: 'Delivered', value: filteredHistoryOrders.filter(o => o.status === 'COMPLETED').length, color: 'text-gray-900', bg: 'bg-white' },
-            { label: 'Dibatalkan', value: filteredHistoryOrders.filter(o => o.status === 'CANCELLED').length, color: 'text-red-700', bg: 'bg-white' },
+            { label: 'Riwayat Dimuat', value: filteredHistoryOrders.length, color: 'text-black' },
+            { label: 'Revenue Selesai', value: `Rp ${filteredHistoryOrders.filter(o => o.status === 'COMPLETED').reduce((s, o) => s + (o.totalAmount || 0), 0).toLocaleString('id-ID')}`, color: 'text-black' },
+            { label: 'Delivered', value: filteredHistoryOrders.filter(o => o.status === 'COMPLETED').length, color: 'text-emerald-700' },
+            { label: 'Dibatalkan', value: filteredHistoryOrders.filter(o => o.status === 'CANCELLED').length, color: 'text-red-600' },
           ].map(stat => (
-            <div key={stat.label} className={`${stat.bg} border border-gray-100 rounded-2xl p-4 shadow-sm`}>
-              <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-1">{stat.label}</p>
-              <p className={`text-xl font-black ${stat.color}`}>{stat.value}</p>
+            <div key={stat.label} className="p-4">
+              <p className="text-[10px] font-bold text-neutral-400 uppercase tracking-[0.14em] mb-1">{stat.label}</p>
+              <p className={`text-lg font-bold tabular-nums ${stat.color}`}>{stat.value}</p>
             </div>
           ))}
         </div>
 
         {/* History Table */}
-        <div className="bg-white border border-gray-100 rounded-[24px] shadow-sm overflow-hidden mb-8">
-          <div className="flex items-center justify-between px-5 py-4 bg-white border-b border-gray-100">
-            <span className="text-xs font-bold text-gray-500 flex items-center gap-2"><Filter size={13} /> {filteredHistoryOrders.length} riwayat ditampilkan</span>
-            {loadingHistory && <span className="text-[11px] font-bold text-gray-400 animate-pulse">Memuat...</span>}
+        <div className="bg-white border border-black/10 overflow-x-auto mb-8">
+          <div className="flex items-center justify-between px-5 py-3.5 border-b border-black/10">
+            <span className="text-xs font-medium text-neutral-500 flex items-center gap-2 tabular-nums"><Filter size={13} /> {filteredHistoryOrders.length} riwayat ditampilkan</span>
+            {loadingHistory && <span className="text-xs text-neutral-400">Memuat...</span>}
           </div>
-          <table className="w-full text-left border-collapse">
+          <table className="w-full text-left border-collapse min-w-[760px]">
             <thead>
-              <tr className="bg-gray-50/80 border-b border-gray-200 text-[10px] uppercase tracking-widest text-gray-400 font-bold">
-                <th className="px-5 py-3">Order</th>
-                <th className="px-5 py-3">Customer</th>
-                <th className="px-5 py-3">Items</th>
-                <th className="px-5 py-3">Total</th>
-                <th className="px-5 py-3">Status</th>
-                <th className="px-5 py-3 text-right">Action</th>
+              <tr className="border-b border-black/10 text-[11px] uppercase tracking-[0.14em] text-neutral-400">
+                <th className="px-5 py-3.5 font-semibold">Order</th>
+                <th className="px-5 py-3.5 font-semibold">Customer</th>
+                <th className="px-5 py-3.5 font-semibold">Items</th>
+                <th className="px-5 py-3.5 font-semibold text-right">Total</th>
+                <th className="px-5 py-3.5 font-semibold">Status</th>
+                <th className="px-5 py-3.5 font-semibold text-right">Aksi</th>
               </tr>
             </thead>
-            <tbody className="text-sm divide-y divide-gray-100">
+            <tbody className="text-sm divide-y divide-black/10">
               {filteredHistoryOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="p-12 text-center text-gray-400 font-medium">
+                  <td colSpan={6} className="py-12 text-center text-neutral-400">
                     {loadingHistory ? 'Memuat riwayat pesanan...' : 'Tidak ada riwayat yang sesuai filter.'}
                   </td>
                 </tr>
               ) : (
                 filteredHistoryOrders.map((order) => (
-                  <tr key={order.id} className="hover:bg-gray-50/60 transition-colors">
-                    <td className="px-5 py-4">
-                      <p className="font-black text-[12px] text-[#131317] tracking-tight">{order.orderId}</p>
-                      <p className="text-[10px] text-gray-400 mt-0.5 font-medium">
+                  <tr key={order.id} className="hover:bg-neutral-50 transition-colors">
+                    <td className="px-5 py-4 align-top">
+                      <p className="font-mono font-bold text-xs text-black">{order.orderId}</p>
+                      <p className="text-xs text-neutral-400 mt-0.5 tabular-nums">
                         {new Date(order.createdAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}
                       </p>
-                      <div className="mt-2">
-                        {order.type === 'OFFLINE_POS' ? (
-                          <span className="bg-purple-100 text-purple-800 border border-purple-200 px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-widest">POS</span>
-                        ) : order.address?.street === 'AMBIL DI TOKO' ? (
-                          <span className="bg-blue-100 text-blue-800 border border-blue-200 px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-widest">Pickup</span>
-                        ) : (
-                          <span className="bg-gray-100 text-gray-600 border border-gray-200 px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-widest">Online</span>
-                        )}
-                      </div>
+                      <span className="mt-1.5 inline-block text-[10px] font-bold uppercase tracking-[0.12em] text-neutral-500 border border-black/10 px-1.5 py-0.5">
+                        {order.type === 'OFFLINE_POS' ? 'POS' : order.address?.street === 'AMBIL DI TOKO' ? 'Pickup' : 'Online'}
+                      </span>
                     </td>
-                    <td className="px-5 py-4 max-w-[180px]">
-                      <p className="font-bold text-[12px] text-[#131317] leading-tight truncate">{order.customerName || 'Guest'}</p>
-                      <p className="text-[10px] text-gray-400 mt-0.5 truncate">{order.customerEmail || '—'}</p>
+                    <td className="px-5 py-4 max-w-[190px] align-top">
+                      <p className="font-semibold text-xs text-black truncate">{order.customerName || 'Guest'}</p>
+                      <p className="text-xs text-neutral-400 mt-0.5 truncate">{order.customerEmail || '—'}</p>
                     </td>
-                    <td className="px-5 py-4 max-w-[180px]">
+                    <td className="px-5 py-4 max-w-[200px] align-top">
                       {order.items?.slice(0, 2).map((item: any, i: number) => (
-                        <p key={i} className="text-[11px] text-gray-700 truncate leading-snug">
-                          <span className="font-bold">{item.quantity}×</span> {item.name}
+                        <p key={i} className="text-xs text-neutral-700 truncate leading-snug">
+                          <span className="font-semibold text-black tabular-nums">{item.quantity}×</span> {item.name}
                         </p>
                       ))}
                       {(order.items?.length || 0) > 2 && (
-                        <p className="text-[10px] text-gray-400 font-medium mt-0.5">+{order.items.length - 2} lainnya</p>
+                        <p className="text-xs text-neutral-400 mt-0.5">+{order.items.length - 2} lainnya</p>
                       )}
                     </td>
-                    <td className="px-5 py-4 whitespace-nowrap">
-                      <p className="font-black text-[13px] text-[#131317]">Rp {order.totalAmount?.toLocaleString('id-ID')}</p>
+                    <td className="px-5 py-4 whitespace-nowrap text-right align-top">
+                      <p className="font-bold text-xs text-black tabular-nums">Rp {order.totalAmount?.toLocaleString('id-ID')}</p>
                     </td>
-                    <td className="px-5 py-4">
+                    <td className="px-5 py-4 align-top">
                       {getStatusBadge(order.status)}
                     </td>
-                    <td className="px-5 py-4 text-right">
+                    <td className="px-5 py-4 text-right align-top">
                       <button
                         onClick={() => { setSelectedOrder(order); setProcessStep('IDLE'); setScannedSNs({}); setIsDent(false); }}
-                        className="font-bold text-[10px] uppercase tracking-widest border px-4 py-2 rounded-lg transition-all shadow-sm bg-white text-black border-gray-300 hover:bg-gray-50"
+                        className="text-xs font-semibold border px-3.5 py-1.5 bg-white text-black border-black/15 hover:border-black transition-colors"
                       >
-                        View
+                        Lihat
                       </button>
                     </td>
                   </tr>
@@ -1302,13 +1267,12 @@ export default function AdminOrders() {
             </tbody>
           </table>
 
-          {/* Load More */}
           {hasMoreHistory && (
-            <div className="p-4 border-t border-gray-100 flex justify-center">
+            <div className="p-4 border-t border-black/10 flex justify-center">
               <button
                 onClick={() => fetchHistory(false)}
                 disabled={loadingHistory}
-                className="px-6 py-2.5 bg-gray-900 text-white rounded-xl text-[11px] font-bold uppercase tracking-widest hover:bg-black transition disabled:opacity-50 flex items-center gap-2"
+                className="px-5 py-2 bg-black text-white text-xs font-semibold hover:bg-neutral-800 transition-colors disabled:opacity-50 flex items-center gap-2"
               >
                 {loadingHistory ? <><RefreshCcw size={12} className="animate-spin" /> Memuat...</> : 'Muat 20 Lebih Banyak'}
               </button>
@@ -1319,24 +1283,19 @@ export default function AdminOrders() {
 
       {/* MODAL MANAGE ORDER */}
       {selectedOrder && (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4 backdrop-blur-md">
-          <div className="bg-white w-full max-w-3xl rounded-3xl shadow-[0_32px_80px_rgba(0,0,0,0.18)] flex flex-col max-h-[92vh] overflow-hidden border border-gray-100">
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white w-full max-w-3xl border border-black/15 flex flex-col max-h-[92vh] overflow-hidden">
 
-            {/* HEADER */}
-            <div className="px-8 pt-7 pb-6 border-b border-gray-100 flex items-start justify-between">
+            <div className="px-7 pt-6 pb-5 border-b border-black/10 flex items-start justify-between">
               <div>
-                <div className="flex items-center gap-2 mb-2.5">
+                <div className="flex items-center gap-3 mb-1.5">
                   {getStatusBadge(selectedOrder.status)}
-                  {selectedOrder.type === 'OFFLINE_POS' ? (
-                    <span className="bg-purple-50 text-purple-700 border border-purple-200 px-2 py-0.5 rounded-md text-[9px] font-black uppercase tracking-widest">POS Walk-in</span>
-                  ) : selectedOrder.address?.street === 'AMBIL DI TOKO' ? (
-                    <span className="bg-blue-50 text-blue-700 border border-blue-200 px-2 py-0.5 rounded-md text-[9px] font-black uppercase tracking-widest">In-Store Pickup</span>
-                  ) : (
-                    <span className="bg-gray-100 text-gray-600 border border-gray-200 px-2 py-0.5 rounded-md text-[9px] font-black uppercase tracking-widest">Online Delivery</span>
-                  )}
+                  <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-neutral-400 border border-black/10 px-2 py-0.5">
+                    {selectedOrder.type === 'OFFLINE_POS' ? 'POS Walk-in' : selectedOrder.address?.street === 'AMBIL DI TOKO' ? 'In-Store Pickup' : 'Online Delivery'}
+                  </span>
                 </div>
-                <h2 className="text-2xl font-black tracking-tight text-[#131317]">{selectedOrder.orderId}</h2>
-                <p className="text-xs text-gray-400 font-medium mt-1">
+                <h2 className="text-2xl font-bold tracking-tight font-mono text-black">{selectedOrder.orderId}</h2>
+                <p className="text-xs text-neutral-500 mt-1 tabular-nums">
                   {new Date(selectedOrder.createdAt).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
                   {' · '}
                   {new Date(selectedOrder.createdAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
@@ -1344,7 +1303,7 @@ export default function AdminOrders() {
               </div>
               <button
                 onClick={() => { setSelectedOrder(null); setCancelReason(''); setTrackingNumber(''); }}
-                className="w-9 h-9 rounded-xl bg-gray-100 flex items-center justify-center text-gray-500 hover:bg-gray-200 hover:text-black transition-all mt-1 shrink-0"
+                className="text-neutral-400 hover:text-black text-lg leading-none p-1 shrink-0"
               >✕</button>
             </div>
 

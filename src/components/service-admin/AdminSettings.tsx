@@ -764,46 +764,42 @@ export default function AdminSettings({
   });
 
   return (
-    <div className="p-4 md:p-8 h-full flex flex-col bg-[#F8FAFC]">
+    <div className="p-4 md:p-8 h-full flex flex-col bg-[#FAFAFA] text-black">
+      <div className="max-w-[1360px] w-full mx-auto flex-1 flex flex-col min-h-0">
       {standaloneWarehouseMode ? (
         <PageHeader
           icon={Package}
-          title="Katalog & Stok Sparepart"
+          title="Katalog Sparepart"
           description="Manajemen inventaris, restock fisik gudang, dan riwayat pemakaian suku cadang."
           actions={onNavigate && (
             <button
               onClick={() => onNavigate('sparepart_approvals')}
-              className="w-fit flex items-center gap-2 bg-white border border-gray-200 hover:border-black text-gray-700 hover:text-black px-4 py-2.5 rounded-xl text-xs font-bold transition shadow-xs"
+              className="w-fit flex items-center gap-2 bg-white border border-black/15 hover:border-black text-black px-4 h-10 text-xs font-semibold transition-colors"
             >
-              <PackageCheck size={14} className="text-amber-600" /> Ke Antrean ACC Sparepart
+              <PackageCheck size={14} /> Ke Antrean ACC Sparepart
             </button>
           )}
         />
       ) : (
         <>
-          <PageHeader icon={Settings} title="System Settings" description="Kelola master data servis, sparepart, dan pengaturan sistem." />
+          <PageHeader icon={Settings} title="Pengaturan Service" description="Kelola master data servis, sparepart, dan aturan operasional." />
 
-          <div className="flex gap-2 overflow-x-auto mb-6 shrink-0 custom-scrollbar pb-2">
-            <button onClick={() => setActiveTab('general')} className={`px-5 py-3 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${activeTab === 'general' ? 'bg-black text-white' : 'bg-white text-gray-500 border border-gray-200 hover:bg-gray-50'}`}>
-              <Clock size={16} /> Auto-Reply
-            </button>
-            <button onClick={() => setActiveTab('commands')} className={`px-5 py-3 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${activeTab === 'commands' ? 'bg-rose-600 text-white' : 'bg-white text-gray-500 border border-gray-200 hover:bg-gray-50'}`}>
-              <Type size={16} /> Template Chat
-            </button>
-            <button onClick={() => setActiveTab('brands')} className={`px-5 py-3 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${activeTab === 'brands' ? 'bg-blue-600 text-white' : 'bg-white text-gray-500 border border-gray-200 hover:bg-gray-50'}`}>
-              <Tags size={16} /> Master Brands
-            </button>
-            <button onClick={() => setActiveTab('marks')} className={`px-5 py-3 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${activeTab === 'marks' ? 'bg-amber-600 text-white' : 'bg-white text-gray-500 border border-gray-200 hover:bg-gray-50'}`}>
-              <Bookmark size={16} /> Mark Tiket
-            </button>
-            <button onClick={() => setActiveTab('products')} className={`px-5 py-3 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${activeTab === 'products' ? 'bg-indigo-600 text-white' : 'bg-white text-gray-500 border border-gray-200 hover:bg-gray-50'}`}>
-              <Box size={16} /> Master Produk
-            </button>
-            {canAccessSpareparts && (
-              <button onClick={() => setActiveTab('spareparts')} className={`px-5 py-3 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${activeTab === 'spareparts' ? 'bg-green-600 text-white' : 'bg-white text-gray-500 border border-gray-200 hover:bg-gray-50'}`}>
-                <PenTool size={16} /> Master Sparepart
+          <div className="flex gap-6 overflow-x-auto mb-6 shrink-0 border-b border-black/10">
+            {[
+              { id: 'general', label: 'Auto-Reply', icon: Clock, show: true },
+              { id: 'commands', label: 'Template Chat', icon: Type, show: true },
+              { id: 'brands', label: 'Master Brands', icon: Tags, show: true },
+              { id: 'marks', label: 'Mark Tiket', icon: Bookmark, show: true },
+              { id: 'products', label: 'Master Produk', icon: Box, show: true },
+              { id: 'spareparts', label: 'Master Sparepart', icon: PenTool, show: canAccessSpareparts },
+            ].filter(t => t.show).map(t => (
+              <button key={t.id} onClick={() => setActiveTab(t.id as any)}
+                className={`pb-3 text-xs flex items-center gap-2 shrink-0 border-b-2 -mb-px transition-colors cursor-pointer ${
+                  activeTab === t.id ? 'border-black text-black font-semibold' : 'border-transparent text-neutral-400 hover:text-black font-medium'
+                }`}>
+                <t.icon size={14} /> {t.label}
               </button>
-            )}
+            ))}
           </div>
         </>
       )}
@@ -1055,8 +1051,8 @@ export default function AdminSettings({
 
         {activeTab === 'spareparts' && canAccessSpareparts && (
           <div className="space-y-6">
-            {/* Sub-tabs */}
-            <div className="flex gap-2 overflow-x-auto pb-1 custom-scrollbar">
+            {/* Sub-tabs — Underline Editorial */}
+            <div className="flex gap-6 overflow-x-auto border-b border-black/10">
               {([['overview', 'Overview', BarChart2, 0], ['list', 'Daftar Sparepart', Package, 0], ['po', 'PO Sparepart', FileText, activePOCount], ['history', 'Riwayat Pemakaian', History, 0], ['coa', 'Chart of Accounts', Landmark, 0]] as const).map(([key, label, Icon, badge]) => (
                 <button
                   key={key}
@@ -1067,13 +1063,13 @@ export default function AdminSettings({
                     }
                     setSparepartTab(key);
                   }}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shrink-0 cursor-pointer ${sparepartTab === key ? 'bg-green-600 text-white shadow-sm' : 'bg-white text-gray-600 border border-gray-200 hover:bg-gray-50'}`}
+                  className={`pb-3 text-xs flex items-center gap-2 border-b-2 -mb-px transition-colors shrink-0 cursor-pointer ${
+                    sparepartTab === key ? 'border-black text-black font-semibold' : 'border-transparent text-neutral-400 hover:text-black font-medium'
+                  }`}
                 >
-                  <Icon size={14} /> {label}
+                  <Icon size={13} /> {label}
                   {badge > 0 && (
-                    <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${sparepartTab === key ? 'bg-white text-green-700' : 'bg-amber-100 text-amber-800'}`}>
-                      {badge}
-                    </span>
+                    <span className="text-[11px] font-semibold text-neutral-500 tabular-nums">({badge})</span>
                   )}
                 </button>
               ))}
@@ -1093,36 +1089,36 @@ export default function AdminSettings({
 
               return (
                 <div className="space-y-6">
-                  <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+                  <div className="grid grid-cols-2 md:grid-cols-5 border border-black/10 bg-white divide-y md:divide-y-0 divide-x divide-black/10">
                     {[
-                      { label: 'Total Item', value: totalSpareparts, color: 'text-black', bg: 'bg-white' },
-                      { label: 'Total Stok', value: totalStock, color: 'text-green-600', bg: 'bg-green-50' },
-                      { label: 'Stok Menipis (≤3)', value: lowStockItems.length, color: 'text-amber-600', bg: 'bg-amber-50' },
-                      { label: 'Habis', value: outOfStock.length, color: 'text-red-600', bg: 'bg-red-50' },
-                      { label: 'PO Aktif', value: activePOCount, color: 'text-blue-600', bg: 'bg-blue-50' },
+                      { label: 'Total Item', value: totalSpareparts, color: 'text-black' },
+                      { label: 'Total Stok', value: totalStock, color: 'text-black' },
+                      { label: 'Stok Menipis (≤3)', value: lowStockItems.length, color: 'text-amber-600' },
+                      { label: 'Habis', value: outOfStock.length, color: 'text-red-600' },
+                      { label: 'PO Aktif', value: activePOCount, color: 'text-black' },
                     ].map((card, i) => (
-                      <div key={i} className={`${card.bg} border border-gray-200 rounded-2xl p-5 shadow-sm`}>
-                        <p className="text-xs font-bold text-gray-400 mb-1">{card.label}</p>
-                        <p className={`text-3xl font-bold ${card.color}`}>{card.value}</p>
+                      <div key={i} className="p-5">
+                        <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-neutral-400 mb-1.5">{card.label}</p>
+                        <p className={`text-2xl md:text-3xl font-bold tabular-nums ${card.color}`}>{card.value}</p>
                       </div>
                     ))}
                   </div>
 
                   {lowStockItems.length > 0 && (
-                    <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6">
-                      <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
-                        <h3 className="text-sm font-bold uppercase tracking-widest text-amber-800 flex items-center gap-2">
-                          <AlertCircle size={16} /> Stok Menipis — Perlu Restock ({lowStockItems.length})
+                    <div className="bg-white border border-black/10 overflow-hidden">
+                      <div className="px-6 py-4 border-b border-black/10 flex items-center justify-between gap-3 flex-wrap">
+                        <h3 className="text-xs font-bold uppercase tracking-[0.14em] text-amber-600 flex items-center gap-2">
+                          <AlertCircle size={14} /> Stok Menipis — Perlu Restock ({lowStockItems.length})
                         </h3>
                         <button
                           type="button"
                           onClick={() => { setSparepartTab('list'); setSparepartStockFilter('LOW'); }}
-                          className="text-xs font-bold text-amber-900 bg-white border border-amber-300 px-3 py-1.5 rounded-xl hover:bg-amber-100 transition cursor-pointer"
+                          className="text-xs font-semibold text-black hover:underline underline-offset-4 cursor-pointer"
                         >
                           Lihat Semua di Daftar Sparepart →
                         </button>
                       </div>
-                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-black/10">
                         {lowStockItems.slice(0, 12).map(p => {
                           const poSum = poSummaryByPart.get(p.id);
                           return (
@@ -1130,17 +1126,17 @@ export default function AdminSettings({
                               key={p.id}
                               type="button"
                               onClick={() => setDetailPartModal(p)}
-                              className="bg-white rounded-xl p-4 border border-amber-200 flex justify-between items-center text-left hover:border-amber-400 transition cursor-pointer"
+                              className="p-4 border-b border-black/10 flex justify-between items-center text-left hover:bg-neutral-50 transition-colors cursor-pointer"
                             >
-                              <div className="min-w-0 pr-2">
-                                <p className="font-bold text-sm text-black truncate">{p.name}</p>
-                                <p className="text-[10px] text-gray-400 font-medium truncate">
+                              <div className="min-w-0 pr-3">
+                                <p className="font-semibold text-xs text-black truncate">{p.name}</p>
+                                <p className="text-[11px] text-neutral-400 truncate mt-0.5">
                                   {p.brand || 'General'}
                                   {p.partNumber ? ` · ${p.partNumber}` : ''}
                                   {poSum && poSum.onOrderQty > 0 ? ` · On Order +${poSum.onOrderQty}` : ''}
                                 </p>
                               </div>
-                              <span className={`text-xl font-bold shrink-0 ${p.stock === 0 ? 'text-red-600' : 'text-amber-600'}`}>{p.stock ?? 0}</span>
+                              <span className={`text-lg font-bold tabular-nums shrink-0 ${p.stock === 0 ? 'text-red-600' : 'text-amber-600'}`}>{p.stock ?? 0}</span>
                             </button>
                           );
                         })}
@@ -1148,40 +1144,40 @@ export default function AdminSettings({
                     </div>
                   )}
 
-                  <div className="bg-white border border-gray-200/80 rounded-2xl overflow-hidden shadow-xs">
-                    <div className="p-5 border-b border-gray-100 bg-gray-50 flex items-center justify-between">
-                      <h3 className="text-sm font-bold uppercase tracking-widest">Semua Sparepart — Ringkasan Stok ({sortedOverview.length})</h3>
+                  <div className="bg-white border border-black/10 overflow-hidden">
+                    <div className="px-6 py-4 border-b border-black/10 flex items-center justify-between">
+                      <h3 className="text-xs font-bold uppercase tracking-[0.14em] text-black">Semua Sparepart — Ringkasan Stok ({sortedOverview.length})</h3>
                     </div>
-                    <div className="divide-y divide-gray-50">
+                    <div className="divide-y divide-black/10">
                       {pagedOverview.map(p => {
                         const poSum = poSummaryByPart.get(p.id);
                         return (
                           <div
                             key={p.id}
                             onClick={() => setDetailPartModal(p)}
-                            className="flex items-center justify-between px-6 py-3 hover:bg-gray-50/70 transition cursor-pointer"
+                            className="flex items-center justify-between px-6 py-3.5 hover:bg-neutral-50 transition-colors cursor-pointer"
                           >
                             <div className="min-w-0 pr-4">
-                              <span className="font-bold text-sm text-black">{p.name}</span>
-                              {p.partNumber && <span className="font-mono text-[11px] text-gray-500 ml-2.5">({p.partNumber})</span>}
-                              <span className="text-[10px] text-gray-400 font-medium ml-2">{p.brand || 'General'}</span>
-                              {p.productId && <span className="text-[10px] text-blue-600 font-bold ml-2">{getProductName(p.productId)}</span>}
+                              <span className="font-semibold text-sm text-black">{p.name}</span>
+                              {p.partNumber && <span className="font-mono text-xs text-neutral-500 ml-2.5">{p.partNumber}</span>}
+                              <span className="text-xs text-neutral-400 ml-2">{p.brand || 'General'}</span>
+                              {p.productId && <span className="text-xs text-neutral-600 ml-2">· {getProductName(p.productId)}</span>}
                               {poSum && poSum.onOrderQty > 0 && (
-                                <span className="ml-2 text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 px-1.5 py-0.5 rounded">
-                                  On Order +{poSum.onOrderQty} ({poSum.activePoNumbers.join(', ')})
+                                <span className="ml-2 text-[11px] font-semibold text-black border border-black/15 px-1.5 py-0.5">
+                                  On Order +{poSum.onOrderQty}
                                 </span>
                               )}
                             </div>
                             {p.unlimitedStock ? (
-                              <span className="flex items-center gap-1 text-xs font-bold text-blue-600 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-full shrink-0">
+                              <span className="flex items-center gap-1 text-xs font-semibold text-neutral-600 shrink-0">
                                 <InfinityIcon size={12} /> Unlimited
                               </span>
                             ) : (
                               <div className="flex items-center gap-3 shrink-0">
-                                <div className="w-32 bg-gray-100 rounded-full h-2 overflow-hidden">
-                                  <div className={`h-2 rounded-full transition-all ${(p.stock ?? 0) === 0 ? 'bg-red-500' : (p.stock ?? 0) <= 3 ? 'bg-amber-500' : 'bg-green-500'}`} style={{ width: `${Math.min(100, ((p.stock ?? 0) / Math.max(1, totalStock / Math.max(1, trackedStockItems.length) * 2)) * 100)}%` }} />
+                                <div className="w-28 bg-neutral-100 h-1.5 overflow-hidden">
+                                  <div className={`h-full transition-all ${(p.stock ?? 0) === 0 ? 'bg-red-600' : (p.stock ?? 0) <= 3 ? 'bg-amber-500' : 'bg-black'}`} style={{ width: `${Math.min(100, ((p.stock ?? 0) / Math.max(1, totalStock / Math.max(1, trackedStockItems.length) * 2)) * 100)}%` }} />
                                 </div>
-                                <span className={`font-bold text-sm w-8 text-right ${(p.stock ?? 0) === 0 ? 'text-red-600' : (p.stock ?? 0) <= 3 ? 'text-amber-600' : 'text-green-600'}`}>{p.stock ?? 0}</span>
+                                <span className={`font-bold text-sm tabular-nums w-8 text-right ${(p.stock ?? 0) === 0 ? 'text-red-600' : (p.stock ?? 0) <= 3 ? 'text-amber-600' : 'text-black'}`}>{p.stock ?? 0}</span>
                               </div>
                             )}
                           </div>
@@ -1204,23 +1200,22 @@ export default function AdminSettings({
             {/* LIST */}
             {sparepartTab === 'list' && (
               <div className="space-y-4">
-                {/* Action & Filter Toolbar */}
-                <div className="bg-white p-4 rounded-2xl border border-slate-200/80 space-y-3 shadow-xs">
+                <div className="bg-white p-4 border border-black/10 space-y-3">
                   <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                     <div className="flex items-center gap-2 flex-wrap">
                       <button
                         type="button"
                         onClick={() => { setShowAddForm(prev => !prev); if (!showAddForm) setShowImportBox(false); }}
-                        className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${showAddForm ? 'bg-black text-white shadow-xs' : 'bg-green-600 hover:bg-green-700 text-white shadow-xs'}`}
+                        className={`h-9 px-4 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${showAddForm ? 'bg-neutral-800 text-white' : 'bg-black hover:bg-neutral-800 text-white'}`}
                       >
-                        <Plus size={15} /> {showAddForm ? 'Tutup Form' : 'Tambah Sparepart'}
+                        <Plus size={14} /> {showAddForm ? 'Tutup Form' : 'Tambah Sparepart'}
                       </button>
                       <button
                         type="button"
                         onClick={() => { setShowImportBox(prev => !prev); if (!showImportBox) setShowAddForm(false); }}
-                        className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition cursor-pointer ${showImportBox ? 'bg-gray-900 text-white border-gray-900 shadow-xs' : 'bg-white hover:bg-gray-50 text-gray-700 border-gray-200'}`}
+                        className={`h-9 px-4 text-xs font-semibold flex items-center gap-1.5 border transition-colors cursor-pointer ${showImportBox ? 'bg-black text-white border-black' : 'bg-white hover:border-black text-black border-black/15'}`}
                       >
-                        <Upload size={14} /> {showImportBox ? 'Tutup Import' : 'Import Excel / CSV'}
+                        <Upload size={13} /> {showImportBox ? 'Tutup Import' : 'Import Excel / CSV'}
                       </button>
                     </div>
 
@@ -1228,7 +1223,7 @@ export default function AdminSettings({
                       <select
                         value={sparepartBrandFilter}
                         onChange={(e) => { setSparepartBrandFilter(e.target.value); setSparepartPage(1); }}
-                        className="px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-gray-700 focus:outline-none focus:border-green-500 cursor-pointer"
+                        className="h-9 px-3 bg-white border border-black/15 text-xs font-medium text-black outline-none focus:border-black cursor-pointer"
                         title="Filter Brand"
                       >
                         <option value="All">Semua Brand ({spareparts.length})</option>
@@ -1240,7 +1235,7 @@ export default function AdminSettings({
                       <select
                         value={sparepartCategoryFilter}
                         onChange={(e) => { setSparepartCategoryFilter(e.target.value); setSparepartPage(1); }}
-                        className="px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-gray-700 focus:outline-none focus:border-green-500 cursor-pointer"
+                        className="h-9 px-3 bg-white border border-black/15 text-xs font-medium text-black outline-none focus:border-black cursor-pointer"
                         title="Filter Kategori"
                       >
                         <option value="All">Semua Kategori</option>
@@ -1253,7 +1248,7 @@ export default function AdminSettings({
                       <select
                         value={sparepartStockFilter}
                         onChange={(e) => { setSparepartStockFilter(e.target.value as 'ALL' | 'LOW' | 'EMPTY' | 'ON_ORDER'); setSparepartPage(1); }}
-                        className="px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-gray-700 focus:outline-none focus:border-green-500 cursor-pointer"
+                        className="h-9 px-3 bg-white border border-black/15 text-xs font-medium text-black outline-none focus:border-black cursor-pointer"
                         title="Filter Stok / PO"
                       >
                         <option value="ALL">Semua Stok</option>
@@ -1262,16 +1257,16 @@ export default function AdminSettings({
                         <option value="ON_ORDER">Sedang di-PO (On Order)</option>
                       </select>
 
-                      <div className="relative w-full sm:w-72">
-                        <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
+                      <div className="relative w-full sm:w-64 flex items-center border-b border-black/20 focus-within:border-black h-9">
+                        <Search size={14} className="text-neutral-400 mr-2 shrink-0" />
                         <EnterSearchInput
-                          placeholder="Cari nama, SKU, produk, HS Code ↵"
+                          placeholder="Cari nama, SKU, HS Code ↵"
                           value={sparepartSearch}
                           onSearch={(term) => { setSparepartSearch(term); setSparepartPage(1); }}
-                          className="w-full pl-9 pr-8 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:border-green-500 focus:bg-white transition"
+                          className="w-full bg-transparent text-xs outline-none placeholder:text-neutral-400"
                         />
                         {sparepartSearch && (
-                          <button type="button" aria-label="Reset" onClick={() => { setSparepartSearch(''); setSparepartPage(1); }} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-black cursor-pointer">
+                          <button type="button" aria-label="Reset" onClick={() => { setSparepartSearch(''); setSparepartPage(1); }} className="text-neutral-400 hover:text-black cursor-pointer ml-1">
                             <X size={13} />
                           </button>
                         )}
@@ -1282,57 +1277,53 @@ export default function AdminSettings({
 
                 {/* Collapsible Add form */}
                 {showAddForm && (
-                  <div className="bg-white p-6 rounded-2xl border-2 border-green-500/30 shadow-md animate-in fade-in slide-in-from-top-2 duration-150">
+                  <div className="bg-white p-6 border border-black">
                     <div className="flex items-center justify-between mb-4">
-                      <h3 className="text-sm font-bold uppercase tracking-widest flex items-center gap-2 text-black">
-                        <Plus size={16} className="text-green-600" /> Tambah Sparepart Baru
-                      </h3>
-                      <button aria-label="Tutup" type="button" onClick={() => setShowAddForm(false)} className="text-gray-400 hover:text-black p-1 rounded-lg">
+                      <h3 className="text-sm font-bold text-black">Tambah Sparepart Baru</h3>
+                      <button aria-label="Tutup" type="button" onClick={() => setShowAddForm(false)} className="text-neutral-400 hover:text-black">
                         <X size={16} />
                       </button>
                     </div>
                     <form onSubmit={handleAddSparepart} className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                      <select value={newSparepart.brand} onChange={e => setNewSparepart({ ...newSparepart, brand: e.target.value, productId: '' })} className="px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-green-500">
+                      <select value={newSparepart.brand} onChange={e => setNewSparepart({ ...newSparepart, brand: e.target.value, productId: '' })} className="px-3 py-2.5 bg-white border border-black/15 text-xs font-medium outline-none focus:border-black">
                         <option value="">-- Brand --</option>
                         {brands.map(b => <option key={b.id} value={b.name}>{b.name}</option>)}
                       </select>
-                      <input required type="text" placeholder="Nama Komponen (Cth: LCD Panel)" value={newSparepart.name} onChange={e => setNewSparepart({ ...newSparepart, name: e.target.value })} className="px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-green-500" />
-                      <input type="text" placeholder="No. Part / SKU (Opsional)" value={newSparepart.partNumber} onChange={e => setNewSparepart({ ...newSparepart, partNumber: e.target.value })} className="px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-mono font-bold focus:outline-none focus:border-green-500" />
+                      <input required type="text" placeholder="Nama Komponen (Cth: LCD Panel)" value={newSparepart.name} onChange={e => setNewSparepart({ ...newSparepart, name: e.target.value })} className="px-3 py-2.5 bg-white border border-black/15 text-xs font-medium outline-none focus:border-black" />
+                      <input type="text" placeholder="No. Part / SKU (Opsional)" value={newSparepart.partNumber} onChange={e => setNewSparepart({ ...newSparepart, partNumber: e.target.value })} className="px-3 py-2.5 bg-white border border-black/15 text-xs font-mono outline-none focus:border-black" />
                       <select value={newSparepart.productId} onChange={e => {
                         const prod = serviceProducts.find(sp => sp.id === e.target.value);
                         setNewSparepart({ ...newSparepart, productId: e.target.value, category: prod?.category || newSparepart.category });
-                      }} className="px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-green-500">
+                      }} className="px-3 py-2.5 bg-white border border-black/15 text-xs font-medium outline-none focus:border-black">
                         <option value="">-- Untuk Produk Apa? (Opsional) --</option>
                         {productsForBrand(newSparepart.brand, newSparepart.productId).map(sp => (
                           <option key={sp.id} value={sp.id}>{sp.name}</option>
                         ))}
                       </select>
-                      <select value={newSparepart.category} onChange={e => setNewSparepart({ ...newSparepart, category: e.target.value })} className="px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-green-500">
+                      <select value={newSparepart.category} onChange={e => setNewSparepart({ ...newSparepart, category: e.target.value })} className="px-3 py-2.5 bg-white border border-black/15 text-xs font-medium outline-none focus:border-black">
                         <option value="">-- Kategori (CE / PRO) --</option>
                         <option value="CE">CE</option>
                         <option value="PRO">PRO</option>
                         <option value="Breville">Breville</option>
                       </select>
-                      <select value={newSparepart.defaultCoaId} onChange={e => setNewSparepart({ ...newSparepart, defaultCoaId: e.target.value })} className="px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-green-500">
+                      <select value={newSparepart.defaultCoaId} onChange={e => setNewSparepart({ ...newSparepart, defaultCoaId: e.target.value })} className="px-3 py-2.5 bg-white border border-black/15 text-xs font-medium outline-none focus:border-black">
                         <option value="">-- COA (Opsional) --</option>
                         {coaList.map(c => <option key={c.id} value={c.id}>{c.code} — {c.name}</option>)}
                       </select>
-                      <input type="number" min="0" placeholder="Modal Rp (Opsional)" value={newSparepart.costPrice} onChange={e => setNewSparepart({ ...newSparepart, costPrice: e.target.value })} className="px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-mono font-bold focus:outline-none focus:border-green-500" />
-                      <input type="number" min="0" placeholder="Harga Jual Rp (Opsional)" value={newSparepart.price} onChange={e => setNewSparepart({ ...newSparepart, price: e.target.value })} className="px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-mono font-bold focus:outline-none focus:border-green-500" />
-                      <input type="text" placeholder="HS Code (Manual, Opsional)" value={newSparepart.hsCode} onChange={e => setNewSparepart({ ...newSparepart, hsCode: e.target.value })} className="px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-mono font-bold focus:outline-none focus:border-green-500" />
+                      <input type="number" min="0" placeholder="Modal Rp (Opsional)" value={newSparepart.costPrice} onChange={e => setNewSparepart({ ...newSparepart, costPrice: e.target.value })} className="px-3 py-2.5 bg-white border border-black/15 text-xs font-mono outline-none focus:border-black" />
+                      <input type="number" min="0" placeholder="Harga Jual Rp (Opsional)" value={newSparepart.price} onChange={e => setNewSparepart({ ...newSparepart, price: e.target.value })} className="px-3 py-2.5 bg-white border border-black/15 text-xs font-mono outline-none focus:border-black" />
+                      <input type="text" placeholder="HS Code (Manual, Opsional)" value={newSparepart.hsCode} onChange={e => setNewSparepart({ ...newSparepart, hsCode: e.target.value })} className="px-3 py-2.5 bg-white border border-black/15 text-xs font-mono outline-none focus:border-black" />
                       <div className="col-span-2 md:col-span-3 flex flex-wrap items-center gap-3">
-                        <label className="flex items-center gap-2 px-4 py-2.5 bg-blue-50 border border-blue-200 rounded-xl text-[11px] font-bold text-blue-700 cursor-pointer select-none">
-                          <input type="checkbox" checked={newSparepart.unlimited} onChange={e => setNewSparepart({ ...newSparepart, unlimited: e.target.checked })} className="accent-blue-600" />
+                        <label className="flex items-center gap-2 px-3 py-2 border border-black/15 text-xs font-semibold cursor-pointer select-none">
+                          <input type="checkbox" checked={newSparepart.unlimited} onChange={e => setNewSparepart({ ...newSparepart, unlimited: e.target.checked })} className="accent-black" />
                           <InfinityIcon size={14} /> Stok Unlimited
                         </label>
                         {!newSparepart.unlimited && (
-                          <input type="number" min="0" placeholder="Stok" value={newSparepart.stock} onChange={e => setNewSparepart({ ...newSparepart, stock: e.target.value })} className="w-28 px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-green-500" />
+                          <input type="number" min="0" placeholder="Stok" value={newSparepart.stock} onChange={e => setNewSparepart({ ...newSparepart, stock: e.target.value })} className="w-28 px-3 py-2 bg-white border border-black/15 text-xs font-semibold outline-none focus:border-black" />
                         )}
                         <div className="ml-auto flex items-center gap-2">
-                          <button type="button" onClick={() => setShowAddForm(false)} className="px-4 py-2.5 rounded-xl font-bold text-xs text-gray-500 hover:bg-gray-100 transition">
-                            Batal
-                          </button>
-                          <button type="submit" className="bg-green-600 text-white px-5 py-2.5 rounded-xl font-bold text-xs hover:bg-green-700 transition flex items-center gap-1.5 whitespace-nowrap shadow-xs">
+                          <button type="button" onClick={() => setShowAddForm(false)} className="px-4 py-2 border border-black/15 text-xs font-semibold text-neutral-600 hover:border-black">Batal</button>
+                          <button type="submit" className="bg-black text-white px-5 py-2 text-xs font-semibold hover:bg-neutral-800 flex items-center gap-1.5 whitespace-nowrap">
                             <Plus size={14} /> Simpan Sparepart
                           </button>
                         </div>
@@ -1343,25 +1334,25 @@ export default function AdminSettings({
 
                 {/* Collapsible Bulk import */}
                 {showImportBox && (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 animate-in fade-in slide-in-from-top-2 duration-150">
-                    <div className="bg-green-50 border border-green-200 p-4 rounded-2xl flex flex-col justify-between gap-3">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="bg-white border border-black/15 p-4 flex flex-col justify-between gap-3">
                       <div>
-                        <h3 className="text-xs font-bold text-green-800 mb-1">Bulk Import CSV / Excel Sederhana</h3>
-                        <p className="text-[10px] text-green-700 font-medium">Format 4 kolom: <b>Nama Item, Brand, Product ID, Stock</b> · kosongkan Stock = Unlimited</p>
+                        <h3 className="text-xs font-bold text-black mb-1">Bulk Import CSV / Excel Sederhana</h3>
+                        <p className="text-xs text-neutral-500">Format 4 kolom: <b>Nama Item, Brand, Product ID, Stock</b> · kosongkan Stock = Unlimited</p>
                       </div>
                       <input type="file" accept=".csv,.xlsx" ref={sparepartImportRef} onChange={handleBulkImportSpareparts} className="hidden" />
-                      <button onClick={() => sparepartImportRef.current?.click()} className="bg-white border border-green-300 text-green-700 py-2 px-4 rounded-xl text-xs font-bold hover:bg-green-100 transition flex items-center justify-center gap-2 w-fit">
+                      <button onClick={() => sparepartImportRef.current?.click()} className="bg-white border border-black/15 hover:border-black text-black py-2 px-4 text-xs font-semibold flex items-center gap-2 w-fit">
                         <Upload size={14} /> Upload CSV / Sederhana
                       </button>
                     </div>
 
-                    <div className="bg-blue-50 border border-blue-200 p-4 rounded-2xl flex flex-col justify-between gap-3">
+                    <div className="bg-white border border-black/15 p-4 flex flex-col justify-between gap-3">
                       <div>
-                        <h3 className="text-xs font-bold text-blue-800 mb-1 flex items-center gap-1.5"><FileSpreadsheet size={14} /> Import Stok Excel per-Brand (Master)</h3>
-                        <p className="text-[10px] text-blue-700 font-medium">1 file Excel, nama tiap sheet = Brand. Kolom: <b>No. Part, Description, Related Product, Saldo</b>. Otomatis update stok real.</p>
+                        <h3 className="text-xs font-bold text-black mb-1 flex items-center gap-1.5"><FileSpreadsheet size={14} /> Import Stok Excel per-Brand (Master)</h3>
+                        <p className="text-xs text-neutral-500">1 file Excel, nama tiap sheet = Brand. Kolom: <b>No. Part, Description, Related Product, Saldo</b>.</p>
                       </div>
                       <input type="file" accept=".xlsx,.xls" ref={stockXlsxImportRef} onChange={handleImportStockXlsx} className="hidden" />
-                      <button disabled={isImportingStock} onClick={() => stockXlsxImportRef.current?.click()} className="bg-white border border-blue-300 text-blue-700 py-2 px-4 rounded-xl text-xs font-bold hover:bg-blue-100 transition flex items-center justify-center gap-2 w-fit disabled:opacity-50">
+                      <button disabled={isImportingStock} onClick={() => stockXlsxImportRef.current?.click()} className="bg-white border border-black/15 hover:border-black text-black py-2 px-4 text-xs font-semibold flex items-center gap-2 w-fit disabled:opacity-50">
                         <Upload size={14} /> {isImportingStock ? 'Memproses...' : 'Upload Excel per-Brand'}
                       </button>
                     </div>
@@ -1369,13 +1360,11 @@ export default function AdminSettings({
                 )}
 
                 {/* Table */}
-                <div className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-xs">
-                  <div className="p-4 border-b border-gray-100 bg-gray-50 flex items-center justify-between flex-wrap gap-2">
+                <div className="bg-white border border-black/10 overflow-hidden">
+                  <div className="px-5 py-3.5 border-b border-black/10 flex items-center justify-between flex-wrap gap-2">
                     <div className="flex items-center gap-2">
-                      <h3 className="text-xs font-bold text-gray-700">Daftar Sparepart ({filteredSpareparts.length} item)</h3>
-                      <span className="text-[11px] text-gray-400 font-medium hidden sm:inline">
-                        · Klik nama sparepart untuk lihat riwayat PO &amp; tanggal kedatangan
-                      </span>
+                      <h3 className="text-xs font-semibold text-black tabular-nums">Daftar Sparepart ({filteredSpareparts.length} item)</h3>
+                      <span className="text-xs text-neutral-400 hidden sm:inline">· Klik nama sparepart untuk lihat riwayat PO &amp; kedatangan</span>
                     </div>
                     {(sparepartBrandFilter !== 'All' || sparepartCategoryFilter !== 'All' || sparepartStockFilter !== 'ALL' || sparepartSearch) && (
                       <button
@@ -1386,46 +1375,46 @@ export default function AdminSettings({
                           setSparepartStockFilter('ALL');
                           setSparepartSearch('');
                         }}
-                        className="text-[11px] font-bold text-rose-600 hover:text-rose-800 underline cursor-pointer"
+                        className="text-xs font-semibold text-red-600 hover:underline cursor-pointer"
                       >
                         Reset Filter
                       </button>
                     )}
                   </div>
                   <div className="overflow-x-auto custom-scrollbar">
-                    <table className="w-full min-w-[1120px] text-left border-collapse">
-                      <thead className="bg-slate-50 border-b border-slate-200 sticky top-0 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    <table className="w-full min-w-[1080px] text-left border-collapse">
+                      <thead className="border-b border-black/10 text-[11px] font-semibold uppercase tracking-[0.14em] text-neutral-400">
                         <tr>
-                          <th className="p-4">Nama Item &amp; SKU</th>
-                          <th className="p-4">Brand</th>
-                          <th className="p-4">Related Produk</th>
-                          <th className="p-4 text-center">Kategori</th>
-                          <th className="p-4">COA / HS Code</th>
-                          <th className="p-4 text-right">Modal / Jual</th>
-                          <th className="p-4 text-center">Stok &amp; Info PO</th>
-                          <th className="p-4 text-center">Aksi</th>
+                          <th className="py-3.5 px-4">Item &amp; SKU</th>
+                          <th className="py-3.5 px-4">Brand</th>
+                          <th className="py-3.5 px-4">Related Produk</th>
+                          <th className="py-3.5 px-4 text-center">Kategori</th>
+                          <th className="py-3.5 px-4">COA / HS Code</th>
+                          <th className="py-3.5 px-4 text-right">Modal / Jual</th>
+                          <th className="py-3.5 px-4 text-center">Stok &amp; Info PO</th>
+                          <th className="py-3.5 px-4 text-right">Aksi</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100">
+                      <tbody className="divide-y divide-black/10">
                         {paginatedSpareparts.map(p => {
                           const cat = getPartCategory(p);
                           const poSum = poSummaryByPart.get(p.id);
                           const relName = p.productId ? getProductName(p.productId) : (p.relatedProduct || '');
 
                           return (
-                            <tr key={p.id} className="hover:bg-slate-50/70 transition">
+                            <tr key={p.id} className="hover:bg-neutral-50 transition-colors">
                               {editingSparepart === p.id ? (
                                 <>
                                   <td className="p-3 space-y-1.5">
-                                    <input value={editValues.name} onChange={e => setEditValues({ ...editValues, name: e.target.value })} className="w-full px-3 py-2 border border-green-400 rounded-lg text-xs font-bold focus:outline-none" />
-                                    <input value={editValues.partNumber} onChange={e => setEditValues({ ...editValues, partNumber: e.target.value })} placeholder="No. Part / SKU" className="w-full px-3 py-1.5 border border-green-400 rounded-lg text-[11px] font-bold font-mono focus:outline-none" />
+                                    <input value={editValues.name} onChange={e => setEditValues({ ...editValues, name: e.target.value })} className="w-full px-2.5 py-1.5 border border-black text-xs font-semibold outline-none" />
+                                    <input value={editValues.partNumber} onChange={e => setEditValues({ ...editValues, partNumber: e.target.value })} placeholder="No. Part / SKU" className="w-full px-2.5 py-1.5 border border-black/30 text-xs font-mono outline-none" />
                                   </td>
-                                  <td className="p-3 text-xs text-gray-500 font-bold align-top">{p.brand}</td>
+                                  <td className="p-3 text-xs text-neutral-500 font-medium align-top">{p.brand}</td>
                                   <td className="p-3 align-top">
                                     <select value={editValues.productId} onChange={e => {
                                       const prod = serviceProducts.find(sp => sp.id === e.target.value);
                                       setEditValues({ ...editValues, productId: e.target.value, category: prod?.category || editValues.category });
-                                    }} className="w-full px-3 py-2 border border-green-400 rounded-lg text-xs font-bold focus:outline-none">
+                                    }} className="w-full px-2.5 py-1.5 border border-black/30 text-xs font-medium outline-none">
                                       <option value="">-- Semua Produk (General) --</option>
                                       {productsForBrand(p.brand && p.brand !== 'General' ? p.brand : '', editValues.productId).map(sp => (
                                         <option key={sp.id} value={sp.id}>{sp.name}</option>
@@ -1433,7 +1422,7 @@ export default function AdminSettings({
                                     </select>
                                   </td>
                                   <td className="p-3 align-top">
-                                    <select value={editValues.category} onChange={e => setEditValues({ ...editValues, category: e.target.value })} className="w-full px-2.5 py-2 border border-green-400 rounded-lg text-xs font-bold focus:outline-none">
+                                    <select value={editValues.category} onChange={e => setEditValues({ ...editValues, category: e.target.value })} className="w-full px-2 py-1.5 border border-black/30 text-xs font-medium outline-none">
                                       <option value="">—</option>
                                       <option value="CE">CE</option>
                                       <option value="PRO">PRO</option>
@@ -1441,173 +1430,106 @@ export default function AdminSettings({
                                     </select>
                                   </td>
                                   <td className="p-3 space-y-1.5 align-top">
-                                    <select value={editValues.defaultCoaId} onChange={e => setEditValues({ ...editValues, defaultCoaId: e.target.value })} className="w-full px-2.5 py-1.5 border border-green-400 rounded-lg text-xs font-bold focus:outline-none">
+                                    <select value={editValues.defaultCoaId} onChange={e => setEditValues({ ...editValues, defaultCoaId: e.target.value })} className="w-full px-2 py-1.5 border border-black/30 text-xs font-medium outline-none">
                                       <option value="">-- COA --</option>
                                       {coaList.map(c => <option key={c.id} value={c.id}>{c.code}</option>)}
                                     </select>
-                                    <input value={editValues.hsCode} onChange={e => setEditValues({ ...editValues, hsCode: e.target.value })} placeholder="HS Code" className="w-full px-2.5 py-1.5 border border-green-400 rounded-lg text-[11px] font-mono font-bold focus:outline-none" />
+                                    <input value={editValues.hsCode} onChange={e => setEditValues({ ...editValues, hsCode: e.target.value })} placeholder="HS Code" className="w-full px-2 py-1.5 border border-black/30 text-xs font-mono outline-none" />
                                   </td>
                                   <td className="p-3 space-y-1.5 align-top">
-                                    <input type="number" min="0" placeholder="Modal" value={editValues.costPrice} onChange={e => setEditValues({ ...editValues, costPrice: e.target.value })} className="w-28 px-2.5 py-1.5 border border-green-400 rounded-lg text-[11px] font-mono font-bold text-right focus:outline-none block ml-auto" />
-                                    <input type="number" min="0" placeholder="Harga Jual" value={editValues.price} onChange={e => setEditValues({ ...editValues, price: e.target.value })} className="w-28 px-2.5 py-1.5 border border-green-400 rounded-lg text-xs font-mono font-bold text-right focus:outline-none block ml-auto" />
+                                    <input type="number" min="0" placeholder="Modal" value={editValues.costPrice} onChange={e => setEditValues({ ...editValues, costPrice: e.target.value })} className="w-28 px-2 py-1.5 border border-black/30 text-xs font-mono text-right outline-none block ml-auto" />
+                                    <input type="number" min="0" placeholder="Harga Jual" value={editValues.price} onChange={e => setEditValues({ ...editValues, price: e.target.value })} className="w-28 px-2 py-1.5 border border-black/30 text-xs font-mono text-right outline-none block ml-auto" />
                                   </td>
                                   <td className="p-3 align-top">
                                     <div className="flex flex-col items-center gap-1.5">
-                                      <label className="flex items-center gap-1.5 text-[10px] font-bold text-blue-700 cursor-pointer select-none whitespace-nowrap">
-                                        <input type="checkbox" checked={editValues.unlimited} onChange={e => setEditValues({ ...editValues, unlimited: e.target.checked })} className="accent-blue-600" /> Unlimited
+                                      <label className="flex items-center gap-1.5 text-[11px] font-semibold text-black cursor-pointer select-none whitespace-nowrap">
+                                        <input type="checkbox" checked={editValues.unlimited} onChange={e => setEditValues({ ...editValues, unlimited: e.target.checked })} className="accent-black" /> Unlimited
                                       </label>
                                       {!editValues.unlimited && (
-                                        <input type="number" min="0" value={editValues.stock} onChange={e => setEditValues({ ...editValues, stock: e.target.value })} className="w-20 px-3 py-2 border border-green-400 rounded-lg text-xs font-bold text-center focus:outline-none mx-auto block" />
+                                        <input type="number" min="0" value={editValues.stock} onChange={e => setEditValues({ ...editValues, stock: e.target.value })} className="w-20 px-2 py-1.5 border border-black text-xs font-bold text-center outline-none mx-auto block" />
                                       )}
                                     </div>
                                   </td>
-                                  <td className="p-3 text-center align-top">
-                                    <div className="flex items-center justify-center gap-1.5">
-                                      <button onClick={() => handleSaveEdit(p.id)} className="p-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition cursor-pointer"><CheckIcon size={14} /></button>
-                                      <button onClick={() => setEditingSparepart(null)} className="p-2 bg-gray-100 text-gray-500 rounded-lg hover:bg-gray-200 transition cursor-pointer"><XIcon size={14} /></button>
+                                  <td className="p-3 text-right align-top">
+                                    <div className="flex items-center justify-end gap-1.5">
+                                      <button onClick={() => handleSaveEdit(p.id)} className="p-2 bg-black text-white hover:bg-neutral-800 transition cursor-pointer"><CheckIcon size={14} /></button>
+                                      <button onClick={() => setEditingSparepart(null)} className="p-2 border border-black/15 text-neutral-500 hover:text-black transition cursor-pointer"><XIcon size={14} /></button>
                                     </div>
                                   </td>
                                 </>
                               ) : (
                                 <>
-                                  <td
-                                    onClick={() => setDetailPartModal(p)}
-                                    className="p-4 cursor-pointer group align-top"
-                                    title="Klik untuk lihat riwayat PO & kedatangan sparepart ini"
-                                  >
-                                    <p className="font-bold text-sm text-black group-hover:text-blue-600 transition">
-                                      {p.name}
-                                    </p>
-                                    <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                                  <td onClick={() => setDetailPartModal(p)} className="p-4 cursor-pointer group align-top" title="Klik untuk lihat riwayat PO & kedatangan">
+                                    <p className="font-semibold text-sm text-black group-hover:underline">{p.name}</p>
+                                    <div className="flex items-center gap-2 mt-1 flex-wrap">
                                       {p.partNumber ? (
-                                        <span className="text-[11px] font-mono font-bold text-slate-600 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded">
-                                          {p.partNumber}
-                                        </span>
+                                        <span className="text-xs font-mono text-neutral-500">{p.partNumber}</span>
                                       ) : (
-                                        <span className="text-[10px] text-gray-300">Tanpa SKU</span>
+                                        <span className="text-xs text-neutral-300">Tanpa SKU</span>
                                       )}
                                       {poSum && poSum.poCount > 0 && (
-                                        <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
-                                          {poSum.poCount}x PO
-                                        </span>
+                                        <span className="text-[11px] font-semibold text-neutral-600 border border-black/15 px-1.5 py-0.5 tabular-nums">{poSum.poCount}× PO</span>
                                       )}
                                     </div>
                                   </td>
-                                  <td className="p-4 align-top">
-                                    {p.brand && p.brand !== 'General' ? (
-                                      <span className="bg-gray-100 text-gray-700 px-2 py-1 rounded border border-gray-200 text-xs font-bold">{p.brand}</span>
-                                    ) : (
-                                      <span className="text-[10px] text-gray-400 font-medium">General</span>
-                                    )}
-                                  </td>
-                                  <td className="p-4 text-xs font-bold text-indigo-700 align-top max-w-[200px]">
-                                    {relName || <span className="text-gray-300 font-normal">—</span>}
-                                  </td>
+                                  <td className="p-4 align-top text-xs font-medium text-neutral-700">{p.brand && p.brand !== 'General' ? p.brand : 'General'}</td>
+                                  <td className="p-4 text-xs font-medium text-black align-top max-w-[200px]">{relName || <span className="text-neutral-300">—</span>}</td>
                                   <td className="p-4 text-center align-top whitespace-nowrap">
                                     {cat ? (
-                                      <span className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border ${cat === 'PRO' ? 'bg-purple-50 border-purple-200 text-purple-700' : cat === 'CE' ? 'bg-blue-50 border-blue-200 text-blue-700' : 'bg-amber-50 border-amber-200 text-amber-800'}`}>
-                                        {cat}
-                                      </span>
+                                      <span className="text-[11px] font-semibold px-2 py-0.5 border border-black/15 text-black">{cat}</span>
                                     ) : (
-                                      <span className="text-gray-300 text-xs">—</span>
+                                      <span className="text-neutral-300 text-xs">—</span>
                                     )}
                                   </td>
                                   <td className="p-4 align-top whitespace-nowrap">
-                                    <div className="space-y-1">
-                                      <p className="text-[11px] font-bold text-gray-600">
-                                        {p.defaultCoaId ? (coaList.find(c => c.id === p.defaultCoaId)?.code || '—') : <span className="text-gray-300">—</span>}
-                                      </p>
-                                      {p.hsCode && (
-                                        <span className="inline-block font-mono text-[10px] font-bold text-slate-600 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded">
-                                          HS: {p.hsCode}
-                                        </span>
-                                      )}
-                                    </div>
+                                    <p className="text-xs text-neutral-600">{p.defaultCoaId ? (coaList.find(c => c.id === p.defaultCoaId)?.code || '—') : <span className="text-neutral-300">—</span>}</p>
+                                    {p.hsCode && <span className="font-mono text-[11px] text-neutral-400">HS {p.hsCode}</span>}
                                   </td>
                                   <td className="p-4 text-right align-top whitespace-nowrap">
-                                    <div className="space-y-0.5">
-                                      <p className="text-xs font-mono font-bold text-black">
-                                        {p.price ? `Rp ${Number(p.price).toLocaleString('id-ID')}` : <span className="text-gray-300 font-sans font-normal">—</span>}
-                                      </p>
-                                      {p.costPrice > 0 && (
-                                        <p className="text-[10px] font-mono text-slate-400">
-                                          Modal: Rp {Number(p.costPrice).toLocaleString('id-ID')}
-                                        </p>
-                                      )}
-                                    </div>
+                                    <p className="text-xs font-mono font-semibold text-black tabular-nums">
+                                      {p.price ? `Rp ${Number(p.price).toLocaleString('id-ID')}` : <span className="text-neutral-300 font-sans font-normal">—</span>}
+                                    </p>
+                                    {p.costPrice > 0 && (
+                                      <p className="text-[11px] font-mono text-neutral-400 tabular-nums">Modal: Rp {Number(p.costPrice).toLocaleString('id-ID')}</p>
+                                    )}
                                   </td>
                                   <td className="p-4 align-top">
                                     {p.unlimitedStock ? (
-                                      <div className="flex flex-col items-center gap-1">
-                                        <span className="flex items-center gap-1 text-xs font-bold text-blue-600 bg-blue-50 border border-blue-200 px-2 py-1 rounded-full whitespace-nowrap">
-                                          <InfinityIcon size={11} /> Unlimited
-                                        </span>
+                                      <div className="flex justify-center">
+                                        <span className="flex items-center gap-1 text-xs font-semibold text-neutral-600"><InfinityIcon size={12} /> Unlimited</span>
                                       </div>
                                     ) : (
-                                      <div className="flex flex-col items-center gap-1.5">
-                                        <div className="flex items-center justify-center gap-2">
-                                          <button aria-label="Kurangi stok" onClick={() => handleAdjustStock(p.id, p.stock ?? 0, -1)} className="w-7 h-7 bg-gray-100 rounded-lg flex items-center justify-center hover:bg-gray-200 transition text-gray-600 cursor-pointer"><ChevronDown size={14} /></button>
-                                          <span className={`font-bold text-lg w-8 text-center ${(p.stock ?? 0) === 0 ? 'text-red-600' : (p.stock ?? 0) <= 3 ? 'text-amber-600' : 'text-green-600'}`}>{p.stock ?? 0}</span>
-                                          <button aria-label="Tambah stok" onClick={() => handleAdjustStock(p.id, p.stock ?? 0, 1)} className="w-7 h-7 bg-gray-100 rounded-lg flex items-center justify-center hover:bg-gray-200 transition text-gray-600 cursor-pointer"><ChevronUp size={14} /></button>
+                                      <div className="flex flex-col items-center gap-1">
+                                        <div className="inline-flex items-center border border-black/15 bg-white">
+                                          <button aria-label="Kurangi stok" onClick={() => handleAdjustStock(p.id, p.stock ?? 0, -1)} className="w-7 h-7 border-r border-black/15 flex items-center justify-center hover:bg-neutral-100 text-black cursor-pointer">−</button>
+                                          <span className={`font-bold text-sm w-9 text-center tabular-nums ${(p.stock ?? 0) === 0 ? 'text-red-600' : (p.stock ?? 0) <= 3 ? 'text-amber-600' : 'text-black'}`}>{p.stock ?? 0}</span>
+                                          <button aria-label="Tambah stok" onClick={() => handleAdjustStock(p.id, p.stock ?? 0, 1)} className="w-7 h-7 border-l border-black/15 flex items-center justify-center hover:bg-neutral-100 text-black cursor-pointer">+</button>
                                         </div>
                                         {(p.stock ?? 0) <= 3 && (
-                                          <span className="bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-bold px-1.5 py-0.5 rounded-md">
-                                            {(p.stock ?? 0) === 0 ? 'Habis' : 'Low Stock'}
+                                          <span className={`text-[11px] font-semibold ${(p.stock ?? 0) === 0 ? 'text-red-600' : 'text-amber-600'}`}>
+                                            {(p.stock ?? 0) === 0 ? '● Habis' : '● Menipis'}
                                           </span>
                                         )}
                                       </div>
                                     )}
                                     {poSum && poSum.onOrderQty > 0 && (
-                                      <button
-                                        type="button"
-                                        onClick={() => setDetailPartModal(p)}
-                                        className="mt-1.5 mx-auto block text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 px-2 py-0.5 rounded-md whitespace-nowrap hover:bg-blue-100 cursor-pointer"
-                                      >
+                                      <button type="button" onClick={() => setDetailPartModal(p)} className="mt-1 mx-auto block text-[11px] font-semibold text-black underline underline-offset-2 whitespace-nowrap cursor-pointer">
                                         On Order +{poSum.onOrderQty}
                                       </button>
                                     )}
                                     {poSum && poSum.latestArrivalDate && (
-                                      <button
-                                        type="button"
-                                        onClick={() => setDetailPartModal(p)}
-                                        className="mt-1 mx-auto block text-[10px] font-medium text-emerald-700 hover:underline whitespace-nowrap cursor-pointer"
-                                        title="Klik untuk lihat detail kedatangan PO"
-                                      >
-                                        Tiba: {formatDateShortID(poSum.latestArrivalDate)} ({poSum.latestArrivalPo})
+                                      <button type="button" onClick={() => setDetailPartModal(p)} className="mt-0.5 mx-auto block text-[11px] text-neutral-500 hover:underline whitespace-nowrap cursor-pointer">
+                                        Tiba: {formatDateShortID(poSum.latestArrivalDate)}
                                       </button>
                                     )}
                                   </td>
-                                  <td className="p-4 text-center align-top">
-                                    <div className="flex items-center justify-center gap-1.5">
-                                      <button
-                                        type="button"
-                                        onClick={() => setDetailPartModal(p)}
-                                        className="p-2 bg-slate-100 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-200 transition text-xs font-bold whitespace-nowrap px-2.5 flex items-center gap-1 cursor-pointer"
-                                        title="Lihat Riwayat PO & Tanggal Kedatangan"
-                                      >
-                                        <FileText size={12} /> PO
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setPartCustomerModal({ id: p.id, name: p.name, partNumber: p.partNumber, brand: p.brand });
-                                          setPartCustomerSearch('');
-                                        }}
-                                        className="p-2 bg-indigo-50 rounded-lg border border-indigo-200 text-indigo-700 hover:bg-indigo-100 transition text-xs font-bold whitespace-nowrap px-2.5 flex items-center gap-1 cursor-pointer"
-                                        title="Lihat Siapa Saja Customer yang Pernah Pakai Part Ini"
-                                      >
-                                        <Users size={12} /> Customer
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleOpenPOModal(p)}
-                                        className="p-2 bg-amber-50 rounded-lg border border-amber-200 text-amber-700 hover:bg-amber-100 transition text-xs font-bold whitespace-nowrap px-2.5 cursor-pointer"
-                                        title="Buat PO Restock Baru"
-                                      >
-                                        Order
-                                      </button>
-                                      <button onClick={() => handleStartEdit(p)} className="p-2 bg-white rounded-lg border border-gray-200 text-gray-500 hover:text-black hover:border-black transition cursor-pointer"><Edit2 size={14} /></button>
-                                      <button aria-label="Hapus" onClick={() => handleDeleteMaster('spareparts', p.id, p.name)} className="text-red-400 hover:text-red-600 p-2 bg-white rounded-lg border border-gray-100 transition cursor-pointer"><Trash2 size={14} /></button>
+                                  <td className="p-4 text-right align-top">
+                                    <div className="flex items-center justify-end gap-1">
+                                      <button type="button" onClick={() => setDetailPartModal(p)} className="h-7 px-2.5 border border-black/15 hover:border-black text-black text-xs font-semibold cursor-pointer" title="Lihat Riwayat PO">PO</button>
+                                      <button type="button" onClick={() => { setPartCustomerModal({ id: p.id, name: p.name, partNumber: p.partNumber, brand: p.brand }); setPartCustomerSearch(''); }} className="h-7 px-2.5 border border-black/15 hover:border-black text-black text-xs font-semibold cursor-pointer" title="Riwayat Customer">Customer</button>
+                                      <button type="button" onClick={() => handleOpenPOModal(p)} className="h-7 px-2.5 bg-black hover:bg-neutral-800 text-white text-xs font-semibold cursor-pointer" title="Buat PO Restock">Order</button>
+                                      <button onClick={() => handleStartEdit(p)} className="h-7 w-7 border border-black/15 text-neutral-500 hover:text-black hover:border-black inline-flex items-center justify-center cursor-pointer"><Edit2 size={13} /></button>
+                                      <button aria-label="Hapus" onClick={() => handleDeleteMaster('spareparts', p.id, p.name)} className="h-7 w-7 border border-black/15 text-neutral-400 hover:text-red-600 hover:border-red-600 inline-flex items-center justify-center cursor-pointer"><Trash2 size={13} /></button>
                                     </div>
                                   </td>
                                 </>
@@ -1617,9 +1539,7 @@ export default function AdminSettings({
                         })}
                         {filteredSpareparts.length === 0 && (
                           <tr>
-                            <td colSpan={8} className="p-12 text-center">
-                              <p className="text-sm font-bold text-gray-400 uppercase tracking-widest">Tidak ada sparepart yang cocok</p>
-                            </td>
+                            <td colSpan={8} className="p-12 text-center text-xs text-neutral-400">Tidak ada sparepart yang cocok</td>
                           </tr>
                         )}
                       </tbody>
@@ -1685,23 +1605,18 @@ export default function AdminSettings({
               );
 
               return (
-                <div className="bg-white border border-slate-200/80 rounded-2xl overflow-hidden shadow-xs space-y-0">
-                  <div className="p-4 sm:p-5 border-b border-gray-100 bg-gray-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="bg-white border border-black/10 overflow-hidden">
+                  <div className="p-5 border-b border-black/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
-                      <h3 className="text-sm font-bold uppercase tracking-widest flex items-center gap-2">
-                        <History size={16} className="text-green-600" /> Riwayat Mutasi &amp; Pemakaian Sparepart ({filteredLogs.length})
-                      </h3>
-                      <p className="text-[11px] text-gray-500 mt-0.5">
-                        Log lengkap pemakaian teknisi di tiket, request toko, pinjaman konsinyasi, dan restock / kedatangan PO gudang.
-                      </p>
+                      <h3 className="text-sm font-bold text-black tabular-nums">Riwayat Mutasi &amp; Pemakaian ({filteredLogs.length})</h3>
+                      <p className="text-xs text-neutral-500 mt-0.5">Pemakaian tiket servis, request toko, pinjaman, dan restock PO gudang.</p>
                     </div>
 
-                    {/* Filter & Search Bar */}
                     <div className="flex items-center gap-2 flex-wrap">
                       <select
                         value={usageSourceFilter}
                         onChange={e => { setUsageSourceFilter(e.target.value); setUsageLogPage(1); }}
-                        className="bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs font-bold text-gray-700 focus:outline-none focus:ring-2 focus:ring-black cursor-pointer"
+                        className="bg-white border border-black/15 px-3 h-9 text-xs font-medium text-black outline-none focus:border-black cursor-pointer"
                       >
                         <option value="ALL">Semua Sumber</option>
                         <option value="SERVICE_TICKET">Tiket Servis</option>
@@ -1711,16 +1626,16 @@ export default function AdminSettings({
                         <option value="WAREHOUSE_RESTOCK">Restock / PO Masuk</option>
                       </select>
 
-                      <div className="relative">
-                        <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                      <div className="relative flex items-center border-b border-black/20 focus-within:border-black h-9 w-56 sm:w-64">
+                        <Search size={13} className="text-neutral-400 mr-2 shrink-0" />
                         <EnterSearchInput
-                          placeholder="Cari part, SKU, No. PO, tiket, customer ↵"
+                          placeholder="Cari part, SKU, No. PO, tiket ↵"
                           value={usageLogSearch}
                           onSearch={(term) => { setUsageLogSearch(term); setUsageLogPage(1); }}
-                          className="bg-white border border-gray-200 pl-8 pr-7 py-2 rounded-xl text-xs font-bold text-black focus:outline-none focus:ring-2 focus:ring-black placeholder:text-gray-400 w-56 sm:w-72"
+                          className="w-full bg-transparent text-xs outline-none placeholder:text-neutral-400"
                         />
                         {usageLogSearch && (
-                          <button aria-label="Tutup" onClick={() => { setUsageLogSearch(''); setUsageLogPage(1); }} className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-black cursor-pointer">
+                          <button aria-label="Tutup" onClick={() => { setUsageLogSearch(''); setUsageLogPage(1); }} className="text-neutral-400 hover:text-black cursor-pointer">
                             <X size={12} />
                           </button>
                         )}
@@ -1729,129 +1644,55 @@ export default function AdminSettings({
                   </div>
 
                   {filteredLogs.length === 0 ? (
-                    <div className="p-12 text-center">
-                      <History size={32} className="text-gray-200 mx-auto mb-3" />
-                      <p className="text-sm font-bold text-gray-400 uppercase tracking-widest">
-                        {usageLogSearch || usageSourceFilter !== 'ALL' ? 'Tidak ada riwayat yang cocok dengan filter' : 'Belum ada riwayat pemakaian'}
-                      </p>
-                      <p className="text-xs text-gray-400 mt-1">Log tercatat otomatis setiap kali sparepart di-ACC, dipinjamkan, atau direstock.</p>
+                    <div className="p-12 text-center text-xs text-neutral-400">
+                      {usageLogSearch || usageSourceFilter !== 'ALL' ? 'Tidak ada riwayat yang cocok dengan filter' : 'Belum ada riwayat pemakaian'}
                     </div>
                   ) : (
                     <>
                       <div className="overflow-x-auto">
                         <table className="w-full text-left border-collapse text-xs">
-                          <thead className="bg-gray-50 border-b border-gray-100 text-xs font-bold text-gray-400 select-none">
+                          <thead className="border-b border-black/10 text-[11px] uppercase tracking-[0.14em] text-neutral-400 select-none">
                             <tr>
-                              <th className="p-3.5">Waktu</th>
-                              <th className="p-3.5">Sumber Alur</th>
-                              <th className="p-3.5">Sparepart</th>
-                              <th className="p-3.5">Referensi / Keperluan</th>
-                              <th className="p-3.5">Customer / Toko</th>
-                              <th className="p-3.5">Teknisi / Pemohon</th>
-                              <th className="p-3.5">Admin ACC</th>
-                              <th className="p-3.5 text-center">Qty</th>
+                              <th className="p-3.5 font-semibold">Waktu</th>
+                              <th className="p-3.5 font-semibold">Sumber</th>
+                              <th className="p-3.5 font-semibold">Sparepart</th>
+                              <th className="p-3.5 font-semibold">Referensi</th>
+                              <th className="p-3.5 font-semibold">Customer / Toko</th>
+                              <th className="p-3.5 font-semibold">Teknisi / Pemohon</th>
+                              <th className="p-3.5 font-semibold">Admin ACC</th>
+                              <th className="p-3.5 font-semibold text-right">Qty</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-gray-100">
+                          <tbody className="divide-y divide-black/10">
                             {pagedLogs.map(log => {
                               const src = log.source || (log.ticketId ? 'SERVICE_TICKET' : 'OTHER');
                               const isRestock = src === 'WAREHOUSE_RESTOCK' || src === 'STORE_LOAN_RETURN';
-
+                              const srcLabel: Record<string, string> = {
+                                SERVICE_TICKET: 'Tiket Servis', STORE_REQUEST: 'Request Toko',
+                                STORE_LOAN: 'Pinjaman Toko', STORE_LOAN_RETURN: 'Retur Toko',
+                                WAREHOUSE_RESTOCK: log.poNumber ? 'PO Masuk' : 'Restock',
+                              };
                               return (
-                                <tr key={log.id} className="hover:bg-gray-50/60 transition">
-                                  <td className="p-3.5 text-gray-500 font-medium whitespace-nowrap text-[11px]">
-                                    {log.usedAt?.toDate
-                                      ? log.usedAt.toDate().toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })
-                                      : '—'}
-                                    {log.usedAt?.toDate && (
-                                      <span className="block text-[10px] text-gray-400">
-                                        {log.usedAt.toDate().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
-                                      </span>
-                                    )}
+                                <tr key={log.id} className="hover:bg-neutral-50 transition-colors">
+                                  <td className="p-3.5 text-neutral-500 whitespace-nowrap tabular-nums">
+                                    {log.usedAt?.toDate ? log.usedAt.toDate().toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
                                   </td>
-
-                                  {/* SUMBER / ALUR */}
-                                  <td className="p-3.5 whitespace-nowrap">
-                                    {src === 'SERVICE_TICKET' && (
-                                      <span className="inline-block px-2 py-0.5 rounded text-xs font-bold bg-purple-100 text-purple-700">
-                                        Tiket Servis
-                                      </span>
-                                    )}
-                                    {src === 'STORE_REQUEST' && (
-                                      <span className="inline-block px-2 py-0.5 rounded text-xs font-bold bg-blue-100 text-blue-700">
-                                        Request Toko
-                                      </span>
-                                    )}
-                                    {src === 'STORE_LOAN' && (
-                                      <span className="inline-block px-2 py-0.5 rounded text-xs font-bold bg-amber-100 text-amber-800">
-                                        Pinjaman Toko
-                                      </span>
-                                    )}
-                                    {src === 'STORE_LOAN_RETURN' && (
-                                      <span className="inline-block px-2 py-0.5 rounded text-xs font-bold bg-cyan-100 text-cyan-800">
-                                        Retur Toko
-                                      </span>
-                                    )}
-                                    {src === 'WAREHOUSE_RESTOCK' && (
-                                      <span className="inline-block px-2 py-0.5 rounded text-xs font-bold bg-emerald-100 text-emerald-800">
-                                        {log.poNumber ? 'PO Masuk' : 'Restock'}
-                                      </span>
-                                    )}
-                                    {src === 'OTHER' && (
-                                      <span className="inline-block px-2 py-0.5 rounded text-xs font-bold bg-gray-100 text-gray-700">
-                                        Lainnya
-                                      </span>
-                                    )}
-                                  </td>
-
-                                  {/* SPAREPART */}
+                                  <td className="p-3.5 whitespace-nowrap font-semibold text-black">{srcLabel[src] || 'Lainnya'}</td>
                                   <td className="p-3.5">
-                                    <p className="font-bold text-black">{log.sparepartName}</p>
-                                    <div className="flex items-center gap-1.5 flex-wrap">
-                                      {log.partNumber && <span className="text-[10px] font-mono text-gray-500">{log.partNumber}</span>}
-                                      {log.brand && <span className="text-[10px] text-gray-400">{log.brand}</span>}
-                                    </div>
+                                    <p className="font-semibold text-black">{log.sparepartName}</p>
+                                    {log.partNumber && <span className="text-[11px] font-mono text-neutral-400">{log.partNumber}</span>}
                                   </td>
-
-                                  {/* REFERENSI / KEPERLUAN */}
-                                  <td className="p-3.5 min-w-[150px]">
-                                    <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
-                                      {log.ticketId && (
-                                        <span className="bg-gray-100 font-mono border border-gray-200 text-gray-700 px-1.5 py-0.5 rounded text-xs font-bold inline-block">
-                                          {log.ticketId}
-                                        </span>
-                                      )}
-                                      {log.poNumber && (
-                                        <span className="bg-amber-50 font-mono border border-amber-200 text-amber-800 px-1.5 py-0.5 rounded text-xs font-bold inline-block">
-                                          PO {log.poNumber}
-                                        </span>
-                                      )}
-                                    </div>
-                                    {log.productName && <p className="text-xs text-gray-700 font-medium">{log.productName}</p>}
-                                    {log.serialNumber && <p className="text-[10px] font-mono text-gray-400">SN: {log.serialNumber}</p>}
-                                    {log.note && <p className="text-[10px] text-gray-500 italic mt-0.5">{log.note}</p>}
+                                  <td className="p-3.5 min-w-[140px]">
+                                    {log.ticketId && <span className="font-mono font-semibold text-black mr-1.5">{log.ticketId}</span>}
+                                    {log.poNumber && <span className="font-mono font-semibold text-neutral-600">PO {log.poNumber}</span>}
+                                    {log.productName && <p className="text-[11px] text-neutral-500">{log.productName}</p>}
+                                    {log.note && <p className="text-[11px] text-neutral-400">{log.note}</p>}
                                   </td>
-
-                                  {/* CUSTOMER / TOKO */}
-                                  <td className="p-3.5 whitespace-nowrap">
-                                    <p className="font-bold text-gray-800">{log.customerName || log.storeName || log.supplier || '—'}</p>
-                                  </td>
-
-                                  {/* TEKNISI / PEMOHON */}
-                                  <td className="p-3.5 whitespace-nowrap">
-                                    <span className="font-bold text-gray-700">{log.technicianName || log.usedBy || '—'}</span>
-                                  </td>
-
-                                  {/* ADMIN ACC (WAREHOUSE) */}
-                                  <td className="p-3.5 whitespace-nowrap">
-                                    <span className="text-[11px] font-mono text-gray-600 bg-gray-50 border border-gray-100 px-1.5 py-0.5 rounded">
-                                      {log.approvedBy || 'System'}
-                                    </span>
-                                  </td>
-
-                                  {/* QTY */}
-                                  <td className="p-3.5 text-center whitespace-nowrap">
-                                    <span className={`font-mono font-bold ${isRestock ? 'text-blue-600' : 'text-emerald-700'}`}>
+                                  <td className="p-3.5 whitespace-nowrap font-medium text-black">{log.customerName || log.storeName || log.supplier || '—'}</td>
+                                  <td className="p-3.5 whitespace-nowrap text-neutral-700">{log.technicianName || log.usedBy || '—'}</td>
+                                  <td className="p-3.5 whitespace-nowrap font-mono text-neutral-500">{log.approvedBy || 'System'}</td>
+                                  <td className="p-3.5 text-right whitespace-nowrap font-mono font-bold tabular-nums">
+                                    <span className={isRestock ? 'text-emerald-700' : 'text-black'}>
                                       {isRestock ? `+${log.quantity ?? 1}` : `-${log.quantity ?? 1}`}
                                     </span>
                                   </td>
@@ -1880,43 +1721,39 @@ export default function AdminSettings({
             {/* CHART OF ACCOUNTS */}
             {sparepartTab === 'coa' && (
               <div className="space-y-6">
-                <div className="bg-white p-6 rounded-2xl border border-gray-100">
-                  <h3 className="text-sm font-bold uppercase tracking-widest mb-4 flex items-center gap-2"><Plus size={16} className="text-green-600" /> Tambah Akun COA</h3>
+                <div className="bg-white p-6 border border-black/10">
+                  <h3 className="text-xs font-bold uppercase tracking-[0.14em] text-neutral-400 mb-4">Tambah Akun COA</h3>
                   <form onSubmit={handleAddCoa} className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                    <input required type="text" placeholder="Kode Akun (Cth: 5100)" value={newCoa.code} onChange={e => setNewCoa({ ...newCoa, code: e.target.value })} className="px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-green-500" />
-                    <input required type="text" placeholder="Nama Akun (Cth: Beban Sparepart Servis)" value={newCoa.name} onChange={e => setNewCoa({ ...newCoa, name: e.target.value })} className="md:col-span-2 px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold focus:outline-none focus:border-green-500" />
-                    <button type="submit" className="bg-green-600 text-white px-5 py-3 rounded-xl font-bold text-xs hover:bg-green-700 transition flex items-center justify-center gap-1.5">
+                    <input required type="text" placeholder="Kode Akun (Cth: 5100)" value={newCoa.code} onChange={e => setNewCoa({ ...newCoa, code: e.target.value })} className="px-3 py-2.5 bg-white border border-black/15 text-xs font-mono font-semibold outline-none focus:border-black" />
+                    <input required type="text" placeholder="Nama Akun (Cth: Beban Sparepart Servis)" value={newCoa.name} onChange={e => setNewCoa({ ...newCoa, name: e.target.value })} className="md:col-span-2 px-3 py-2.5 bg-white border border-black/15 text-xs font-medium outline-none focus:border-black" />
+                    <button type="submit" className="bg-black text-white px-5 py-2.5 font-semibold text-xs hover:bg-neutral-800 transition flex items-center justify-center gap-1.5">
                       <Plus size={14} /> Tambah Akun
                     </button>
                   </form>
                 </div>
 
-                <div className="bg-white border border-gray-100 rounded-2xl overflow-hidden">
-                  <div className="p-5 border-b border-gray-100 bg-gray-50">
-                    <h3 className="text-sm font-bold uppercase tracking-widest flex items-center gap-2"><Landmark size={16} className="text-green-600" /> Daftar Chart of Accounts ({coaList.length})</h3>
+                <div className="bg-white border border-black/10 overflow-hidden">
+                  <div className="px-5 py-3.5 border-b border-black/10">
+                    <h3 className="text-xs font-bold uppercase tracking-[0.14em] text-black">Daftar Chart of Accounts ({coaList.length})</h3>
                   </div>
                   {coaList.length === 0 ? (
-                    <div className="p-12 text-center">
-                      <Landmark size={32} className="text-gray-200 mx-auto mb-3" />
-                      <p className="text-sm font-bold text-gray-400 uppercase tracking-widest">Belum ada akun COA</p>
-                      <p className="text-xs text-gray-400 mt-1">Akun COA dipakai saat mengajukan harga perbaikan ke pelanggan</p>
-                    </div>
+                    <div className="p-12 text-center text-xs text-neutral-400">Belum ada akun COA</div>
                   ) : (
                     <table className="w-full text-left border-collapse">
-                      <thead className="bg-gray-50 border-b border-gray-100">
+                      <thead className="border-b border-black/10 text-[11px] uppercase tracking-[0.14em] text-neutral-400">
                         <tr>
-                          <th className="p-4 text-xs font-bold text-gray-400 w-32">Kode</th>
-                          <th className="p-4 text-xs font-bold text-gray-400">Nama Akun</th>
-                          <th className="p-4 text-center text-xs font-bold text-gray-400 w-24">Aksi</th>
+                          <th className="py-3 px-5 font-semibold w-32">Kode</th>
+                          <th className="py-3 px-5 font-semibold">Nama Akun</th>
+                          <th className="py-3 px-5 font-semibold text-right w-24">Aksi</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-gray-50">
+                      <tbody className="divide-y divide-black/10">
                         {[...coaList].sort((a, b) => (a.code || '').localeCompare(b.code || '')).map(c => (
-                          <tr key={c.id} className="hover:bg-gray-50/50 transition">
-                            <td className="p-4 font-bold text-sm text-black">{c.code}</td>
-                            <td className="p-4 text-xs font-bold text-gray-700">{c.name}</td>
-                            <td className="p-4 text-center">
-                              <button aria-label="Hapus" onClick={() => handleDeleteMaster('chart_of_accounts', c.id, `${c.code} — ${c.name}`)} className="text-red-400 hover:text-red-600 p-2 bg-white rounded-lg border border-gray-100 transition"><Trash2 size={14} /></button>
+                          <tr key={c.id} className="hover:bg-neutral-50 transition-colors">
+                            <td className="py-3.5 px-5 font-mono font-bold text-sm text-black">{c.code}</td>
+                            <td className="py-3.5 px-5 text-xs font-medium text-neutral-700">{c.name}</td>
+                            <td className="py-3.5 px-5 text-right">
+                              <button aria-label="Hapus" onClick={() => handleDeleteMaster('chart_of_accounts', c.id, `${c.code} — ${c.name}`)} className="text-neutral-400 hover:text-red-600 p-1.5 transition"><Trash2 size={14} /></button>
                             </td>
                           </tr>
                         ))}
@@ -2262,6 +2099,7 @@ export default function AdminSettings({
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }
