@@ -116,12 +116,19 @@ export function isTicketDone(t: ServiceTicketRecord): boolean {
 }
 
 /**
- * Tiket yang masih berada di antrean masuk (In Queue) / belum dipegang teknisi.
+ * Tiket yang masih berada di antrean masuk / belum diambil teknisi
+ * (tidak tumpang tindih dengan Pending Sparepart atau Waiting Approval).
  */
 export function isTicketPendingQueue(t: Partial<ServiceTicketRecord>): boolean {
   if (!t || isTicketDone(t as ServiceTicketRecord) || isCancelledTicket(t)) return false;
+  if (isTicketPendingPart(t as ServiceTicketRecord) || isTicketWaitingApproval(t)) return false;
   const status = String(t.status || '');
-  return status === 'In Queue' || (!t.agentEmail && status !== 'In Transit to Center');
+  if (status === 'In Queue') return true;
+  return (
+    !t.agentEmail &&
+    !t.agentName &&
+    !['In Transit to Center', 'Waiting Pricing', 'Approved - Ready to Repair', 'In Repair', 'Cancel Perbaikan'].includes(status)
+  );
 }
 
 export function isTicketVoid(t: ServiceTicketRecord): boolean {
@@ -295,7 +302,17 @@ export function buildSummaryFromTickets(tickets: ServiceTicketRecord[], year: nu
 
     const completed = countMonth(t => isTicketDone(t));
     const pendingQueue = countMonth(t => isTicketPendingQueue(t));
+    const waitingApproval = countMonth(
+      t => !isTicketDone(t) && !isCancelledTicket(t) && !isTicketPendingPart(t) && isTicketWaitingApproval(t)
+    );
     const pendingSparepart = countMonth(t => !isTicketDone(t) && !isCancelledTicket(t) && isTicketPendingPart(t));
+    const onProcessPricing = countMonth(
+      t =>
+        !isTicketDone(t) &&
+        !isTicketPendingQueue(t) &&
+        !( !isCancelledTicket(t) && isTicketPendingPart(t) ) &&
+        !( !isCancelledTicket(t) && !isTicketPendingPart(t) && isTicketWaitingApproval(t) )
+    );
     const returnArr = countMonth(t => !!t.isRepeatEntry);
 
     const avgDays = buckets.map(list => {
@@ -325,7 +342,9 @@ export function buildSummaryFromTickets(tickets: ServiceTicketRecord[], year: nu
       { label: '  - Repairable', level: 'sub', months: repairable, ytd: sumArr(repairable) },
       { label: 'Completed', level: 'primary', months: completed, ytd: ytdComp },
       { label: 'Pending Queue', level: 'sub', months: pendingQueue, ytd: sumArr(pendingQueue) },
+      { label: 'Waiting Approval', level: 'sub', months: waitingApproval, ytd: sumArr(waitingApproval) },
       { label: 'Pending Sparepart', level: 'sub', months: pendingSparepart, ytd: sumArr(pendingSparepart) },
+      { label: 'On Process / Pricing', level: 'sub', months: onProcessPricing, ytd: sumArr(onProcessPricing) },
       { label: 'Return', level: 'sub', months: returnArr, ytd: sumArr(returnArr) },
       { label: 'Avg Service Day (Sparepart Ready)', level: 'footer', months: avgDays, ytd: ytdAvgDay },
       { label: '% Finish', level: 'footer', months: pctFinish, ytd: ytdFinish },
@@ -336,10 +355,10 @@ export function buildSummaryFromTickets(tickets: ServiceTicketRecord[], year: nu
 
   // Combined summary stats
   const monthlyTotals = Array.from({ length: 12 }, (_, m) =>
-    sections.reduce((s, sec) => s + Number(sec.rows[0].months[m] || 0), 0)
+    sections.reduce((s, sec) => s + Number(sec.rows.find(r => r.label.trim() === 'Total Inbound')?.months[m] || 0), 0)
   );
   const monthlyCompleted = Array.from({ length: 12 }, (_, m) =>
-    sections.reduce((s, sec) => s + Number(sec.rows[9].months[m] || 0), 0)
+    sections.reduce((s, sec) => s + Number(sec.rows.find(r => r.label.trim() === 'Completed')?.months[m] || 0), 0)
   );
   const monthlyFinishPct = monthlyTotals.map((tot, m) =>
     tot > 0 ? `${((monthlyCompleted[m] / tot) * 100).toFixed(1)}%` : '0.0%'

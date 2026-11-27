@@ -57,6 +57,7 @@ interface PendingDetailItem {
   pendingPart: string;
   isPendingQueue: boolean;
   isWaitingApproval: boolean;
+  isInProgress: boolean;
   reason: string;
   ageDays: number | null;
   liveTicket: ServiceTicketRecord;
@@ -137,6 +138,10 @@ function buildLivePendingItems(
       const pendingPartLabel = isTicketPendingPart(t)
         ? (partReasons.map(r => r.label).join(' · ') || partText || 'Menunggu Sparepart')
         : '';
+      const isPendingPartRow = isTicketPendingPart(t);
+      const isPendingQueueRow = isTicketPendingQueue(t);
+      const isWaitingApprovalRow =
+        !isTicketDone(t) && !isCancelledTicket(t) && !isPendingPartRow && isTicketWaitingApproval(t);
       return {
         id: t.id,
         monthLabel,
@@ -151,8 +156,9 @@ function buildLivePendingItems(
         techStatus: statusStr,
         adminStatus: String(t.costStatus || '-'),
         pendingPart: pendingPartLabel,
-        isPendingQueue: isTicketPendingQueue(t),
-        isWaitingApproval: isTicketWaitingApproval(t),
+        isPendingQueue: isPendingQueueRow,
+        isWaitingApproval: isWaitingApprovalRow,
+        isInProgress: !isPendingQueueRow && !isPendingPartRow && !isWaitingApprovalRow,
         reason: String(t.manualPendingPartNote || t.technicianNote || t.techNotes || t.diagnosis || ''),
         ageDays: d ? Math.max(0, Math.floor((nowMs - d.getTime()) / 86_400_000)) : null,
         liveTicket: t,
@@ -162,7 +168,7 @@ function buildLivePendingItems(
 }
 
 type CategoryFilter = 'ALL' | ServiceCategory;
-type PendingFilterMode = 'all' | 'pending_part' | 'unassigned' | 'waiting_approval';
+type PendingFilterMode = 'all' | 'pending_part' | 'unassigned' | 'waiting_approval' | 'in_progress';
 
 export default function SummaryServiceView({
   tickets,
@@ -829,7 +835,9 @@ export default function SummaryServiceView({
                       const labelLower = row.label.toLowerCase();
                       const isPending = labelLower.includes('pending');
                       const isPendingQueue = row.label.trim() === 'Pending Queue';
+                      const isWaitingApprovalRow = row.label.trim() === 'Waiting Approval';
                       const isPendingSparepart = row.label.trim() === 'Pending Sparepart';
+                      const isOnProcessRow = row.label.trim() === 'On Process / Pricing';
                       const isFinishPct = labelLower.includes('% finish');
                       const rowBg = isDark
                         ? 'bg-neutral-950 text-white font-bold'
@@ -944,6 +952,38 @@ export default function SummaryServiceView({
                                     }
                                     className="inline-flex items-center justify-end gap-1 font-bold text-rose-700 hover:text-rose-900 underline decoration-rose-300 underline-offset-2 cursor-pointer"
                                     title="Klik untuk lihat tiket antrean masuk (belum dipegang teknisi)"
+                                  >
+                                    {formatCell(val)}
+                                  </button>
+                                ) : isWaitingApprovalRow && numVal > 0 ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      openPendingDrilldown(
+                                        mIdx,
+                                        section.monthLabels[mIdx] || `Bulan ${mIdx + 1}`,
+                                        section.category,
+                                        'waiting_approval'
+                                      )
+                                    }
+                                    className="inline-flex items-center justify-end gap-1 font-bold text-violet-700 hover:text-violet-950 underline decoration-violet-300 underline-offset-2 cursor-pointer"
+                                    title="Klik untuk lihat tiket menunggu persetujuan biaya pelanggan"
+                                  >
+                                    {formatCell(val)}
+                                  </button>
+                                ) : isOnProcessRow && numVal > 0 ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      openPendingDrilldown(
+                                        mIdx,
+                                        section.monthLabels[mIdx] || `Bulan ${mIdx + 1}`,
+                                        section.category,
+                                        'in_progress'
+                                      )
+                                    }
+                                    className="inline-flex items-center justify-end gap-1 font-bold text-sky-700 hover:text-sky-950 underline decoration-sky-300 underline-offset-2 cursor-pointer"
+                                    title="Klik untuk lihat tiket On Check, Waiting Pricing, Repair, atau Transit"
                                   >
                                     {formatCell(val)}
                                   </button>
@@ -1126,6 +1166,7 @@ export default function SummaryServiceView({
           pending_part: pendingModalItems.filter(it => !!it.pendingPart || it.techStatus.toLowerCase().includes('part')).length,
           waiting_approval: pendingModalItems.filter(it => it.isWaitingApproval).length,
           unassigned: pendingModalItems.filter(it => it.isPendingQueue).length,
+          in_progress: pendingModalItems.filter(it => it.isInProgress).length,
         };
         const q = pendingModal.search.trim().toLowerCase();
         const filtered = pendingModalItems.filter(item => {
@@ -1140,6 +1181,9 @@ export default function SummaryServiceView({
             return false;
           }
           if (pendingModal.filterMode === 'unassigned' && !item.isPendingQueue) {
+            return false;
+          }
+          if (pendingModal.filterMode === 'in_progress' && !item.isInProgress) {
             return false;
           }
           if (!q) return true;
@@ -1186,9 +1230,10 @@ export default function SummaryServiceView({
                 <div className="inline-flex flex-wrap gap-1">
                   {[
                     { id: 'all' as const, label: 'Semua', count: counts.all },
-                    { id: 'pending_part' as const, label: 'Pending Part', count: counts.pending_part },
+                    { id: 'unassigned' as const, label: 'Pending Queue', count: counts.unassigned },
                     { id: 'waiting_approval' as const, label: 'Waiting Approval', count: counts.waiting_approval },
-                    { id: 'unassigned' as const, label: 'Antrean Masuk (Pending Queue)', count: counts.unassigned },
+                    { id: 'pending_part' as const, label: 'Pending Part', count: counts.pending_part },
+                    { id: 'in_progress' as const, label: 'On Process / Pricing', count: counts.in_progress },
                   ].map(f => (
                     <button
                       key={f.id}

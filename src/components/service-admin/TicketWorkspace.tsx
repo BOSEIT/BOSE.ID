@@ -209,37 +209,53 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
 
   const handleMessageChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     let val = e.target.value;
-    // Ganti begitu ketikan PAS SAMA PERSIS sama shortcut-nya (nggak perlu nunggu spasi
-    // nyusul dulu) — sebelumnya cuma trigger kalau udah ada spasi setelah shortcut,
-    // jadi kelihatan "nggak jalan" kalau langsung mau kirim abis ngetik shortcut-nya.
-    // .trim() di cmd.shortcut/cmd.text jaga-jaga buat template lama yang kesimpen
-    // dengan spasi nyempil di ujung sebelum fix di AdminSettings — biar tetap kebaca
-    // walau datanya belum sempat disimpan ulang.
-    const exactMatch = quickCommands.find(cmd => val.trim() === cmd.shortcut.trim());
-    if (exactMatch) {
-      val = exactMatch.text.trim() + ' ';
+    const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+    // Cocokkan shortcut di awal pesan ATAU di tengah/akhir setelah spasi (mis. "halo customer /void").
+    // Jika tidak ada shortcut lain yang lebih panjang berawalan shortcut ini, expand otomatis saat persis selesai diketik;
+    // jika ada varian lebih panjang (atau saat diikuti spasi), tunggu spasi atau pilih dari dropdown.
+    const exactTrailing = quickCommands.find(cmd => {
+      const sc = cmd.shortcut.trim();
+      if (!sc) return false;
+      const matchesEnd = val === sc || new RegExp(`\\s${esc(sc)}$`).test(val);
+      if (!matchesEnd) return false;
+      const hasLongerPrefix = quickCommands.some(
+        other => other.id !== cmd.id && other.shortcut.trim().toLowerCase().startsWith(sc.toLowerCase()) && other.shortcut.trim().length > sc.length
+      );
+      return !hasLongerPrefix;
+    });
+
+    if (exactTrailing) {
+      const sc = exactTrailing.shortcut.trim();
+      const re = new RegExp(`(^|\\s)${esc(sc)}$`);
+      val = val.replace(re, `$1${exactTrailing.text.trim()} `);
     } else {
       quickCommands.forEach(cmd => {
-        const shortcut = cmd.shortcut.trim();
-        if (val.includes(shortcut + ' ')) {
-          val = val.replace(shortcut + ' ', cmd.text.trim() + ' ');
-        }
+        const sc = cmd.shortcut.trim();
+        if (!sc) return;
+        const re = new RegExp(`(^|\\s)${esc(sc)}(?=\\s)`, 'g');
+        val = val.replace(re, `$1${cmd.text.trim()}`);
       });
     }
     setNewMessage(val);
   };
 
-  // [+] Dropdown pilihan template — sebelumnya cuma auto-replace kalau shortcut-nya
-  // diketik LENGKAP & PERSIS, nggak ada bantuan visual sama sekali buat nemuin/milih
-  // template yang tersedia (mirip "/" command di Slack). Sekarang muncul daftar begitu
-  // pesan diawali "/" dan belum ada spasi — bisa diklik langsung, atau terus diketik
-  // buat nyaring pilihannya.
-  const matchingCommands = (newMessage.startsWith('/') && !newMessage.includes(' '))
-    ? quickCommands.filter(cmd => cmd.shortcut.trim().toLowerCase().startsWith(newMessage.trim().toLowerCase()))
+  // Dropdown pilihan template "/" — muncul baik di awal pesan ("/void") maupun
+  // setelah teks lain ("halo customer /void"), memfilter otomatis token "/..." terakhir.
+  const trailingSlashMatch = newMessage.match(/(?:^|\s)(\/[^\s]*)$/);
+  const activeSlashToken = trailingSlashMatch ? trailingSlashMatch[1] : '';
+  const matchingCommands = activeSlashToken
+    ? quickCommands.filter(cmd => cmd.shortcut.trim().toLowerCase().startsWith(activeSlashToken.toLowerCase()))
     : [];
 
-  const handleSelectCommand = (cmd: any) => {
-    setNewMessage(cmd.text.trim() + ' ');
+  const handleSelectCommand = (cmd: { text: string }) => {
+    const replacement = cmd.text.trim() + ' ';
+    setNewMessage(prev => {
+      const match = prev.match(/(?:^|\s)(\/[^\s]*)$/);
+      if (!match) return replacement;
+      const startIdx = prev.length - match[1].length;
+      return prev.slice(0, startIdx) + replacement;
+    });
     messageInputRef.current?.focus();
   };
 
@@ -1673,8 +1689,7 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
                         <button aria-label="Lampirkan File, Gambar, atau Video" type="button" onClick={() => fileInputRef.current?.click()} className="w-12 h-12 rounded-full bg-gray-50 border border-gray-200 flex items-center justify-center text-gray-500 hover:bg-gray-100 hover:text-black transition shrink-0" title="Lampirkan File, Gambar, atau Video"><Paperclip size={18} /></button>
                         <input type="file" ref={fileInputRef} onChange={handleFileUpload} className="hidden" accept="image/*,video/*,.pdf,.doc,.docx" />
 
-                        {/* [+] Dropdown pilihan template chat — muncul begitu diketik "/" (belum
-                            ada spasi), klik salah satu langsung ngisi ke textarea. */}
+                        {/* Dropdown pilihan template chat — muncul saat mengetik "/" di awal maupun di tengah kalimat */}
                         {matchingCommands.length > 0 && (
                           <div className="absolute bottom-full left-14 right-0 mb-2 bg-white border border-gray-200 rounded-2xl shadow-xl overflow-hidden z-20 max-h-60 overflow-y-auto custom-scrollbar">
                             {matchingCommands.map(cmd => (
@@ -1697,6 +1712,11 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
                           value={newMessage}
                           onChange={handleMessageChange}
                           onKeyDown={(e) => {
+                            if (e.key === 'Tab' && matchingCommands.length > 0) {
+                              e.preventDefault();
+                              handleSelectCommand(matchingCommands[0]);
+                              return;
+                            }
                             if (e.key === 'Enter' && !e.shiftKey) {
                               e.preventDefault();
                               if(newMessage.trim()) handleSendMessage(e);

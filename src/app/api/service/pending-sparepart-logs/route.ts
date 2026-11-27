@@ -3,12 +3,12 @@ import { NextResponse } from 'next/server';
 import { dbAdmin, verifyAdminRequest } from '@/lib/firebaseAdmin';
 import {
   inferServiceCategory,
+  isSummaryIncludedTicket,
   isTicketPendingPart,
   toDateObj,
   type ServiceCategory,
   type ServiceTicketRecord,
 } from '@/lib/serviceSummaryMetrics';
-import { isCancelledTicket } from '@/lib/serviceBilling';
 
 const PRE_SERVICE_STATUSES = new Set(['Consultation', 'Awaiting Device']);
 
@@ -104,22 +104,12 @@ export async function GET(request: Request) {
 
     for (const d of snap.docs) {
       const t = { id: d.id, ...(d.data() || {}) } as ServiceTicketRecord;
-      if (t.mergedIntoTicketId) continue;
+      if (!isSummaryIncludedTicket(t)) continue;
       if (brandFilter !== 'All' && t.brand !== brandFilter) continue;
       if (categoryFilter !== 'ALL' && inferServiceCategory(t) !== categoryFilter) continue;
 
       const createdMk = toJakartaMonthKey(t.createdAt || t.updatedAt);
-      if (!createdMk || createdMk > targetMonthKey) continue;
-
-      const closedMk = toJakartaMonthKey(t.closedAt || t.cancelledAt);
-      const completedMk = toJakartaMonthKey(t.completedAt);
-      // Masuk cohort bulan target ATAU masih berjalan melewati awal bulan target
-      const inTargetCohort = createdMk === targetMonthKey;
-      const activeIntoMonth =
-        (!closedMk || closedMk >= targetMonthKey) &&
-        (!completedMk || completedMk >= targetMonthKey || !isCancelledTicket(t));
-
-      if (!inTargetCohort && !activeIntoMonth) continue;
+      if (createdMk !== targetMonthKey) continue;
       candidates.push({ ...t, _createdMk: createdMk });
     }
 
@@ -237,7 +227,7 @@ export async function GET(request: Request) {
             statusInMonth: inferredAtMonthEnd,
             hadSparepartInMonth,
             hadSparepartEver,
-            isPendingNow: isTicketPendingPart(t) || !!t.manualPendingPart,
+            isPendingNow: isTicketPendingPart(t),
             manualPendingPart: !!t.manualPendingPart,
             manualPendingPartNote: String(t.manualPendingPartNote || ''),
             sparepartLogSnippet: highlightLog?.text || '',
