@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { addDoc, collection, doc, getDoc, onSnapshot, query, runTransaction, serverTimestamp, where } from 'firebase/firestore';
-import { Ban, Bell, CheckCircle2, Clock, Inbox, Layers, Plus, Sparkles, Wrench } from 'lucide-react';
+import { Ban, Bell, Calendar, CheckCircle2, Clock, Inbox, Layers, Plus, Sparkles, Wrench, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { auth, db } from '@/lib/firebase';
 import {
@@ -13,6 +13,7 @@ import {
 } from '@/lib/serviceDeskHelpers';
 import ServiceDeskShell, { DeskQueueStepper, type DeskFolderGroup } from './ServiceDeskShell';
 import TicketWorkspace from './TicketWorkspace';
+import { formatDateFilterLabel, PRE_PHYSICAL_STATUSES, toLocalDateKey, type DateFilterSelection } from './TicketByDateModal';
 
 //eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyRecord = Record<string, any>;
@@ -23,11 +24,21 @@ interface TechWorkbenchProps {
   agent: AnyRecord | null;
   activeBrandFilter: string;
   onSwitchMode?: (mode: 'kanban' | 'list' | 'desk') => void;
+  dateFilter?: DateFilterSelection | null;
+  onOpenByDate?: () => void;
+  onClearDateFilter?: () => void;
 }
 
 type TechFolderId = 'MINE' | 'UNREAD' | 'READY_REPAIR' | 'IN_QUEUE' | 'WAITING' | 'VOID' | 'ALL';
 
-export default function TechWorkbench({ agent, activeBrandFilter, onSwitchMode }: TechWorkbenchProps) {
+export default function TechWorkbench({
+  agent,
+  activeBrandFilter,
+  onSwitchMode,
+  dateFilter = null,
+  onOpenByDate,
+  onClearDateFilter,
+}: TechWorkbenchProps) {
   const [tickets, setTickets] = useState<DeskTicket[]>([]);
   const [stores, setStores] = useState<DeskStore[]>([]);
   const [activeFolder, setActiveFolder] = useState<TechFolderId>('MINE');
@@ -104,9 +115,15 @@ export default function TechWorkbench({ agent, activeBrandFilter, onSwitchMode }
         return false;
       }
       if (activeBrandFilter !== 'All' && t.brand !== activeBrandFilter) return false;
+      if (dateFilter) {
+        if (!dateFilter.includePreService && PRE_PHYSICAL_STATUSES.has(String(t.status || ''))) return false;
+        const dayKey = toLocalDateKey(ticketTimestampMs(t.createdAt || t.updatedAt));
+        if (!dayKey) return false;
+        if (dateFilter.key.length === 7 ? !dayKey.startsWith(`${dateFilter.key}-`) : dayKey !== dateFilter.key) return false;
+      }
       return true;
     });
-  }, [tickets, activeBrandFilter]);
+  }, [tickets, activeBrandFilter, dateFilter]);
 
   const isReservedForOther = (t: DeskTicket) =>
     Boolean(t.requestTakeBy && t.requestTakeBy !== myIdentity && ['Pending', 'Approved'].includes(String(t.requestTakeStatus || '')));
@@ -464,32 +481,49 @@ export default function TechWorkbench({ agent, activeBrandFilter, onSwitchMode }
         </span>
       </div>
 
-      {onSwitchMode && (
-        <div className="flex bg-gray-100 p-0.5 rounded-xl border border-gray-200/70" role="group" aria-label="Mode tampilan teknisi">
+      <div className="flex items-center gap-2 flex-wrap">
+        {onOpenByDate && (
           <button
             type="button"
-            onClick={() => onSwitchMode('kanban')}
-            className="h-7 px-2.5 rounded-lg text-xs font-semibold text-gray-600 hover:text-black transition"
+            onClick={onOpenByDate}
+            className={`h-8 px-2.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition ${
+              dateFilter
+                ? 'border-black bg-black text-white shadow-2xs'
+                : 'border-gray-200 bg-white text-gray-700 hover:border-black'
+            }`}
+            title="Filter unit aktif berdasarkan tanggal / bulan"
           >
-            Papan
+            <Calendar size={13} className={dateFilter ? 'text-white/80' : 'text-gray-500'} />
+            <span>{dateFilter ? formatDateFilterLabel(dateFilter.key) : 'By Date'}</span>
           </button>
-          <button
-            type="button"
-            onClick={() => onSwitchMode('list')}
-            className="h-7 px-2.5 rounded-lg text-xs font-semibold text-gray-600 hover:text-black transition"
-          >
-            Tabel
-          </button>
-          <button
-            type="button"
-            aria-pressed="true"
-            className="h-7 px-2.5 rounded-lg text-xs font-bold bg-white text-black shadow-2xs flex items-center gap-1"
-          >
-            <Sparkles size={11} className="text-indigo-600" />
-            <span>Flow Baru</span>
-          </button>
-        </div>
-      )}
+        )}
+        {onSwitchMode && (
+          <div className="flex bg-gray-100 p-0.5 rounded-xl border border-gray-200/70" role="group" aria-label="Mode tampilan teknisi">
+            <button
+              type="button"
+              onClick={() => onSwitchMode('kanban')}
+              className="h-7 px-2.5 rounded-lg text-xs font-semibold text-gray-600 hover:text-black transition"
+            >
+              Papan
+            </button>
+            <button
+              type="button"
+              onClick={() => onSwitchMode('list')}
+              className="h-7 px-2.5 rounded-lg text-xs font-semibold text-gray-600 hover:text-black transition"
+            >
+              Tabel
+            </button>
+            <button
+              type="button"
+              aria-pressed="true"
+              className="h-7 px-2.5 rounded-lg text-xs font-bold bg-white text-black shadow-2xs flex items-center gap-1"
+            >
+              <Sparkles size={11} className="text-indigo-600" />
+              <span>Flow Baru</span>
+            </button>
+          </div>
+        )}
+      </div>
     </>
   );
 
@@ -507,10 +541,29 @@ export default function TechWorkbench({ agent, activeBrandFilter, onSwitchMode }
       searchQuery={searchQuery}
       onSearchChange={(q) => { setSearchQuery(q); setLimit(60); }}
       searchNotice={
-        searchQuery.trim() ? (
-          <p className="text-[11px] font-medium text-gray-500">
-            Hasil pencarian dari seluruh antrean lab aktif.
-          </p>
+        (searchQuery.trim() || dateFilter) ? (
+          <div className="space-y-1">
+            {dateFilter && (
+              <div className="flex items-center justify-between gap-2 px-2 py-1 rounded-md bg-black text-white text-[11px] font-medium">
+                <span className="truncate">Tanggal: {formatDateFilterLabel(dateFilter.key)}</span>
+                {onClearDateFilter && (
+                  <button
+                    type="button"
+                    onClick={onClearDateFilter}
+                    aria-label="Hapus filter tanggal"
+                    className="text-white/75 hover:text-white shrink-0"
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+            )}
+            {searchQuery.trim() && (
+              <p className="text-[11px] font-medium text-gray-500">
+                Hasil pencarian dari seluruh antrean lab aktif.
+              </p>
+            )}
+          </div>
         ) : undefined
       }
       items={queueItems}

@@ -10,6 +10,7 @@ import {
   isSummaryIncludedTicket,
   isTicketDone,
   isTicketPendingPart,
+  isTicketPendingQueue,
   isTicketWaitingApproval,
   toDateObj,
   type ServiceCategory,
@@ -54,6 +55,7 @@ interface PendingDetailItem {
   techStatus: string;
   adminStatus: string;
   pendingPart: string;
+  isPendingQueue: boolean;
   isWaitingApproval: boolean;
   reason: string;
   ageDays: number | null;
@@ -149,6 +151,7 @@ function buildLivePendingItems(
         techStatus: statusStr,
         adminStatus: String(t.costStatus || '-'),
         pendingPart: pendingPartLabel,
+        isPendingQueue: isTicketPendingQueue(t),
         isWaitingApproval: isTicketWaitingApproval(t),
         reason: String(t.manualPendingPartNote || t.technicianNote || t.techNotes || t.diagnosis || ''),
         ageDays: d ? Math.max(0, Math.floor((nowMs - d.getTime()) / 86_400_000)) : null,
@@ -542,11 +545,16 @@ export default function SummaryServiceView({
     });
 
     const activeMonths = monthlyInbounds.filter(v => v > 0).length;
+    const totalUnfinished = Math.max(
+      0,
+      Number(categoryFilter === 'ALL' && activeData.overallStats.totalInbound != null ? activeData.overallStats.totalInbound : totalInbound) - totalCompleted
+    );
     if (categoryFilter === 'ALL' && activeData.overallStats.totalInbound != null) {
       return {
         totalInbound: activeData.overallStats.totalInbound,
         totalCompleted,
         totalPending,
+        totalUnfinished,
         finishPct: totalInbound > 0 ? (totalCompleted / totalInbound) * 100 : null,
         avgPerMonth: activeData.overallStats.avgPerMonth,
         avgPer20Days: activeData.overallStats.avgPer20Days,
@@ -564,6 +572,7 @@ export default function SummaryServiceView({
       totalInbound,
       totalCompleted,
       totalPending,
+      totalUnfinished,
       finishPct,
       avgPerMonth,
       avgPer20Days,
@@ -587,13 +596,14 @@ export default function SummaryServiceView({
   const openPendingDrilldown = (
     monthIdx: number,
     monthLabel: string,
-    category: ServiceCategory | 'ALL'
+    category: ServiceCategory | 'ALL',
+    initialFilter: PendingFilterMode = 'all'
   ) => {
     setPendingModal({
       monthIdx,
       monthLabel,
       category,
-      filterMode: 'all',
+      filterMode: initialFilter,
       search: '',
     });
   };
@@ -740,7 +750,7 @@ export default function SummaryServiceView({
             {scopedStats.totalInbound != null ? scopedStats.totalInbound.toLocaleString('id-ID') : '-'}
           </p>
           <p className="text-[11px] text-gray-500 mt-1">
-            {categoryFilter === 'ALL' ? 'CE + PRO + BRV' : `Khusus kategori ${categoryFilter}`} · {scopedStats.totalCompleted.toLocaleString('id-ID')} selesai{scopedStats.totalPending > 0 ? ` · ${scopedStats.totalPending} pending` : ''}
+            {categoryFilter === 'ALL' ? 'CE + PRO + BRV' : `Khusus kategori ${categoryFilter}`} · {scopedStats.totalCompleted.toLocaleString('id-ID')} selesai{scopedStats.totalUnfinished > 0 ? ` · ${scopedStats.totalUnfinished} belum selesai` : ''}{scopedStats.totalPending > 0 ? ` · ${scopedStats.totalPending} antrean masuk` : ''}
           </p>
         </div>
 
@@ -928,11 +938,12 @@ export default function SummaryServiceView({
                                       openPendingDrilldown(
                                         mIdx,
                                         section.monthLabels[mIdx] || `Bulan ${mIdx + 1}`,
-                                        section.category
+                                        section.category,
+                                        'unassigned'
                                       )
                                     }
                                     className="inline-flex items-center justify-end gap-1 font-bold text-rose-700 hover:text-rose-900 underline decoration-rose-300 underline-offset-2 cursor-pointer"
-                                    title="Klik untuk lihat daftar tiket belum selesai"
+                                    title="Klik untuk lihat tiket antrean masuk (belum dipegang teknisi)"
                                   >
                                     {formatCell(val)}
                                   </button>
@@ -1114,7 +1125,7 @@ export default function SummaryServiceView({
           all: pendingModalItems.length,
           pending_part: pendingModalItems.filter(it => !!it.pendingPart || it.techStatus.toLowerCase().includes('part')).length,
           waiting_approval: pendingModalItems.filter(it => it.isWaitingApproval).length,
-          unassigned: pendingModalItems.filter(it => it.technician === 'Belum ditugaskan').length,
+          unassigned: pendingModalItems.filter(it => it.isPendingQueue).length,
         };
         const q = pendingModal.search.trim().toLowerCase();
         const filtered = pendingModalItems.filter(item => {
@@ -1128,7 +1139,7 @@ export default function SummaryServiceView({
           if (pendingModal.filterMode === 'waiting_approval' && !item.isWaitingApproval) {
             return false;
           }
-          if (pendingModal.filterMode === 'unassigned' && item.technician !== 'Belum ditugaskan') {
+          if (pendingModal.filterMode === 'unassigned' && !item.isPendingQueue) {
             return false;
           }
           if (!q) return true;
@@ -1177,7 +1188,7 @@ export default function SummaryServiceView({
                     { id: 'all' as const, label: 'Semua', count: counts.all },
                     { id: 'pending_part' as const, label: 'Pending Part', count: counts.pending_part },
                     { id: 'waiting_approval' as const, label: 'Waiting Approval', count: counts.waiting_approval },
-                    { id: 'unassigned' as const, label: 'Tanpa Teknisi', count: counts.unassigned },
+                    { id: 'unassigned' as const, label: 'Antrean Masuk (Pending Queue)', count: counts.unassigned },
                   ].map(f => (
                     <button
                       key={f.id}

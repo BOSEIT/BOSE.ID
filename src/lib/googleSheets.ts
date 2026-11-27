@@ -889,6 +889,7 @@ async function fetchBreville2026Stats(accessToken: string): Promise<Map<number, 
     let nonWarranty = 0;
     let voidCnt = 0;
     let completed = 0;
+    let pendingQueue = 0;
     let pendingSparepart = 0;
     let returnCnt = 0;
     const daysList: number[] = [];
@@ -947,6 +948,16 @@ async function fetchBreville2026Stats(accessToken: string): Promise<Map<number, 
         const key = firstWord === 'DUL' ? 'DUL' : firstWord;
         techCounts[key] = (techCounts[key] || 0) + 1;
       }
+
+      if (
+        !isDoneRow &&
+        !isVoidRow &&
+        adminStatusUpper !== 'CANCEL' &&
+        adminStatusUpper !== 'CANCELLED' &&
+        (!techName || techStatusUpper === 'IN QUEUE' || techStatusUpper.includes('ANTRE'))
+      ) {
+        pendingQueue++;
+      }
     }
 
     const avgDay = daysList.length > 0
@@ -965,7 +976,7 @@ async function fetchBreville2026Stats(accessToken: string): Promise<Map<number, 
       voidCnt,
       repairable: Math.max(0, nonWarranty - voidCnt),
       completed,
-      pendingQueue: Math.max(0, inbound - completed),
+      pendingQueue,
       pendingSparepart,
       returnCnt,
       avgDay,

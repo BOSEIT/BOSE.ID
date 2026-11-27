@@ -25,6 +25,8 @@ interface TicketByDateModalProps {
   tickets: ByDateTicket[];
   activeSelection: DateFilterSelection | null;
   onApplyDateFilter: (selection: DateFilterSelection | null) => void;
+  title?: string;
+  subtitle?: string;
 }
 
 const MONTH_NAMES = [
@@ -59,6 +61,8 @@ export default function TicketByDateModal({
   tickets,
   activeSelection,
   onApplyDateFilter,
+  title = 'Filter Tiket Berdasarkan Tanggal',
+  subtitle = 'Klik tanggal yang aktif untuk menampilkan tiket open-nya.',
 }: TicketByDateModalProps) {
   const today = useMemo(() => new Date(), []);
   const [includePreService, setIncludePreService] = useState(() => activeSelection?.includePreService ?? false);
@@ -163,10 +167,8 @@ export default function TicketByDateModal({
         {/* Header */}
         <div className="px-5 py-4 border-b border-black/10 flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-sm font-bold text-black">Filter Kanban Berdasarkan Tanggal</h2>
-            <p className="text-[11px] text-black/50 mt-0.5">
-              Klik tanggal yang aktif untuk menampilkan tiket open-nya di papan Kanban.
-            </p>
+            <h2 className="text-sm font-bold text-black">{title}</h2>
+            <p className="text-[11px] text-black/50 mt-0.5">{subtitle}</p>
           </div>
           <button
             type="button"

@@ -115,6 +115,15 @@ export function isTicketDone(t: ServiceTicketRecord): boolean {
   return !isCancelledTicket(t) && !!t?.status && FINISHED_STATUSES.includes(t.status);
 }
 
+/**
+ * Tiket yang masih berada di antrean masuk (In Queue) / belum dipegang teknisi.
+ */
+export function isTicketPendingQueue(t: Partial<ServiceTicketRecord>): boolean {
+  if (!t || isTicketDone(t as ServiceTicketRecord) || isCancelledTicket(t)) return false;
+  const status = String(t.status || '');
+  return status === 'In Queue' || (!t.agentEmail && status !== 'In Transit to Center');
+}
+
 export function isTicketVoid(t: ServiceTicketRecord): boolean {
   return !!(t?.voidCheck || t?.status === 'Void');
 }
@@ -285,7 +294,7 @@ export function buildSummaryFromTickets(tickets: ServiceTicketRecord[], year: nu
     const repairable = nonWarranty.map((nw, i) => Math.max(0, nw - voidArr[i]));
 
     const completed = countMonth(t => isTicketDone(t));
-    const pendingQueue = totalInbound.map((tot, i) => Math.max(0, tot - completed[i]));
+    const pendingQueue = countMonth(t => isTicketPendingQueue(t));
     const pendingSparepart = countMonth(t => !isTicketDone(t) && !isCancelledTicket(t) && isTicketPendingPart(t));
     const returnArr = countMonth(t => !!t.isRepeatEntry);
 

@@ -5,13 +5,14 @@ import { useState, useEffect, useRef, useMemo, useDeferredValue, useSyncExternal
 import { db, auth } from "@/lib/firebase";
 import { collection, query, onSnapshot, doc, updateDoc, serverTimestamp, addDoc, getDoc, increment, where, runTransaction } from 'firebase/firestore';
 import { listenWarm, spareparts as sparepartsRef, activeTickets } from '@/lib/firestoreSaver';
-import { Wrench, Package, ChevronRight, ChevronLeft, X, Search, Clock, CheckCircle2, Activity, LayoutList, Kanban, ShieldAlert, Flame, ArrowUp, ArrowDown, Pencil, Info, MessageSquare, Glasses, Send, AlertCircle, Bell, Sparkles, Ban } from 'lucide-react';
+import { Wrench, Package, ChevronRight, ChevronLeft, X, Search, Clock, CheckCircle2, Activity, LayoutList, Kanban, ShieldAlert, Flame, ArrowUp, ArrowDown, Pencil, Info, MessageSquare, Glasses, Send, AlertCircle, Bell, Sparkles, Ban, Calendar } from 'lucide-react';
 import TicketDrawer from './TicketDrawer';
 import type { TicketWorkspaceTab } from './TicketWorkspace';
 import ColumnGuideModal, { type ColumnGuide } from './ColumnGuideModal';
 import ProcessTicketModal from './ProcessTicketModal';
 import TechWorkbench from './TechWorkbench';
-import { createViewModeStore, type ServiceViewMode } from '@/lib/serviceDeskHelpers';
+import TicketByDateModal, { formatDateFilterLabel, PRE_PHYSICAL_STATUSES, toLocalDateKey, type DateFilterSelection } from './TicketByDateModal';
+import { createViewModeStore, ticketTimestampMs, type ServiceViewMode } from '@/lib/serviceDeskHelpers';
 
 const techViewModeStore = createViewModeStore('tech_ticket_view_mode_v1', 'tech-ticket-view-change', 'kanban');
 import { SparepartTagPicker } from './SparepartTagPicker';
@@ -99,6 +100,8 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
   const [submittingVerdict, setSubmittingVerdict] = useState(false);
   const [techOutcomeModal, setTechOutcomeModal] = useState<{ isOpen: boolean; ticket: any | null; mode: TechModalMode }>({ isOpen: false, ticket: null, mode: 'REPAIR' });
   const [focusFilter, setFocusFilter] = useState<'ALL' | 'NEEDS_ME' | 'APPROVED_READY'>('ALL');
+  const [byDateModalOpen, setByDateModalOpen] = useState(false);
+  const [dateFilter, setDateFilter] = useState<DateFilterSelection | null>(null);
   // Urutan kolom "Antrean Masuk" — true = terlama dulu (default, FIFO), false = terbaru dulu.
   const [queueSortAsc, setQueueSortAsc] = useState(true);
 
@@ -1039,10 +1042,24 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
     return col ? `${col.badge} ${col.border}` : 'bg-gray-100 text-gray-500 border-gray-200';
   };
 
-  const baseActiveTechTickets = useMemo(
-    () => tickets.filter(t => !['Consultation', 'Awaiting Device', 'In Transit to Center', 'Closed', 'Cancelled'].includes(t.status)),
-    [tickets]
+  const brandScopedTechTickets = useMemo(
+    () => tickets.filter(t => {
+      if (['Consultation', 'Awaiting Device', 'In Transit to Center', 'Closed', 'Cancelled'].includes(t.status)) return false;
+      if (activeBrandFilter !== 'All' && t.brand !== activeBrandFilter) return false;
+      return true;
+    }),
+    [tickets, activeBrandFilter]
   );
+
+  const baseActiveTechTickets = useMemo(() => {
+    if (!dateFilter) return brandScopedTechTickets;
+    return brandScopedTechTickets.filter(t => {
+      if (!dateFilter.includePreService && PRE_PHYSICAL_STATUSES.has(String(t.status || ''))) return false;
+      const dayKey = toLocalDateKey(ticketTimestampMs(t.createdAt || t.updatedAt));
+      if (!dayKey) return false;
+      return dateFilter.key.length === 7 ? dayKey.startsWith(`${dateFilter.key}-`) : dayKey === dateFilter.key;
+    });
+  }, [brandScopedTechTickets, dateFilter]);
 
   // Tiket teknisi lain tetap tampil (view-only) — focusFilter memudahkan melihat apa yang perlu ditangani sekarang.
   const filteredTickets = useMemo(() => {
@@ -1443,11 +1460,24 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
         onClose={() => setTechOutcomeModal({ isOpen: false, ticket: null, mode: 'REPAIR' })}
       />
 
+      <TicketByDateModal
+        isOpen={byDateModalOpen}
+        onClose={() => setByDateModalOpen(false)}
+        tickets={brandScopedTechTickets}
+        activeSelection={dateFilter}
+        onApplyDateFilter={setDateFilter}
+        title="Filter Workspace Teknisi Berdasarkan Tanggal"
+        subtitle="Klik tanggal yang aktif untuk memfilter unit aktif di papan/antrean teknisi."
+      />
+
       {viewMode === 'desk' ? (
         <TechWorkbench
           agent={agent}
           activeBrandFilter={activeBrandFilter}
           onSwitchMode={setViewMode}
+          dateFilter={dateFilter}
+          onOpenByDate={() => setByDateModalOpen(true)}
+          onClearDateFilter={() => setDateFilter(null)}
         />
       ) : (
         <>
@@ -1456,9 +1486,15 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
         value={searchQuery}
         onChange={setSearchQuery}
         placeholder="Cari ID, invoice, nama, unit..."
-        activeFilters={0}
+        activeFilters={dateFilter ? 1 : 0}
         onOpenFilters={() => setMobileFiltersOpen(true)}
       >
+        <MobileChip
+          icon={<Calendar size={15} />}
+          label={dateFilter ? formatDateFilterLabel(dateFilter.key) : 'By Date'}
+          tone={dateFilter ? 'active' : 'default'}
+          onClick={() => setByDateModalOpen(true)}
+        />
         {(() => {
           const unreadCount = tickets.filter(t => (t.unreadAdmin || t.waitingReply || t.lastMessageSender === 'customer') && !['Consultation', 'Awaiting Device', 'In Transit to Center', 'Closed', 'Cancelled'].includes(t.status)).length;
           return unreadCount > 0 ? <MobileChip label="Chat perlu respon" count={unreadCount} tone={onlyUnreadFilter ? 'active' : 'alert'} onClick={() => setOnlyUnreadFilter(v => !v)} /> : null;
@@ -1542,6 +1578,21 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
             </button>
           </div>
 
+          {/* BY DATE — Pop-up Kalender Filter Workspace Teknisi */}
+          <button
+            type="button"
+            onClick={() => setByDateModalOpen(true)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border shrink-0 ${
+              dateFilter
+                ? 'bg-black text-white border-black shadow-xs'
+                : 'bg-white text-gray-700 border-gray-200 hover:border-black'
+            }`}
+            title="Pilih tanggal / bulan unit aktif untuk difilter"
+          >
+            <Calendar size={14} className={dateFilter ? 'text-white/80' : 'text-gray-500'} />
+            <span>{dateFilter ? formatDateFilterLabel(dateFilter.key) : 'By Date'}</span>
+          </button>
+
           {/* [+] Mode Nyaman / Mata Minus toggle */}
           {viewMode === 'kanban' && (
             <button
@@ -1608,14 +1659,27 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
           </div>
         )}
 
-        <div className="max-md:hidden relative w-full xl:w-72 shrink-0">
-          <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
-          <EnterSearchInput 
-            placeholder="Cari ID / Inv / Nama / Unit ↵" 
-            value={searchQuery}
-            onSearch={(term) => setSearchQuery(term)}
-            className="w-full pl-9 pr-4 py-2 bg-white border border-gray-200 rounded-xl text-xs font-semibold focus:outline-none focus:border-black transition"
-          />
+        <div className="max-md:hidden flex items-center gap-2 w-full xl:w-auto justify-end shrink-0">
+          {dateFilter && (
+            <button
+              type="button"
+              onClick={() => setDateFilter(null)}
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl bg-black text-white text-xs font-semibold hover:bg-black/85 transition shrink-0"
+              title="Hapus filter tanggal"
+            >
+              <span>Tanggal: {formatDateFilterLabel(dateFilter.key)}</span>
+              <X size={12} />
+            </button>
+          )}
+          <div className="relative w-full xl:w-72 shrink-0">
+            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
+            <EnterSearchInput 
+              placeholder="Cari ID / Inv / Nama / Unit ↵" 
+              value={searchQuery}
+              onSearch={(term) => setSearchQuery(term)}
+              className="w-full pl-9 pr-4 py-2 bg-white border border-gray-200 rounded-xl text-xs font-semibold focus:outline-none focus:border-black transition"
+            />
+          </div>
         </div>
       </div>
 
