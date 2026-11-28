@@ -315,6 +315,28 @@ export async function POST(request: Request) {
           Terima kasih atas koordinasi pengiriman unit dari cabang. Rekan cabang dapat terus memantau pergerakan tiket ini melalui Admin Portal Service Center.
         </p>
       `;
+    } else if (notificationType === 'ARRIVED_AT_STORE') {
+      const trackUrl = `${siteUrl}${trackPath}${trackPath === '/service' ? '?tab=TRACK' : ''}${pin ? `${trackPath === '/service' ? '&' : '?'}pin=${pin}` : ''}`;
+      const arrivedStore = storeName || 'Toko Cabang';
+      subject = `Unit Anda Telah Tiba di ${arrivedStore} & Siap Diambil — #${shortTicketId}`;
+      accentColor = '#059669';
+      headlineHtml = 'Unit Tiba di Toko · Siap Diambil';
+      bodyHtml = `
+        <p style="font-size:14px;color:#555;line-height:1.7;">
+          Hai <strong>${displayName}</strong>,<br/>
+          Perangkat <strong>${displayProduct}</strong> Anda telah tiba di <strong>${escapeHtml(arrivedStore)}</strong> dan sudah siap untuk diambil.
+        </p>
+        <div style="background:#f0fdf4;padding:24px;border-radius:8px;margin:24px 0;border-left:4px solid ${accentColor};">
+          <p style="margin:0 0 6px;font-size:10px;color:#888;text-transform:uppercase;letter-spacing:1px;">Nomor Tiket</p>
+          <p style="margin:0 0 14px;font-size:18px;font-weight:900;font-family:monospace;letter-spacing:2px;color:#131317;">#${shortTicketId}</p>
+          <p style="margin:0 0 6px;font-size:10px;color:#888;text-transform:uppercase;letter-spacing:1px;">Lokasi Pengambilan</p>
+          <p style="margin:0;font-size:13px;font-weight:bold;color:${accentColor};">${escapeHtml(arrivedStore)}</p>
+        </div>
+        ${policyHtml}
+        <div style="margin:28px 0;text-align:center;">
+          <a href="${trackUrl}" style="background:${accentColor};color:#ffffff;padding:14px 32px;text-decoration:none;font-weight:bold;font-size:11px;text-transform:uppercase;letter-spacing:2px;border-radius:4px;display:inline-block;">Lihat Tiket Saya</a>
+        </div>
+      `;
     } else {
       // Generic STATUS_UPDATE — covers all other drag-and-drop status changes
       subject = `Update Status Tiket Service — #${shortTicketId}`;

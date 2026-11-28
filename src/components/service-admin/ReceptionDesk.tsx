@@ -29,6 +29,7 @@ import {
 } from '@/lib/servicePresets';
 import { resolveReadyTargetForTicket } from '@/lib/techOutcome';
 import { triggerTicketWa } from '@/lib/ticketWaClient';
+import { isDokuClientEnabled } from '@/lib/dokuConfig';
 import ServiceProductAutocomplete from '@/components/ServiceProductAutocomplete';
 import SmartPresetInput from './SmartPresetInput';
 import BatchArrivalModal from './BatchArrivalModal';
@@ -220,7 +221,8 @@ export default function ReceptionDesk({
     storeName: string;
   } | null>(null);
 
-  // Verifikasi Keluar Barang
+  // Verifikasi Keluar Barang & Filter Beranda
+  const [homeListFilter, setHomeListFilter] = useState<'ready' | 'otw_store'>('ready');
   const [selectedExitTicket, setSelectedExitTicket] = useState<ReceptionTicket | null>(null);
   const [exitResult, setExitResult] = useState<{
     ticket: ReceptionTicket;
@@ -232,6 +234,10 @@ export default function ReceptionDesk({
   const [exitMethod, setExitMethod] = useState<'CUSTOMER' | 'SHIP_STORE' | 'SHIP_CUSTOMER' | 'ARRIVED_STORE'>('CUSTOMER');
   const [destinationStoreId, setDestinationStoreId] = useState('');
   const [handoverPaymentNote, setHandoverPaymentNote] = useState<'NONE' | 'CASH' | 'TRANSFER'>('NONE');
+  const [paymentProofUrl, setPaymentProofUrl] = useState('');
+  const [uploadingPaymentProof, setUploadingPaymentProof] = useState(false);
+  const [dokuQrUrl, setDokuQrUrl] = useState('');
+  const [creatingDoku, setCreatingDoku] = useState(false);
   const [courierInput, setCourierInput] = useState('');
   const [resiInput, setResiInput] = useState('');
   const [submittingExit, setSubmittingExit] = useState(false);
@@ -239,6 +245,7 @@ export default function ReceptionDesk({
   const [cancellingCheckInId, setCancellingCheckInId] = useState<string | null>(null);
 
   const proofInputRef = useRef<HTMLInputElement>(null);
+  const paymentProofInputRef = useRef<HTMLInputElement>(null);
 
   const actorName = String(agent?.name || agent?.email?.split('@')[0] || 'Resepsionis');
   const firstName = actorName.split(/\s+/)[0] || actorName;
@@ -867,11 +874,29 @@ export default function ReceptionDesk({
     [tickets]
   );
 
+  const readyNonShippedList = useMemo(
+    () => readyToExitList.filter((t) => t.status !== 'Shipped to Store'),
+    [readyToExitList]
+  );
+
+  const otwToMyStoreList = useMemo(() => {
+    const allOtw = readyToExitList.filter((t) => t.status === 'Shipped to Store');
+    const activeStoreId = currentStoreObj?.id || agent?.storeId || '';
+    if (activeStoreId && !currentStoreObj?.isServiceCenter) {
+      return allOtw.filter(
+        (t) => t.destinationStoreId === activeStoreId || t.location === activeStoreId
+      );
+    }
+    return allOtw;
+  }, [readyToExitList, currentStoreObj, agent?.storeId]);
+
   const openExitVerification = useCallback(
     (ticket: ReceptionTicket) => {
       setExitResult(null);
       setSelectedExitTicket(ticket);
       setPhysicalChecked(false);
+      setPaymentProofUrl('');
+      setDokuQrUrl('');
       const { fromBranch } = resolveReadyTargetForTicket(ticket, stores);
       const branchStores = stores.filter((s) => !s.isServiceCenter);
       const preferredStore =
@@ -895,6 +920,48 @@ export default function ReceptionDesk({
     },
     [stores]
   );
+
+  const handleUploadPaymentProof = async (file: File) => {
+    if (!selectedExitTicket) return;
+    setUploadingPaymentProof(true);
+    try {
+      const ref = storageRef(storage, `payment_proofs/${selectedExitTicket.id}_${Date.now()}_${file.name}`);
+      await uploadBytes(ref, file);
+      const url = await getDownloadURL(ref);
+      setPaymentProofUrl(url);
+      toast.success('Foto bukti bayar tersimpan.');
+    } catch {
+      toast.error('Gagal mengupload bukti bayar.');
+    } finally {
+      setUploadingPaymentProof(false);
+    }
+  };
+
+  const handleCreateDokuQr = async () => {
+    if (!selectedExitTicket) return;
+    setCreatingDoku(true);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      const res = await fetch('/api/service/doku/checkout', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ ticketId: selectedExitTicket.id, mode: 'store_pos' }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal membuat link QR DOKU.');
+      if (data.url) {
+        setDokuQrUrl(String(data.url));
+        toast.success('QR pembayaran DOKU siap.');
+      }
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Gagal membuat pembayaran DOKU.');
+    } finally {
+      setCreatingDoku(false);
+    }
+  };
 
   const handleSendFollowUp = async (ticket: ReceptionTicket) => {
     setSendingFollowUpId(ticket.id);
@@ -970,6 +1037,7 @@ export default function ReceptionDesk({
           patch.paymentMethod = handoverPaymentNote;
           patch.paymentConfirmedBy = actorName;
           patch.paymentConfirmedAt = serverTimestamp();
+          if (paymentProofUrl) patch.paymentProofUrl = paymentProofUrl;
         }
       }
       if (nextStatus === 'Shipped to Store') {
@@ -979,8 +1047,6 @@ export default function ReceptionDesk({
           patch.destinationStoreName = destStoreObj?.name || destinationStoreId;
           patch.location = destinationStoreId;
         }
-        if (courierInput) patch.shippingCourier = courierInput.trim();
-        if (resiInput) patch.shippingResi = resiInput.trim();
       }
       if (nextStatus === 'Arrived at Store') {
         const arrivedStoreId = originStoreId || String(selectedExitTicket.location || '');
@@ -1001,16 +1067,50 @@ export default function ReceptionDesk({
       await updateDoc(doc(db, 'tickets', selectedExitTicket.id), patch);
       const payText =
         nextStatus === 'Closed' && handoverPaymentNote !== 'NONE'
-          ? ` (Pembayaran ${handoverPaymentNote} dicatat di meja)`
+          ? ` (Pembayaran ${handoverPaymentNote} dicatat)`
           : '';
       const destText =
         nextStatus === 'Shipped to Store' && destinationStoreId
           ? ` → Tujuan: ${destStoreObj?.name || destinationStoreId}`
           : '';
       await addDoc(collection(db, `tickets/${selectedExitTicket.id}/logs`), {
-        text: `Verifikasi Keluar Barang disahkan oleh ${actorName} → ${nextStatus}${destText}${resiInput ? ` (Resi: ${resiInput.trim()})` : ''}${payText}.`,
+        text: `Verifikasi Keluar Barang oleh ${actorName} → ${nextStatus}${destText}${resiInput ? ` (Resi: ${resiInput.trim()})` : ''}${payText}.`,
         createdAt: serverTimestamp(),
       });
+
+      if (nextStatus === 'Arrived at Store') {
+        const arrivedStoreName =
+          stores.find((s) => s.id === (originStoreId || selectedExitTicket.location))?.name ||
+          String(selectedExitTicket.destinationStoreName || selectedExitTicket.location || 'Toko Cabang');
+        const custEmail = String(selectedExitTicket.userEmail || '').trim();
+        if (custEmail.includes('@') && !custEmail.endsWith('.local')) {
+          const token = await auth.currentUser?.getIdToken().catch(() => '');
+          fetch('/api/send-service-email', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({
+              ticketId: selectedExitTicket.id,
+              email: custEmail,
+              action: 'ARRIVED_AT_STORE',
+              customerName: selectedExitTicket.userName || selectedExitTicket.guestName,
+              productName: selectedExitTicket.productName,
+              brand: selectedExitTicket.brand,
+              storeName: arrivedStoreName,
+              pin: selectedExitTicket.trackingPin,
+            }),
+          }).catch(() => {});
+        }
+        if (selectedExitTicket.phone) {
+          triggerTicketWa({
+            event: 'TICKET_FINISHED',
+            ticketId: selectedExitTicket.id,
+            targetStatus: 'Arrived at Store',
+          }).catch(() => {});
+        }
+      }
 
       toast.success(`Status unit diperbarui (${nextStatus})!`, { id: toastId });
       setExitResult({
@@ -1404,44 +1504,95 @@ export default function ReceptionDesk({
                   )}
                 </button>
 
-                {/* UNIT SIAP KELUAR TERBARU (5 UNIT DI BERANDA DESKTOP & HP — SELEBIHNYA KETIK ATAU SCAN) */}
-                {readyToExitList.length > 0 && (
-                  <section className="space-y-3">
-                    <div className="flex items-center justify-between px-1">
-                      <p className="text-xs font-bold text-gray-500">
-                        Siap Keluar Terbaru ({readyToExitList.length})
-                      </p>
-                      <span className="text-[11px] text-gray-400">
-                        Menampilkan 5 teratas · ketik atau scan di atas untuk lainnya
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                      {readyToExitList.slice(0, 5).map((t) => (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => openExitVerification(t)}
-                          className="text-left bg-white rounded-2xl border border-black/8 hover:border-black p-4 transition flex items-center justify-between gap-3"
-                        >
-                          <div className="min-w-0 space-y-0.5">
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono text-xs font-bold text-gray-500">{t.id}</span>
-                              <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold">
-                                {t.status}
+                {/* UNIT SIAP KELUAR & KIRIM KE TOKO (DENGAN FILTER) */}
+                {(readyNonShippedList.length > 0 || otwToMyStoreList.length > 0) && (() => {
+                  const activeHomeList = homeListFilter === 'otw_store' ? otwToMyStoreList : readyNonShippedList;
+                  return (
+                    <section className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                        <div className="inline-flex rounded-xl bg-white border border-black/8 p-1 gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setHomeListFilter('ready')}
+                            className={`h-8 px-3 rounded-lg text-xs font-bold transition ${
+                              homeListFilter === 'ready'
+                                ? 'bg-[#111113] text-white'
+                                : 'text-gray-600 hover:text-black'
+                            }`}
+                          >
+                            Siap Keluar ({readyNonShippedList.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setHomeListFilter('otw_store')}
+                            className={`h-8 px-3 rounded-lg text-xs font-bold transition inline-flex items-center gap-1.5 ${
+                              homeListFilter === 'otw_store'
+                                ? 'bg-[#111113] text-white'
+                                : 'text-gray-600 hover:text-black'
+                            }`}
+                          >
+                            <span>OTW {!currentStoreObj?.isServiceCenter ? 'ke Toko Saya' : 'ke Toko'}</span>
+                            {otwToMyStoreList.length > 0 && (
+                              <span
+                                className={`px-1.5 rounded-full text-[10px] font-black ${
+                                  homeListFilter === 'otw_store'
+                                    ? 'bg-white text-black'
+                                    : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                {otwToMyStoreList.length}
                               </span>
-                            </div>
-                            <p className="text-sm font-bold text-[#111113] truncate">{t.productName || '-'}</p>
-                            <p className="text-xs text-gray-500 truncate">
-                              {t.userName || t.guestName || 'Tamu'} · {t.kelengkapan || '-'}
-                            </p>
-                          </div>
-                          <ArrowRight size={16} className="text-gray-300 shrink-0" />
-                        </button>
-                      ))}
-                    </div>
-                  </section>
-                )}
+                            )}
+                          </button>
+                        </div>
+
+                        <span className="text-[11px] text-gray-400">
+                          {activeHomeList.length > 5 ? '5 teratas · ketik/scan untuk lainnya' : `${activeHomeList.length} unit`}
+                        </span>
+                      </div>
+
+                      {activeHomeList.length === 0 ? (
+                        <div className="bg-white rounded-2xl border border-black/8 p-6 text-center text-xs text-gray-400">
+                          {homeListFilter === 'otw_store'
+                            ? 'Tidak ada unit yang sedang OTW ke toko.'
+                            : 'Belum ada unit siap keluar.'}
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                          {activeHomeList.slice(0, 5).map((t) => (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => openExitVerification(t)}
+                              className="text-left bg-white rounded-2xl border border-black/8 hover:border-black p-4 transition flex items-center justify-between gap-3"
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-mono text-xs font-bold text-gray-500">{t.id}</span>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                      t.status === 'Shipped to Store'
+                                        ? 'bg-amber-50 text-amber-800'
+                                        : 'bg-emerald-50 text-emerald-700'
+                                    }`}
+                                  >
+                                    {t.status}
+                                  </span>
+                                </div>
+                                <p className="text-sm font-bold text-[#111113] truncate">{t.productName || '-'}</p>
+                                <p className="text-xs text-gray-500 truncate">
+                                  {t.userName || t.guestName || 'Tamu'}
+                                  {t.destinationStoreName ? ` · ${t.destinationStoreName}` : ''}
+                                </p>
+                              </div>
+                              <ArrowRight size={16} className="text-gray-300 shrink-0" />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })()}
               </>
             )}
           </div>
@@ -2060,52 +2211,46 @@ export default function ReceptionDesk({
                 </div>
 
                 {BLOCKED_EXIT_STATUSES.has(selectedExitTicket.status) ? (
-                  <div className="rounded-2xl bg-rose-50 border border-rose-200 p-5 space-y-3">
-                    <div className="flex items-start gap-3">
-                      <AlertTriangle size={20} className="text-rose-600 shrink-0 mt-0.5" />
-                      <div className="space-y-1 text-sm text-rose-900">
-                        <p className="font-bold text-rose-700">Ditahan — Status di Aplikasi Belum Selesai</p>
-                        <p className="text-xs leading-relaxed">
-                          Status saat ini masih <strong>{selectedExitTicket.status}</strong>
-                          {selectedExitTicket.agentName ? ` (Teknisi: ${selectedExitTicket.agentName})` : ''}. Kirim pengingat agar teknisi atau After Sales segera menyelesaikan alur tiketnya.
-                        </p>
-                      </div>
+                  <div className="rounded-2xl bg-rose-50 border border-rose-200 p-4 space-y-3">
+                    <div className="flex items-center gap-2.5 text-sm text-rose-800">
+                      <AlertTriangle size={18} className="text-rose-600 shrink-0" />
+                      <p className="font-bold">
+                        Ditahan · Status {selectedExitTicket.status}
+                        {selectedExitTicket.agentName ? ` (${selectedExitTicket.agentName})` : ''}
+                      </p>
                     </div>
-                    <div className="flex flex-wrap gap-2 pl-8">
-                      <button
-                        type="button"
-                        disabled={sendingFollowUpId === selectedExitTicket.id}
-                        onClick={() => void handleSendFollowUp(selectedExitTicket)}
-                        className="h-10 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition disabled:opacity-50"
-                      >
-                        {sendingFollowUpId === selectedExitTicket.id ? (
-                          <Loader2 size={14} className="animate-spin" />
-                        ) : (
-                          <BellRing size={14} />
-                        )}
-                        <span>Follow-Up Teknisi &amp; After Sales Sekarang</span>
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      disabled={sendingFollowUpId === selectedExitTicket.id}
+                      onClick={() => void handleSendFollowUp(selectedExitTicket)}
+                      className="h-10 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition disabled:opacity-50"
+                    >
+                      {sendingFollowUpId === selectedExitTicket.id ? (
+                        <Loader2 size={14} className="animate-spin" />
+                      ) : (
+                        <BellRing size={14} />
+                      )}
+                      <span>Follow-Up Teknisi &amp; After Sales</span>
+                    </button>
                   </div>
                 ) : (
-                  <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-5 flex items-start gap-3">
-                    <CheckCircle2 size={20} className="text-emerald-600 shrink-0 mt-0.5" />
-                    <div className="text-sm text-emerald-900">
-                      <p className="font-bold text-emerald-800">Status Sistem Siap Keluar ({selectedExitTicket.status})</p>
-                      <p className="text-xs mt-0.5">Periksa kelengkapan fisik di bawah sebelum menyerahkan unit.</p>
-                    </div>
+                  <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-4 py-3 flex items-center gap-2.5">
+                    <CheckCircle2 size={18} className="text-emerald-600 shrink-0" />
+                    <p className="text-sm font-bold text-emerald-800">
+                      Siap Keluar ({selectedExitTicket.status})
+                    </p>
                   </div>
                 )}
 
-                <div className="rounded-2xl bg-[#F8F8FA] border border-black/8 p-5 space-y-3">
+                <div className="rounded-2xl bg-[#F8F8FA] border border-black/8 p-4 space-y-3">
                   <div>
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400">Kelengkapan &amp; Catatan Masuk</p>
-                    <p className="text-base font-bold text-[#111113] mt-1">{selectedExitTicket.kelengkapan || 'Tidak tercatat'}</p>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400">Kelengkapan</p>
+                    <p className="text-base font-bold text-[#111113] mt-0.5">{selectedExitTicket.kelengkapan || 'Unit Only'}</p>
                     {selectedExitTicket.physicalNotes && (
-                      <p className="text-xs text-gray-600 mt-1">Catatan fisik: {selectedExitTicket.physicalNotes}</p>
+                      <p className="text-xs text-gray-600 mt-1">{selectedExitTicket.physicalNotes}</p>
                     )}
                   </div>
-                  <label className="flex items-center gap-3 pt-3 border-t border-black/8 cursor-pointer select-none">
+                  <label className="flex items-center gap-2.5 pt-2.5 border-t border-black/8 cursor-pointer select-none">
                     <input
                       type="checkbox"
                       checked={physicalChecked}
@@ -2113,7 +2258,7 @@ export default function ReceptionDesk({
                       className="accent-black w-4 h-4 shrink-0"
                     />
                     <span className="text-xs sm:text-sm font-bold text-[#111113]">
-                      Fisik unit, SN, dan seluruh kelengkapan sudah dicocokkan sebelum keluar
+                      Fisik &amp; kelengkapan cocok
                     </span>
                   </label>
                 </div>
@@ -2121,15 +2266,15 @@ export default function ReceptionDesk({
                 {!BLOCKED_EXIT_STATUSES.has(selectedExitTicket.status) && (
                   <div className="space-y-4">
                     <div>
-                      <p className="text-xs font-bold text-gray-700 mb-2">Tujuan Barang Keluar</p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <p className="text-xs font-bold text-gray-700 mb-2">Tujuan</p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {[
-                          { id: 'CUSTOMER' as const, label: 'Serahkan ke Tamu (Closed)' },
+                          { id: 'CUSTOMER' as const, label: 'Ke Tamu (Closed)' },
                           ...(selectedExitTicket.status === 'Shipped to Store'
-                            ? [{ id: 'ARRIVED_STORE' as const, label: 'Tiba di Toko · Siap Diambil Tamu' }]
+                            ? [{ id: 'ARRIVED_STORE' as const, label: 'Tiba di Toko · Kabari Tamu' }]
                             : []),
-                          { id: 'SHIP_STORE' as const, label: 'Kirim / Drop ke Toko Cabang' },
-                          { id: 'SHIP_CUSTOMER' as const, label: 'Kirim Kurir ke Tamu' },
+                          { id: 'SHIP_STORE' as const, label: 'Kirim ke Toko (Driver)' },
+                          { id: 'SHIP_CUSTOMER' as const, label: 'Kurir ke Tamu' },
                         ].map((opt) => (
                           <button
                             key={opt.id}
@@ -2147,84 +2292,138 @@ export default function ReceptionDesk({
                       </div>
                     </div>
 
+                    {/* 2 JALUR PEMBAYARAN (DOKU QR VS MANUAL + BUKTI BAYAR) */}
                     {exitMethod === 'CUSTOMER' &&
                       (() => {
                         const bill = Number(
                           selectedExitTicket.totalCost || selectedExitTicket.repairCost || selectedExitTicket.cancelFee || 0
                         );
                         if (bill <= 0 && !selectedExitTicket.paymentConfirmed) return null;
+                        const dokuOn = isDokuClientEnabled();
                         return (
-                          <div className="rounded-2xl bg-amber-50/70 border border-amber-200 p-4 space-y-2.5">
+                          <div className="rounded-2xl bg-amber-50/70 border border-amber-200 p-4 space-y-3">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-bold text-amber-900">Info Tagihan Serah Terima</span>
+                              <span className="text-xs font-bold text-amber-900">Pembayaran</span>
                               <span className="text-base font-bold text-[#111113]">
-                                {bill > 0 ? `Rp ${Math.round(bill).toLocaleString('id-ID')}` : 'Gratis / Garansi'}
+                                {bill > 0 ? `Rp ${Math.round(bill).toLocaleString('id-ID')}` : 'Gratis'}
                               </span>
                             </div>
+
                             {selectedExitTicket.paymentConfirmed ? (
-                              <p className="text-xs font-bold text-emerald-700">✓ Status pembayaran tercatat: LUNAS</p>
-                            ) : (
-                              <div className="flex flex-wrap gap-2">
-                                {[
-                                  { id: 'CASH' as const, label: 'Tamu Bayar Cash' },
-                                  { id: 'TRANSFER' as const, label: 'Tamu Transfer' },
-                                  { id: 'NONE' as const, label: 'Tanpa Catat Pembayaran' },
-                                ].map((pOpt) => (
+                              <p className="text-xs font-bold text-emerald-700">✓ Sudah Lunas</p>
+                            ) : dokuOn ? (
+                              <div className="space-y-3">
+                                {dokuQrUrl ? (
+                                  <div className="bg-white rounded-2xl p-4 text-center space-y-2 border border-black/10">
+                                    <div className="inline-block p-2 bg-white">
+                                      <QRCodeSVG value={dokuQrUrl} size={170} level="M" />
+                                    </div>
+                                    <p className="text-[11px] font-bold text-gray-600">Scan QR DOKU di atas</p>
+                                  </div>
+                                ) : (
                                   <button
-                                    key={pOpt.id}
                                     type="button"
-                                    onClick={() => setHandoverPaymentNote(pOpt.id)}
-                                    className={`px-3 py-1.5 rounded-full text-xs font-bold border transition ${
-                                      handoverPaymentNote === pOpt.id
-                                        ? 'bg-[#111113] text-white border-[#111113]'
-                                        : 'bg-white text-gray-700 border-amber-200'
-                                    }`}
+                                    disabled={creatingDoku}
+                                    onClick={() => void handleCreateDokuQr()}
+                                    className="w-full h-10 rounded-xl bg-[#111113] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
                                   >
-                                    {pOpt.label}
+                                    {creatingDoku ? <Loader2 size={14} className="animate-spin" /> : <QrCode size={14} />}
+                                    <span>Tampilkan QR Bayar DOKU</span>
                                   </button>
-                                ))}
+                                )}
+                              </div>
+                            ) : (
+                              <div className="space-y-2.5">
+                                <div className="flex flex-wrap gap-2">
+                                  {[
+                                    { id: 'NONE' as const, label: 'Belum Bayar' },
+                                    { id: 'CASH' as const, label: 'Sudah · Cash' },
+                                    { id: 'TRANSFER' as const, label: 'Sudah · Transfer' },
+                                  ].map((pOpt) => (
+                                    <button
+                                      key={pOpt.id}
+                                      type="button"
+                                      onClick={() => setHandoverPaymentNote(pOpt.id)}
+                                      className={`px-3 py-1.5 rounded-full text-xs font-bold border transition ${
+                                        handoverPaymentNote === pOpt.id
+                                          ? 'bg-[#111113] text-white border-[#111113]'
+                                          : 'bg-white text-gray-700 border-amber-200'
+                                      }`}
+                                    >
+                                      {pOpt.label}
+                                    </button>
+                                  ))}
+                                </div>
+
+                                {(handoverPaymentNote === 'CASH' || handoverPaymentNote === 'TRANSFER') && (
+                                  <div>
+                                    <input
+                                      ref={paymentProofInputRef}
+                                      type="file"
+                                      accept="image/*,.pdf"
+                                      className="hidden"
+                                      onChange={(e) => {
+                                        if (e.target.files?.[0]) void handleUploadPaymentProof(e.target.files[0]);
+                                      }}
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={uploadingPaymentProof}
+                                      onClick={() => paymentProofInputRef.current?.click()}
+                                      className="w-full h-10 px-3 rounded-xl bg-white border border-dashed border-amber-400 hover:border-black text-xs font-bold text-[#111113] inline-flex items-center justify-center gap-1.5"
+                                    >
+                                      <Upload size={14} />
+                                      <span>
+                                        {uploadingPaymentProof
+                                          ? 'Mengupload...'
+                                          : paymentProofUrl
+                                          ? '✓ Foto Bukti Bayar Tersimpan'
+                                          : 'Upload Foto Bukti Bayar'}
+                                      </span>
+                                    </button>
+                                  </div>
+                                )}
                               </div>
                             )}
                           </div>
                         );
                       })()}
 
-                    {(exitMethod === 'SHIP_STORE' || exitMethod === 'SHIP_CUSTOMER') && (
-                      <div className="space-y-3">
-                        {exitMethod === 'SHIP_STORE' && (
-                          <div>
-                            <label className="text-xs font-bold text-gray-700 mb-1.5 block">Toko Cabang Tujuan</label>
-                            <select
-                              value={destinationStoreId}
-                              onChange={(e) => setDestinationStoreId(e.target.value)}
-                              className="w-full h-11 px-3.5 rounded-2xl border border-black/12 bg-white text-sm font-semibold outline-none focus:border-black"
-                            >
-                              {stores
-                                .filter((s) => !s.isServiceCenter)
-                                .map((s) => (
-                                  <option key={s.id} value={s.id}>
-                                    {s.name || s.id}
-                                  </option>
-                                ))}
-                            </select>
-                          </div>
-                        )}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <input
-                            type="text"
-                            value={courierInput}
-                            onChange={(e) => setCourierInput(e.target.value)}
-                            placeholder="Nama Kurir / Ekspedisi (opsional)"
-                            className="h-11 px-3.5 rounded-2xl border border-black/12 text-sm font-medium outline-none focus:border-black"
-                          />
-                          <input
-                            type="text"
-                            value={resiInput}
-                            onChange={(e) => setResiInput(e.target.value)}
-                            placeholder="Nomor Resi / Keterangan (opsional)"
-                            className="h-11 px-3.5 rounded-2xl border border-black/12 text-sm font-mono font-bold outline-none focus:border-black"
-                          />
-                        </div>
+                    {exitMethod === 'SHIP_STORE' && (
+                      <div>
+                        <label className="text-xs font-bold text-gray-700 mb-1.5 block">Toko Cabang Tujuan</label>
+                        <select
+                          value={destinationStoreId}
+                          onChange={(e) => setDestinationStoreId(e.target.value)}
+                          className="w-full h-11 px-3.5 rounded-2xl border border-black/12 bg-white text-sm font-semibold outline-none focus:border-black"
+                        >
+                          {stores
+                            .filter((s) => !s.isServiceCenter)
+                            .map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.name || s.id}
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {exitMethod === 'SHIP_CUSTOMER' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <input
+                          type="text"
+                          value={courierInput}
+                          onChange={(e) => setCourierInput(e.target.value)}
+                          placeholder="Nama Kurir / Ekspedisi (opsional)"
+                          className="h-11 px-3.5 rounded-2xl border border-black/12 text-sm font-medium outline-none focus:border-black"
+                        />
+                        <input
+                          type="text"
+                          value={resiInput}
+                          onChange={(e) => setResiInput(e.target.value)}
+                          placeholder="Nomor Resi (opsional)"
+                          className="h-11 px-3.5 rounded-2xl border border-black/12 text-sm font-mono font-bold outline-none focus:border-black"
+                        />
                       </div>
                     )}
 
@@ -2464,10 +2663,10 @@ export default function ReceptionDesk({
         agent={agent}
       />
 
-      {/* BOTTOM NAVBAR KHUSUS RESEPSIONIS DI TAMPILAN HP (4 AKSI UNIK) */}
+      {/* BOTTOM NAVBAR KHUSUS RESEPSIONIS DI TAMPILAN HP (3 AKSI UTAMA — SCAN ADA DI SEBELAH SEARCH) */}
       <nav
         aria-label="Navigasi Meja Resepsionis"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-black/10 px-2 pb-[calc(6px+env(safe-area-inset-bottom))] pt-1.5 grid grid-cols-4 gap-1"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-black/10 px-4 pb-[calc(6px+env(safe-area-inset-bottom))] pt-1.5 grid grid-cols-3 gap-2"
       >
         <button
           type="button"
@@ -2507,15 +2706,6 @@ export default function ReceptionDesk({
         >
           <QrCode size={18} strokeWidth={qrModalOpen ? 2.4 : 1.8} />
           <span className="mt-0.5">QR Tamu</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenScanner}
-          className="flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-bold text-gray-500 hover:text-[#111113] transition"
-        >
-          <ScanLine size={18} strokeWidth={2} />
-          <span className="mt-0.5">Scan</span>
         </button>
       </nav>
     </div>
