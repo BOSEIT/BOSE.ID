@@ -8,7 +8,7 @@ import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 import {
   Send, Paperclip, ChevronLeft, Headphones, ShieldCheck, Wrench, Activity, Trash2,
   X, FileText, Package, Pencil, Check, Printer, ExternalLink, StickyNote,
-  ArrowRightCircle, User, SlidersHorizontal,
+  ArrowRightCircle, User, SlidersHorizontal, Mail,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { PremiumConfirm } from '@/lib/premiumAlert';
@@ -99,6 +99,13 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
   const [localProcessModalOpen, setLocalProcessModalOpen] = useState(false);
   const [showFullPolicy, setShowFullPolicy] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  const [sendEmailNotify, setSendEmailNotify] = useState(true);
+  const [nowClockMs, setNowClockMs] = useState(0);
+  useEffect(() => {
+    const t = setTimeout(() => setNowClockMs(Date.now()), 0);
+    const iv = setInterval(() => setNowClockMs(Date.now()), 30000);
+    return () => { clearTimeout(t); clearInterval(iv); };
+  }, []);
   
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -304,6 +311,37 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
                 body: JSON.stringify({ ticketId: selectedTicket.id, adminReply: sentText }),
               })
             )
+            .catch(() => {});
+        }
+        // Notifikasi SMTP otomatis saat CS membalas (gratis, tanpa potong kuota WA) dengan cooldown 15 menit.
+        const rawEmail = String(selectedTicket.userEmail || '').trim();
+        const canEmailCustomer = Boolean(rawEmail && !rawEmail.toLowerCase().endsWith('.local'));
+        const prevEmailMs = selectedTicket.lastCustomerReplyEmailAt?.toMillis?.()
+          ?? (selectedTicket.lastCustomerReplyEmailAt?.seconds ? selectedTicket.lastCustomerReplyEmailAt.seconds * 1000 : 0);
+        const pastCooldown = !prevEmailMs || (Date.now() - prevEmailMs) >= 15 * 60 * 1000;
+        if (sendEmailNotify && canEmailCustomer && pastCooldown) {
+          auth.currentUser?.getIdToken()
+            .then(async (token) => {
+              const res = await fetch('/api/send-service-email', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                body: JSON.stringify({
+                  ticketId: selectedTicket.id,
+                  email: rawEmail,
+                  customerName: selectedTicket.userName || selectedTicket.guestName || 'Pelanggan',
+                  productName: selectedTicket.productName || 'Perangkat',
+                  pin: selectedTicket.trackingPin || '',
+                  brand: selectedTicket.brand || 'Bose',
+                  action: 'CHAT_REPLY_NOTIFY',
+                  message: fileUrl ? `Lampiran file baru: ${fileName || 'Dokumen/Media'}` : sentText,
+                }),
+              });
+              if (res.ok) {
+                await updateDoc(doc(db, 'tickets', selectedTicket.id), {
+                  lastCustomerReplyEmailAt: serverTimestamp(),
+                });
+              }
+            })
             .catch(() => {});
         }
       } else if (chatTab === 'internal') {
@@ -1722,7 +1760,29 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
 
                   <div className={`${layout === 'drawer' ? 'p-3' : 'p-5 max-md:p-3'} max-md:pb-[calc(0.75rem+env(safe-area-inset-bottom))] bg-white border-t border-gray-100 shrink-0`}>
                     {canEdit && chatTab === 'customer' && (
-                      <div className="flex gap-1.5 overflow-x-auto custom-scrollbar pb-2 mb-1">
+                      <div className="flex items-center gap-1.5 overflow-x-auto custom-scrollbar pb-2 mb-1">
+                        {Boolean(selectedTicket?.userEmail && !String(selectedTicket.userEmail).toLowerCase().endsWith('.local')) && (() => {
+                          const prevMs = selectedTicket?.lastCustomerReplyEmailAt?.toMillis?.()
+                            ?? (selectedTicket?.lastCustomerReplyEmailAt?.seconds ? selectedTicket.lastCustomerReplyEmailAt.seconds * 1000 : 0);
+                          const cooling = prevMs > 0 && nowClockMs > 0 && (nowClockMs - prevMs) < 15 * 60 * 1000;
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => setSendEmailNotify((v) => !v)}
+                              title={cooling ? 'Email balasan baru saja dikirim (<15 menit) — cooldown aktif agar tidak spam' : 'Kirim notifikasi email otomatis ke pelanggan saat membalas'}
+                              className={`shrink-0 flex items-center gap-1 text-[11px] font-bold rounded-full px-2.5 py-1 border transition cursor-pointer ${
+                                !sendEmailNotify
+                                  ? 'bg-gray-100 text-gray-400 border-gray-200'
+                                  : cooling
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                  : 'bg-sky-50 text-sky-700 border-sky-200 hover:border-sky-400'
+                              }`}
+                            >
+                              <Mail size={11} />
+                              <span>{!sendEmailNotify ? 'Email OFF' : cooling ? 'Email Terkirim' : 'Email ON'}</span>
+                            </button>
+                          );
+                        })()}
                         {QUICK_REPLIES.map(text => (
                           <button key={text} type="button" onClick={() => { setNewMessage(text); messageInputRef.current?.focus(); }} className="shrink-0 max-w-[240px] truncate text-[11px] font-semibold text-gray-600 bg-gray-50 border border-gray-200 rounded-full px-3 py-1 hover:border-black hover:text-black transition cursor-pointer">{text}</button>
                         ))}

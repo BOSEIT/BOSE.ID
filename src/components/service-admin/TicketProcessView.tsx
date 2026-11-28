@@ -28,6 +28,7 @@ import {
 } from '@/lib/ticketHandoff';
 import { resolveReadyTargetForTicket } from '@/lib/techOutcome';
 import { triggerTicketWa } from '@/lib/ticketWaClient';
+import { executeTechQuickFinish, QUICK_FINISH_META, type QuickFinishPreset } from '@/lib/techQuickFinish';
 
 //eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyTicket = Record<string, any> & { id: string };
@@ -103,6 +104,7 @@ export default function TicketProcessView({
   });
   const [markingRead, setMarkingRead] = useState(false);
   const [sendingWaFinished, setSendingWaFinished] = useState(false);
+  const [quickFinishing, setQuickFinishing] = useState(false);
 
   const ticketActions = useTicketActions({
     agent,
@@ -603,6 +605,30 @@ export default function TicketProcessView({
             {!isMine && isTechSupervisor && (
               <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] font-semibold text-amber-900">
                 Akses Penuh ({agent?.email}) — dapat memproses &amp; mengubah tiket milik {t.agentName || t.agentEmail}
+              </div>
+            )}
+            {['On Check', 'Approved - Ready to Repair', 'In Repair'].includes(t.status) && (
+              <div className="rounded-xl bg-emerald-50/75 border border-emerald-200 p-2.5 space-y-1.5">
+                <p className="text-[10px] font-black uppercase tracking-wider text-emerald-800 px-0.5">
+                  Quick Finish 1-Tap → Completed
+                </p>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['NORMAL', 'WARRANTY', 'NFF'] as QuickFinishPreset[]).map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      disabled={quickFinishing}
+                      onClick={async () => {
+                        setQuickFinishing(true);
+                        try { await executeTechQuickFinish({ ticket: t, agent, preset }); }
+                        finally { setQuickFinishing(false); }
+                      }}
+                      className="px-2 py-2 rounded-lg bg-white hover:bg-emerald-600 hover:text-white text-emerald-800 border border-emerald-200 text-[11px] font-bold transition active:scale-95 disabled:opacity-50 leading-tight text-center"
+                    >
+                      {QUICK_FINISH_META[preset].shortLabel}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
             {t.status === 'In Queue' && renderStatusButton({

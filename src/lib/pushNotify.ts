@@ -59,3 +59,19 @@ export async function sendPushToAfterSales(payload: PushPayload) {
     // Non-fatal — push is best-effort
   }
 }
+
+/** Kirim Web Push ke daftar role tertentu (mis. TECH + SUPERADMIN saat ACC sparepart). */
+export async function sendPushToRoles(roles: string[], payload: PushPayload) {
+  try {
+    const allowed = new Set(roles.map((r) => r.toUpperCase()));
+    const snap = await dbAdmin.collection('push_subscriptions').get();
+    const matched = snap.docs.filter((d) => {
+      const role = String(d.data()?.role || '').toUpperCase();
+      return role && allowed.has(role);
+    });
+    if (matched.length === 0) return;
+    await dispatchPush(matched, payload);
+  } catch {
+    // Non-fatal — push is best-effort
+  }
+}

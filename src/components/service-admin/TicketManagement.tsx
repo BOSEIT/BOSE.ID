@@ -7,7 +7,7 @@ import { db, auth, storage } from "@/lib/firebase";
 import { collection, query, onSnapshot, doc, updateDoc, serverTimestamp, addDoc, getDocs, where, getDoc, writeBatch, limit } from 'firebase/firestore';
 import { activeTickets } from '@/lib/firestoreSaver';
 import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { SlidersHorizontal } from 'lucide-react';
+import { SlidersHorizontal, Truck, ClipboardCheck } from 'lucide-react';
 import { MessageSquare, Wrench, Package, ChevronRight, ChevronLeft, ChevronDown, X, CheckCircle2, DollarSign, RotateCcw, GripHorizontal, Activity, ShieldCheck, ShieldAlert, Flame, Ban, Plus, Search, UserCheck, Upload, Calendar, AlertTriangle, AlertCircle, Eye, Send, Info, Pencil, Archive, Glasses, MoreVertical, Copy, Barcode, Store, Clock, ExternalLink, Zap, Printer, FileText, Mail, Palette, Bell } from 'lucide-react';
 import TicketDrawer from './TicketDrawer';
 import ProcessTicketModal from './ProcessTicketModal';
@@ -24,6 +24,7 @@ import ColumnFilterChips from './ColumnFilterChips';
 import { Dropdown, MenuItem, MenuLabel, MenuDivider, Chevron } from './ui';
 import { useBoardSwipe, MobileStageTabs, MobileSearchBar, MobileChip, MobileSheet, SheetField, SheetSegmented, SheetToggle } from './MobileBoard';
 import BatchArrivalModal from './BatchArrivalModal';
+import BatchDispatchModal from './BatchDispatchModal';
 import toast from 'react-hot-toast';
 import { isPartApprovalPending } from '@/lib/partApproval';
 import { hasAnyChatNotification, isBotRepliedUnread, isTicketWaitingHumanReply } from '@/lib/ticketReplyPriority';
@@ -137,6 +138,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
   const [dateFilter, setDateFilter] = useState<DateFilterSelection | null>(null);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [duplicateModalOpen, setDuplicateModalOpen] = useState(false);
+  const [dispatchModalState, setDispatchModalState] = useState<{ open: boolean; tab: 'dispatch' | 'audit' }>({ open: false, tab: 'dispatch' });
   const [checkInIds, setCheckInIds] = useState<string[]>([]);
   const [legacyInvoiceNumber, setLegacyInvoiceNumber] = useState('');
   // Center popup khusus PROSES perubahan status (terpisah dari side drawer Info/Pelanggan/Logs).
@@ -2428,8 +2430,10 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
             >
               {(close) => (
                 <>
-                  <MenuLabel>Penerimaan & pengecekan</MenuLabel>
+                  <MenuLabel>Penerimaan & pengiriman</MenuLabel>
                   <MenuItem icon={Package} label="Paket cabang" hint="Terima unit kiriman cabang / kurir" badge={inTransitCount} onClick={() => { setBatchArrivalModalOpen(true); close(); }} />
+                  <MenuItem icon={Truck} label="Kirim / serah massal" hint="Cek status teknisi sebelum barang keluar" onClick={() => { setDispatchModalState({ open: true, tab: 'dispatch' }); close(); }} />
+                  <MenuItem icon={ClipboardCheck} label="Audit rak teknisi" hint="Cek unit mandek ≥3 hari & Completed" onClick={() => { setDispatchModalState({ open: true, tab: 'audit' }); close(); }} />
                   <MenuItem icon={Copy} label="Cek tiket dobel" hint="Tiket aktif dari pelanggan yang sama" badge={duplicateCount} onClick={() => { setDuplicateModalOpen(true); close(); }} />
                   <MenuDivider />
                   <MenuLabel>Kepadatan tampilan</MenuLabel>
@@ -2804,6 +2808,20 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
         tickets={tickets}
         stores={stores}
         agent={agent}
+      />
+
+      <BatchDispatchModal
+        key={`dispatch-${dispatchModalState.tab}-${dispatchModalState.open}`}
+        isOpen={dispatchModalState.open}
+        initialTab={dispatchModalState.tab}
+        onClose={() => setDispatchModalState((s) => ({ ...s, open: false }))}
+        tickets={tickets}
+        stores={stores}
+        agent={agent}
+        onOpenTicket={(tk) => {
+          setDispatchModalState((s) => ({ ...s, open: false }));
+          setProcessTicket(tk);
+        }}
       />
 
       <ProcessTicketModal

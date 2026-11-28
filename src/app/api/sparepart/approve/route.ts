@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { dbAdmin, verifyFirebaseToken } from '@/lib/firebaseAdmin';
 import { buildHandoffSignal } from '@/lib/ticketHandoff';
+import { sendPushToRoles } from '@/lib/pushNotify';
 
 // POST /api/sparepart/approve — aksi Warehouse atas permintaan sparepart.
 //   kind: 'ticket' → part yang ditag teknisi di tiket servis (lib/partApproval)
@@ -126,6 +127,23 @@ export async function POST(request: Request) {
       await ref.collection('internalMessages').add({ text, senderId: actor.uid, senderName: actor.name, isAdmin: true, createdAt: FieldValue.serverTimestamp() });
       await ref.collection('logs').add({ text: text.replace(/\n/g, ' '), createdAt: FieldValue.serverTimestamp() });
       await ref.update({ unreadAdminInternal: true });
+
+      const productLabel = String(outcome.data?.productName || id);
+      if (action === 'approve') {
+        await sendPushToRoles(['TECH', 'TECHNICIAN', 'SUPERADMIN'], {
+          title: `Sparepart ACC — #${id}`,
+          body: `${productLabel}: ${itemsText} siap dipasang (di-ACC ${actor.name}).`,
+          url: '/admin9726/service',
+          tag: `part-acc-${id}`,
+        });
+      } else {
+        await sendPushToRoles(['AFTER_SALES', 'ADMIN', 'SUPERADMIN'], {
+          title: `Sparepart Stok Kosong — #${id}`,
+          body: `${productLabel}: ${itemsText} kosong (${actor.name}).`,
+          url: '/admin9726/service',
+          tag: `part-oos-${id}`,
+        });
+      }
     }
 
     return NextResponse.json({ ok: true });

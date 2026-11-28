@@ -25,9 +25,11 @@ import RequestApprovals from '@/components/service-admin/RequestApprovals';
 import SparepartApprovals from '@/components/service-admin/SparepartApprovals';
 import StorePartLoans from '@/components/service-admin/StorePartLoans';
 
-import { LayoutDashboard, Kanban, ShieldCheck, Headset, Wrench, Archive, MessageSquare, Settings, BadgeCheck, Gauge, ClipboardCheck, FileSpreadsheet, PackageCheck, Package, Menu, X, ArrowLeftRight, Zap, ExternalLink, Copy, RefreshCw } from 'lucide-react';
+import { LayoutDashboard, Kanban, ShieldCheck, Headset, Wrench, Archive, MessageSquare, Settings, BadgeCheck, Gauge, ClipboardCheck, FileSpreadsheet, PackageCheck, Package, Menu, X, ArrowLeftRight, Zap, ExternalLink, Copy, RefreshCw, QrCode } from 'lucide-react';
 import { Dropdown, MenuItem, MenuLabel, MenuDivider, Chevron } from '@/components/service-admin/ui';
 import { hasAnyChatNotification } from '@/lib/ticketReplyPriority';
+import SmartScanModal from '@/components/service-admin/SmartScanModal';
+import ProcessTicketModal from '@/components/service-admin/ProcessTicketModal';
 
 // Penanda chat pelanggan di navigasi admin: wajib dijawab manusia ATAU chat baru yang dibalas bot (belum dibuka admin).
 // Reset hanya saat dibuka admin / dibalas staf manusia.
@@ -72,6 +74,8 @@ function AdminServicePortal() {
   const [gsheetSheetTitle, setGsheetSheetTitle] = useState('');
   const [isSyncingSheet, setIsSyncingSheet] = useState(false);
   const [gsheetResult, setGsheetResult] = useState<{ ok?: boolean; error?: string; sheetTitle?: string; updatedCount?: number; insertedCount?: number; totalSynced?: number } | null>(null);
+  const [smartScanOpen, setSmartScanOpen] = useState(false);
+  const [scannedProcessTicket, setScannedProcessTicket] = useState<any | null>(null);
   // 2. PENENTUAN HAK AKSES — aturannya ada di lib/adminNav (satu sumber dengan menu admin).
   const {
     isTechnician, isAfterSales, isRetailAdmin, canAccessSpareparts, canAccessTeamPerformance,
@@ -422,6 +426,17 @@ function AdminServicePortal() {
         </nav>
 
         <div className="flex items-center gap-2 ml-auto shrink-0">
+          {/* SMART SCAN — kamera QR tiket & barcode order web */}
+          <button
+            type="button"
+            onClick={() => setSmartScanOpen(true)}
+            title="Scan QR Stiker Tiket atau Barcode Order ID (Kamera HP / Webcam)"
+            className="flex items-center gap-1.5 h-10 md:h-9 px-3 rounded-xl border border-gray-200 bg-white hover:border-black hover:bg-gray-50 text-[13px] font-bold text-black transition active:scale-95"
+          >
+            <QrCode size={15} />
+            <span className="max-sm:hidden">Scan QR</span>
+          </button>
+
           {/* BRAND — satu dropdown menggantikan deretan tombol */}
           {showBrand && (
             <Dropdown
@@ -816,6 +831,32 @@ function AdminServicePortal() {
           </div>
         </div>
       )}
+
+      <SmartScanModal
+        isOpen={smartScanOpen}
+        onClose={() => setSmartScanOpen(false)}
+        agent={agent}
+        tickets={tickets}
+        onOpenTicketProcess={(tk) => setScannedProcessTicket(tk)}
+        onOpenChat={(tk) => {
+          setSelectedChatTicketId(tk.id);
+          handleSetActiveTab('admin_chat');
+        }}
+        onNavigateTab={(tab) => handleSetActiveTab(tab)}
+      />
+
+      <ProcessTicketModal
+        ticket={scannedProcessTicket}
+        agent={agent}
+        workspaceScope={isTechnician ? 'tech' : 'frontdesk'}
+        readOnly={isTicketManagerReadOnly}
+        onClose={() => setScannedProcessTicket(null)}
+        onOpenChat={(tk) => {
+          setScannedProcessTicket(null);
+          setSelectedChatTicketId(tk.id);
+          handleSetActiveTab('admin_chat');
+        }}
+      />
     </div>
   );
 }

@@ -29,6 +29,7 @@ import TechOutcomeModal, { type TechModalMode } from './TechOutcomeModal';
 import { buildHandoffSignal, clearHandoffUnreadFor, formatHandoffAgo, getTechHandoff, handoffTimestampMs, isTechReadyForRepair, isTechWaitingAdminTicket, isUnreadHandoffFor } from '@/lib/ticketHandoff';
 import { triggerTicketWa } from '@/lib/ticketWaClient';
 import { DIFFICULTY_OPTIONS } from '@/lib/techOutcome';
+import { executeTechQuickFinish } from '@/lib/techQuickFinish';
 
 interface TechKanbanProps {
   agent: any;
@@ -1252,16 +1253,38 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
     const ctaTone = handoff.actionNeeded && (isMine || ticket.status === 'Cancel Perbaikan' || ticket.status === 'Approved - Ready to Repair')
       ? 'bg-gray-900 hover:bg-black text-white shadow-xs'
       : 'bg-white border border-gray-300 hover:border-black text-gray-800';
+    const canQuickFinish = (isMine || isTechSupervisor) && ['On Check', 'Approved - Ready to Repair', 'In Repair'].includes(ticket.status);
 
     return (
-      <button
-        type="button"
-        onClick={(e) => { e.preventDefault(); e.stopPropagation(); setProcessTicket(ticket); }}
-        className={`font-bold flex items-center justify-center gap-1.5 transition active:scale-95 ${ctaTone} ${padClass} ${isCompact ? '' : 'w-full'}`}
-      >
-        <span>Proses</span>
-        <ChevronRight size={isComfort ? 16 : 13} />
-      </button>
+      <div className={`flex items-center gap-1.5 ${isCompact ? 'justify-end' : 'w-full'}`}>
+        {canQuickFinish && (
+          <button
+            type="button"
+            title="Selesaikan Cepat 1-Tap → Completed"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              executeTechQuickFinish({
+                ticket,
+                agent,
+                preset: ticket.isWarranty || ticket.isWarrantyClaim ? 'WARRANTY' : 'NORMAL',
+              });
+            }}
+            className={`bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center justify-center gap-1 transition active:scale-95 shrink-0 ${padClass}`}
+          >
+            <CheckCircle2 size={isComfort ? 15 : 13} />
+            <span>Beres</span>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={(e) => { e.preventDefault(); e.stopPropagation(); setProcessTicket(ticket); }}
+          className={`font-bold flex items-center justify-center gap-1.5 transition active:scale-95 ${ctaTone} ${padClass} ${isCompact ? '' : 'flex-1'}`}
+        >
+          <span>Proses</span>
+          <ChevronRight size={isComfort ? 16 : 13} />
+        </button>
+      </div>
     );
   };
 

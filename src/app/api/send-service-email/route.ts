@@ -339,6 +339,29 @@ export async function POST(request: Request) {
       `;
     }
 
+    if (notificationType === 'CHAT_REPLY_NOTIFY') {
+      const replyText = message || 'Tim After Sales kami mengirimkan pembaruan baru di chat tiket Anda.';
+      const replyPreview = replyText.length > 420 ? `${replyText.slice(0, 420)}...` : replyText;
+      const trackHref = `${siteUrl}${trackPath}?tab=TRACK${pin ? `&pin=${encodeURIComponent(String(pin))}` : ''}`;
+      subject = `Balasan Baru Tim Service — Tiket #${shortTicketId}`;
+      accentColor = '#131317';
+      headlineHtml = 'Pesan Baru Dari Tim Service';
+      bodyHtml = `
+        <p style="font-size:14px;color:#555;line-height:1.7;">
+          Hai <strong>${displayName}</strong>,<br/>
+          Tim After Sales kami baru saja membalas tiket service <strong>${displayProduct}</strong> Anda:
+        </p>
+        <div style="background:#f8fafc;padding:22px;border-radius:8px;margin:24px 0;border-left:4px solid #131317;">
+          <p style="margin:0 0 6px;font-size:10px;color:#888;text-transform:uppercase;letter-spacing:1px;">Tiket #${shortTicketId}${pin ? ` &bull; PIN ${pin}` : ''}</p>
+          <p style="margin:0;font-size:14px;color:#131317;line-height:1.7;white-space:pre-line;">${replyPreview}</p>
+        </div>
+        <div style="margin:28px 0;text-align:center;">
+          <a href="${trackHref}" style="background:#131317;color:#ffffff;padding:14px 32px;text-decoration:none;font-weight:bold;font-size:11px;text-transform:uppercase;letter-spacing:2px;border-radius:4px;display:inline-block;">Buka Chat &amp; Balas Tiket</a>
+        </div>
+        <p style="font-size:12px;color:#777;line-height:1.6;">Klik tombol di atas untuk membaca pesan lengkap atau membalas langsung ke tim kami.</p>
+      `;
+    }
+
     const fullHtml = `
       <div style="font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;max-width:600px;margin:0 auto;background:#ffffff;color:#131317;border:1px solid #eaeaea;">
 
@@ -353,7 +376,7 @@ export async function POST(request: Request) {
           <h2 style="font-size:20px;margin-top:0;font-weight:900;text-transform:uppercase;letter-spacing:1px;color:#131317;">${headlineHtml}</h2>
           ${bodyHtml}
 
-          ${notificationType !== 'WALKIN_CREATED' && notificationType !== 'TICKET_CREATED' ? `
+          ${notificationType !== 'WALKIN_CREATED' && notificationType !== 'TICKET_CREATED' && notificationType !== 'CHAT_REPLY_NOTIFY' ? `
           <div style="margin:36px 0;text-align:center;">
             <a href="${siteUrl}${trackPath}" style="background:#131317;color:#ffffff;padding:14px 32px;text-decoration:none;font-weight:bold;font-size:11px;text-transform:uppercase;letter-spacing:2px;border-radius:4px;display:inline-block;">Lihat Tiket Saya</a>
           </div>
