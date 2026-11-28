@@ -1,18 +1,8 @@
 import { NextResponse } from 'next/server';
 import { isCheckoutPreviewServer } from '@/lib/previewMode';
-import { createClient } from 'next-sanity';
 import { dbAdmin, verifyFirebaseToken, verifyAdminRequest } from '@/lib/firebaseAdmin';
 import { validatePromoCode, computeDiscountAmount } from '@/lib/promoValidation';
-
-// useCdn: false — ini kepake buat validasi harga sebelum nge-charge duit beneran,
-// jadi harus baca harga LIVE dari Sanity, bukan cache CDN yang bisa telat nyusul
-// perubahan harga terbaru.
-const sanityLive = createClient({
-  projectId: '5ngxi1b8',
-  dataset: 'production',
-  apiVersion: '2024-05-07',
-  useCdn: false,
-});
+import { getCheckoutCatalog, type SanityCatalogBundle, type SanityCatalogProduct } from '@/lib/sanityCatalogSync';
 
 interface VerifiedItem {
   id: string;
@@ -21,34 +11,14 @@ interface VerifiedItem {
   quantity: number;
 }
 
-// Cart yang dikirim client TIDAK dipercaya lagi buat nentuin harga yang di-charge —
-// sebelumnya item.price dipakai apa adanya, jadi siapa pun bisa POST langsung ke
-// endpoint ini (checkout web publik, tanpa login) dengan harga yang dipalsukan dan
-// tetep dapet link pembayaran Midtrans yang valid buat nominal segitu. Tiap item
-// di-cocokin ulang ke harga asli di Sanity; gagal cocok (produk nggak ketemu ATAU
-// harga beda) = seluruh checkout ditolak. TIDAK dipakai buat POS (lihat POST()) —
-// staff toko sering jual dengan harga custom/nego, itu jalur trust berbeda yang
-// udah digerbangi login staff, bukan celah publik yang mau ditutup di sini.
-async function verifyCartPrices(cart: any[]): Promise<{ verified: VerifiedItem[]; errors: string[] }> {
+function matchCartPrices(
+  cart: any[],
+  allProducts: SanityCatalogProduct[],
+  bundles: SanityCatalogBundle[]
+): { verified: VerifiedItem[]; errors: string[]; hasMismatchOrMissing: boolean } {
   const errors: string[] = [];
   const verified: VerifiedItem[] = [];
-
-  const claimedBundleTitles = [...new Set(cart.filter((i) => i.bundleTitle).map((i) => i.bundleTitle))];
-
-  const [allProducts, bundles] = await Promise.all([
-    sanityLive.fetch<{ _id: string; price: number }[]>(`*[_type == "product"]{_id, price}`),
-    claimedBundleTitles.length > 0
-      ? sanityLive.fetch<any[]>(
-          `*[_type == "bundle" && title in $titles]{
-            title,
-            "mainSlug": mainProduct->slug.current,
-            "mainPrice": mainProduct->price,
-            bundleItems[]{ discountAmount, "slug": product->slug.current, "price": product->price }
-          }`,
-          { titles: claimedBundleTitles }
-        )
-      : Promise.resolve([]),
-  ]);
+  let hasMismatchOrMissing = false;
 
   for (const item of cart) {
     if (!item?.id || typeof item.price !== 'number' || !item.quantity || item.quantity < 1) {
@@ -59,14 +29,16 @@ async function verifyCartPrices(cart: any[]): Promise<{ verified: VerifiedItem[]
     let expectedPrice: number | null = null;
 
     if (typeof item.id === 'string' && item.id.endsWith('-main') && item.bundleTitle) {
-      const bundle = bundles.find((b: any) => b.title === item.bundleTitle);
+      const bundle = bundles.find((b) => b.title === item.bundleTitle);
       const slug = item.id.slice(0, -5);
-      if (bundle && bundle.mainSlug === slug) expectedPrice = bundle.mainPrice;
+      if (bundle && bundle.mainSlug === slug && typeof bundle.mainPrice === 'number') expectedPrice = bundle.mainPrice;
     } else if (typeof item.id === 'string' && item.id.endsWith('-bundle') && item.bundleTitle) {
-      const bundle = bundles.find((b: any) => b.title === item.bundleTitle);
+      const bundle = bundles.find((b) => b.title === item.bundleTitle);
       const slug = item.id.slice(0, -7);
-      const bundleItem = bundle?.bundleItems?.find((b: any) => b.slug === slug);
-      if (bundleItem) expectedPrice = bundleItem.price - bundleItem.discountAmount;
+      const bundleItem = bundle?.bundleItems?.find((b) => b.slug === slug);
+      if (bundleItem && typeof bundleItem.price === 'number') {
+        expectedPrice = bundleItem.price - Number(bundleItem.discountAmount || 0);
+      }
     } else {
       // Produk biasa — id-nya "${_id}" atau "${_id}-${warna}" (lihat AddToCartButton).
       const exact = allProducts.find((p) => p._id === item.id);
@@ -76,10 +48,12 @@ async function verifyCartPrices(cart: any[]): Promise<{ verified: VerifiedItem[]
     }
 
     if (expectedPrice === null) {
+      hasMismatchOrMissing = true;
       errors.push(`Produk "${item.name || item.id}" tidak ditemukan atau sudah tidak tersedia.`);
       continue;
     }
     if (Math.round(item.price) !== Math.round(expectedPrice)) {
+      hasMismatchOrMissing = true;
       errors.push(`Harga "${item.name || item.id}" sudah berubah — silakan refresh keranjang.`);
       continue;
     }
@@ -87,7 +61,26 @@ async function verifyCartPrices(cart: any[]): Promise<{ verified: VerifiedItem[]
     verified.push({ id: item.id, name: item.name, price: expectedPrice, quantity: item.quantity });
   }
 
-  return { verified, errors };
+  return { verified, errors, hasMismatchOrMissing };
+}
+
+// Validasi harga server-side: baca dari Firestore snapshot (0 hit Sanity saat normal, di-sync saat webhook Publish).
+// Jika ada selisih/produk baru dan snapshot belum barusan disegarkan, lakukan 1x self-healing sync ke Sanity.
+async function verifyCartPrices(cart: any[]): Promise<{ verified: VerifiedItem[]; errors: string[] }> {
+  const initialCatalog = await getCheckoutCatalog({ forceRefresh: false });
+  const firstPass = matchCartPrices(cart, initialCatalog.products, initialCatalog.bundles);
+
+  if (firstPass.hasMismatchOrMissing && !initialCatalog.freshSynced) {
+    try {
+      const refreshed = await getCheckoutCatalog({ forceRefresh: true });
+      const secondPass = matchCartPrices(cart, refreshed.products, refreshed.bundles);
+      return { verified: secondPass.verified, errors: secondPass.errors };
+    } catch {
+      // Tetap gunakan hasil pass pertama jika sync ulang gagal
+    }
+  }
+
+  return { verified: firstPass.verified, errors: firstPass.errors };
 }
 
 export async function POST(request: Request) {

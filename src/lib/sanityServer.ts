@@ -1,3 +1,4 @@
+import { unstable_cache } from 'next/cache';
 import { createClient } from 'next-sanity';
 import { cookies, draftMode } from 'next/headers';
 
@@ -6,17 +7,47 @@ export const DRAFT_PREVIEW_COOKIE = 'bose_draft_preview';
 const projectId = process.env.NEXT_PUBLIC_SANITY_PROJECT_ID || '5ngxi1b8';
 const dataset = process.env.NEXT_PUBLIC_SANITY_DATASET || 'production';
 
-/**
- * Client standar untuk pengunjung publik (hanya mengambil dokumen yang sudah Published).
- * Aman dipakai juga di fungsi build-time seperti generateStaticParams().
- */
-export const publishedSanityClient = createClient({
+const rawPublishedClient = createClient({
   projectId,
   dataset,
   apiVersion: '2024-01-01',
   useCdn: true,
   perspective: 'published',
 });
+
+// Event-driven Data Cache: bertahan hingga 1 jam atau sampai di-invalidate oleh webhook Sanity (/api/revalidate).
+// Mencegah page SSR (termasuk halaman dengan searchParams ?preview=) menembak Sanity berulang kali tiap visitor.
+const cachedPublishedFetch = unstable_cache(
+  async (query: string, serializedParams: string) => {
+    const parsedParams = serializedParams ? (JSON.parse(serializedParams) as Record<string, unknown>) : undefined;
+    return parsedParams
+      ? rawPublishedClient.fetch(query, parsedParams)
+      : rawPublishedClient.fetch(query);
+  },
+  ['sanity-published-fetch'],
+  { tags: ['sanity'], revalidate: 3600 }
+);
+
+/**
+ * Client standar untuk pengunjung publik (memakai Next.js Data Cache ber-tag `sanity` + CDN edge).
+ * Aman dipakai di Server Components, API routes, maupun build-time (`generateStaticParams`).
+ */
+export const publishedSanityClient = {
+  //eslint-disable-next-line @typescript-eslint/no-explicit-any
+  async fetch<R = any>(query: string, params?: Record<string, unknown>, _options?: unknown): Promise<R> {
+    void _options;
+    const serialized = params && Object.keys(params).length > 0 ? JSON.stringify(params) : '';
+    try {
+      return (await cachedPublishedFetch(query, serialized)) as R;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('incrementalCache') || msg.includes('unstable_cache')) {
+        return params ? rawPublishedClient.fetch<R>(query, params) : rawPublishedClient.fetch<R>(query);
+      }
+      throw err;
+    }
+  },
+};
 
 /**
  * Client khusus mode Preview Draft (menggabungkan dokumen draft di atas published,
@@ -33,10 +64,6 @@ export const draftSanityClient = createClient({
 
 /**
  * Mengecek apakah request saat ini sedang dalam Mode Preview Draft Sanity.
- * Mendukung:
- * 1. Query param `?preview=draft` atau `?preview=1` (untuk iframe split-pane Sanity Studio)
- * 2. Next.js `draftMode().isEnabled`
- * 3. Cookie fallback `bose_draft_preview=1`
  */
 export async function isDraftPreview(previewParam?: string | string[]): Promise<boolean> {
   const paramValue = Array.isArray(previewParam) ? previewParam[0] : previewParam;
@@ -69,4 +96,3 @@ export async function getSanityClient(previewParam?: string | string[]) {
   }
   return publishedSanityClient;
 }
-
