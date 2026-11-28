@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from 'react';
+import Image from 'next/image';
 import { db, auth, storage } from '@/lib/firebase';
 import { collection, query, where, getDocs, doc, getDoc, updateDoc, setDoc, serverTimestamp, addDoc } from 'firebase/firestore';
 import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
@@ -520,16 +521,17 @@ export default function ServiceCenter() {
   return (
     <div className="min-h-screen bg-[#f5f5f7] flex flex-col font-sans">
       {counterCheckIn.active ? (
-        <header className="bg-[#111113] text-white px-4 py-4 border-b border-white/10">
-          <div className="max-w-[640px] mx-auto flex items-center justify-between gap-3">
-            <div>
-              <p className="text-[10px] font-black uppercase tracking-[0.22em] text-white/60">Bose Service Center Indonesia</p>
-              <h1 className="text-base font-black tracking-tight mt-0.5">
-                Self Check-In Counter{counterCheckIn.storeName ? ` · ${counterCheckIn.storeName}` : ''}
-              </h1>
-            </div>
-            <span className="px-2.5 py-1 rounded-full bg-white/10 text-[11px] font-bold text-white/85 shrink-0">
-              Drop Unit
+        <header className="bg-[#111113] text-white px-5 h-14 border-b border-white/10 flex items-center">
+          <div className="max-w-[540px] w-full mx-auto flex items-center justify-between gap-3">
+            <Image
+              src="/bose-logo.png"
+              alt="Bose"
+              width={86}
+              height={17}
+              className="object-contain brightness-0 invert"
+            />
+            <span className="text-xs font-medium text-white/65 truncate">
+              {counterCheckIn.storeName || 'Service Center'}
             </span>
           </div>
         </header>
@@ -557,11 +559,11 @@ export default function ServiceCenter() {
           <div className="p-[20px] md:p-[40px]">
             <div className="text-center mb-[24px] md:mb-[32px]">
               <h2 className="text-[22px] md:text-[26px] font-bold text-[#111113]">
-                {counterCheckIn.active ? 'Daftarkan Unit di Counter' : 'Ajukan servis'}
+                {counterCheckIn.active ? 'Self Check-In' : 'Ajukan servis'}
               </h2>
-              <p className="mt-2 text-[13px] md:text-[14px] text-[rgba(24,24,24,0.65)]">
+              <p className="mt-1.5 text-[13px] md:text-[14px] text-[rgba(24,24,24,0.6)]">
                 {counterCheckIn.active
-                  ? 'Isi data singkat di bawah, lalu tunjukkan ID Tiket & PIN Anda ke Resepsionis kami.'
+                  ? 'Isi data unit Anda untuk mendapatkan PIN antrean.'
                   : 'Isi data di bawah. Setelah dikirim, Anda mendapat nomor tiket dan PIN untuk memantau status unit.'}
               </p>
             </div>

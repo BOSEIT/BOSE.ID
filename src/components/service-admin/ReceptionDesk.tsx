@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Image from 'next/image';
 import { QRCodeSVG } from 'qrcode.react';
 import { createClient } from 'next-sanity';
 import {
@@ -876,11 +877,15 @@ export default function ReceptionDesk({
       <header className="shrink-0 h-14 bg-white/90 backdrop-blur-md border-b border-black/6 px-4 sm:px-6 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           {mode === 'home' ? (
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-              <span className="text-xs sm:text-sm font-bold text-[#111113] truncate">
-                Bose Concierge · <span className="font-normal text-gray-500">{storeDisplayName}</span>
-              </span>
+            <div className="flex items-center gap-3 min-w-0">
+              <Image
+                src="/bose-logo.png"
+                alt="Bose"
+                width={72}
+                height={14}
+                className="object-contain brightness-0 shrink-0"
+              />
+              <span className="text-xs text-gray-400 truncate">· {storeDisplayName}</span>
             </div>
           ) : (
             <button
@@ -2034,48 +2039,55 @@ export default function ReceptionDesk({
         )}
       </div>
 
-      {/* MODAL QR SELF CHECK-IN ON-DEMAND */}
+      {/* MODAL QR SELF CHECK-IN ON-DEMAND (MINIMALIS FLAGSHIP STAND) */}
       {qrModalOpen && (
-        <div className="fixed inset-0 z-[150] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[#111113] text-white rounded-3xl max-w-md w-full p-7 sm:p-8 text-center space-y-5 border border-white/15 shadow-2xl relative">
+        <div
+          onClick={() => setQrModalOpen(false)}
+          className="fixed inset-0 z-[150] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#111113] text-white rounded-3xl max-w-sm w-full px-8 py-10 text-center space-y-7 border border-white/12 shadow-2xl relative"
+          >
             <button
               type="button"
               aria-label="Tutup QR"
               onClick={() => setQrModalOpen(false)}
-              className="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white"
+              className="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white/80 hover:text-white transition"
             >
-              <X size={17} />
+              <X size={16} />
             </button>
 
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/60">
-                Bose Service Concierge
-              </p>
-              <h3 className="text-xl font-bold mt-1">Scan QR untuk Self Check-In</h3>
-              <p className="text-xs text-white/70 mt-1">
-                {storeDisplayName} — Arahkan kamera HP tamu ke QR ini
-              </p>
+            <div className="pt-1 flex justify-center">
+              <Image
+                src="/bose-logo.png"
+                alt="Bose"
+                width={136}
+                height={26}
+                className="object-contain brightness-0 invert"
+              />
             </div>
 
             <div className="bg-white p-5 rounded-2xl inline-block mx-auto shadow-lg">
               <QRCodeSVG value={selfCheckInUrl} size={220} level="M" />
             </div>
 
-            <div className="text-left bg-white/10 rounded-2xl p-4 text-xs space-y-1.5 text-white/85">
-              <p><strong>1.</strong> Scan QR dengan kamera HP Anda</p>
-              <p><strong>2.</strong> Isi data unit dan keluhan</p>
-              <p><strong>3.</strong> Tunjukkan PIN / ID Tiket ke Resepsionis</p>
+            <div className="space-y-1.5">
+              <h3 className="text-lg font-bold tracking-tight text-white">Self Check-In</h3>
+              <p className="text-xs text-white/55">{storeDisplayName}</p>
             </div>
 
             <button
               type="button"
               onClick={() => {
                 navigator.clipboard?.writeText(selfCheckInUrl);
-                toast.success('Link Self Check-In disalin.');
+                toast.success('Link disalin.');
               }}
-              className="w-full h-11 rounded-2xl bg-white text-black text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:bg-gray-100"
+              aria-label="Salin Link"
+              title="Salin link check-in"
+              className="mx-auto inline-flex items-center gap-1.5 text-[11px] font-medium text-white/45 hover:text-white transition"
             >
-              <Copy size={13} /> Salin Link Check-In
+              <Copy size={12} /> Salin link
             </button>
           </div>
         </div>
