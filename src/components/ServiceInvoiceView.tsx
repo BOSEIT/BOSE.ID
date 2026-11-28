@@ -2,7 +2,9 @@
 
 import { useEffect, useRef } from 'react';
 import Image from 'next/image';
+import { QRCodeSVG } from 'qrcode.react';
 import { buildServiceInvoice, invoiceDateOf } from '@/lib/serviceBilling';
+import { getWATrackUrl } from '@/lib/waMessage';
 import { SERVICE_PAYMENT_TERM, SERVICE_WARRANTY_TERMS } from '@/lib/serviceTerms';
 import { UNCLAIMED_DAYS } from '@/lib/unclaimedPolicy';
 
@@ -114,19 +116,27 @@ export default function ServiceInvoiceView({ ticket, storeName, invoiceNumber }:
           ))}
         </div>
 
-        {/* PELANGGAN & UNIT */}
-        <div className="grid grid-cols-2 gap-6 mt-5">
+        {/* PELANGGAN, UNIT, & QR TIKET */}
+        <div className="grid grid-cols-[1fr_1fr_auto] gap-5 mt-5 items-start">
           <div className="min-w-0">
             <p className="text-[11.5px] text-[#86868b] mb-1">Ditagihkan kepada</p>
             <p className="font-medium">{customerName}</p>
             {ticket.phone && <p className="text-[#6e6e73]">{ticket.phone}</p>}
-            {ticket.userEmail && <p className="text-[#6e6e73] truncate">{ticket.userEmail}</p>}
+            {ticket.userEmail && !String(ticket.userEmail).endsWith('.local') && (
+              <p className="text-[#6e6e73] truncate">{ticket.userEmail}</p>
+            )}
           </div>
           <div className="min-w-0">
             <p className="text-[11.5px] text-[#86868b] mb-1">Unit</p>
             <p className="font-medium">{ticket.productName || ticket.brand || '—'}</p>
             {serial && <p className="text-[#6e6e73]">S/N {serial}</p>}
             {ticket.kelengkapan && <p className="text-[#6e6e73]">Kelengkapan: {ticket.kelengkapan}</p>}
+          </div>
+          <div className="text-center shrink-0">
+            <div className="p-1 bg-white border border-[#e5e5ea] rounded-lg inline-block">
+              <QRCodeSVG value={ticket.trackingPin ? getWATrackUrl(ticket) : String(ticket.id || '')} size={52} level="M" />
+            </div>
+            <p className="text-[8.5px] text-[#86868b] mt-1 font-mono">{ticket.id}</p>
           </div>
         </div>
 
