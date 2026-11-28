@@ -27,7 +27,7 @@ import TicketProcessView from './TicketProcessView';
 import ProcessTicketModal from './ProcessTicketModal';
 import WarrantyCheckCard from './WarrantyCheckCard';
 import { isUnreadHandoffFor } from '@/lib/ticketHandoff';
-import { getHumanReplyBadge } from '@/lib/ticketReplyPriority';
+import { getHumanReplyBadge, isBotRepliedUnread } from '@/lib/ticketReplyPriority';
 import { BOSE_SYMPTOM_CODES, matchBoseSymptomCode } from '@/lib/boseSymptomCodes';
 import { processMediaForUpload, isVideoUrl } from '@/lib/mediaCompressor';
 
@@ -97,6 +97,7 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
   });
   const [sideTab, setSideTab] = useState<'process' | 'info'>('process');
   const [localProcessModalOpen, setLocalProcessModalOpen] = useState(false);
+  const [showFullPolicy, setShowFullPolicy] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -153,6 +154,7 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
   useEffect(() => {
     setSelectedTicket(ticket);
     setNewMessage('');
+    setShowFullPolicy(false);
     setEditingMessageId(null);
     setEditingIssue(false); setEditingTechNotes(false); setEditingProduct(false);
     setEditingSerialNumber(false); setEditingCustomerInfo(false); setEditingLocation(false); setIsEditingKelengkapan(false);
@@ -284,9 +286,12 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
           unreadAdmin: false,
           waitingReply: false,
           needsHumanReply: false,
+          botNeedsReview: false,
+          botReplyReviewedAt: serverTimestamp(),
           humanRequested: false,
           humanRequestReason: null,
           humanRequestedAt: null,
+          lastStaffWaAlertAt: null,
           lastMessageSender: 'admin',
           answeredAt: serverTimestamp()
         });
@@ -1462,17 +1467,37 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
                     {/* Selalu kelihatan, termasuk di tiket lama yang pesan otomatisnya belum memuat ketentuan. */}
                     {chatTab === 'customer' && (() => {
                       const replyPriority = getHumanReplyBadge(selectedTicket);
-                      const lastByBot = selectedTicket.lastMessageSender === 'bot';
+                      const botReviewActive = isBotRepliedUnread(selectedTicket) && !replyPriority.active;
+                      const policyAccepted = selectedTicket.unclaimedPolicyResponse?.accepted === true;
+                      const handleMarkBotReviewed = () => {
+                        if (!selectedTicket?.id || readOnly) return;
+                        updateDoc(doc(db, 'tickets', selectedTicket.id), {
+                          botNeedsReview: false,
+                          botReplyReviewedAt: serverTimestamp(),
+                          unreadAdmin: false,
+                        }).catch(() => {});
+                      };
                       return (
                         <>
-                          {lastByBot && !replyPriority.active && (
-                            <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-amber-950">
-                              <p className="text-xs font-black uppercase tracking-wider">
-                                🤖 Dijawab Otomatis oleh AI — Perlu Dicek After Sales
-                              </p>
-                              <p className="text-[11px] font-medium mt-0.5 leading-snug">
-                                Pesan terakhir ditangani AI. Mohon cek kesesuaian jawabannya dan kirim balasan koreksi di bawah bila ada kekeliruan.
-                              </p>
+                          {botReviewActive && (
+                            <div className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-amber-950 flex flex-wrap items-center justify-between gap-3">
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs font-black uppercase tracking-wider">
+                                  🤖 Dijawab Otomatis oleh AI — Perlu Dicek After Sales
+                                </p>
+                                <p className="text-[11px] font-medium mt-0.5 leading-snug">
+                                  Cek kesesuaian jawaban AI. Balas di bawah bila perlu koreksi, atau konfirmasi bila sudah tepat.
+                                </p>
+                              </div>
+                              {!readOnly && (
+                                <button
+                                  type="button"
+                                  onClick={handleMarkBotReviewed}
+                                  className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-900 hover:bg-black text-white text-[11px] font-bold transition cursor-pointer"
+                                >
+                                  <Check size={12} /> Jawaban AI Sudah Oke
+                                </button>
+                              )}
                             </div>
                           )}
                           {replyPriority.active && (
@@ -1511,15 +1536,38 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
                               </p>
                             </div>
                           )}
-                          <div className={`rounded-2xl border px-4 py-3 ${customerPolicy.tone === 'red' ? 'bg-red-50 border-red-300' : customerPolicy.tone === 'green' ? 'bg-white border-gray-200' : 'bg-amber-50 border-amber-300'}`}>
-                            <p className={`text-xs font-bold ${customerPolicy.tone === 'red' ? 'text-red-700' : customerPolicy.tone === 'green' ? 'text-emerald-700' : 'text-amber-800'}`}>
-                              Ketentuan {UNCLAIMED_DAYS} Hari · {customerPolicy.label}
-                            </p>
-                            {selectedTicket.unclaimedPolicyAcceptedVia && selectedTicket.unclaimedPolicyAcceptedVia !== 'online_form' && (
-                              <p className="text-[10px] font-bold text-gray-500 mt-1">Dikonfirmasi staf{selectedTicket.unclaimedPolicyAcceptedBy ? ` (${selectedTicket.unclaimedPolicyAcceptedBy})` : ''} saat serah terima.</p>
-                            )}
-                            <p className="text-[11px] font-medium text-gray-600 leading-relaxed mt-1">{unclaimedPolicyShort()}</p>
-                          </div>
+                          {policyAccepted && !showFullPolicy ? (
+                            <div className="rounded-xl border border-gray-200 bg-white px-3.5 py-2 flex items-center justify-between gap-2 text-[11px]">
+                              <span className="font-semibold text-emerald-700 truncate">
+                                ✓ Ketentuan {UNCLAIMED_DAYS} Hari disetujui
+                                {selectedTicket.unclaimedPolicyAcceptedBy ? ` (via ${selectedTicket.unclaimedPolicyAcceptedBy})` : ''}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setShowFullPolicy(true)}
+                                className="shrink-0 font-bold text-gray-500 hover:text-black underline underline-offset-2 cursor-pointer"
+                              >
+                                Detail
+                              </button>
+                            </div>
+                          ) : (
+                            <div className={`rounded-2xl border px-4 py-3 ${customerPolicy.tone === 'red' ? 'bg-red-50 border-red-300' : customerPolicy.tone === 'green' ? 'bg-white border-gray-200' : 'bg-amber-50 border-amber-300'}`}>
+                              <div className="flex items-center justify-between gap-2">
+                                <p className={`text-xs font-bold ${customerPolicy.tone === 'red' ? 'text-red-700' : customerPolicy.tone === 'green' ? 'text-emerald-700' : 'text-amber-800'}`}>
+                                  Ketentuan {UNCLAIMED_DAYS} Hari · {customerPolicy.label}
+                                </p>
+                                {policyAccepted && (
+                                  <button type="button" onClick={() => setShowFullPolicy(false)} className="text-[11px] font-bold text-gray-400 hover:text-black">
+                                    Ringkas
+                                  </button>
+                                )}
+                              </div>
+                              {selectedTicket.unclaimedPolicyAcceptedVia && selectedTicket.unclaimedPolicyAcceptedVia !== 'online_form' && (
+                                <p className="text-[10px] font-bold text-gray-500 mt-1">Dikonfirmasi staf{selectedTicket.unclaimedPolicyAcceptedBy ? ` (${selectedTicket.unclaimedPolicyAcceptedBy})` : ''} saat serah terima.</p>
+                              )}
+                              <p className="text-[11px] font-medium text-gray-600 leading-relaxed mt-1">{unclaimedPolicyShort()}</p>
+                            </div>
+                          )}
                         </>
                       );
                     })()}
@@ -1673,10 +1721,10 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
                   </div>
 
                   <div className={`${layout === 'drawer' ? 'p-3' : 'p-5 max-md:p-3'} max-md:pb-[calc(0.75rem+env(safe-area-inset-bottom))] bg-white border-t border-gray-100 shrink-0`}>
-                    {canEdit && layout === 'drawer' && chatTab === 'customer' && (
+                    {canEdit && chatTab === 'customer' && (
                       <div className="flex gap-1.5 overflow-x-auto custom-scrollbar pb-2 mb-1">
                         {QUICK_REPLIES.map(text => (
-                          <button key={text} type="button" onClick={() => { setNewMessage(text); messageInputRef.current?.focus(); }} className="shrink-0 max-w-[220px] truncate text-[10px] font-bold text-gray-600 bg-gray-50 border border-gray-200 rounded-full px-3 py-1.5 hover:border-black transition">{text}</button>
+                          <button key={text} type="button" onClick={() => { setNewMessage(text); messageInputRef.current?.focus(); }} className="shrink-0 max-w-[240px] truncate text-[11px] font-semibold text-gray-600 bg-gray-50 border border-gray-200 rounded-full px-3 py-1 hover:border-black hover:text-black transition cursor-pointer">{text}</button>
                         ))}
                       </div>
                     )}
@@ -1737,7 +1785,7 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
         </div>
 
         {layout === 'page' && variant !== 'desk' && (
-          <aside className="hidden xl:flex flex-col w-[380px] shrink-0 border-l border-gray-200 bg-[#F8FAFC] overflow-hidden">
+          <aside className="hidden lg:flex flex-col w-[330px] xl:w-[380px] shrink-0 border-l border-gray-200 bg-[#F8FAFC] overflow-hidden">
             <div className="bg-white border-b border-gray-100 p-2 grid grid-cols-2 gap-1.5 shrink-0">
               <button
                 type="button"

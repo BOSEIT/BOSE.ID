@@ -252,6 +252,7 @@ export async function POST(request: Request) {
         updatedAt: now,
         unreadCustomer: true,
         unreadAdmin: true,
+        botNeedsReview: true,
         waitingReply: true,
         needsHumanReply: true,
       });
@@ -462,6 +463,7 @@ export async function POST(request: Request) {
       updatedAt: now,
       unreadCustomer: true,
       unreadAdmin: true,
+      botNeedsReview: mode === 'reply' && !botReply.escalateToHuman,
       waitingReply: botReply.escalateToHuman,
       needsHumanReply: botReply.escalateToHuman,
       ...(autoResumedFromHumanRequest ? { humanRequested: false, humanRequestReason: null, humanRequestedAt: null } : {}),

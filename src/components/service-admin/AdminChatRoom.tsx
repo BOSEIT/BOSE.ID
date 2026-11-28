@@ -99,7 +99,14 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
       );
     }
     return true;
-  }).sort((a, b) => (replyQueueFilter !== 'ALL' ? compareWaitingHumanPriority(a, b) : 0));
+  }).sort((a, b) => {
+    if (replyQueueFilter !== 'ALL') return compareWaitingHumanPriority(a, b);
+    const aRank = isTicketWaitingHumanReply(a) ? 2 : isBotRepliedUnread(a) ? 1 : 0;
+    const bRank = isTicketWaitingHumanReply(b) ? 2 : isBotRepliedUnread(b) ? 1 : 0;
+    if (aRank !== bRank) return bRank - aRank;
+    if (aRank === 2) return compareWaitingHumanPriority(a, b);
+    return 0;
+  });
 
   // [+] Kolom kanban approval biaya — dipetakan langsung dari costStatus yang sudah dipakai
   // di alur "Atur / Ajukan Biaya" (lihat costModal), bukan status field yang baru.
@@ -109,59 +116,86 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
   const renderTicketCard = (ticket: any) => {
     const replyBadge = getHumanReplyBadge(ticket);
     const botUnread = isBotRepliedUnread(ticket);
+    const criticalFlags: Array<{ label: string; cls: string }> = [];
+    if (ticket.status === 'Cancel Perbaikan') criticalFlags.push({ label: 'Copot Part', cls: 'bg-rose-600 text-white border-rose-600' });
+    if (ticket.costStatus === 'Offer Rejected' && ticket.status !== 'Cancel Perbaikan') criticalFlags.push({ label: 'Biaya Ditolak', cls: 'bg-rose-100 text-rose-700 border-rose-200' });
+    if (ticket.isExchange) criticalFlags.push({ label: 'Tukar Baru', cls: 'bg-amber-500 text-white border-amber-500' });
+    if (ticket.partDiscontinued) criticalFlags.push({ label: 'Discont', cls: 'bg-rose-600 text-white border-rose-600' });
+    if (ticket.voidCheck || ticket.status === 'Void') criticalFlags.push({ label: 'Void', cls: 'bg-slate-900 text-white border-slate-900' });
+    if (ticket.noFaultFound) criticalFlags.push({ label: 'Unit Aman', cls: 'bg-teal-600 text-white border-teal-600' });
+    if (ticket.customerPolicyResponse?.accepted === false) criticalFlags.push({ label: 'Tolak 90H', cls: 'bg-red-600 text-white border-red-600' });
+    if (ticket.duplicateHintTicketId && !ticket.mergedIntoTicketId) criticalFlags.push({ label: 'Dobel', cls: 'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200' });
+
+    const metaParts = [
+      ticket.location ? getStoreName(ticket.location) : null,
+      ticket.brand || null,
+      ticket.isWarranty ? 'Garansi' : null,
+      ticket.isPriority ? 'Prioritas' : null,
+      ticket.unitOrigin === 'LN' ? 'LN' : null,
+      ticket.mark && getMark(ticket.mark)?.name ? getMark(ticket.mark)?.name : null,
+    ].filter(Boolean);
+
     return (
-    <div key={ticket.id} onClick={() => handleSelectTicket(ticket)} className={`p-5 border-b border-gray-50 cursor-pointer transition-all border-l-4 ${selectedTicket?.id === ticket.id ? 'bg-indigo-50/50 border-l-indigo-600' : `hover:bg-gray-50 ${getStatusBorderColor(ticket.status)}`}`}>
-      <div className="flex justify-between items-start mb-2">
-        <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest font-mono">{ticket.id}</span>
-        <div className="flex items-center gap-1.5 shrink-0">
-          <span className="text-[10px] font-bold text-gray-300" title={`Dibuat: ${getFullDate(ticket.createdAt)}`}>{getTimeElapsed(ticket.createdAt)}</span>
-          {(replyBadge.active || botUnread) && (
-            <span
-              title={replyBadge.active ? replyBadge.label : 'Ada chat customer (sudah dibalas bot, belum dibuka admin)'}
-              className={`w-2.5 h-2.5 rounded-full ${replyBadge.level === 'customer_pushed' ? 'bg-red-500' : replyBadge.active ? 'bg-amber-500' : 'bg-indigo-500'}`}
-            />
-          )}
-          {ticket.unreadAdminInternal && <span title="Pesan/diagnosa baru dari teknisi" className="w-2.5 h-2.5 bg-blue-500 rounded-full"></span>}
+      <div
+        key={ticket.id}
+        onClick={() => handleSelectTicket(ticket)}
+        className={`px-4 py-3.5 border-b border-gray-100 cursor-pointer transition-all border-l-4 ${
+          selectedTicket?.id === ticket.id
+            ? 'bg-neutral-100/90 border-l-black'
+            : `hover:bg-gray-50 ${getStatusBorderColor(ticket.status)}`
+        }`}
+      >
+        <div className="flex justify-between items-center gap-2 mb-1">
+          <span className="text-[10px] font-bold text-gray-400 tracking-wider font-mono truncate">{ticket.id}</span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="text-[10px] font-medium text-gray-400" title={`Dibuat: ${getFullDate(ticket.createdAt)}`}>{getTimeElapsed(ticket.createdAt)}</span>
+            {(replyBadge.active || botUnread) && (
+              <span
+                title={replyBadge.active ? replyBadge.label : 'Dijawab AI · perlu dicek After Sales'}
+                className={`w-2 h-2 rounded-full ${replyBadge.level === 'customer_pushed' ? 'bg-rose-500' : replyBadge.active ? 'bg-amber-500' : 'bg-indigo-500'}`}
+              />
+            )}
+            {ticket.unreadAdminInternal && <span title="Pesan/diagnosa baru dari teknisi" className="w-2 h-2 bg-blue-500 rounded-full" />}
+          </div>
         </div>
+
+        <div className="flex items-baseline justify-between gap-2">
+          <h3 className="font-bold text-sm text-black line-clamp-1">{ticket.userName || 'Pelanggan'}</h3>
+        </div>
+
+        {metaParts.length > 0 && (
+          <p className="text-[11px] font-medium text-gray-500 truncate mt-0.5">
+            {ticket.productName ? `${ticket.productName} · ` : ''}{metaParts.join(' · ')}
+          </p>
+        )}
+
+        {(replyBadge.active || botUnread || criticalFlags.length > 0) && (
+          <div className="flex flex-wrap items-center gap-1 mt-1.5">
+            {replyBadge.active && (
+              <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wide border ${
+                replyBadge.level === 'customer_pushed'
+                  ? 'bg-rose-600 text-white border-rose-600'
+                  : 'bg-amber-50 text-amber-800 border-amber-300'
+              }`}>
+                {replyBadge.level === 'customer_pushed' ? 'Minta Staf' : 'Wajib Jawab'}
+                {replyBadge.overdue24h ? ' >24J' : replyBadge.overdue4h ? ` ${replyBadge.hoursWaiting}J` : ''}
+              </span>
+            )}
+            {!replyBadge.active && botUnread && (
+              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wide border bg-amber-50 text-amber-800 border-amber-300">
+                Cek Jawaban AI
+              </span>
+            )}
+            {criticalFlags.slice(0, 2).map((flag) => (
+              <span key={flag.label} className={`px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wide border ${flag.cls}`}>
+                {flag.label}
+              </span>
+            ))}
+          </div>
+        )}
+
+        <p className="text-[11px] text-gray-500 line-clamp-1 mt-1.5">{ticket.lastMessage || ticket.issueSummary}</p>
       </div>
-      <h3 className={`font-extrabold text-sm mb-1 line-clamp-1 ${selectedTicket?.id === ticket.id ? 'text-indigo-900' : 'text-black'}`}>{ticket.userName || 'Pelanggan'}</h3>
-       <div className="flex flex-wrap items-center gap-1.5 mb-2 mt-1.5">
-          {replyBadge.active && (
-            <span className={`px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-widest border ${
-              replyBadge.level === 'customer_pushed'
-                ? 'bg-rose-600 text-white border-rose-600'
-                : 'bg-amber-50 text-amber-800 border-amber-300'
-            }`}>
-              {replyBadge.level === 'customer_pushed' ? '🙋 Minta Staf' : '🟠 Wajib Jawab'}
-              {replyBadge.overdue24h ? ' >24J' : replyBadge.overdue4h ? ` ${replyBadge.hoursWaiting}J` : ''}
-            </span>
-          )}
-          {!replyBadge.active && botUnread && (
-            <span className="px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-widest border bg-amber-50 text-amber-800 border-amber-300">
-              🤖 Dijawab AI · Perlu Cek
-            </span>
-          )}
-          {ticket.duplicateHintTicketId && !ticket.mergedIntoTicketId && (
-            <span className="px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-widest border bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200">
-              🔗 Dobel: #{ticket.duplicateHintTicketId}
-            </span>
-          )}
-          {ticket.brand && <span className="bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-widest border border-gray-200">{ticket.brand}</span>}
-          {(ticket.voidCheck || ticket.status === 'Void') && <span className="bg-slate-900 text-white px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-widest">VOID</span>}
-          {ticket.partDiscontinued && <span className="bg-rose-600 text-white px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-widest">PART DISCONTINUED</span>}
-          {ticket.noFaultFound && <span className="bg-teal-600 text-white px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-widest">UNIT AMAN</span>}
-          {ticket.status === 'Cancel Perbaikan' && <span className="bg-rose-600 text-white px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-widest">COPOT PART</span>}
-          {ticket.costStatus === 'Offer Rejected' && ticket.status !== 'Cancel Perbaikan' && <span className="bg-rose-100 text-rose-700 border border-rose-200 px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-widest">BIAYA DITOLAK</span>}
-          {ticket.isExchange && <span className="bg-amber-500 text-white px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-widest flex items-center gap-1 shadow-sm"><RotateCcw size={9}/> TUKAR BARU</span>}
-          {ticket.customerPolicyResponse?.accepted === false && <span className="bg-red-600 text-white px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-widest">Tolak 90 Hari</span>}
-          {ticket.isPriority && <span className="bg-red-50 text-red-600 px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-widest border border-red-100 flex items-center gap-1">🔥 PRIORITAS</span>}
-          {ticket.isWarranty && <span className="bg-amber-50 text-amber-600 px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-widest border border-amber-100 flex items-center gap-1">🛡️ GARANSI</span>}
-          {ticket.location && <span className="bg-blue-50 text-blue-600 px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-widest border border-blue-100 flex items-center gap-1">📍 {getStoreName(ticket.location)}</span>}
-          {ticket.mark && getMark(ticket.mark) && <span className={`px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-widest border ${MARK_COLORS[getMark(ticket.mark)?.color] || MARK_COLORS.gray}`}>{getMark(ticket.mark)?.name}</span>}
-          {ticket.unitOrigin === 'LN' && <span className="px-1.5 py-0.5 rounded text-[10px] font-black uppercase tracking-widest border bg-orange-50 text-orange-600 border-orange-200">🌏 LN</span>}
-       </div>
-      <p className="text-[11px] text-gray-500 line-clamp-1 font-medium">{ticket.lastMessage || ticket.issueSummary}</p>
-    </div>
     );
   };
 

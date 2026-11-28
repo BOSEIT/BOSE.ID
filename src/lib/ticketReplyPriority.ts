@@ -5,6 +5,23 @@
 
 export type HumanReplyLevel = 'customer_pushed' | 'bot_escalated' | 'none';
 
+export interface TicketReplyLike {
+  status?: string;
+  lastMessageSender?: string;
+  needsHumanReply?: boolean;
+  humanRequested?: boolean;
+  waitingReply?: boolean;
+  botNeedsReview?: boolean;
+  unreadAdmin?: boolean;
+  humanRequestedAt?: unknown;
+  lastCustomerMessageAt?: unknown;
+  updatedAt?: unknown;
+  createdAt?: unknown;
+  humanRequestReason?: string;
+  botLastIntent?: string;
+  [key: string]: unknown;
+}
+
 export interface HumanReplyStatus {
   active: boolean;
   level: HumanReplyLevel;
@@ -15,19 +32,24 @@ export interface HumanReplyStatus {
   overdue24h: boolean;
 }
 
-function tsToMillis(ts: any): number {
+function tsToMillis(ts: unknown): number {
   if (!ts) return 0;
-  if (typeof ts.toMillis === 'function') return ts.toMillis();
-  if (typeof ts.toDate === 'function') return ts.toDate().getTime();
-  if (typeof ts._seconds === 'number') return ts._seconds * 1000;
-  if (typeof ts.seconds === 'number') return ts.seconds * 1000;
-  const parsed = new Date(ts).getTime();
+  if (typeof ts === 'number') return Number.isFinite(ts) ? ts : 0;
+  if (ts instanceof Date) return ts.getTime();
+  if (typeof ts === 'object') {
+    const obj = ts as { toMillis?: () => number; toDate?: () => Date; _seconds?: number; seconds?: number };
+    if (typeof obj.toMillis === 'function') return obj.toMillis();
+    if (typeof obj.toDate === 'function') return obj.toDate().getTime();
+    if (typeof obj._seconds === 'number') return obj._seconds * 1000;
+    if (typeof obj.seconds === 'number') return obj.seconds * 1000;
+  }
+  const parsed = new Date(String(ts)).getTime();
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-export function isTicketWaitingHumanReply(ticket: any): boolean {
+export function isTicketWaitingHumanReply(ticket: TicketReplyLike | null | undefined): boolean {
   if (!ticket) return false;
-  if (['Closed', 'Cancelled', 'Void'].includes(ticket.status)) return false;
+  if (['Closed', 'Cancelled', 'Void'].includes(String(ticket.status || ''))) return false;
   // Jika pesan terakhir sudah dibalas bot tanpa eskalasi & tidak diminta staf, tidak masuk antrean "Wajib Dijawab",
   // walau unreadAdmin tetap menyala sebagai tanda ada aktivitas chat baru yang belum dibuka admin.
   if (ticket.lastMessageSender === 'bot' && !ticket.needsHumanReply && !ticket.humanRequested) {
@@ -41,20 +63,25 @@ export function isTicketWaitingHumanReply(ticket: any): boolean {
   );
 }
 
-/** Penanda bahwa customer sempat chat dan bot sudah membalas, tapi admin belum membuka ruang chat tersebut. */
-export function isBotRepliedUnread(ticket: any): boolean {
+/** Penanda bahwa customer sempat chat dan bot sudah membalas, tapi admin belum mengecek / menandai oke. */
+export function isBotRepliedUnread(ticket: TicketReplyLike | null | undefined): boolean {
   if (!ticket) return false;
-  if (['Closed', 'Cancelled', 'Void'].includes(ticket.status)) return false;
-  return Boolean(ticket.unreadAdmin && ticket.lastMessageSender === 'bot' && !ticket.needsHumanReply && !ticket.humanRequested);
+  if (['Closed', 'Cancelled', 'Void'].includes(String(ticket.status || ''))) return false;
+  return Boolean(
+    ticket.lastMessageSender === 'bot' &&
+    !ticket.needsHumanReply &&
+    !ticket.humanRequested &&
+    (ticket.botNeedsReview || ticket.unreadAdmin)
+  );
 }
 
 /** Ada penanda chat (baik wajib dijawab tim maupun baru dibalas bot & belum dilihat admin). */
-export function hasAnyChatNotification(ticket: any): boolean {
+export function hasAnyChatNotification(ticket: TicketReplyLike | null | undefined): boolean {
   return isTicketWaitingHumanReply(ticket) || isBotRepliedUnread(ticket);
 }
 
-export function getHumanReplyBadge(ticket: any): HumanReplyStatus {
-  if (!isTicketWaitingHumanReply(ticket)) {
+export function getHumanReplyBadge(ticket: TicketReplyLike | null | undefined): HumanReplyStatus {
+  if (!ticket || !isTicketWaitingHumanReply(ticket)) {
     return {
       active: false,
       level: 'none',
@@ -99,17 +126,17 @@ export function getHumanReplyBadge(ticket: any): HumanReplyStatus {
   };
 }
 
-export function compareWaitingHumanPriority(a: any, b: any): number {
+export function compareWaitingHumanPriority(a: TicketReplyLike | null | undefined, b: TicketReplyLike | null | undefined): number {
   const pa = a?.humanRequested ? 2 : isTicketWaitingHumanReply(a) ? 1 : 0;
   const pb = b?.humanRequested ? 2 : isTicketWaitingHumanReply(b) ? 1 : 0;
   if (pa !== pb) return pb - pa;
   // Di antara tiket yang sama-sama menunggu balasan, yang menunggu paling lama ditaruh paling atas (FIFO)
   if (pa > 0) {
-    const ta = tsToMillis(a.humanRequestedAt || a.lastCustomerMessageAt || a.updatedAt);
-    const tb = tsToMillis(b.humanRequestedAt || b.lastCustomerMessageAt || b.updatedAt);
+    const ta = tsToMillis(a?.humanRequestedAt || a?.lastCustomerMessageAt || a?.updatedAt);
+    const tb = tsToMillis(b?.humanRequestedAt || b?.lastCustomerMessageAt || b?.updatedAt);
     return ta - tb;
   }
-  const ua = tsToMillis(a.updatedAt);
-  const ub = tsToMillis(b.updatedAt);
+  const ua = tsToMillis(a?.updatedAt);
+  const ub = tsToMillis(b?.updatedAt);
   return ub - ua;
 }

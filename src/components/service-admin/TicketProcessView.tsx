@@ -1008,6 +1008,25 @@ export default function TicketProcessView({
             {ticket.techNotes || 'Belum ada diagnosa teknisi'}
           </p>
         </div>
+        {Array.isArray(ticket.costDetails) && ticket.costDetails.length > 0 && (
+          <div className="pt-2 border-t border-gray-200/60 space-y-1">
+            <span className="font-bold text-gray-500 block">Rincian Biaya</span>
+            {ticket.costDetails.map((item: { name?: string; qty?: number; price?: number; isFree?: boolean }, idx: number) => {
+              const qty = Math.max(1, Number(item.qty || 1));
+              const subtotal = item.isFree ? 0 : Number(item.price || 0) * qty;
+              return (
+                <div key={`${item.name || 'item'}-${idx}`} className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-gray-700 truncate">
+                    {item.name || '-'}{qty > 1 ? ` ×${qty}` : ''}
+                  </span>
+                  <span className="font-mono font-semibold text-gray-900 shrink-0">
+                    {item.isFree ? 'Gratis' : `Rp ${subtotal.toLocaleString('id-ID')}`}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </section>
   ) : null;
