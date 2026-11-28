@@ -12,7 +12,7 @@ import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage
 import {
   AlertTriangle, ArrowLeft, ArrowRight, BellRing, CheckCircle2, ClipboardCheck, Copy,
   ExternalLink, FileText, Home, Loader2, Package, PackageCheck, Phone, Printer,
-  QrCode, Search, ShieldCheck, Smartphone, Truck, Upload, UserCheck, X,
+  QrCode, ScanLine, Search, Truck, Upload, UserCheck, X,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { auth, db, storage } from '@/lib/firebase';
@@ -221,7 +221,6 @@ export default function ReceptionDesk({
   } | null>(null);
 
   // Verifikasi Keluar Barang
-  const [dispatchQuery, setDispatchQuery] = useState('');
   const [selectedExitTicket, setSelectedExitTicket] = useState<ReceptionTicket | null>(null);
   const [exitResult, setExitResult] = useState<{
     ticket: ReceptionTicket;
@@ -811,11 +810,6 @@ export default function ReceptionDesk({
     [matchTicketsLocal, globalQuery]
   );
 
-  const dispatchMatchedTickets = useMemo(
-    () => matchTicketsLocal(dispatchQuery),
-    [matchTicketsLocal, dispatchQuery]
-  );
-
   const runDeepSearch = useCallback(async (queryOverride?: string, keepMode?: ReceptionMode) => {
     const raw = (queryOverride ?? globalQuery).trim();
     if (!raw) return;
@@ -1074,31 +1068,24 @@ export default function ReceptionDesk({
           <button
             type="button"
             onClick={() => {
-              if (mode === 'dispatch' && (selectedExitTicket || exitResult)) {
-                setSelectedExitTicket(null);
-                setExitResult(null);
-                return;
-              }
+              setSelectedExitTicket(null);
+              setExitResult(null);
               setMode('home');
             }}
             className="h-8 px-2.5 -ml-1.5 rounded-xl hover:bg-black/5 text-xs sm:text-sm font-bold text-[#111113] inline-flex items-center gap-1.5 transition"
           >
             <ArrowLeft size={16} />
-            <span>
-              {mode === 'dispatch' && (selectedExitTicket || exitResult)
-                ? 'Daftar Unit Keluar'
-                : 'Beranda Meja'}
-            </span>
+            <span>Beranda Meja</span>
           </button>
 
           <button
             type="button"
             onClick={onOpenScanner}
             className="hidden md:inline-flex h-8 px-3 rounded-xl bg-[#111113] hover:bg-black text-white text-xs font-bold items-center gap-1.5 transition active:scale-95"
-            title="Scan stiker QR tiket pada unit"
+            title="Scan QR / barcode stiker tiket & invoice"
           >
-            <Smartphone size={14} />
-            <span>Scan Unit</span>
+            <ScanLine size={14} />
+            <span>Scan</span>
           </button>
         </div>
       )}
@@ -1108,72 +1095,74 @@ export default function ReceptionDesk({
         {/* ══ BERANDA CONCIERGE (LEGA, PERSONAL, 1 TUGAS JELAS) ══ */}
         {mode === 'home' && (
           <div className="max-w-3xl mx-auto space-y-4 sm:space-y-7">
-            {/* Sapaan Personal + Aksi Scan Desktop */}
-            <div className="flex items-start justify-between gap-4">
-              <div className="space-y-1 min-w-0">
-                <p className="text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.2em] text-gray-400 truncate">
-                  Meja Resepsionis · {storeDisplayName}
-                </p>
-                <h1 className="text-xl sm:text-3xl font-bold tracking-tight text-[#111113]">
-                  {getTimeGreeting()}, {firstName}.
-                </h1>
-                <p className="text-xs sm:text-[15px] text-gray-500">
-                  Apa yang ingin dibantu untuk tamu di meja saat ini?
-                </p>
-              </div>
+            {/* Sapaan Personal */}
+            <div className="space-y-1 min-w-0">
+              <p className="text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.2em] text-gray-400 truncate">
+                Meja Resepsionis · {storeDisplayName}
+              </p>
+              <h1 className="text-xl sm:text-3xl font-bold tracking-tight text-[#111113]">
+                {getTimeGreeting()}, {firstName}.
+              </h1>
+              <p className="text-xs sm:text-[15px] text-gray-500">
+                Apa yang ingin dibantu untuk tamu di meja saat ini?
+              </p>
+            </div>
+
+            {/* Kolom Pencarian + Tombol Scan QR / Barcode Sejajar */}
+            <div className="flex items-center gap-2">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (globalQuery.trim()) void runDeepSearch();
+                }}
+                className="relative flex-1 min-w-0"
+              >
+                <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                <input
+                  type="text"
+                  value={globalQuery}
+                  onChange={(e) => {
+                    setGlobalQuery(e.target.value);
+                    if (!e.target.value.trim()) setDeepSearchResults(null);
+                  }}
+                  placeholder="Cari tiket (ID, PIN, nama, HP, barang)..."
+                  className="w-full h-12 sm:h-13 pl-11 pr-24 rounded-2xl bg-white border border-black/8 shadow-2xs text-sm sm:text-[15px] font-medium text-[#111113] placeholder:text-gray-400 focus:outline-none focus:border-black transition"
+                />
+                {globalQuery.trim() && (
+                  <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGlobalQuery('');
+                        setDeepSearchResults(null);
+                      }}
+                      aria-label="Hapus pencarian"
+                      className="p-1.5 rounded-lg text-gray-400 hover:text-black"
+                    >
+                      <X size={16} />
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={deepSearching}
+                      className="h-8 px-3 rounded-xl bg-[#111113] text-white text-xs font-bold"
+                    >
+                      {deepSearching ? '...' : 'Arsip'}
+                    </button>
+                  </div>
+                )}
+              </form>
+
               <button
                 type="button"
                 onClick={onOpenScanner}
-                className="hidden md:inline-flex h-10 px-4 rounded-2xl bg-[#111113] hover:bg-black text-white text-xs font-bold items-center gap-2 shrink-0 transition active:scale-95"
-                title="Scan stiker QR tiket pada unit"
+                title="Scan QR / Barcode tiket & invoice"
+                aria-label="Scan QR atau Barcode"
+                className="h-12 sm:h-13 px-3.5 sm:px-4 rounded-2xl bg-[#111113] hover:bg-black text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shrink-0 shadow-2xs transition active:scale-95"
               >
-                <Smartphone size={15} />
-                <span>Scan Unit</span>
+                <ScanLine size={18} />
+                <span className="hidden sm:inline">Scan</span>
               </button>
             </div>
-
-            {/* 1 Kolom Pencarian Bersih */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (globalQuery.trim()) void runDeepSearch();
-              }}
-              className="relative"
-            >
-              <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
-              <input
-                type="text"
-                value={globalQuery}
-                onChange={(e) => {
-                  setGlobalQuery(e.target.value);
-                  if (!e.target.value.trim()) setDeepSearchResults(null);
-                }}
-                placeholder="Cari tiket tamu (PIN 6-digit, ID tiket, nama, HP, atau nama barang)..."
-                className="w-full h-12 sm:h-13 pl-11 pr-28 rounded-2xl bg-white border border-black/8 shadow-2xs text-sm sm:text-[15px] font-medium text-[#111113] placeholder:text-gray-400 focus:outline-none focus:border-black transition"
-              />
-              {globalQuery.trim() && (
-                <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setGlobalQuery('');
-                      setDeepSearchResults(null);
-                    }}
-                    aria-label="Hapus pencarian"
-                    className="p-1.5 rounded-lg text-gray-400 hover:text-black"
-                  >
-                    <X size={16} />
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={deepSearching}
-                    className="h-8 px-3 rounded-xl bg-[#111113] text-white text-xs font-bold"
-                  >
-                    {deepSearching ? '...' : 'Cari Arsip'}
-                  </button>
-                </div>
-              )}
-            </form>
 
             {/* Preview Hasil Ketik Cepat langsung di Beranda (Hanya muncul saat mengetik) */}
             {globalQuery.trim() ? (
@@ -1322,87 +1311,15 @@ export default function ReceptionDesk({
                   </section>
                 )}
 
-                {/* TAMPILAN HP: RINGKASAN LIVE MEJA TANPA KARTU MENU BERULANG (NAVBAR SUDAH ADA DI BAWAH) */}
-                <div className="md:hidden space-y-4">
-                  <button
-                    type="button"
-                    onClick={() => setBatchArrivalOpen(true)}
-                    className="w-full text-left bg-white hover:border-black/30 border border-black/8 rounded-2xl p-4 transition shadow-2xs flex items-center gap-3.5"
-                  >
-                    <div className="w-10 h-10 rounded-xl bg-[#F4F4F6] text-[#111113] flex items-center justify-center shrink-0">
-                      <Truck size={19} />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <h2 className="text-[15px] font-bold tracking-tight text-[#111113]">Paket Cabang (Transit)</h2>
-                      <p className="text-[11px] text-gray-500 mt-0.5 truncate">
-                        {inTransitCount > 0 ? `${inTransitCount} kiriman menunggu dikonfirmasi` : 'Konfirmasi kiriman unit antar cabang'}
-                      </p>
-                    </div>
-                    {inTransitCount > 0 ? (
-                      <span className="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[11px] font-bold shrink-0">
-                        {inTransitCount}
-                      </span>
-                    ) : (
-                      <ArrowRight size={16} className="text-gray-300 shrink-0" />
-                    )}
-                  </button>
-
-                  {readyToExitList.length > 0 && (
-                    <section className="space-y-2.5">
-                      <div className="flex items-center justify-between px-1">
-                        <p className="text-xs font-bold text-gray-500">
-                          Siap Keluar ({readyToExitList.length})
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDispatchQuery('');
-                            setExitResult(null);
-                            setSelectedExitTicket(null);
-                            setDeepSearchResults(null);
-                            setMode('dispatch');
-                          }}
-                          className="text-xs font-bold text-[#111113]"
-                        >
-                          Semua / Cari →
-                        </button>
-                      </div>
-
-                      <div className="space-y-2">
-                        {readyToExitList.slice(0, 3).map((t) => (
-                          <button
-                            key={t.id}
-                            type="button"
-                            onClick={() => openExitVerification(t)}
-                            className="w-full text-left bg-white rounded-2xl border border-black/8 hover:border-black p-4 transition flex items-center justify-between gap-3"
-                          >
-                            <div className="min-w-0 space-y-0.5">
-                              <div className="flex items-center gap-2">
-                                <span className="font-mono text-xs font-bold text-gray-500">{t.id}</span>
-                                <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold">
-                                  {t.status}
-                                </span>
-                              </div>
-                              <p className="text-sm font-bold text-[#111113] truncate">{t.productName || '-'}</p>
-                              <p className="text-xs text-gray-500 truncate">{t.userName || t.guestName || 'Tamu'}</p>
-                            </div>
-                            <ArrowRight size={16} className="text-gray-300 shrink-0" />
-                          </button>
-                        ))}
-                      </div>
-                    </section>
-                  )}
-                </div>
-
-                {/* 4 KARTU AKSI DESKTOP (DI HP SUDAH DIWAKILI BOTTOM NAVBAR) */}
-                <div className="hidden md:grid md:grid-cols-2 gap-4">
+                {/* 3 KARTU AKSI DESKTOP (SERAHKAN KELUAR LANGSUNG DARI SEARCH / DAFTAR DI BAWAH) */}
+                <div className="hidden md:grid md:grid-cols-3 gap-4">
                   <button
                     type="button"
                     onClick={() => {
                       resetIntakeForm();
                       setMode('intake');
                     }}
-                    className="group text-left bg-[#111113] hover:bg-black text-white rounded-3xl p-6 transition shadow-xs flex flex-col justify-between min-h-[144px]"
+                    className="group text-left bg-[#111113] hover:bg-black text-white rounded-3xl p-6 transition shadow-xs flex flex-col justify-between min-h-[136px]"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="w-10 h-10 rounded-2xl bg-white/12 flex items-center justify-center">
@@ -1410,41 +1327,10 @@ export default function ReceptionDesk({
                       </div>
                       <ArrowRight size={18} className="text-white/50 group-hover:translate-x-0.5 group-hover:text-white transition" />
                     </div>
-                    <div className="mt-5">
-                      <h2 className="text-lg font-bold tracking-tight">Terima Unit Tamu</h2>
+                    <div className="mt-4">
+                      <h2 className="text-base font-bold tracking-tight">Terima Unit Tamu</h2>
                       <p className="text-xs text-white/70 mt-1">
-                        Daftarkan unit customer di meja (bisa multi-unit)
-                      </p>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDispatchQuery('');
-                      setExitResult(null);
-                      setSelectedExitTicket(null);
-                      setDeepSearchResults(null);
-                      setMode('dispatch');
-                    }}
-                    className="group text-left bg-white hover:border-black/30 border border-black/8 rounded-3xl p-6 transition shadow-2xs flex flex-col justify-between min-h-[144px]"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="w-10 h-10 rounded-2xl bg-[#F4F4F6] text-[#111113] flex items-center justify-center">
-                        <ShieldCheck size={20} />
-                      </div>
-                      {readyToExitList.length > 0 ? (
-                        <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-bold">
-                          {readyToExitList.length} siap keluar
-                        </span>
-                      ) : (
-                        <ArrowRight size={18} className="text-gray-300 group-hover:translate-x-0.5 group-hover:text-black transition" />
-                      )}
-                    </div>
-                    <div className="mt-5">
-                      <h2 className="text-lg font-bold tracking-tight text-[#111113]">Serahkan Unit Keluar</h2>
-                      <p className="text-xs text-gray-500 mt-1">
-                        Cari tiket, follow-up, dan serah terima keluar
+                        Daftarkan unit baru di meja
                       </p>
                     </div>
                   </button>
@@ -1463,7 +1349,7 @@ export default function ReceptionDesk({
                     <div className="mt-4">
                       <h2 className="text-base font-bold tracking-tight text-[#111113]">QR Self Check-In</h2>
                       <p className="text-xs text-gray-500 mt-1">
-                        Di-scan HP tamu saat ingin isi data sendiri
+                        Di-scan HP tamu di meja
                       </p>
                     </div>
                   </button>
@@ -1488,11 +1374,74 @@ export default function ReceptionDesk({
                     <div className="mt-4">
                       <h2 className="text-base font-bold tracking-tight text-[#111113]">Paket Cabang (Transit)</h2>
                       <p className="text-xs text-gray-500 mt-1">
-                        Konfirmasi kiriman unit antar cabang
+                        Terima kiriman antar toko
                       </p>
                     </div>
                   </button>
                 </div>
+
+                {/* PAKET CABANG RINGKAS DI HP */}
+                <button
+                  type="button"
+                  onClick={() => setBatchArrivalOpen(true)}
+                  className="md:hidden w-full text-left bg-white hover:border-black/30 border border-black/8 rounded-2xl p-4 transition shadow-2xs flex items-center gap-3.5"
+                >
+                  <div className="w-10 h-10 rounded-xl bg-[#F4F4F6] text-[#111113] flex items-center justify-center shrink-0">
+                    <Truck size={19} />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <h2 className="text-[15px] font-bold tracking-tight text-[#111113]">Paket Cabang (Transit)</h2>
+                    <p className="text-[11px] text-gray-500 mt-0.5 truncate">
+                      {inTransitCount > 0 ? `${inTransitCount} kiriman menunggu konfirmasi` : 'Terima kiriman unit antar cabang'}
+                    </p>
+                  </div>
+                  {inTransitCount > 0 ? (
+                    <span className="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[11px] font-bold shrink-0">
+                      {inTransitCount}
+                    </span>
+                  ) : (
+                    <ArrowRight size={16} className="text-gray-300 shrink-0" />
+                  )}
+                </button>
+
+                {/* UNIT SIAP KELUAR TERBARU (5 UNIT DI BERANDA DESKTOP & HP — SELEBIHNYA KETIK ATAU SCAN) */}
+                {readyToExitList.length > 0 && (
+                  <section className="space-y-3">
+                    <div className="flex items-center justify-between px-1">
+                      <p className="text-xs font-bold text-gray-500">
+                        Siap Keluar Terbaru ({readyToExitList.length})
+                      </p>
+                      <span className="text-[11px] text-gray-400">
+                        Menampilkan 5 teratas · ketik atau scan di atas untuk lainnya
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      {readyToExitList.slice(0, 5).map((t) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => openExitVerification(t)}
+                          className="text-left bg-white rounded-2xl border border-black/8 hover:border-black p-4 transition flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-xs font-bold text-gray-500">{t.id}</span>
+                              <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold">
+                                {t.status}
+                              </span>
+                            </div>
+                            <p className="text-sm font-bold text-[#111113] truncate">{t.productName || '-'}</p>
+                            <p className="text-xs text-gray-500 truncate">
+                              {t.userName || t.guestName || 'Tamu'} · {t.kelengkapan || '-'}
+                            </p>
+                          </div>
+                          <ArrowRight size={16} className="text-gray-300 shrink-0" />
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
               </>
             )}
           </div>
@@ -2050,20 +1999,13 @@ export default function ReceptionDesk({
                 <div className="pt-2 flex flex-col sm:flex-row gap-2.5">
                   <button
                     type="button"
-                    onClick={() => setExitResult(null)}
-                    className="flex-1 h-11 rounded-2xl bg-[#F4F4F6] hover:bg-gray-200 text-xs font-bold text-[#111113]"
-                  >
-                    Serahkan Unit Lainnya
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => {
                       setExitResult(null);
                       setMode('home');
                     }}
-                    className="h-11 px-5 rounded-2xl text-xs font-bold text-gray-500 hover:text-black"
+                    className="flex-1 h-12 rounded-2xl bg-[#F4F4F6] hover:bg-gray-200 text-xs font-bold text-[#111113]"
                   >
-                    Ke Beranda
+                    Selesai · Kembali ke Beranda
                   </button>
                 </div>
               </section>
@@ -2299,138 +2241,16 @@ export default function ReceptionDesk({
                 )}
               </section>
             ) : (
-              <section className="space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-1">
-                  <div>
-                    <h2 className="text-xl font-bold text-[#111113]">Serahkan Unit Keluar</h2>
-                    <p className="text-xs sm:text-sm text-gray-500">
-                      Cari tiket apa pun untuk cek posisi teknisi atau pilih unit yang sudah siap keluar.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={onOpenScanner}
-                    className="h-10 px-4 rounded-xl bg-[#111113] text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 w-max"
-                  >
-                    <QrCode size={14} /> Scan Stiker Unit
-                  </button>
-                </div>
-
-                {/* SEARCH TIKET APA PUN (TERMASUK YANG MASIH DI TEKNISI / AFTER SALES) */}
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (dispatchQuery.trim()) void runDeepSearch(dispatchQuery, 'dispatch');
-                  }}
-                  className="relative"
+              <div className="bg-white rounded-3xl border border-black/8 p-10 text-center space-y-3">
+                <p className="text-sm text-gray-500">Pilih atau cari tiket dari Beranda untuk memproses serah terima.</p>
+                <button
+                  type="button"
+                  onClick={() => setMode('home')}
+                  className="h-10 px-5 rounded-xl bg-[#111113] text-white text-xs font-bold"
                 >
-                  <Search size={17} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={dispatchQuery}
-                    onChange={(e) => {
-                      setDispatchQuery(e.target.value);
-                      if (!e.target.value.trim()) setDeepSearchResults(null);
-                    }}
-                    placeholder="Cari tiket (ID, PIN, nama, HP, produk, SN — termasuk unit yang masih diproses)..."
-                    className="w-full h-12 pl-11 pr-28 rounded-2xl bg-white border border-black/10 shadow-2xs text-sm font-medium focus:outline-none focus:border-black transition"
-                  />
-                  {dispatchQuery.trim() && (
-                    <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDispatchQuery('');
-                          setDeepSearchResults(null);
-                        }}
-                        aria-label="Hapus pencarian"
-                        className="p-1.5 rounded-lg text-gray-400 hover:text-black"
-                      >
-                        <X size={15} />
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={deepSearching}
-                        className="h-8 px-3 rounded-xl bg-[#111113] text-white text-xs font-bold"
-                      >
-                        {deepSearching ? '...' : 'Cari Arsip'}
-                      </button>
-                    </div>
-                  )}
-                </form>
-
-                {(() => {
-                  const list = dispatchQuery.trim()
-                    ? deepSearchResults !== null
-                      ? deepSearchResults
-                      : dispatchMatchedTickets
-                    : readyToExitList;
-
-                  if (list.length === 0) {
-                    return (
-                      <div className="bg-white rounded-3xl border border-black/8 p-12 text-center space-y-2">
-                        <Package size={26} className="mx-auto text-gray-300" />
-                        <p className="text-sm font-medium text-gray-500">
-                          {dispatchQuery.trim()
-                            ? 'Tidak ditemukan di tiket aktif. Coba tekan "Cari Arsip".'
-                            : 'Belum ada unit dengan status siap keluar. Ketik di kolom cari untuk mengecek tiket lain.'}
-                        </p>
-                      </div>
-                    );
-                  }
-
-                  const shown = dispatchQuery.trim() ? list.slice(0, 20) : list.slice(0, 5);
-                  return (
-                    <div className="space-y-3">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {shown.map((t) => {
-                        const isBlocked = BLOCKED_EXIT_STATUSES.has(t.status);
-                        return (
-                          <button
-                            key={t.id}
-                            type="button"
-                            onClick={() => openExitVerification(t)}
-                            className={`text-left rounded-2xl border p-5 transition flex items-center justify-between gap-3 ${
-                              isBlocked
-                                ? 'bg-rose-50/40 border-rose-200 hover:border-rose-400'
-                                : 'bg-white border-black/8 hover:border-black'
-                            }`}
-                          >
-                            <div className="min-w-0 space-y-1">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="font-mono text-xs font-bold text-gray-500">{t.id}</span>
-                                <span
-                                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                                    isBlocked ? 'bg-rose-100 text-rose-700' : 'bg-emerald-50 text-emerald-700'
-                                  }`}
-                                >
-                                  {t.status}
-                                </span>
-                                {isBlocked && t.agentName && (
-                                  <span className="text-[11px] font-semibold text-rose-700 truncate">
-                                    · Teknisi: {t.agentName}
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-[15px] font-bold text-[#111113] truncate">{t.productName || '-'}</p>
-                              <p className="text-xs text-gray-500 truncate">
-                                {t.userName || t.guestName || 'Tamu'} · {t.kelengkapan || '-'}
-                              </p>
-                            </div>
-                            <ArrowRight size={17} className="text-gray-300 shrink-0" />
-                          </button>
-                        );
-                      })}
-                      </div>
-                      {!dispatchQuery.trim() && list.length > 5 && (
-                        <p className="text-center text-xs text-gray-400 pt-1">
-                          Menampilkan 5 unit teratas dari {list.length} siap keluar · ketik di atas untuk mencari lainnya
-                        </p>
-                      )}
-                    </div>
-                  );
-                })()}
-              </section>
+                  Ke Beranda Meja
+                </button>
+              </div>
             )}
           </div>
         )}
@@ -2644,10 +2464,10 @@ export default function ReceptionDesk({
         agent={agent}
       />
 
-      {/* BOTTOM NAVBAR KHUSUS RESEPSIONIS DI TAMPILAN HP */}
+      {/* BOTTOM NAVBAR KHUSUS RESEPSIONIS DI TAMPILAN HP (4 AKSI UNIK) */}
       <nav
         aria-label="Navigasi Meja Resepsionis"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-black/10 px-2 pb-[calc(6px+env(safe-area-inset-bottom))] pt-1.5 grid grid-cols-5 gap-1"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-black/10 px-2 pb-[calc(6px+env(safe-area-inset-bottom))] pt-1.5 grid grid-cols-4 gap-1"
       >
         <button
           type="button"
@@ -2680,28 +2500,6 @@ export default function ReceptionDesk({
 
         <button
           type="button"
-          onClick={() => {
-            setDispatchQuery('');
-            setExitResult(null);
-            setSelectedExitTicket(null);
-            setDeepSearchResults(null);
-            setMode('dispatch');
-          }}
-          className={`relative flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-bold transition ${
-            mode === 'dispatch' ? 'text-[#111113]' : 'text-gray-400 hover:text-gray-700'
-          }`}
-        >
-          <ShieldCheck size={18} strokeWidth={mode === 'dispatch' ? 2.4 : 1.8} />
-          {readyToExitList.length > 0 && (
-            <span className="absolute top-0.5 right-3 min-w-[16px] h-4 px-1 rounded-full bg-emerald-600 text-white text-[9px] font-black flex items-center justify-center">
-              {readyToExitList.length > 99 ? '99+' : readyToExitList.length}
-            </span>
-          )}
-          <span className="mt-0.5">Keluar</span>
-        </button>
-
-        <button
-          type="button"
           onClick={() => setQrModalOpen(true)}
           className={`flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-bold transition ${
             qrModalOpen ? 'text-[#111113]' : 'text-gray-400 hover:text-gray-700'
@@ -2716,7 +2514,7 @@ export default function ReceptionDesk({
           onClick={onOpenScanner}
           className="flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-bold text-gray-500 hover:text-[#111113] transition"
         >
-          <Smartphone size={18} strokeWidth={2} />
+          <ScanLine size={18} strokeWidth={2} />
           <span className="mt-0.5">Scan</span>
         </button>
       </nav>
