@@ -91,15 +91,17 @@ function parseScannedCode(rawInput: string): ParsedScan {
   let pin: string | undefined;
   let ticketParam: string | undefined;
 
-  if (/^https?:\/\//i.test(raw) || raw.includes('?')) {
+  if (/^https?:\/\//i.test(raw) || raw.includes('?') || raw.startsWith('/')) {
     try {
       const normalizedUrl = raw.startsWith('http') ? raw : `https://bose.id/${raw.replace(/^\/+/, '')}`;
       const url = new URL(normalizedUrl);
       const qPin = url.searchParams.get('pin');
       const qTicket = url.searchParams.get('ticketId') || url.searchParams.get('ticket') || url.searchParams.get('id');
+      const pathMatch = url.pathname.match(/\/(?:serah-terima|service-batch)\/([^/]+)/i);
+      const pathToken = pathMatch?.[1] ? decodeURIComponent(pathMatch[1]).trim() : undefined;
       if (qPin) pin = qPin.trim();
-      if (qTicket) ticketParam = qTicket.trim();
-      code = qTicket || qPin || raw;
+      if (qTicket || pathToken) ticketParam = (qTicket || pathToken)?.trim();
+      code = qTicket || qPin || pathToken || raw;
     } catch {
       // Fallback ke raw string jika URL tidak valid
     }
@@ -248,6 +250,14 @@ export default function SmartScanModal({
       const byInv = await getDocs(query(collection(db, 'tickets'), where('legacyInvoiceNumber', '==', parsed.code), limit(1)));
       if (!byInv.empty) {
         const d = byInv.docs[0];
+        setScanResult({ kind: 'ticket', data: { id: d.id, ...(d.data() as Record<string, unknown>) } as ScanTicketRecord });
+        setScanPause(true);
+        return;
+      }
+
+      const byBatch = await getDocs(query(collection(db, 'tickets'), where('batchId', '==', targetId), limit(1)));
+      if (!byBatch.empty) {
+        const d = byBatch.docs[0];
         setScanResult({ kind: 'ticket', data: { id: d.id, ...(d.data() as Record<string, unknown>) } as ScanTicketRecord });
         setScanPause(true);
         return;
@@ -831,7 +841,7 @@ export default function SmartScanModal({
                   {access.frontDesk && (
                     <button
                       type="button"
-                      onClick={() => window.open(labelUrl(ticket.id), '_blank')}
+                      onClick={() => window.open(labelUrl(ticket), '_blank')}
                       className="col-span-2 py-2 px-3 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold flex items-center justify-center gap-1.5"
                     >
                       <Printer size={13} /> Cetak Ulang Stiker QR (40×30mm)

@@ -445,7 +445,7 @@ function AdminServicePortal() {
               triggerClassName="relative flex items-center gap-2 h-10 md:h-9 px-3 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-[13px] font-semibold text-gray-800 transition"
               trigger={(open) => (
                 <>
-                  <span className="max-w-[110px] truncate">{brandLabel}</span>
+                  <span className="max-w-[84px] sm:max-w-[110px] truncate">{brandLabel}</span>
                   <Chevron open={open} />
                   {brandHasNotif && <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-black ring-2 ring-white" />}
                 </>
@@ -660,7 +660,7 @@ function AdminServicePortal() {
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => handleSetActiveTab(tab.id)}
               aria-current={active ? 'page' : undefined}
               className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 h-[60px] transition-colors ${active ? 'text-black' : 'text-gray-500'}`}
             >

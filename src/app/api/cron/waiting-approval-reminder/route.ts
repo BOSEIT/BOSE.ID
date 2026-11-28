@@ -3,6 +3,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { dbAdmin, verifyAdminRequest } from '@/lib/firebaseAdmin';
 import { createMailTransport, mailConfigured, mailFrom, mailReplyTo } from '@/lib/mailer';
 import { sendPushToAfterSales } from '@/lib/pushNotify';
+import { computeCharges } from '@/lib/serviceBilling';
 
 const CRON_SECRET = process.env.CRON_SECRET;
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://bose.id';
@@ -20,10 +21,19 @@ const escapeHtml = (v: unknown) =>
 
 const formatRp = (n: number) => `Rp ${Math.round(n).toLocaleString('id-ID')}`;
 
+interface CostDetailItem {
+  name?: string;
+  price?: number;
+  quantity?: number;
+  qty?: number;
+  isFree?: boolean;
+}
+
 interface ReminderTicketDoc {
   id: string;
   mergedIntoTicketId?: string;
   userEmail?: string;
+  waitingApprovalStartedAt?: unknown;
   waitingApprovalSince?: unknown;
   updatedAt?: unknown;
   createdAt?: unknown;
@@ -31,8 +41,10 @@ interface ReminderTicketDoc {
   approvalReminderH5At?: unknown;
   brand?: string;
   trackingPin?: string;
-  costDetails?: Array<{ label?: string; amount?: number }>;
-  estimatedCost?: number;
+  costDetails?: CostDetailItem[];
+  costDiscount?: number;
+  totalCost?: number;
+  repairCost?: number;
   userName?: string;
   guestName?: string;
   productName?: string;
@@ -81,7 +93,7 @@ async function runWaitingApprovalReminders() {
       continue;
     }
 
-    const sinceMs = toMillis(t.waitingApprovalSince) || toMillis(t.updatedAt) || toMillis(t.createdAt);
+    const sinceMs = toMillis(t.waitingApprovalStartedAt) || toMillis(t.waitingApprovalSince) || toMillis(t.updatedAt) || toMillis(t.createdAt);
     if (!sinceMs) {
       result.skippedNotDue++;
       continue;
@@ -100,15 +112,25 @@ async function runWaitingApprovalReminders() {
     const brand = t.brand === 'Breville' ? 'Breville' : 'Bose';
     const trackUrl = `${SITE_URL}${brand === 'Breville' ? '/breville/service' : '/service'}${t.trackingPin ? `?tab=TRACK&pin=${encodeURIComponent(String(t.trackingPin))}` : ''}`;
     const shortId = docSnap.id.replace(/-/g, '').slice(0, 14).toUpperCase();
-    const costDetails: Array<{ label?: string; amount?: number }> = Array.isArray(t.costDetails) ? t.costDetails : [];
-    const totalCost = Number(t.estimatedCost || 0) || costDetails.reduce((s, c) => s + Number(c?.amount || 0), 0);
+    const costDetails: CostDetailItem[] = Array.isArray(t.costDetails) ? t.costDetails : [];
+    const charges = computeCharges(costDetails, t.costDiscount);
+    const totalCost = costDetails.length > 0 ? charges.total : Number(t.totalCost ?? t.repairCost ?? 0);
 
     const costRowsHtml = costDetails.length > 0
-      ? costDetails.map((c) => `
+      ? costDetails.map((c) => {
+          const qty = Math.max(1, parseInt(String(c.quantity ?? c.qty ?? 1), 10) || 1);
+          const lineTotal = c.isFree ? 0 : Math.max(0, Number(c.price || 0)) * qty;
+          const qtySuffix = qty > 1 ? ` (${qty}x)` : '';
+          return `
           <tr>
-            <td style="padding:6px 0;font-size:13px;color:#333;border-bottom:1px solid #f1f5f9;">${escapeHtml(c.label || 'Biaya Servis')}</td>
-            <td style="padding:6px 0;font-size:13px;font-weight:700;color:#131317;text-align:right;border-bottom:1px solid #f1f5f9;">${formatRp(Number(c.amount || 0))}</td>
-          </tr>`).join('')
+            <td style="padding:6px 0;font-size:13px;color:#333;border-bottom:1px solid #f1f5f9;">${escapeHtml(c.name || 'Komponen / Jasa Servis')}${qtySuffix}</td>
+            <td style="padding:6px 0;font-size:13px;font-weight:700;color:${c.isFree ? '#16a34a' : '#131317'};text-align:right;border-bottom:1px solid #f1f5f9;">${c.isFree ? 'GRATIS (Garansi)' : formatRp(lineTotal)}</td>
+          </tr>`;
+        }).join('') + (charges.discount > 0 ? `
+          <tr>
+            <td style="padding:6px 0;font-size:12px;color:#666;border-bottom:1px solid #f1f5f9;">Diskon</td>
+            <td style="padding:6px 0;font-size:12px;font-weight:700;color:#16a34a;text-align:right;border-bottom:1px solid #f1f5f9;">-${formatRp(charges.discount)}</td>
+          </tr>` : '')
       : `<tr>
            <td style="padding:6px 0;font-size:13px;color:#333;">Estimasi Biaya Perbaikan</td>
            <td style="padding:6px 0;font-size:13px;font-weight:700;color:#131317;text-align:right;">${totalCost > 0 ? formatRp(totalCost) : 'Sesuai rincian tiket'}</td>
