@@ -5,7 +5,7 @@ import { useState, useMemo } from 'react';
 import { db, storage, auth } from '@/lib/firebase';
 import { doc, updateDoc, serverTimestamp, addDoc, collection, query, where, getDocs } from 'firebase/firestore';
 import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { X, Package, CheckCircle2, AlertTriangle, Search, Barcode, Store, Upload, CheckSquare, Square, FileText, Calendar, Clock, ArrowDownUp } from 'lucide-react';
+import { X, Package, CheckCircle2, AlertTriangle, Search, Barcode, Upload, CheckSquare, Square } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { PremiumConfirm } from '@/lib/premiumAlert';
 import { buildHandoffSignal } from '@/lib/ticketHandoff';
@@ -33,20 +33,6 @@ export default function BatchArrivalModal({
   const [photoFiles, setPhotoFiles] = useState<Record<string, File>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [sortBy, setSortBy] = useState<'longest' | 'newest'>('longest'); // Default: urutkan yang paling lama di jalan di atas!
-
-  // Format tanggal dan jam pembuatan tiket
-  const formatDateTime = (timestamp: any) => {
-    if (!timestamp) return '-';
-    const d = timestamp.toDate ? timestamp.toDate() : new Date(timestamp);
-    if (isNaN(d.getTime())) return '-';
-    return d.toLocaleString('id-ID', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    }) + ' WIB';
-  };
 
   // Hitung durasi waktu yang sudah berjalan sejak tiket dibuat / dikirim
   const getElapsedTransitInfo = (createdAt: any, shippedAt?: any) => {
@@ -330,301 +316,246 @@ export default function BatchArrivalModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="bg-white w-full max-w-4xl max-h-[92vh] rounded-3xl shadow-2xl border border-gray-100 flex flex-col overflow-hidden">
-        {/* Header Modal */}
-        <div className="p-4 sm:p-6 border-b border-gray-100 flex items-center justify-between shrink-0 bg-slate-50/70">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-md shadow-indigo-600/20">
-              <Package size={20} />
-            </div>
-            <div>
-              <h2 className="text-base sm:text-lg font-black text-gray-900 flex items-center gap-2 flex-wrap">
-                Penerimaan Paket Cabang / Ekspedisi
-                <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700">
-                  {totalInTransit} Unit Transit
-                </span>
-                {overdueCount > 0 && (
-                  <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200 flex items-center gap-1">
-                    ⚠️ {overdueCount} Paket &gt; 3 Hari di Jalan
-                  </span>
-                )}
-              </h2>
-              <p className="text-xs text-gray-500 font-medium">
-                Verifikasi fisik kedatangan unit dari toko cabang ke Service Center Pusat
-              </p>
-            </div>
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-5 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white w-full sm:max-w-3xl h-[88dvh] sm:h-auto sm:max-h-[88vh] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-black/10 flex flex-col overflow-hidden"
+      >
+        {/* Header Ringkas */}
+        <div className="px-4 sm:px-6 py-3.5 border-b border-black/6 flex items-center justify-between gap-3 shrink-0 bg-white">
+          <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
+            <h2 className="text-base sm:text-lg font-bold text-[#111113]">Paket Cabang</h2>
+            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-black/6 text-[#111113]">
+              {totalInTransit} transit
+            </span>
+            {overdueCount > 0 && (
+              <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700">
+                {overdueCount} &gt; 3 hari
+              </span>
+            )}
           </div>
-          <button aria-label="Tutup"
+          <button
+            aria-label="Tutup"
             type="button"
             onClick={onClose}
-            className="w-9 h-9 rounded-xl hover:bg-gray-200/60 text-gray-400 hover:text-black flex items-center justify-center transition"
+            className="w-8 h-8 rounded-full hover:bg-black/5 text-gray-500 hover:text-black flex items-center justify-center transition shrink-0"
           >
             <X size={18} />
           </button>
         </div>
 
-        {/* Filter Bar & Barcode Scan */}
-        <div className="p-3 sm:p-4 bg-white border-b border-gray-100 flex flex-wrap items-center gap-2.5 shrink-0">
-          {/* Toko Filter */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            <Store size={14} className="text-gray-400" />
+        {/* Filter Bar Padat & Rapi */}
+        <div className="px-4 sm:px-6 py-3 bg-white border-b border-black/6 space-y-2 shrink-0">
+          <div className="relative">
+            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+            <EnterSearchInput
+              placeholder="Cari ID tiket, nama, produk, atau SN..."
+              value={searchQuery}
+              onSearch={(term) => setSearchQuery(term)}
+              className="w-full h-10 pl-9 pr-3 bg-[#F6F6F8] border border-transparent focus:bg-white focus:border-black rounded-xl text-xs sm:text-sm font-medium outline-none transition"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
             <select
               value={selectedStore}
               onChange={(e) => setSelectedStore(e.target.value)}
-              className="px-2.5 py-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-700 focus:outline-none focus:border-indigo-600"
+              className="h-9 px-2.5 bg-[#F6F6F8] rounded-xl text-xs font-semibold text-[#111113] focus:outline-none truncate"
             >
-              <option value="ALL">Semua Cabang Toko</option>
+              <option value="ALL">Semua Cabang</option>
               {stores.map(s => (
                 <option key={s.id} value={s.id}>{s.name || s.id}</option>
               ))}
             </select>
-          </div>
 
-          {/* Cari Manual */}
-          <div className="relative flex-1 min-w-[180px]">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-            <EnterSearchInput
-              placeholder="Cari ID tiket / nama / SN ↵"
-              value={searchQuery}
-              onSearch={(term) => setSearchQuery(term)}
-              className="w-full pl-8 pr-3 py-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-medium focus:outline-none focus:border-indigo-600"
-            />
-          </div>
-
-          {/* Urutkan / Sort Filter */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            <ArrowDownUp size={13} className="text-gray-400" />
             <select
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as any)}
-              className="px-2.5 py-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-700 focus:outline-none focus:border-indigo-600"
+              onChange={(e) => setSortBy(e.target.value as 'longest' | 'newest')}
+              className="h-9 px-2.5 bg-[#F6F6F8] rounded-xl text-xs font-semibold text-[#111113] focus:outline-none truncate"
             >
-              <option value="longest">⏱️ Urut: Terlama di Jalan</option>
-              <option value="newest">🆕 Urut: Terbaru Dibuat</option>
+              <option value="longest">Terlama di Jalan</option>
+              <option value="newest">Terbaru Dibuat</option>
             </select>
           </div>
 
-          {/* Barcode Scanner / Input Input Cepat (Opsional) */}
-          <form onSubmit={handleBarcodeSubmit} className="flex items-center gap-1.5 shrink-0">
-            <div className="relative w-44">
-              <Barcode size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-indigo-500" />
-              <input
-                type="text"
-                placeholder="Scan / Ketik SN..."
-                value={barcodeInput}
-                onChange={(e) => setBarcodeInput(e.target.value)}
-                className="w-full pl-8 pr-2 py-1.5 bg-indigo-50/50 border border-indigo-200 rounded-xl text-xs font-mono font-bold text-indigo-950 focus:outline-none focus:border-indigo-600 placeholder:text-indigo-300"
-              />
-            </div>
-            <button
-              type="submit"
-              className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition shadow-xs"
-            >
-              Ceklis
-            </button>
-          </form>
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <form onSubmit={handleBarcodeSubmit} className="flex items-center gap-1.5 flex-1 min-w-0 max-w-[230px]">
+              <div className="relative flex-1 min-w-0">
+                <Barcode size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                <input
+                  type="text"
+                  placeholder="Scan / ketik SN..."
+                  value={barcodeInput}
+                  onChange={(e) => setBarcodeInput(e.target.value)}
+                  className="w-full h-8 pl-7 pr-2 bg-[#F6F6F8] border border-black/8 rounded-lg text-[11px] font-mono font-bold text-[#111113] focus:outline-none focus:border-black"
+                />
+              </div>
+              <button
+                type="submit"
+                className="h-8 px-2.5 bg-[#111113] text-white rounded-lg text-[11px] font-bold shrink-0"
+              >
+                Pilih
+              </button>
+            </form>
 
-          {/* Quick toggle all */}
-          <div className="flex items-center gap-1 shrink-0 ml-auto">
-            <button
-              type="button"
-              onClick={() => handleSelectAllFiltered(true)}
-              className="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg text-[10px] font-bold text-gray-700 transition"
-            >
-              Pilih Semua ({filteredTickets.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSelectAllFiltered(false)}
-              className="px-2 py-1 hover:bg-gray-100 rounded-lg text-[10px] font-bold text-gray-500 transition"
-            >
-              Reset
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleSelectAllFiltered(true)}
+                className="h-8 px-2.5 bg-black/5 hover:bg-black/10 rounded-lg text-[11px] font-bold text-[#111113] transition"
+              >
+                Semua ({filteredTickets.length})
+              </button>
+              {checkedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleSelectAllFiltered(false)}
+                  className="h-8 px-2 text-[11px] font-bold text-gray-500 hover:text-black"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
         {/* Warning Discrepancy Alert */}
         {selectedStore !== 'ALL' && uncheckedInFilter.length > 0 && checkedCount > 0 && (
           <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 flex items-center gap-2 text-xs text-amber-800 font-semibold shrink-0">
-            <AlertTriangle size={15} className="text-amber-600 shrink-0" />
+            <AlertTriangle size={14} className="text-amber-600 shrink-0" />
             <span>
-              Perhatian: Masih ada <strong>{uncheckedInFilter.length} unit</strong> dari cabang ini yang belum diceklis. Pastikan paket tidak ada yang tertinggal atau tercecer di ekspedisi.
+              Masih ada {uncheckedInFilter.length} unit belum dipilih dari cabang ini.
             </span>
           </div>
         )}
 
-        {/* Daftar Tiket Transit */}
-        <div className="flex-1 overflow-y-auto p-3 sm:p-5 space-y-2.5 custom-scrollbar bg-slate-50/40">
+        {/* Daftar Tiket Transit Bersih */}
+        <div className="flex-1 overflow-y-auto p-3 sm:p-5 space-y-2 custom-scrollbar bg-[#F6F6F8]">
           {filteredTickets.length === 0 ? (
-            <div className="text-center py-16 text-gray-400">
-              <Package size={36} className="mx-auto mb-2 opacity-40 text-gray-400" />
-              <p className="text-xs font-bold uppercase tracking-wider">
+            <div className="text-center py-14 text-gray-400">
+              <Package size={32} className="mx-auto mb-2 opacity-40" />
+              <p className="text-xs font-semibold">
                 {inTransitTickets.length === 0
                   ? 'Tidak ada unit dalam perjalanan transit'
-                  : 'Tidak ada unit yang cocok dengan filter'}
+                  : 'Tidak ada unit yang cocok'}
               </p>
             </div>
           ) : (
             filteredTickets.map(t => {
               const isChecked = !!checkedTicketIds[t.id];
+              const elapsed = getElapsedTransitInfo(t.createdAt, t.deviceShippedAt || t.inTransitAt);
+              const originBranchName = t.location
+                ? (stores.find(s => s.id === t.location)?.name || t.location)
+                : '';
+
               return (
                 <div
                   key={t.id}
                   onClick={() => handleToggleCheck(t.id)}
-                  className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
+                  className={`p-3.5 sm:p-4 rounded-2xl border transition cursor-pointer space-y-2.5 ${
                     isChecked
-                      ? 'bg-indigo-50/70 border-indigo-300 ring-2 ring-indigo-500/20 shadow-xs'
-                      : 'bg-white border-gray-200/80 hover:border-gray-300'
+                      ? 'bg-white border-black ring-1 ring-black/15 shadow-xs'
+                      : 'bg-white border-black/8 hover:border-black/30'
                   }`}
                 >
-                  {/* Left: Checkbox & Product Info */}
-                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                  <div className="flex items-start gap-3">
                     <button
                       type="button"
                       onClick={(e) => { e.stopPropagation(); handleToggleCheck(t.id); }}
-                      className="mt-0.5 text-indigo-600 shrink-0"
+                      className="mt-0.5 text-[#111113] shrink-0"
                     >
-                      {isChecked ? <CheckSquare size={20} /> : <Square size={20} className="text-gray-300" />}
+                      {isChecked ? <CheckSquare size={19} /> : <Square size={19} className="text-gray-300" />}
                     </button>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-mono text-[10px] font-black text-gray-400">#{t.id.slice(0, 10)}</span>
-                        <span className="font-black text-xs text-gray-900 truncate">{t.productName}</span>
-                        {t.location && (
-                          <span className="text-[10px] font-bold px-2 py-0.2 rounded-md bg-gray-100 text-gray-600">
-                            📍 {stores.find(s => s.id === t.location)?.name || t.location}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2 text-[11px] text-gray-500 font-medium mt-1 flex-wrap">
-                        <span>Customer: <strong className="text-gray-800">{t.userName || 'Walk-In'}</strong></span>
-                        {t.serialNumber && t.serialNumber !== '-' && (
-                          <>
-                            <span>·</span>
-                            <span className="font-mono text-gray-500">SN: {t.serialNumber}</span>
-                          </>
-                        )}
-                        {t.kelengkapan && (
-                          <>
-                            <span>·</span>
-                            <span className="text-amber-700 bg-amber-50 px-1.5 py-0.2 rounded text-[10px] font-bold">
-                              Kelengkapan: {t.kelengkapan}
-                            </span>
-                          </>
-                        )}
+
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[11px] font-bold text-gray-500">#{t.id}</span>
+                        <span
+                          className={`text-[11px] font-bold shrink-0 ${
+                            elapsed.isOverdue
+                              ? 'text-rose-600'
+                              : elapsed.isWarning
+                              ? 'text-amber-700'
+                              : 'text-gray-400'
+                          }`}
+                        >
+                          {elapsed.text}
+                        </span>
                       </div>
 
-                      {/* [+] WAKTU TIKET DIBUAT & DURASI BERJALAN SAMPAI KE SERVICE CENTER */}
-                      {(() => {
-                        const elapsed = getElapsedTransitInfo(t.createdAt, t.deviceShippedAt || t.inTransitAt);
-                        return (
-                          <div className="mt-2.5 flex items-center gap-2 flex-wrap">
-                            {/* Chip Waktu Tiket Dibuat */}
-                            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200/90 text-[11px] text-gray-700 font-medium shadow-2xs">
-                              <Calendar size={12} className="text-slate-500" />
-                              <span>Tiket Dibuat: <strong className="text-gray-900 font-bold">{formatDateTime(t.createdAt)}</strong></span>
-                            </div>
+                      <p className="text-sm font-bold text-[#111113] leading-snug">{t.productName || '-'}</p>
 
-                            {/* Chip Berapa Lama Berjalan */}
-                            <div className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border shadow-2xs transition ${
-                              elapsed.isOverdue
-                                ? 'bg-rose-50 text-rose-700 border-rose-300 ring-1 ring-rose-400/30'
-                                : elapsed.isWarning
-                                ? 'bg-amber-50 text-amber-800 border-amber-300'
-                                : 'bg-indigo-50 text-indigo-700 border-indigo-200'
-                            }`}>
-                              <Clock size={12} className={elapsed.isOverdue ? 'text-rose-600' : elapsed.isWarning ? 'text-amber-600' : 'text-indigo-600'} />
-                              <span>
-                                {elapsed.isOverdue ? '⚠️ Transit Kritis: ' : elapsed.isWarning ? '⏳ Transit Cukup Lama: ' : '⏱️ Berjalan: '}
-                                <strong className="font-black underline decoration-dotted">{elapsed.text}</strong>
-                              </span>
-                            </div>
+                      <p className="text-xs text-gray-500 truncate">
+                        {[originBranchName, t.userName || 'Walk-In', t.serialNumber && t.serialNumber !== '-' ? `SN ${t.serialNumber}` : '']
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
 
-                            {/* Waktu Kirim Cabang (jika ada timestamp spesifik saat klik kirim ke pusat) */}
-                            {t.deviceShippedAt && (
-                              <span className="text-[10px] text-gray-400 font-medium">
-                                (Kirim cabang: {formatDateTime(t.deviceShippedAt)})
-                              </span>
-                            )}
-                          </div>
-                        );
-                      })()}
+                      {t.kelengkapan && (
+                        <p className="text-[11px] text-gray-500 line-clamp-1">
+                          Kelengkapan: {t.kelengkapan}
+                        </p>
+                      )}
                     </div>
                   </div>
 
-                  {/* Right: Checklist kondisi, catatan, dan foto opsional */}
-                  <div
-                    onClick={(e) => e.stopPropagation()}
-                    className="flex flex-wrap items-center gap-2 w-full sm:w-auto shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-gray-100"
-                  >
-                    {/* Input catatan kondisi */}
-                    <div className="relative">
+                  {/* Catatan & Foto hanya muncul rapi saat unit dipilih */}
+                  {isChecked && (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="flex items-center gap-2 pl-7 pt-2 border-t border-black/6"
+                    >
                       <input
                         type="text"
                         placeholder="Catatan fisik (opsional)..."
                         value={arrivalNotes[t.id] || ''}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setArrivalNotes(prev => ({ ...prev, [t.id]: val }));
-                          if (val && !checkedTicketIds[t.id]) {
-                            setCheckedTicketIds(prev => ({ ...prev, [t.id]: true }));
-                          }
-                        }}
-                        className="px-2.5 py-1 text-xs bg-white border border-gray-200 rounded-xl w-48 sm:w-56 focus:outline-none focus:border-indigo-600"
+                        onChange={(e) => setArrivalNotes(prev => ({ ...prev, [t.id]: e.target.value }))}
+                        className="flex-1 min-w-0 h-9 px-3 text-xs bg-[#F6F6F8] border border-black/8 rounded-xl focus:bg-white focus:outline-none focus:border-black"
                       />
+                      <label
+                        className={`h-9 px-3 text-xs rounded-xl border flex items-center gap-1 cursor-pointer shrink-0 transition ${
+                          photoFiles[t.id]
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-300 font-bold'
+                            : 'bg-[#F6F6F8] text-gray-600 border-black/8 hover:border-black'
+                        }`}
+                      >
+                        <Upload size={13} />
+                        <span className="text-[11px] font-bold">
+                          {photoFiles[t.id] ? 'Foto ✓' : 'Foto'}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) setPhotoFiles(prev => ({ ...prev, [t.id]: file }));
+                          }}
+                        />
+                      </label>
                     </div>
-
-                    {/* Upload foto paket (opsional) */}
-                    <label
-                      title="Upload foto paket / unit saat tiba (opsional)"
-                      className={`px-2.5 py-1 text-xs rounded-xl border flex items-center gap-1 cursor-pointer transition ${
-                        photoFiles[t.id]
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-300 font-bold'
-                          : 'bg-gray-50 text-gray-500 border-gray-200 hover:bg-gray-100'
-                      }`}
-                    >
-                      <Upload size={12} />
-                      <span className="text-[10px] font-bold">
-                        {photoFiles[t.id] ? 'Foto ✓' : '+ Foto'}
-                      </span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (file) {
-                            setPhotoFiles(prev => ({ ...prev, [t.id]: file }));
-                            setCheckedTicketIds(prev => ({ ...prev, [t.id]: true }));
-                          }
-                        }}
-                      />
-                    </label>
-                  </div>
+                  )}
                 </div>
               );
             })
           )}
         </div>
 
-        {/* Modal Footer */}
-        <div className="p-4 sm:p-5 bg-white border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
-          <div className="text-xs text-gray-500 font-medium">
-            Terpilih: <strong className="text-indigo-600 font-black text-sm">{checkedCount}</strong> dari {filteredTickets.length} unit
-            {checkedCount > 0 && (
-              <span className="text-gray-400 ml-2">
-                (Akan otomatis diubah ke status <strong className="text-gray-700">In Queue / Antrean Teknisi</strong> dan dikirimkan notifikasi chat)
-              </span>
-            )}
-          </div>
+        {/* Footer 1 Baris Rapi */}
+        <div className="px-4 sm:px-6 py-3.5 bg-white border-t border-black/8 flex items-center justify-between gap-3 shrink-0 pb-[calc(14px+env(safe-area-inset-bottom))]">
+          <p className="text-xs text-gray-500 font-medium shrink-0">
+            Terpilih: <strong className="text-[#111113] font-bold">{checkedCount}</strong>/{filteredTickets.length}
+          </p>
 
-          <div className="flex items-center gap-2 w-full sm:w-auto">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={onClose}
               disabled={isSubmitting}
-              className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold transition flex-1 sm:flex-initial"
+              className="h-10 px-4 bg-[#F4F4F6] hover:bg-gray-200 text-[#111113] rounded-xl text-xs font-bold transition whitespace-nowrap"
             >
               Batal
             </button>
@@ -632,10 +563,10 @@ export default function BatchArrivalModal({
               type="button"
               onClick={handleProcessArrival}
               disabled={isSubmitting || checkedCount === 0}
-              className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition shadow-md shadow-indigo-600/20 disabled:opacity-50 flex items-center justify-center gap-2 flex-1 sm:flex-initial cursor-pointer"
+              className="h-10 px-4 sm:px-5 bg-[#111113] hover:bg-black text-white rounded-xl text-xs font-bold transition disabled:opacity-40 inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <CheckCircle2 size={14} />
-              <span>{isSubmitting ? 'Memproses...' : `Konfirmasi Terima (${checkedCount} Unit)`}</span>
+              <span>{isSubmitting ? 'Memproses...' : `Terima (${checkedCount})`}</span>
             </button>
           </div>
         </div>
