@@ -5,7 +5,7 @@ import { useState, useEffect, useRef, useMemo, useDeferredValue, useCallback } f
 import { createPortal } from 'react-dom';
 import { db, auth, storage } from "@/lib/firebase";
 import { collection, query, onSnapshot, doc, updateDoc, serverTimestamp, addDoc, getDocs, where, getDoc, writeBatch, limit } from 'firebase/firestore';
-import { activeTickets } from '@/lib/firestoreSaver';
+import { activeTickets, listenWarm } from '@/lib/firestoreSaver';
 import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { SlidersHorizontal, Truck, ClipboardCheck } from 'lucide-react';
 import { MessageSquare, Wrench, Package, ChevronRight, ChevronLeft, ChevronDown, X, CheckCircle2, DollarSign, RotateCcw, GripHorizontal, Activity, ShieldCheck, ShieldAlert, Flame, Ban, Plus, Search, UserCheck, Upload, Calendar, AlertTriangle, AlertCircle, Eye, Send, Info, Pencil, Archive, Glasses, MoreVertical, Copy, Barcode, Store, Clock, ExternalLink, Zap, Printer, FileText, Mail, Palette, Bell } from 'lucide-react';
@@ -429,8 +429,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
       return createdMs > (listenerStartMs - 120000);
     };
 
-    const q = activeTickets();
-    const unsubscribe = onSnapshot(q, (snapshot) => {
+    const unsubscribe = listenWarm('active-tickets', activeTickets(), (snapshot) => {
       setTickets(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
 
       if (toastGate.canEmitForSnapshot(snapshot.metadata.fromCache)) {

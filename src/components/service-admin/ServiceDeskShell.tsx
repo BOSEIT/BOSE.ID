@@ -265,18 +265,25 @@ export default function ServiceDeskShell<T extends { id: string }>({
               visibleItems.map(item => {
                 const selected = selectedItem?.id === item.id;
                 return (
-                  <button
+                  <div
                     key={item.id}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     onClick={() => onSelectItem(item)}
-                    className={`w-full text-left block transition focus:outline-none ${
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectItem(item);
+                      }
+                    }}
+                    className={`w-full text-left block transition focus:outline-none cursor-pointer ${
                       selected
                         ? 'bg-slate-900/[0.045] border-l-2 border-l-black'
                         : 'hover:bg-slate-50/90 border-l-2 border-l-transparent'
                     }`}
                   >
                     {renderRow(item, selected)}
-                  </button>
+                  </div>
                 );
               })
             )}

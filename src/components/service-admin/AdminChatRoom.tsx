@@ -4,9 +4,8 @@ import EnterSearchInput from '@/components/admin/EnterSearchInput';
 import React, { useState, useEffect } from 'react';
 import { db } from '@/lib/firebase';
 import { collection, query, onSnapshot, where } from 'firebase/firestore';
-import { activeTickets } from '@/lib/firestoreSaver';
-import { Search, MessageCircle, RotateCcw, Kanban } from 'lucide-react';
-import { MARK_COLORS } from '@/lib/ticketMarks';
+import { activeTickets, listenWarm } from '@/lib/firestoreSaver';
+import { Search, MessageCircle, Kanban } from 'lucide-react';
 import { compareWaitingHumanPriority, getHumanReplyBadge, isBotRepliedUnread, isTicketWaitingHumanReply } from '@/lib/ticketReplyPriority';
 import TicketWorkspace from './TicketWorkspace';
 
@@ -42,35 +41,31 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
   useEffect(() => {
     if (!agent) return; // [+] GUARD AUTHENTICATION
 
-    const qTickets = statusFilter === 'All'
-      ? activeTickets()
-      : query(collection(db, "tickets"), where("status", "==", statusFilter));
-
-    const unsubTickets = onSnapshot(qTickets, (snapshot) => {
-      let data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() as any }));
-      data.sort((a, b) => (b.updatedAt?.toMillis() || 0) - (a.updatedAt?.toMillis() || 0));
+    const handleSnap = (snapshot: { docs: Array<{ id: string; data: () => unknown }> }) => {
+      const data: Array<{ id: string; updatedAt?: { toMillis?: () => number }; [key: string]: unknown }> =
+        snapshot.docs.map(doc => ({ id: doc.id, ...(doc.data() as Record<string, unknown>) }));
+      data.sort((a, b) => (b.updatedAt?.toMillis?.() || 0) - (a.updatedAt?.toMillis?.() || 0));
       setTickets(data);
-    }, (err) => console.warn("Tickets sync error:", err.message));
+    };
+    const handleErr = (err: Error) => console.warn("Tickets sync error:", err.message);
+
+    const unsubTickets = statusFilter === 'All'
+      ? listenWarm('active-tickets', activeTickets(), handleSnap, handleErr)
+      : onSnapshot(query(collection(db, "tickets"), where("status", "==", statusFilter)), handleSnap, handleErr);
 
     return () => unsubTickets();
   }, [agent, statusFilter]);
 
-  // BUG SERIUS yang udah kefix: selectedChatTicketId (dari "Chat →" di Dispatcher/
-  // Workspace) sebelumnya nggak pernah di-clear setelah dipakai. Karena efek ini
-  // depend ke `tickets` (yang berubah TERUS-MENERUS — status apapun, flag apapun,
-  // di ticket manapun), efek ini re-run tiap kali, dan tiap kali nemu
-  // selectedChatTicketId basi (dari kunjungan chat yang lama) masih beda dari tiket
-  // yang lagi dibuka manual sekarang → DIPAKSA balik ke tiket lama itu. Ini yang
-  // bikin "lagi di user A, eh malah pindah/ngirim ke user B" pas lagi apes waktunya
-  // pas sama update ticket apapun. Fix: begitu dipakai sekali, langsung di-clear.
   useEffect(() => {
     if (!selectedChatTicketId) return;
     const ticketToSelect = tickets.find(t => t.id === selectedChatTicketId);
-    if (ticketToSelect) {
+    if (!ticketToSelect) return;
+    const timer = setTimeout(() => {
       handleSelectTicket(ticketToSelect);
       setSelectedChatTicketId?.(null);
-    }
-  }, [selectedChatTicketId, tickets]);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [selectedChatTicketId, tickets, setSelectedChatTicketId]);
 
   const waitingHumanCount = tickets.filter(t => (activeBrandFilter === 'All' || t.brand === activeBrandFilter) && isTicketWaitingHumanReply(t)).length;
   const pushedCustomerCount = tickets.filter(t => (activeBrandFilter === 'All' || t.brand === activeBrandFilter) && t.humanRequested && isTicketWaitingHumanReply(t)).length;

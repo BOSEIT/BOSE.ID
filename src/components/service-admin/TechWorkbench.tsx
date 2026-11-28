@@ -16,6 +16,7 @@ import ServiceDeskShell, { DeskQueueStepper, type DeskFolderGroup } from './Serv
 import TicketWorkspace from './TicketWorkspace';
 import { formatDateFilterLabel, PRE_PHYSICAL_STATUSES, toLocalDateKey, type DateFilterSelection } from './TicketByDateModal';
 import { canOverrideTechOwnership } from '@/lib/serviceRoles';
+import { executeTechQuickFinish } from '@/lib/techQuickFinish';
 
 //eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyRecord = Record<string, any>;
@@ -461,7 +462,27 @@ export default function TechWorkbench({
           <span className="truncate">
             {String(ticket.userName || 'Pelanggan')} · {getStoreName(String(ticket.location || ''))} · {picText}
           </span>
-          {rightTag && <span className={`shrink-0 text-[11px] ${rightTag.cls}`}>{rightTag.text}</span>}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {(ticket.agentEmail === myIdentity || isTechSupervisor) && ['On Check', 'Approved - Ready to Repair', 'In Repair'].includes(String(ticket.status || '')) && (
+              <button
+                type="button"
+                title="Quick Finish 1-Tap → Completed"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void executeTechQuickFinish({
+                    ticket,
+                    agent,
+                    preset: ticket.isWarranty || ticket.isWarrantyClaim ? 'WARRANTY' : 'NORMAL',
+                  });
+                }}
+                className="px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold inline-flex items-center gap-0.5 transition active:scale-95"
+              >
+                <CheckCircle2 size={10} /> Beres
+              </button>
+            )}
+            {rightTag && <span className={`text-[11px] ${rightTag.cls}`}>{rightTag.text}</span>}
+          </div>
         </div>
 
         {unreadHandoff && ticket.lastHandoffNote ? (
