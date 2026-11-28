@@ -14,15 +14,33 @@ const HANDOVER_TRACKED_SINCE = new Date('2026-11-03T00:00:00+07:00').getTime();
 export const PRINT_ROOT_CLASS = 'print-document-root';
 export const printOnlyRootCss = `html, body { height: auto !important; } body > *:not(:has(.${PRINT_ROOT_CLASS})):not(.${PRINT_ROOT_CLASS}) { display: none !important; }`;
 
-export const handoverUrl = (t: any) => `/serah-terima/${t.batchId || t.id}`;
-export const labelUrl = (t: any) => `/label/service-batch/${t.batchId || t.id}`;
+interface HandoverTicketRef {
+  id: string;
+  batchId?: string;
+  origin?: string;
+  status?: string;
+  handoverPrintedAt?: unknown;
+  walkInCheckInAt?: { toDate?: () => Date } | unknown;
+  createdAt?: { toDate?: () => Date } | unknown;
+}
 
-export function needsHandoverPrint(t: any): boolean {
+const getTimeMs = (ts: unknown): number => {
+  if (typeof ts === 'object' && ts !== null && typeof (ts as { toDate?: () => Date }).toDate === 'function') {
+    return (ts as { toDate: () => Date }).toDate().getTime();
+  }
+  return Date.now();
+};
+
+export const handoverUrl = (t: HandoverTicketRef) => `/serah-terima/${t.batchId || t.id}`;
+export const handoverOutUrl = (t: HandoverTicketRef) => `/serah-terima/${t.id}?mode=keluar`;
+export const labelUrl = (t: HandoverTicketRef) => `/label/service-batch/${t.batchId || t.id}`;
+
+export function needsHandoverPrint(t: HandoverTicketRef | null | undefined): boolean {
   if (t?.origin !== 'walk_in' || t?.handoverPrintedAt) return false;
-  if (['Closed', 'Cancelled'].includes(t?.status)) return false;
+  if (t?.status && ['Closed', 'Cancelled'].includes(t.status)) return false;
   // Tiket online yang unitnya diterima di resepsionis dihitung dari saat diterima.
   const receivedAt = t?.walkInCheckInAt || t?.createdAt;
-  const created = receivedAt?.toDate ? receivedAt.toDate().getTime() : Date.now();
+  const created = getTimeMs(receivedAt);
   return created >= HANDOVER_TRACKED_SINCE;
 }
 

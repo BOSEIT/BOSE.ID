@@ -14,25 +14,73 @@ import { UNCLAIMED_DAYS, UNCLAIMED_POLICY_VERSION, unclaimedPolicyHandover } fro
 // kartu di-zoom pas print biar tetap 1 halaman.
 const PAGE_PX = (285 / 25.4) * 96;
 
-const dateOf = (t: any) => {
-  const raw = t?.deviceArrivedAt || t?.createdAt;
-  return raw?.toDate ? raw.toDate() : new Date();
+export interface HandoverDocumentTicket {
+  id: string;
+  brand?: string;
+  userName?: string;
+  guestName?: string;
+  userEmail?: string;
+  phone?: string;
+  trackingPin?: string;
+  productName?: string;
+  serialNumber?: string;
+  issueSummary?: string;
+  kelengkapan?: string;
+  location?: string;
+  deviceReceivedBy?: string;
+  createdByName?: string;
+  exitVerifiedAt?: { toDate?: () => Date } | unknown;
+  exitVerifiedName?: string;
+  updatedAt?: { toDate?: () => Date } | unknown;
+  deviceArrivedAt?: { toDate?: () => Date } | unknown;
+  createdAt?: { toDate?: () => Date } | unknown;
+  shippingCourier?: string;
+  shippingResi?: string;
+  paymentConfirmed?: boolean;
+  paymentMethod?: string;
+  totalCost?: number;
+  repairCost?: number;
+  cancelFee?: number;
+  handoverPrintedAt?: unknown;
+  [key: string]: unknown;
+}
+
+const dateOf = (t: HandoverDocumentTicket, mode: 'in' | 'out' = 'in') => {
+  const raw = mode === 'out' ? (t?.exitVerifiedAt || t?.updatedAt || t?.createdAt) : (t?.deviceArrivedAt || t?.createdAt);
+  if (typeof raw === 'object' && raw !== null && typeof (raw as { toDate?: () => Date }).toDate === 'function') {
+    return (raw as { toDate: () => Date }).toDate();
+  }
+  return new Date();
 };
 
-export default function ServiceHandoverDocument({ tickets, storeName }: { tickets: any[]; storeName: string }) {
+export default function ServiceHandoverDocument({
+  tickets,
+  storeName,
+  mode = 'in',
+}: {
+  tickets: HandoverDocumentTicket[];
+  storeName: string;
+  mode?: 'in' | 'out';
+}) {
   const first = tickets[0];
+  const isOut = mode === 'out';
   const isBreville = first.brand === 'Breville';
   const brandName = isBreville ? 'Breville' : 'Bose';
   const customerName = first.userName || first.guestName || 'Pelanggan';
   const email = first.userEmail && !String(first.userEmail).endsWith('.local') ? first.userEmail : '';
   const trackUrl = getWATrackUrl(first);
-  const receivedBy = first.deviceReceivedBy || first.createdByName || '';
+  const officer = isOut
+    ? (first.exitVerifiedName || first.deviceReceivedBy || first.createdByName || '')
+    : (first.deviceReceivedBy || first.createdByName || '');
   const policy = unclaimedPolicyHandover();
+  const bill = Number(first.totalCost || first.repairCost || first.cancelFee || 0);
+  const resiText = [first.shippingCourier, first.shippingResi].filter(Boolean).join(' · ');
 
   const meta: [string, string][] = [
-    ['Tanggal / Date', dateOf(first).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Jakarta' })],
+    [isOut ? 'Tanggal Keluar / Released' : 'Tanggal / Date', dateOf(first, mode).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Jakarta' })],
     ['Cabang / Branch', storeName || 'Service Center Pusat'],
-    ...(receivedBy ? [['Petugas / Officer', receivedBy] as [string, string]] : []),
+    ...(officer ? [[isOut ? 'Petugas Penyerah / Released by' : 'Petugas / Officer', officer] as [string, string]] : []),
+    ...(isOut && resiText ? [['Ekspedisi / Resi', resiText] as [string, string]] : []),
   ];
 
   const cardRef = useRef<HTMLDivElement>(null);
@@ -67,8 +115,12 @@ export default function ServiceHandoverDocument({ tickets, storeName }: { ticket
             </p>
           </div>
           <div className="text-right shrink-0">
-            <h1 className="text-[22px] font-medium tracking-tight leading-tight">Surat Serah Terima Unit</h1>
-            <p className="text-[11px] text-[#6e6e73] mt-0.5">Unit Handover Receipt · {brandName} Service Center</p>
+            <h1 className="text-[22px] font-medium tracking-tight leading-tight">
+              {isOut ? 'Bukti Serah Terima Keluar' : 'Surat Serah Terima Unit'}
+            </h1>
+            <p className="text-[11px] text-[#6e6e73] mt-0.5">
+              {isOut ? 'Unit Release & Pickup Receipt' : 'Unit Handover Receipt'} · {brandName} Service Center
+            </p>
           </div>
         </div>
 
@@ -131,35 +183,62 @@ export default function ServiceHandoverDocument({ tickets, storeName }: { ticket
           </tbody>
         </table>
 
-        {/* KONFIRMASI 90 HARI & TANDA TANGAN — didorong ke bawah halaman */}
+        {/* KONFIRMASI 90 HARI (MASUK) ATAU KONFIRMASI PENERIMAAN (KELUAR) & TANDA TANGAN */}
         <div className="mt-auto pt-4">
-          <div className="rounded-xl border-[1.5px] border-[#1d1d1f] px-4 py-2.5">
-            <p className="text-[11.5px] font-bold">Batas Pengambilan Unit {UNCLAIMED_DAYS} Hari <span className="font-medium">/ {UNCLAIMED_DAYS}-Day Pickup Deadline</span></p>
-            <div className="grid grid-cols-2 gap-5 mt-1.5 text-[9.5px] leading-[1.45]">
-              <p>{policy.id}</p>
-              <p>{policy.en}</p>
+          {isOut ? (
+            <div className="rounded-xl border-[1.5px] border-[#1d1d1f] px-4 py-3 space-y-2">
+              <div className="flex items-center justify-between gap-4 border-b border-[#e5e5ea] pb-2">
+                <p className="text-[11.5px] font-bold">
+                  Konfirmasi Penerimaan Unit &amp; Kelengkapan <span className="font-medium">/ Unit &amp; Accessories Release</span>
+                </p>
+                <span className="text-[10.5px] font-semibold">
+                  {first.paymentConfirmed
+                    ? `LUNAS${first.paymentMethod ? ` (${first.paymentMethod})` : ''}`
+                    : bill > 0
+                    ? `Tagihan: Rp ${Math.round(bill).toLocaleString('id-ID')}`
+                    : 'Garansi / Bebas Biaya'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-5 text-[9.5px] leading-[1.45]">
+                <p>Pelanggan telah memeriksa kondisi fisik unit, nomor seri, dan seluruh kelengkapan yang dikembalikan dalam keadaan lengkap serta sesuai saat serah terima berlangsung.</p>
+                <p>The customer has inspected the physical condition, serial number, and all returned accessories and confirms receipt in complete condition at handover.</p>
+              </div>
             </div>
-          </div>
+          ) : (
+            <>
+              <div className="rounded-xl border-[1.5px] border-[#1d1d1f] px-4 py-2.5">
+                <p className="text-[11.5px] font-bold">Batas Pengambilan Unit {UNCLAIMED_DAYS} Hari <span className="font-medium">/ {UNCLAIMED_DAYS}-Day Pickup Deadline</span></p>
+                <div className="grid grid-cols-2 gap-5 mt-1.5 text-[9.5px] leading-[1.45]">
+                  <p>{policy.id}</p>
+                  <p>{policy.en}</p>
+                </div>
+              </div>
 
-          <div className="mt-3">
-            <p className="text-[10px] font-semibold mb-1">Syarat &amp; Ketentuan <span className="font-normal">/ Terms &amp; Conditions</span></p>
-            <div className="grid grid-cols-2 gap-5 text-[9px] text-[#3a3a3c] leading-[1.4]">
-              <ol className="list-decimal pl-3.5 space-y-0.5">
-                {HANDOVER_TERMS.map((term) => <li key={term.id}>{term.id}</li>)}
-              </ol>
-              <ol className="list-decimal pl-3.5 space-y-0.5">
-                {HANDOVER_TERMS.map((term) => <li key={term.en}>{term.en}</li>)}
-              </ol>
-            </div>
-            <div className="grid grid-cols-2 gap-5 mt-2 text-[9.5px] font-semibold leading-[1.4]">
-              <p>Dengan menandatangani surat ini, Pelanggan menyetujui seluruh ketentuan di atas.</p>
-              <p>By signing this form, the Customer agrees to all terms above.</p>
-            </div>
-          </div>
+              <div className="mt-3">
+                <p className="text-[10px] font-semibold mb-1">Syarat &amp; Ketentuan <span className="font-normal">/ Terms &amp; Conditions</span></p>
+                <div className="grid grid-cols-2 gap-5 text-[9px] text-[#3a3a3c] leading-[1.4]">
+                  <ol className="list-decimal pl-3.5 space-y-0.5">
+                    {HANDOVER_TERMS.map((term) => <li key={term.id}>{term.id}</li>)}
+                  </ol>
+                  <ol className="list-decimal pl-3.5 space-y-0.5">
+                    {HANDOVER_TERMS.map((term) => <li key={term.en}>{term.en}</li>)}
+                  </ol>
+                </div>
+                <div className="grid grid-cols-2 gap-5 mt-2 text-[9.5px] font-semibold leading-[1.4]">
+                  <p>Dengan menandatangani surat ini, Pelanggan menyetujui seluruh ketentuan di atas.</p>
+                  <p>By signing this form, the Customer agrees to all terms above.</p>
+                </div>
+              </div>
+            </>
+          )}
 
           <div className="mt-4 flex justify-between gap-10">
-            <div className="w-[38%]"><Signature label="Pelanggan / Customer" name={customerName} /></div>
-            <div className="w-[38%]"><Signature label="Petugas Penerima / Received by" name={receivedBy} /></div>
+            <div className="w-[38%]">
+              <Signature label={isOut ? 'Diterima Oleh / Customer' : 'Pelanggan / Customer'} name={customerName} />
+            </div>
+            <div className="w-[38%]">
+              <Signature label={isOut ? 'Diserahkan Oleh / Released by' : 'Petugas Penerima / Received by'} name={officer} />
+            </div>
           </div>
         </div>
       </div>
