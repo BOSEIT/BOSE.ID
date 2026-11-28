@@ -654,7 +654,9 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
   const paidAmt =
     isTicketCancelled && ticket.cancelFeePaid
       ? totalBill
-      : ticket.paymentConfirmed || ticket.paymentStatus === 'PAID' || ticket.paymentStatus === 'PARTIAL'
+      : ticket.paymentConfirmed || ticket.paymentStatus === 'PAID'
+      ? Math.max(0, Number(ticket.paymentConfirmedAmount) || totalBill)
+      : ticket.paymentStatus === 'PARTIAL'
       ? Math.max(0, Number(ticket.paymentConfirmedAmount) || 0)
       : 0;
   const outstandingAmt = Math.max(0, totalBill - paidAmt);

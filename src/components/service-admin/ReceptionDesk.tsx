@@ -12,13 +12,14 @@ import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage
 import {
   AlertTriangle, ArrowLeft, ArrowRight, BellRing, CheckCircle2, ClipboardCheck, Copy,
   ExternalLink, FileText, Home, Loader2, Package, PackageCheck, Phone, Printer,
-  QrCode, ScanLine, Search, Truck, Upload, UserCheck, X,
+  QrCode, RefreshCw, ScanLine, Search, Truck, Upload, UserCheck, X,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { auth, db, storage } from '@/lib/firebase';
 import { normalizePhone } from '@/lib/phone';
 import { buildHandoffSignal } from '@/lib/ticketHandoff';
 import { buildWaitingTimeFields } from '@/lib/ticketTiming';
+import { billedTotal, isCancelledTicket } from '@/lib/serviceBilling';
 import { handoverOutUrl, handoverUrl, labelUrl } from '@/lib/serviceHandover';
 import { UNCLAIMED_DAYS, UNCLAIMED_POLICY_VERSION, unclaimedPolicyShort } from '@/lib/unclaimedPolicy';
 import {
@@ -98,13 +99,51 @@ export interface ReceptionTicket {
   isCancelled?: boolean;
   isWarranty?: boolean;
   paymentConfirmed?: boolean;
+  paymentConfirmedAmount?: number;
   paymentStatus?: string;
+  paymentMethod?: string;
+  paymentPreference?: string;
+  cancelFeePaid?: boolean;
+  dokuPayment?: {
+    invoiceNumber?: string;
+    status?: string;
+    url?: string;
+    channelLabel?: string;
+  };
+  costDetails?: unknown[];
+  costDiscount?: number;
   exitVerifiedAt?: unknown;
   exitVerifiedName?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
   [key: string]: unknown;
 }
+
+const computeExitBilling = (t: ReceptionTicket | null) => {
+  if (!t) {
+    return { isCancelled: false, totalBill: 0, alreadyPaid: 0, outstanding: 0, isPaid: false, isPartial: false };
+  }
+  const isCancelled = isCancelledTicket(t);
+  const totalBill = Math.max(0, billedTotal(t));
+  const dokuObj = t.dokuPayment as { status?: string } | undefined;
+  const dokuPaidFlag = dokuObj?.status === 'PAID';
+  const paidFlag = !!t.paymentConfirmed || t.paymentStatus === 'PAID' || !!t.cancelFeePaid || dokuPaidFlag;
+  const recordedPaid = Math.max(0, Number(t.paymentConfirmedAmount) || 0);
+  const alreadyPaid =
+    isCancelled && t.cancelFeePaid
+      ? totalBill
+      : paidFlag || t.paymentStatus === 'PARTIAL'
+      ? recordedPaid > 0
+        ? recordedPaid
+        : paidFlag && totalBill > 0
+        ? totalBill
+        : 0
+      : 0;
+  const outstanding = Math.max(0, totalBill - alreadyPaid);
+  const isPaid = totalBill > 0 && outstanding === 0 && paidFlag;
+  const isPartial = totalBill > 0 && alreadyPaid > 0 && outstanding > 0;
+  return { isCancelled, totalBill, alreadyPaid, outstanding, isPaid, isPartial };
+};
 
 interface ReceptionStore {
   id: string;
@@ -237,7 +276,9 @@ export default function ReceptionDesk({
   const [paymentProofUrl, setPaymentProofUrl] = useState('');
   const [uploadingPaymentProof, setUploadingPaymentProof] = useState(false);
   const [dokuQrUrl, setDokuQrUrl] = useState('');
+  const [dokuInvoiceNumber, setDokuInvoiceNumber] = useState('');
   const [creatingDoku, setCreatingDoku] = useState(false);
+  const [checkingDoku, setCheckingDoku] = useState(false);
   const [courierInput, setCourierInput] = useState('');
   const [resiInput, setResiInput] = useState('');
   const [submittingExit, setSubmittingExit] = useState(false);
@@ -890,13 +931,30 @@ export default function ReceptionDesk({
     return allOtw;
   }, [readyToExitList, currentStoreObj, agent?.storeId]);
 
+  // Selalu sinkron dengan snapshot Firestore terbaru agar status DOKU/Lunas real-time
+  // langsung mengunci layar kasir tanpa risiko double-charge.
+  const activeExitTicket = useMemo(
+    () =>
+      selectedExitTicket
+        ? tickets.find((t) => t.id === selectedExitTicket.id) || selectedExitTicket
+        : null,
+    [selectedExitTicket, tickets]
+  );
+
   const openExitVerification = useCallback(
     (ticket: ReceptionTicket) => {
       setExitResult(null);
       setSelectedExitTicket(ticket);
       setPhysicalChecked(false);
       setPaymentProofUrl('');
-      setDokuQrUrl('');
+      const pendingDoku =
+        ticket.dokuPayment?.status === 'PENDING' && ticket.dokuPayment?.url
+          ? String(ticket.dokuPayment.url)
+          : '';
+      setDokuQrUrl(pendingDoku);
+      setDokuInvoiceNumber(
+        pendingDoku && ticket.dokuPayment?.invoiceNumber ? String(ticket.dokuPayment.invoiceNumber) : ''
+      );
       const { fromBranch } = resolveReadyTargetForTicket(ticket, stores);
       const branchStores = stores.filter((s) => !s.isServiceCenter);
       const preferredStore =
@@ -922,10 +980,10 @@ export default function ReceptionDesk({
   );
 
   const handleUploadPaymentProof = async (file: File) => {
-    if (!selectedExitTicket) return;
+    if (!activeExitTicket) return;
     setUploadingPaymentProof(true);
     try {
-      const ref = storageRef(storage, `payment_proofs/${selectedExitTicket.id}_${Date.now()}_${file.name}`);
+      const ref = storageRef(storage, `payment_proofs/${activeExitTicket.id}_${Date.now()}_${file.name}`);
       await uploadBytes(ref, file);
       const url = await getDownloadURL(ref);
       setPaymentProofUrl(url);
@@ -938,7 +996,12 @@ export default function ReceptionDesk({
   };
 
   const handleCreateDokuQr = async () => {
-    if (!selectedExitTicket) return;
+    if (!activeExitTicket) return;
+    const liveBilling = computeExitBilling(activeExitTicket);
+    if (liveBilling.isPaid || liveBilling.outstanding === 0) {
+      toast.success('Tiket ini sudah lunas!');
+      return;
+    }
     setCreatingDoku(true);
     try {
       const token = await auth.currentUser?.getIdToken();
@@ -948,13 +1011,22 @@ export default function ReceptionDesk({
           'Content-Type': 'application/json',
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ ticketId: selectedExitTicket.id, mode: 'store_pos' }),
+        body: JSON.stringify({ ticketId: activeExitTicket.id, mode: 'store_pos' }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 409 && data.alreadyPaid) {
+        toast.success('Pembayaran di DOKU sudah lunas!');
+        setDokuQrUrl('');
+        return;
+      }
       if (!res.ok) throw new Error(data.error || 'Gagal membuat link QR DOKU.');
-      if (data.url) {
-        setDokuQrUrl(String(data.url));
-        toast.success('QR pembayaran DOKU siap.');
+      const payUrl = String(data.paymentUrl || data.url || '');
+      if (payUrl) {
+        setDokuQrUrl(payUrl);
+        setDokuInvoiceNumber(String(data.invoiceNumber || activeExitTicket.dokuPayment?.invoiceNumber || ''));
+        toast.success(data.reused ? 'QR pembayaran DOKU siap.' : 'QR pembayaran DOKU dibuat!');
+      } else {
+        throw new Error('Link pembayaran DOKU kosong.');
       }
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : 'Gagal membuat pembayaran DOKU.');
@@ -962,6 +1034,56 @@ export default function ReceptionDesk({
       setCreatingDoku(false);
     }
   };
+
+  const handleCheckDokuStatus = useCallback(
+    async (silent = false) => {
+      if (!activeExitTicket || !isDokuClientEnabled()) return;
+      const inv = dokuInvoiceNumber || String(activeExitTicket.dokuPayment?.invoiceNumber || '');
+      if (!silent) setCheckingDoku(true);
+      try {
+        const token = await auth.currentUser?.getIdToken();
+        const res = await fetch('/api/service/doku/status', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({ ticketId: activeExitTicket.id, invoiceNumber: inv || undefined }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          if (!silent) throw new Error(data.error || 'Gagal cek status DOKU.');
+          return;
+        }
+        if (data.paid) {
+          setDokuQrUrl('');
+          toast.success(`Pembayaran DOKU lunas (${data.paymentMethod || 'DOKU'})!`);
+        } else if (data.status === 'EXPIRED' || data.status === 'FAILED') {
+          setDokuQrUrl('');
+          if (!silent) toast.error('QR/link DOKU kedaluwarsa, buat ulang QR baru.');
+        } else if (!silent) {
+          toast('Pembayaran DOKU belum selesai.', { icon: '⏳' });
+        }
+      } catch (err: unknown) {
+        if (!silent) toast.error(err instanceof Error ? err.message : 'Gagal cek status DOKU.');
+      } finally {
+        if (!silent) setCheckingDoku(false);
+      }
+    },
+    [activeExitTicket, dokuInvoiceNumber]
+  );
+
+  // Auto-poll status DOKU tiap 5 detik saat QR sedang ditampilkan di kasir agar status
+  // langsung terkunci "Sudah Lunas" begitu customer selesai scan.
+  useEffect(() => {
+    if (!isDokuClientEnabled() || !activeExitTicket || !dokuQrUrl) return;
+    const liveBilling = computeExitBilling(activeExitTicket);
+    if (liveBilling.isPaid || liveBilling.outstanding === 0) return;
+    const timer = setInterval(() => {
+      void handleCheckDokuStatus(true);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [activeExitTicket, dokuQrUrl, handleCheckDokuStatus]);
 
   const handleSendFollowUp = async (ticket: ReceptionTicket) => {
     setSendingFollowUpId(ticket.id);
@@ -993,9 +1115,10 @@ export default function ReceptionDesk({
   }, [externalExitRequest?.seq, externalExitRequest, openExitVerification]);
 
   const handleConfirmExit = async () => {
-    if (!selectedExitTicket) return;
-    if (BLOCKED_EXIT_STATUSES.has(selectedExitTicket.status)) {
-      toast.error(`Ditahan! Status tiket masih "${selectedExitTicket.status}".`);
+    const targetTicket = activeExitTicket;
+    if (!targetTicket) return;
+    if (BLOCKED_EXIT_STATUSES.has(targetTicket.status)) {
+      toast.error(`Ditahan! Status tiket masih "${targetTicket.status}".`);
       return;
     }
     if (!physicalChecked) {
@@ -1006,9 +1129,55 @@ export default function ReceptionDesk({
     setSubmittingExit(true);
     const toastId = toast.loading('Menyimpan verifikasi barang keluar...');
     try {
+      const liveBilling = computeExitBilling(targetTicket);
+      const pendingDokuInv = String(
+        dokuInvoiceNumber || targetTicket.dokuPayment?.invoiceNumber || ''
+      ).trim();
+
+      // Race-condition guard: jika kasir memilih Cash/Transfer padahal ada sesi DOKU PENDING,
+      // cek dulu ke server DOKU agar pembayaran DOKU + Cash tidak tercatat dobel.
+      const wantsManualSettlement =
+        exitMethod === 'CUSTOMER' &&
+        (handoverPaymentNote === 'CASH' || handoverPaymentNote === 'TRANSFER') &&
+        !liveBilling.isPaid &&
+        liveBilling.outstanding > 0;
+
+      if (
+        wantsManualSettlement &&
+        isDokuClientEnabled() &&
+        pendingDokuInv &&
+        targetTicket.dokuPayment?.status === 'PENDING'
+      ) {
+        try {
+          const token = await auth.currentUser?.getIdToken();
+          const stRes = await fetch('/api/service/doku/status', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ ticketId: targetTicket.id, invoiceNumber: pendingDokuInv }),
+          });
+          const stData = await stRes.json().catch(() => ({}));
+          if (stRes.ok && stData.paid) {
+            setHandoverPaymentNote('NONE');
+            setDokuQrUrl('');
+            toast.success(
+              `Pembayaran DOKU (${stData.paymentMethod || 'DOKU'}) sudah masuk! Tidak perlu bayar tunai/transfer lagi.`,
+              { id: toastId }
+            );
+            setSubmittingExit(false);
+            return;
+          }
+        } catch {
+          // Abaikan error jaringan cek status sesaat, lanjutkan transaksi kasir
+        }
+      }
+
+      const closeStatus = liveBilling.isCancelled ? 'Cancelled' : 'Closed';
       const nextStatus =
         exitMethod === 'CUSTOMER'
-          ? 'Closed'
+          ? closeStatus
           : exitMethod === 'SHIP_STORE'
           ? 'Shipped to Store'
           : exitMethod === 'ARRIVED_STORE'
@@ -1023,20 +1192,28 @@ export default function ReceptionDesk({
         exitVerifiedName: actorName,
         exitDestination: exitMethod,
         updatedAt: serverTimestamp(),
-        ...buildWaitingTimeFields(selectedExitTicket, nextStatus),
+        ...buildWaitingTimeFields(targetTicket, nextStatus),
         unreadAdmin: false,
       };
 
-      if (nextStatus === 'Closed') {
+      const recordManualPayment =
+        (nextStatus === 'Closed' || nextStatus === 'Cancelled') &&
+        wantsManualSettlement;
+
+      if (nextStatus === 'Closed' || nextStatus === 'Cancelled') {
         patch.closedAt = serverTimestamp();
         patch.closedByEmail = actorEmail;
         patch.closedByName = actorName;
-        if (handoverPaymentNote === 'CASH' || handoverPaymentNote === 'TRANSFER') {
+        if (recordManualPayment) {
           patch.paymentConfirmed = true;
           patch.paymentStatus = 'PAID';
+          patch.paymentConfirmedAmount = liveBilling.totalBill;
           patch.paymentMethod = handoverPaymentNote;
           patch.paymentConfirmedBy = actorName;
           patch.paymentConfirmedAt = serverTimestamp();
+          if (liveBilling.isCancelled && liveBilling.totalBill > 0) {
+            patch.cancelFeePaid = true;
+          }
           if (paymentProofUrl) patch.paymentProofUrl = paymentProofUrl;
         }
       }
@@ -1049,7 +1226,7 @@ export default function ReceptionDesk({
         }
       }
       if (nextStatus === 'Arrived at Store') {
-        const arrivedStoreId = originStoreId || String(selectedExitTicket.location || '');
+        const arrivedStoreId = originStoreId || String(targetTicket.location || '');
         const arrivedStoreName = stores.find((s) => s.id === arrivedStoreId)?.name || arrivedStoreId;
         patch.arrivedAtStoreAt = serverTimestamp();
         patch.arrivedAtStoreBy = actorName;
@@ -1064,25 +1241,24 @@ export default function ReceptionDesk({
         if (resiInput) patch.shippingResi = resiInput.trim();
       }
 
-      await updateDoc(doc(db, 'tickets', selectedExitTicket.id), patch);
-      const payText =
-        nextStatus === 'Closed' && handoverPaymentNote !== 'NONE'
-          ? ` (Pembayaran ${handoverPaymentNote} dicatat)`
-          : '';
+      await updateDoc(doc(db, 'tickets', targetTicket.id), patch);
+      const payText = recordManualPayment
+        ? ` (Pelunasan ${handoverPaymentNote} Rp ${liveBilling.outstanding.toLocaleString('id-ID')} dicatat)`
+        : '';
       const destText =
         nextStatus === 'Shipped to Store' && destinationStoreId
           ? ` → Tujuan: ${destStoreObj?.name || destinationStoreId}`
           : '';
-      await addDoc(collection(db, `tickets/${selectedExitTicket.id}/logs`), {
+      await addDoc(collection(db, `tickets/${targetTicket.id}/logs`), {
         text: `Verifikasi Keluar Barang oleh ${actorName} → ${nextStatus}${destText}${resiInput ? ` (Resi: ${resiInput.trim()})` : ''}${payText}.`,
         createdAt: serverTimestamp(),
       });
 
       if (nextStatus === 'Arrived at Store') {
         const arrivedStoreName =
-          stores.find((s) => s.id === (originStoreId || selectedExitTicket.location))?.name ||
-          String(selectedExitTicket.destinationStoreName || selectedExitTicket.location || 'Toko Cabang');
-        const custEmail = String(selectedExitTicket.userEmail || '').trim();
+          stores.find((s) => s.id === (originStoreId || targetTicket.location))?.name ||
+          String(targetTicket.destinationStoreName || targetTicket.location || 'Toko Cabang');
+        const custEmail = String(targetTicket.userEmail || '').trim();
         if (custEmail.includes('@') && !custEmail.endsWith('.local')) {
           const token = await auth.currentUser?.getIdToken().catch(() => '');
           fetch('/api/send-service-email', {
@@ -1092,21 +1268,21 @@ export default function ReceptionDesk({
               ...(token ? { Authorization: `Bearer ${token}` } : {}),
             },
             body: JSON.stringify({
-              ticketId: selectedExitTicket.id,
+              ticketId: targetTicket.id,
               email: custEmail,
               action: 'ARRIVED_AT_STORE',
-              customerName: selectedExitTicket.userName || selectedExitTicket.guestName,
-              productName: selectedExitTicket.productName,
-              brand: selectedExitTicket.brand,
+              customerName: targetTicket.userName || targetTicket.guestName,
+              productName: targetTicket.productName,
+              brand: targetTicket.brand,
               storeName: arrivedStoreName,
-              pin: selectedExitTicket.trackingPin,
+              pin: targetTicket.trackingPin,
             }),
           }).catch(() => {});
         }
-        if (selectedExitTicket.phone) {
+        if (targetTicket.phone) {
           triggerTicketWa({
             event: 'TICKET_FINISHED',
-            ticketId: selectedExitTicket.id,
+            ticketId: targetTicket.id,
             targetStatus: 'Arrived at Store',
           }).catch(() => {});
         }
@@ -1115,20 +1291,26 @@ export default function ReceptionDesk({
       toast.success(`Status unit diperbarui (${nextStatus})!`, { id: toastId });
       setExitResult({
         ticket: {
-          ...selectedExitTicket,
+          ...targetTicket,
           status: nextStatus,
           exitVerifiedName: actorName,
           ...(nextStatus === 'Shipped to Store' && destinationStoreId
             ? { destinationStoreId, destinationStoreName: destStoreObj?.name || destinationStoreId }
             : {}),
-          ...(nextStatus === 'Closed' && (handoverPaymentNote === 'CASH' || handoverPaymentNote === 'TRANSFER')
-            ? { paymentConfirmed: true, paymentStatus: 'PAID', paymentMethod: handoverPaymentNote }
+          ...(recordManualPayment
+            ? {
+                paymentConfirmed: true,
+                paymentStatus: 'PAID',
+                paymentConfirmedAmount: liveBilling.totalBill,
+                paymentMethod: handoverPaymentNote,
+                ...(liveBilling.isCancelled && liveBilling.totalBill > 0 ? { cancelFeePaid: true } : {}),
+              }
             : {}),
           ...(courierInput ? { shippingCourier: courierInput.trim() } : {}),
           ...(resiInput ? { shippingResi: resiInput.trim() } : {}),
         },
         nextStatus,
-        paymentNote: handoverPaymentNote,
+        paymentNote: recordManualPayment ? handoverPaymentNote : liveBilling.isPaid ? 'PAID_BEFORE' : 'NONE',
       });
       setSelectedExitTicket(null);
       setPhysicalChecked(false);
@@ -2160,26 +2342,26 @@ export default function ReceptionDesk({
                   </button>
                 </div>
               </section>
-            ) : selectedExitTicket ? (
+            ) : activeExitTicket ? (
               <section className="bg-white rounded-3xl border border-black/10 p-6 sm:p-8 shadow-xs space-y-6">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-mono text-xs font-bold text-gray-500">{selectedExitTicket.id}</span>
+                      <span className="font-mono text-xs font-bold text-gray-500">{activeExitTicket.id}</span>
                       <span className="px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-800 text-xs font-bold">
-                        {selectedExitTicket.status}
+                        {activeExitTicket.status}
                       </span>
-                      {selectedExitTicket.trackingPin && (
+                      {activeExitTicket.trackingPin && (
                         <span className="px-2.5 py-0.5 rounded-full bg-black/5 font-mono text-xs font-bold">
-                          PIN {selectedExitTicket.trackingPin}
+                          PIN {activeExitTicket.trackingPin}
                         </span>
                       )}
                     </div>
                     <h2 className="text-xl sm:text-2xl font-bold text-[#111113] mt-1.5">
-                      {selectedExitTicket.productName || '-'}
+                      {activeExitTicket.productName || '-'}
                     </h2>
                     <p className="text-sm text-gray-500 mt-0.5">
-                      Tamu: <strong className="text-[#111113]">{selectedExitTicket.userName || selectedExitTicket.guestName || '-'}</strong> · {selectedExitTicket.phone || '-'}
+                      Tamu: <strong className="text-[#111113]">{activeExitTicket.userName || activeExitTicket.guestName || '-'}</strong> · {activeExitTicket.phone || '-'}
                     </p>
                   </div>
 
@@ -2188,9 +2370,9 @@ export default function ReceptionDesk({
                       type="button"
                       onClick={() =>
                         window.open(
-                          ['Closed', 'Shipped to Store', 'Shipped to Customer'].includes(selectedExitTicket.status)
-                            ? handoverOutUrl(selectedExitTicket)
-                            : handoverUrl(selectedExitTicket),
+                          ['Closed', 'Cancelled', 'Shipped to Store', 'Shipped to Customer'].includes(activeExitTicket.status)
+                            ? handoverOutUrl(activeExitTicket)
+                            : handoverUrl(activeExitTicket),
                           '_blank'
                         )
                       }
@@ -2201,7 +2383,7 @@ export default function ReceptionDesk({
                     {onOpenTicketDetail && (
                       <button
                         type="button"
-                        onClick={() => onOpenTicketDetail(selectedExitTicket)}
+                        onClick={() => onOpenTicketDetail(activeExitTicket)}
                         className="h-9 px-3 rounded-xl bg-[#F4F4F6] text-xs font-bold text-[#111113]"
                       >
                         Detail Tiket
@@ -2210,22 +2392,22 @@ export default function ReceptionDesk({
                   </div>
                 </div>
 
-                {BLOCKED_EXIT_STATUSES.has(selectedExitTicket.status) ? (
+                {BLOCKED_EXIT_STATUSES.has(activeExitTicket.status) ? (
                   <div className="rounded-2xl bg-rose-50 border border-rose-200 p-4 space-y-3">
                     <div className="flex items-center gap-2.5 text-sm text-rose-800">
                       <AlertTriangle size={18} className="text-rose-600 shrink-0" />
                       <p className="font-bold">
-                        Ditahan · Status {selectedExitTicket.status}
-                        {selectedExitTicket.agentName ? ` (${selectedExitTicket.agentName})` : ''}
+                        Ditahan · Status {activeExitTicket.status}
+                        {activeExitTicket.agentName ? ` (${activeExitTicket.agentName})` : ''}
                       </p>
                     </div>
                     <button
                       type="button"
-                      disabled={sendingFollowUpId === selectedExitTicket.id}
-                      onClick={() => void handleSendFollowUp(selectedExitTicket)}
+                      disabled={sendingFollowUpId === activeExitTicket.id}
+                      onClick={() => void handleSendFollowUp(activeExitTicket)}
                       className="h-10 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition disabled:opacity-50"
                     >
-                      {sendingFollowUpId === selectedExitTicket.id ? (
+                      {sendingFollowUpId === activeExitTicket.id ? (
                         <Loader2 size={14} className="animate-spin" />
                       ) : (
                         <BellRing size={14} />
@@ -2237,7 +2419,7 @@ export default function ReceptionDesk({
                   <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-4 py-3 flex items-center gap-2.5">
                     <CheckCircle2 size={18} className="text-emerald-600 shrink-0" />
                     <p className="text-sm font-bold text-emerald-800">
-                      Siap Keluar ({selectedExitTicket.status})
+                      Siap Keluar ({activeExitTicket.status})
                     </p>
                   </div>
                 )}
@@ -2245,9 +2427,9 @@ export default function ReceptionDesk({
                 <div className="rounded-2xl bg-[#F8F8FA] border border-black/8 p-4 space-y-3">
                   <div>
                     <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400">Kelengkapan</p>
-                    <p className="text-base font-bold text-[#111113] mt-0.5">{selectedExitTicket.kelengkapan || 'Unit Only'}</p>
-                    {selectedExitTicket.physicalNotes && (
-                      <p className="text-xs text-gray-600 mt-1">{selectedExitTicket.physicalNotes}</p>
+                    <p className="text-base font-bold text-[#111113] mt-0.5">{activeExitTicket.kelengkapan || 'Unit Only'}</p>
+                    {activeExitTicket.physicalNotes && (
+                      <p className="text-xs text-gray-600 mt-1">{activeExitTicket.physicalNotes}</p>
                     )}
                   </div>
                   <label className="flex items-center gap-2.5 pt-2.5 border-t border-black/8 cursor-pointer select-none">
@@ -2263,14 +2445,17 @@ export default function ReceptionDesk({
                   </label>
                 </div>
 
-                {!BLOCKED_EXIT_STATUSES.has(selectedExitTicket.status) && (
+                {!BLOCKED_EXIT_STATUSES.has(activeExitTicket.status) && (
                   <div className="space-y-4">
                     <div>
                       <p className="text-xs font-bold text-gray-700 mb-2">Tujuan</p>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {[
-                          { id: 'CUSTOMER' as const, label: 'Ke Tamu (Closed)' },
-                          ...(selectedExitTicket.status === 'Shipped to Store'
+                          {
+                            id: 'CUSTOMER' as const,
+                            label: isCancelledTicket(activeExitTicket) ? 'Ke Tamu (Selesai Batal)' : 'Ke Tamu (Closed)',
+                          },
+                          ...(activeExitTicket.status === 'Shipped to Store'
                             ? [{ id: 'ARRIVED_STORE' as const, label: 'Tiba di Toko · Kabari Tamu' }]
                             : []),
                           { id: 'SHIP_STORE' as const, label: 'Kirim ke Toko (Driver)' },
@@ -2292,40 +2477,100 @@ export default function ReceptionDesk({
                       </div>
                     </div>
 
-                    {/* 2 JALUR PEMBAYARAN (DOKU QR VS MANUAL + BUKTI BAYAR) */}
+                    {/* 2 JALUR PEMBAYARAN (DOKU QR VS MANUAL + BUKTI BAYAR, DENGAN GUARD ANTI DOUBLE-PAY) */}
                     {exitMethod === 'CUSTOMER' &&
                       (() => {
-                        const bill = Number(
-                          selectedExitTicket.totalCost || selectedExitTicket.repairCost || selectedExitTicket.cancelFee || 0
-                        );
-                        if (bill <= 0 && !selectedExitTicket.paymentConfirmed) return null;
+                        const billing = computeExitBilling(activeExitTicket);
+                        if (billing.totalBill <= 0 && !billing.isPaid) return null;
                         const dokuOn = isDokuClientEnabled();
+                        const paidMethodLabel = String(
+                          activeExitTicket.paymentMethod ||
+                            activeExitTicket.dokuPayment?.channelLabel ||
+                            'Lunas'
+                        ).trim();
                         return (
-                          <div className="rounded-2xl bg-amber-50/70 border border-amber-200 p-4 space-y-3">
+                          <div
+                            className={`rounded-2xl border p-4 space-y-3 ${
+                              billing.isPaid
+                                ? 'bg-emerald-50/70 border-emerald-200'
+                                : 'bg-amber-50/70 border-amber-200'
+                            }`}
+                          >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-bold text-amber-900">Pembayaran</span>
-                              <span className="text-base font-bold text-[#111113]">
-                                {bill > 0 ? `Rp ${Math.round(bill).toLocaleString('id-ID')}` : 'Gratis'}
+                              <span
+                                className={`text-xs font-bold ${
+                                  billing.isPaid ? 'text-emerald-900' : 'text-amber-900'
+                                }`}
+                              >
+                                {billing.isPartial
+                                  ? 'Sisa Tagihan'
+                                  : billing.isCancelled
+                                  ? 'Biaya Pengecekan'
+                                  : 'Pembayaran'}
+                              </span>
+                              <span className="text-base font-bold text-[#111113] tabular-nums">
+                                {billing.isPaid
+                                  ? `Rp ${Math.round(billing.totalBill).toLocaleString('id-ID')}`
+                                  : billing.outstanding > 0
+                                  ? `Rp ${Math.round(billing.outstanding).toLocaleString('id-ID')}`
+                                  : 'Gratis'}
                               </span>
                             </div>
 
-                            {selectedExitTicket.paymentConfirmed ? (
-                              <p className="text-xs font-bold text-emerald-700">✓ Sudah Lunas</p>
+                            {billing.isPartial && (
+                              <p className="text-[11px] font-semibold text-amber-800">
+                                Sudah dibayar Rp {Math.round(billing.alreadyPaid).toLocaleString('id-ID')} · Sisa Rp{' '}
+                                {Math.round(billing.outstanding).toLocaleString('id-ID')}
+                              </p>
+                            )}
+
+                            {billing.isPaid ? (
+                              <div className="space-y-0.5">
+                                <p className="text-xs font-bold text-emerald-700">
+                                  ✓ Sudah Lunas ({paidMethodLabel})
+                                </p>
+                                {activeExitTicket.dokuPayment?.invoiceNumber && (
+                                  <p className="text-[11px] font-mono text-emerald-700/80">
+                                    Ref: {activeExitTicket.dokuPayment.invoiceNumber}
+                                  </p>
+                                )}
+                              </div>
                             ) : dokuOn ? (
                               <div className="space-y-3">
                                 {dokuQrUrl ? (
-                                  <div className="bg-white rounded-2xl p-4 text-center space-y-2 border border-black/10">
+                                  <div className="bg-white rounded-2xl p-4 text-center space-y-2.5 border border-black/10">
                                     <div className="inline-block p-2 bg-white">
                                       <QRCodeSVG value={dokuQrUrl} size={170} level="M" />
                                     </div>
-                                    <p className="text-[11px] font-bold text-gray-600">Scan QR DOKU di atas</p>
+                                    <p className="text-[11px] font-bold text-gray-600">
+                                      Scan QR DOKU · Rp {Math.round(billing.outstanding).toLocaleString('id-ID')}
+                                    </p>
+                                    <div className="flex gap-2 justify-center pt-1">
+                                      <button
+                                        type="button"
+                                        disabled={checkingDoku}
+                                        onClick={() => void handleCheckDokuStatus(false)}
+                                        className="h-9 px-3.5 rounded-xl bg-[#111113] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                                      >
+                                        <RefreshCw size={12} className={checkingDoku ? 'animate-spin' : ''} />
+                                        <span>Cek Status Bayar</span>
+                                      </button>
+                                      <a
+                                        href={dokuQrUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="h-9 px-3 rounded-xl border border-black/15 text-xs font-bold text-[#111113] inline-flex items-center gap-1"
+                                      >
+                                        <ExternalLink size={12} /> Link
+                                      </a>
+                                    </div>
                                   </div>
                                 ) : (
                                   <button
                                     type="button"
                                     disabled={creatingDoku}
                                     onClick={() => void handleCreateDokuQr()}
-                                    className="w-full h-10 rounded-xl bg-[#111113] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                                    className="w-full h-10 rounded-xl bg-[#111113] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
                                   >
                                     {creatingDoku ? <Loader2 size={14} className="animate-spin" /> : <QrCode size={14} />}
                                     <span>Tampilkan QR Bayar DOKU</span>
@@ -2334,6 +2579,11 @@ export default function ReceptionDesk({
                               </div>
                             ) : (
                               <div className="space-y-2.5">
+                                {activeExitTicket.paymentPreference === 'PAY_AT_PICKUP' && (
+                                  <p className="text-[11px] font-semibold text-amber-800">
+                                    Tamu memilih bayar saat pengambilan unit.
+                                  </p>
+                                )}
                                 <div className="flex flex-wrap gap-2">
                                   {[
                                     { id: 'NONE' as const, label: 'Belum Bayar' },
@@ -2427,15 +2677,25 @@ export default function ReceptionDesk({
                       </div>
                     )}
 
-                    <button
-                      type="button"
-                      disabled={submittingExit || !physicalChecked}
-                      onClick={handleConfirmExit}
-                      className="w-full h-12 rounded-2xl bg-[#111113] hover:bg-black text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition disabled:opacity-40"
-                    >
-                      {submittingExit ? <Loader2 size={16} className="animate-spin" /> : <UserCheck size={16} />}
-                      <span>Sahkan Barang Keluar</span>
-                    </button>
+                    {(() => {
+                      const dokuPendingBlock =
+                        exitMethod === 'CUSTOMER' &&
+                        isDokuClientEnabled() &&
+                        computeExitBilling(activeExitTicket).outstanding > 0;
+                      return (
+                        <button
+                          type="button"
+                          disabled={submittingExit || !physicalChecked || dokuPendingBlock}
+                          onClick={handleConfirmExit}
+                          className="w-full h-12 rounded-2xl bg-[#111113] hover:bg-black text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition disabled:opacity-40"
+                        >
+                          {submittingExit ? <Loader2 size={16} className="animate-spin" /> : <UserCheck size={16} />}
+                          <span>
+                            {dokuPendingBlock ? 'Selesaikan Pembayaran DOKU Dahulu' : 'Sahkan Barang Keluar'}
+                          </span>
+                        </button>
+                      );
+                    })()}
                   </div>
                 )}
               </section>
