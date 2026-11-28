@@ -1104,20 +1104,20 @@ export default function ReceptionDesk({
       )}
 
       {/* AREA KONTEN LEGA */}
-      <div className="flex-1 md:overflow-y-auto px-4 sm:px-6 pt-6 pb-28 md:py-10 custom-scrollbar">
+      <div className="flex-1 md:overflow-y-auto px-4 sm:px-6 pt-4 pb-24 sm:py-10 custom-scrollbar">
         {/* ══ BERANDA CONCIERGE (LEGA, PERSONAL, 1 TUGAS JELAS) ══ */}
         {mode === 'home' && (
-          <div className="max-w-3xl mx-auto space-y-6 sm:space-y-8">
+          <div className="max-w-3xl mx-auto space-y-4 sm:space-y-7">
             {/* Sapaan Personal + Aksi Scan Desktop */}
-            <div className="flex items-start justify-between gap-4 pt-1">
-              <div className="space-y-1.5 min-w-0">
-                <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-gray-400 truncate">
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-1 min-w-0">
+                <p className="text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.2em] text-gray-400 truncate">
                   Meja Resepsionis · {storeDisplayName}
                 </p>
-                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111113]">
+                <h1 className="text-xl sm:text-3xl font-bold tracking-tight text-[#111113]">
                   {getTimeGreeting()}, {firstName}.
                 </h1>
-                <p className="text-sm sm:text-[15px] text-gray-500">
+                <p className="text-xs sm:text-[15px] text-gray-500">
                   Apa yang ingin dibantu untuk tamu di meja saat ini?
                 </p>
               </div>
@@ -1322,28 +1322,29 @@ export default function ReceptionDesk({
                   </section>
                 )}
 
-                {/* 4 KARTU AKSI BESAR YANG LEGA & JELAS */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
+                {/* 4 KARTU AKSI: KOMPAK HORIZONTAL DI HP, LEGA GRID DI DESKTOP */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-4">
                   <button
                     type="button"
                     onClick={() => {
                       resetIntakeForm();
                       setMode('intake');
                     }}
-                    className="group text-left bg-[#111113] hover:bg-black text-white rounded-3xl p-6 transition shadow-xs flex flex-col justify-between min-h-[144px]"
+                    className="group text-left bg-[#111113] hover:bg-black text-white rounded-2xl sm:rounded-3xl p-4 sm:p-6 transition shadow-xs flex sm:flex-col items-center sm:items-stretch sm:justify-between gap-3.5 sm:gap-0 sm:min-h-[140px]"
                   >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="w-10 h-10 rounded-2xl bg-white/12 flex items-center justify-center">
-                        <ClipboardCheck size={20} />
+                    <div className="sm:flex sm:items-start sm:justify-between sm:gap-3 shrink-0">
+                      <div className="w-10 h-10 rounded-xl sm:rounded-2xl bg-white/12 flex items-center justify-center">
+                        <ClipboardCheck size={19} />
                       </div>
-                      <ArrowRight size={18} className="text-white/50 group-hover:translate-x-0.5 group-hover:text-white transition" />
+                      <ArrowRight size={18} className="hidden sm:block text-white/50 group-hover:translate-x-0.5 group-hover:text-white transition" />
                     </div>
-                    <div className="mt-5">
-                      <h2 className="text-lg font-bold tracking-tight">Terima Unit Tamu</h2>
-                      <p className="text-xs text-white/70 mt-1">
-                        Daftarkan unit customer di meja (bisa sekaligus beberapa unit)
+                    <div className="flex-1 min-w-0 sm:mt-5">
+                      <h2 className="text-[15px] sm:text-lg font-bold tracking-tight">Terima Unit Tamu</h2>
+                      <p className="text-[11px] sm:text-xs text-white/70 mt-0.5 sm:mt-1 line-clamp-1 sm:line-clamp-none">
+                        Daftarkan unit customer di meja (bisa multi-unit)
                       </p>
                     </div>
+                    <ArrowRight size={16} className="sm:hidden text-white/50 shrink-0" />
                   </button>
 
                   <button
@@ -1355,70 +1356,85 @@ export default function ReceptionDesk({
                       setDeepSearchResults(null);
                       setMode('dispatch');
                     }}
-                    className="group text-left bg-white hover:border-black/30 border border-black/8 rounded-3xl p-6 transition shadow-2xs flex flex-col justify-between min-h-[144px]"
+                    className="group text-left bg-white hover:border-black/30 border border-black/8 rounded-2xl sm:rounded-3xl p-4 sm:p-6 transition shadow-2xs flex sm:flex-col items-center sm:items-stretch sm:justify-between gap-3.5 sm:gap-0 sm:min-h-[140px]"
                   >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="w-10 h-10 rounded-2xl bg-[#F4F4F6] text-[#111113] flex items-center justify-center">
-                        <ShieldCheck size={20} />
+                    <div className="sm:flex sm:items-start sm:justify-between sm:gap-3 shrink-0">
+                      <div className="w-10 h-10 rounded-xl sm:rounded-2xl bg-[#F4F4F6] text-[#111113] flex items-center justify-center">
+                        <ShieldCheck size={19} />
                       </div>
                       {readyToExitList.length > 0 ? (
-                        <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-bold">
+                        <span className="hidden sm:inline-flex px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-bold">
                           {readyToExitList.length} siap keluar
                         </span>
                       ) : (
-                        <ArrowRight size={18} className="text-gray-300 group-hover:translate-x-0.5 group-hover:text-black transition" />
+                        <ArrowRight size={18} className="hidden sm:block text-gray-300 group-hover:translate-x-0.5 group-hover:text-black transition" />
                       )}
                     </div>
-                    <div className="mt-5">
-                      <h2 className="text-lg font-bold tracking-tight text-[#111113]">Serahkan Unit Keluar</h2>
-                      <p className="text-xs text-gray-500 mt-1">
-                        Cari tiket, follow-up, dan cetak serah terima keluar
+                    <div className="flex-1 min-w-0 sm:mt-5">
+                      <h2 className="text-[15px] sm:text-lg font-bold tracking-tight text-[#111113]">Serahkan Unit Keluar</h2>
+                      <p className="text-[11px] sm:text-xs text-gray-500 mt-0.5 sm:mt-1 line-clamp-1 sm:line-clamp-none">
+                        Cari tiket, follow-up, dan serah terima keluar
                       </p>
                     </div>
+                    {readyToExitList.length > 0 ? (
+                      <span className="sm:hidden px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold shrink-0">
+                        {readyToExitList.length}
+                      </span>
+                    ) : (
+                      <ArrowRight size={16} className="sm:hidden text-gray-300 shrink-0" />
+                    )}
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setQrModalOpen(true)}
-                    className="group text-left bg-white hover:border-black/30 border border-black/8 rounded-3xl p-6 transition shadow-2xs flex flex-col justify-between min-h-[132px]"
+                    className="group text-left bg-white hover:border-black/30 border border-black/8 rounded-2xl sm:rounded-3xl p-4 sm:p-6 transition shadow-2xs flex sm:flex-col items-center sm:items-stretch sm:justify-between gap-3.5 sm:gap-0 sm:min-h-[132px]"
                   >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="w-10 h-10 rounded-2xl bg-[#F4F4F6] text-[#111113] flex items-center justify-center">
-                        <QrCode size={20} />
+                    <div className="sm:flex sm:items-start sm:justify-between sm:gap-3 shrink-0">
+                      <div className="w-10 h-10 rounded-xl sm:rounded-2xl bg-[#F4F4F6] text-[#111113] flex items-center justify-center">
+                        <QrCode size={19} />
                       </div>
-                      <ArrowRight size={18} className="text-gray-300 group-hover:translate-x-0.5 group-hover:text-black transition" />
+                      <ArrowRight size={18} className="hidden sm:block text-gray-300 group-hover:translate-x-0.5 group-hover:text-black transition" />
                     </div>
-                    <div className="mt-4">
-                      <h2 className="text-base font-bold tracking-tight text-[#111113]">QR Self Check-In (Untuk Tamu)</h2>
-                      <p className="text-xs text-gray-500 mt-1">
-                        Di-scan HP pelanggan saat ingin isi data sendiri
+                    <div className="flex-1 min-w-0 sm:mt-4">
+                      <h2 className="text-[15px] sm:text-base font-bold tracking-tight text-[#111113]">QR Self Check-In</h2>
+                      <p className="text-[11px] sm:text-xs text-gray-500 mt-0.5 sm:mt-1 line-clamp-1 sm:line-clamp-none">
+                        Di-scan HP tamu saat ingin isi data sendiri
                       </p>
                     </div>
+                    <ArrowRight size={16} className="sm:hidden text-gray-300 shrink-0" />
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setBatchArrivalOpen(true)}
-                    className="group text-left bg-white hover:border-black/30 border border-black/8 rounded-3xl p-6 transition shadow-2xs flex flex-col justify-between min-h-[132px]"
+                    className="group text-left bg-white hover:border-black/30 border border-black/8 rounded-2xl sm:rounded-3xl p-4 sm:p-6 transition shadow-2xs flex sm:flex-col items-center sm:items-stretch sm:justify-between gap-3.5 sm:gap-0 sm:min-h-[132px]"
                   >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="w-10 h-10 rounded-2xl bg-[#F4F4F6] text-[#111113] flex items-center justify-center">
-                        <Truck size={20} />
+                    <div className="sm:flex sm:items-start sm:justify-between sm:gap-3 shrink-0">
+                      <div className="w-10 h-10 rounded-xl sm:rounded-2xl bg-[#F4F4F6] text-[#111113] flex items-center justify-center">
+                        <Truck size={19} />
                       </div>
                       {inTransitCount > 0 ? (
-                        <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 text-[11px] font-bold">
+                        <span className="hidden sm:inline-flex px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 text-[11px] font-bold">
                           {inTransitCount} transit
                         </span>
                       ) : (
-                        <ArrowRight size={18} className="text-gray-300 group-hover:translate-x-0.5 group-hover:text-black transition" />
+                        <ArrowRight size={18} className="hidden sm:block text-gray-300 group-hover:translate-x-0.5 group-hover:text-black transition" />
                       )}
                     </div>
-                    <div className="mt-4">
-                      <h2 className="text-base font-bold tracking-tight text-[#111113]">Paket Cabang (Transit)</h2>
-                      <p className="text-xs text-gray-500 mt-1">
-                        Konfirmasi kedatangan kiriman unit dari cabang lain
+                    <div className="flex-1 min-w-0 sm:mt-4">
+                      <h2 className="text-[15px] sm:text-base font-bold tracking-tight text-[#111113]">Paket Cabang (Transit)</h2>
+                      <p className="text-[11px] sm:text-xs text-gray-500 mt-0.5 sm:mt-1 line-clamp-1 sm:line-clamp-none">
+                        Konfirmasi kiriman unit antar cabang
                       </p>
                     </div>
+                    {inTransitCount > 0 ? (
+                      <span className="sm:hidden px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[10px] font-bold shrink-0">
+                        {inTransitCount}
+                      </span>
+                    ) : (
+                      <ArrowRight size={16} className="sm:hidden text-gray-300 shrink-0" />
+                    )}
                   </button>
                 </div>
               </>
