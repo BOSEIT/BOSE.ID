@@ -2,8 +2,6 @@
 
 import React, { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
-import { isSLABreached } from '@/lib/slaCheck';
-import { isTicketWaitingHumanReply } from '@/lib/ticketReplyPriority';
 import { ticketTimestampMs } from '@/lib/serviceDeskHelpers';
 
 export type DateFieldMode = 'createdAt' | 'updatedAt' | 'completedAt' | 'scheduledShipDate';
@@ -116,8 +114,7 @@ export default function TicketByDateModal({
   tickets,
   activeSelection,
   onApplyDateFilter,
-  title = 'Filter Tiket Berdasarkan Tanggal',
-  subtitle = 'Klik tanggal yang aktif untuk menampilkan tiket open-nya.',
+  title = 'Filter Tanggal',
 }: TicketByDateModalProps) {
   const today = useMemo(() => new Date(), []);
   const [includePreService, setIncludePreService] = useState(() => activeSelection?.includePreService ?? false);
@@ -187,13 +184,6 @@ export default function TicketByDateModal({
     return total;
   }, [byDateMap, monthPrefix]);
 
-  const oldestOpenDates = useMemo(() => {
-    return Array.from(byDateMap.entries())
-      .map(([key, list]) => ({ key, count: list.length }))
-      .sort((a, b) => a.key.localeCompare(b.key))
-      .slice(0, 3);
-  }, [byDateMap]);
-
   const calendarCells = useMemo(() => {
     const firstDay = new Date(viewYear, viewMonth, 1);
     const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
@@ -245,20 +235,22 @@ export default function TicketByDateModal({
     applySelection(daysBack <= 1 ? endKey : `${startKey}..${endKey}`);
   };
 
-  const applyYesterday = () => {
-    const y = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-    applySelection(toLocalDateKey(y.getTime()));
-  };
-
-  const isKeyInActiveRange = (cellKey: string) => {
-    if (rangeMode && rangeStart && rangeEnd) return cellKey >= rangeStart && cellKey <= rangeEnd;
-    if (rangeMode && rangeStart) return cellKey === rangeStart;
-    if (!activeSelection?.key) return false;
+  const getCellHighlight = (cellKey: string): 'endpoint' | 'inRange' | 'none' => {
+    if (rangeMode && rangeStart) {
+      const s = rangeStart;
+      const e = rangeEnd || rangeStart;
+      if (cellKey === s || cellKey === e) return 'endpoint';
+      if (cellKey > s && cellKey < e) return 'inRange';
+      return 'none';
+    }
+    if (!activeSelection?.key) return 'none';
     if (activeSelection.key.includes('..')) {
       const [a, b] = activeSelection.key.split('..');
-      return cellKey >= a && cellKey <= b;
+      if (cellKey === a || cellKey === b) return 'endpoint';
+      if (cellKey > a && cellKey < b) return 'inRange';
+      return 'none';
     }
-    return activeSelection.key === cellKey;
+    return activeSelection.key === cellKey ? 'endpoint' : 'none';
   };
 
   const rangeTicketCount = (() => {
@@ -274,81 +266,65 @@ export default function TicketByDateModal({
 
   return (
     <div
-      className="fixed inset-0 z-[120] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-[120] bg-black/45 backdrop-blur-xs flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
         onClick={e => e.stopPropagation()}
-        className="w-full max-w-[440px] bg-white border border-black/15 rounded-xl overflow-hidden shadow-2xl"
+        className="w-full max-w-[388px] bg-white border border-black/15 rounded-2xl overflow-hidden shadow-2xl"
       >
-        {/* Header */}
-        <div className="px-5 py-4 border-b border-black/10 flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-bold text-black">{title}</h2>
-            <p className="text-[11px] text-black/50 mt-0.5">{subtitle}</p>
+        {/* Header ringkas */}
+        <div className="px-4 py-3 border-b border-black/8 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <h2 className="text-sm font-bold text-black truncate">{title}</h2>
+            {activeSelection && (
+              <button
+                type="button"
+                onClick={() => { onApplyDateFilter(null); onClose(); }}
+                className="text-[11px] font-semibold text-rose-600 hover:underline shrink-0"
+              >
+                Reset
+              </button>
+            )}
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Tutup"
-            className="w-7 h-7 rounded-md border border-black/15 hover:border-black flex items-center justify-center text-black/60 hover:text-black transition shrink-0"
+            className="w-7 h-7 rounded-lg hover:bg-neutral-100 flex items-center justify-center text-black/55 hover:text-black transition shrink-0"
           >
-            <X size={14} />
+            <X size={15} />
           </button>
         </div>
 
-        {/* Body */}
+        {/* Body ringkas */}
         <div className="p-4 space-y-3 bg-[#FAFAFA]">
-          {/* Dasar Tanggal */}
-          <div>
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-black/45 mb-1.5">Dasar Tanggal</p>
-            <div className="grid grid-cols-4 gap-1 bg-white border border-black/10 p-1 rounded-lg">
-              {DATE_FIELD_OPTIONS.map(opt => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setDateField(opt.id)}
-                  className={`h-7 rounded-md text-[11px] font-semibold transition truncate px-1 ${
-                    dateField === opt.id
-                      ? 'bg-black text-white'
-                      : 'text-black/60 hover:text-black hover:bg-neutral-100'
-                  }`}
-                >
-                  {opt.shortLabel}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Preset Cepat */}
+          {/* 1 baris kontrol: Dasar Tanggal + Shortcut Cepat */}
           <div className="flex items-center gap-1.5 flex-wrap">
+            <select
+              value={dateField}
+              onChange={e => setDateField(e.target.value as DateFieldMode)}
+              aria-label="Dasar tanggal"
+              className="h-8 px-2.5 rounded-lg border border-black/15 bg-white text-xs font-semibold text-black outline-none focus:border-black cursor-pointer"
+            >
+              {DATE_FIELD_OPTIONS.map(opt => (
+                <option key={opt.id} value={opt.id}>{opt.label}</option>
+              ))}
+            </select>
+
             <button
               type="button"
               onClick={() => applyQuickDays(1)}
-              className="h-7 px-2.5 rounded-md border border-black/15 bg-white hover:border-black text-[11px] font-semibold text-black transition"
+              className="h-8 px-2.5 rounded-lg border border-black/12 bg-white hover:border-black text-[11px] font-semibold text-black transition"
             >
               Hari Ini
             </button>
             <button
               type="button"
-              onClick={applyYesterday}
-              className="h-7 px-2.5 rounded-md border border-black/15 bg-white hover:border-black text-[11px] font-semibold text-black transition"
-            >
-              Kemarin
-            </button>
-            <button
-              type="button"
               onClick={() => applyQuickDays(7)}
-              className="h-7 px-2.5 rounded-md border border-black/15 bg-white hover:border-black text-[11px] font-semibold text-black transition"
+              className="h-8 px-2.5 rounded-lg border border-black/12 bg-white hover:border-black text-[11px] font-semibold text-black transition"
             >
-              7 Hari Terakhir
-            </button>
-            <button
-              type="button"
-              onClick={() => applyQuickDays(30)}
-              className="h-7 px-2.5 rounded-md border border-black/15 bg-white hover:border-black text-[11px] font-semibold text-black transition"
-            >
-              30 Hari
+              7 Hari
             </button>
             <button
               type="button"
@@ -357,78 +333,75 @@ export default function TicketByDateModal({
                 setRangeStart('');
                 setRangeEnd('');
               }}
-              className={`ml-auto h-7 px-2.5 rounded-md border text-[11px] font-semibold transition ${
+              className={`ml-auto h-8 px-2.5 rounded-lg border text-[11px] font-semibold transition ${
                 rangeMode
                   ? 'bg-black text-white border-black'
-                  : 'bg-white text-black/70 border-black/15 hover:border-black'
+                  : 'bg-white text-black/70 border-black/12 hover:border-black'
               }`}
             >
-              {rangeMode ? '✓ Mode Rentang' : 'Pilih Rentang'}
+              {rangeMode ? '✓ Rentang' : 'Rentang'}
             </button>
           </div>
 
-          {/* Pilih Bulan & Tahun */}
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
+          {/* Kalender */}
+          <div className="bg-white border border-black/10 rounded-xl p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => shiftMonth(-1)}
+                  className="w-7 h-7 rounded-md hover:bg-neutral-100 flex items-center justify-center text-black/70 hover:text-black transition"
+                  aria-label="Bulan sebelumnya"
+                >
+                  <ChevronLeft size={14} />
+                </button>
+                <select
+                  value={viewMonth}
+                  onChange={e => setViewMonth(Number(e.target.value))}
+                  className="h-7 px-1.5 rounded-md bg-transparent hover:bg-neutral-100 text-xs font-bold text-black outline-none cursor-pointer"
+                >
+                  {MONTH_NAMES.map((m, idx) => (
+                    <option key={m} value={idx}>{m}</option>
+                  ))}
+                </select>
+                <select
+                  value={viewYear}
+                  onChange={e => setViewYear(Number(e.target.value))}
+                  className="h-7 px-1.5 rounded-md bg-transparent hover:bg-neutral-100 text-xs font-mono font-bold text-black outline-none cursor-pointer"
+                >
+                  {availableYears.map(y => (
+                    <option key={y} value={y}>{y}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => shiftMonth(1)}
+                  className="w-7 h-7 rounded-md hover:bg-neutral-100 flex items-center justify-center text-black/70 hover:text-black transition"
+                  aria-label="Bulan berikutnya"
+                >
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+
               <button
                 type="button"
-                onClick={() => shiftMonth(-1)}
-                className="w-8 h-8 rounded-lg border border-black/15 bg-white hover:border-black flex items-center justify-center text-black transition"
-                aria-label="Bulan sebelumnya"
+                disabled={monthOpenCount === 0}
+                onClick={() => applySelection(monthPrefix)}
+                className="h-7 px-2.5 rounded-md border border-black/12 hover:border-black text-[11px] font-semibold text-black disabled:opacity-35 transition"
               >
-                <ChevronLeft size={14} />
-              </button>
-              <select
-                value={viewMonth}
-                onChange={e => setViewMonth(Number(e.target.value))}
-                className="h-8 px-2.5 rounded-lg border border-black/15 bg-white text-xs font-semibold text-black outline-none focus:border-black cursor-pointer"
-              >
-                {MONTH_NAMES.map((m, idx) => (
-                  <option key={m} value={idx}>{m}</option>
-                ))}
-              </select>
-              <select
-                value={viewYear}
-                onChange={e => setViewYear(Number(e.target.value))}
-                className="h-8 px-2 rounded-lg border border-black/15 bg-white text-xs font-mono font-semibold text-black outline-none focus:border-black cursor-pointer"
-              >
-                {availableYears.map(y => (
-                  <option key={y} value={y}>{y}</option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={() => shiftMonth(1)}
-                className="w-8 h-8 rounded-lg border border-black/15 bg-white hover:border-black flex items-center justify-center text-black transition"
-                aria-label="Bulan berikutnya"
-              >
-                <ChevronRight size={14} />
+                Sebulan ({monthOpenCount})
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => { setViewYear(today.getFullYear()); setViewMonth(today.getMonth()); }}
-              className="h-8 px-2.5 rounded-lg border border-black/15 bg-white hover:border-black text-[11px] font-semibold text-black transition"
-            >
-              Bulan Ini
-            </button>
-          </div>
-
-          {/* Grid Kalender */}
-          <div className="bg-white border border-black/10 rounded-lg p-3">
-            <div className="grid grid-cols-7 gap-1 mb-1.5">
+            <div className="grid grid-cols-7 gap-1">
               {DAY_LABELS.map(d => (
                 <div key={d} className="text-center text-[10px] font-semibold text-black/40 py-0.5">{d}</div>
               ))}
-            </div>
-            <div className="grid grid-cols-7 gap-1">
               {calendarCells.map(cell => {
-                if (cell.day === null) return <div key={cell.key} className="h-11" />;
+                if (cell.day === null) return <div key={cell.key} className="h-10" />;
                 const count = cell.list.length;
                 const disabled = !rangeMode && count === 0;
-                const selected = isKeyInActiveRange(cell.key);
-                const hasBreach = cell.list.some(t => isSLABreached(t) || isTicketWaitingHumanReply(t));
+                const highlight = getCellHighlight(cell.key);
 
                 return (
                   <button
@@ -436,121 +409,63 @@ export default function TicketByDateModal({
                     type="button"
                     disabled={disabled}
                     onClick={() => handleCellClick(cell.key)}
-                    title={rangeMode ? `Pilih ${cell.key}` : disabled ? 'Tidak ada tiket open' : `Tampilkan ${count} tiket open di Kanban`}
-                    className={`h-11 rounded-md border px-1.5 py-1 flex flex-col justify-between text-left transition ${
+                    title={rangeMode ? `Pilih ${cell.key}` : disabled ? 'Tidak ada tiket open' : `${count} tiket open`}
+                    className={`h-10 rounded-lg px-1 py-1 flex flex-col items-center justify-between text-center transition ${
                       disabled
-                        ? 'bg-neutral-50 border-transparent text-black/20 cursor-not-allowed'
-                        : selected
-                        ? 'bg-black text-white border-black cursor-pointer'
-                        : 'bg-white border-black/15 text-black hover:border-black cursor-pointer'
+                        ? 'text-black/20 cursor-not-allowed'
+                        : highlight === 'endpoint'
+                        ? 'bg-black text-white font-bold cursor-pointer'
+                        : highlight === 'inRange'
+                        ? 'bg-neutral-200/80 text-black font-semibold cursor-pointer'
+                        : 'hover:bg-neutral-100 text-black cursor-pointer'
                     }`}
                   >
-                    <div className="flex items-center justify-between w-full">
-                      <span className="text-[11px] font-semibold tabular-nums leading-none">{cell.day}</span>
-                      {count > 0 && hasBreach && (
-                        <span className={`w-1.5 h-1.5 rounded-full ${selected ? 'bg-rose-400' : 'bg-rose-500'}`} />
-                      )}
-                    </div>
-                    {count > 0 && (
-                      <span className={`text-[10px] font-mono font-bold tabular-nums self-end leading-none ${
-                        selected ? 'text-white/80' : 'text-black/65'
-                      }`}>
-                        {count}
-                      </span>
-                    )}
+                    <span className="text-[11px] font-semibold tabular-nums leading-none">{cell.day}</span>
+                    <span className={`text-[9px] font-mono tabular-nums leading-none ${
+                      count === 0
+                        ? 'opacity-0'
+                        : highlight === 'endpoint'
+                        ? 'text-white/75'
+                        : 'text-black/45'
+                    }`}>
+                      {count}
+                    </span>
                   </button>
                 );
               })}
             </div>
           </div>
 
-          {rangeMode && (
-            <div className="bg-white border border-black/15 rounded-lg px-3 py-2 flex items-center justify-between gap-2">
-              <span className="text-[11px] text-black/70">
-                {rangeStart ? (
-                  <>
-                    Rentang: <strong className="text-black">{formatDateFilterLabel(rangeEnd ? `${rangeStart}..${rangeEnd}` : rangeStart)}</strong> ({rangeTicketCount} tiket)
-                  </>
-                ) : (
-                  'Klik tanggal awal lalu tanggal akhir'
-                )}
-              </span>
-              <button
-                type="button"
-                disabled={!rangeStart}
-                onClick={() => applySelection(rangeEnd ? `${rangeStart}..${rangeEnd}` : rangeStart)}
-                className="h-7 px-3 rounded-md bg-black text-white text-[11px] font-semibold disabled:opacity-35"
-              >
-                Terapkan
-              </button>
-            </div>
-          )}
-
-          {/* Toggle Konsultasi + Aksi Cepat Bulan */}
-          <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
+          {/* Footer aksi & opsi */}
+          <div className="flex items-center justify-between gap-2 pt-0.5">
             {preServiceCount > 0 ? (
-              <label className="inline-flex items-center gap-1.5 font-medium text-black/70 cursor-pointer select-none">
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-black/65 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={includePreService}
                   onChange={e => setIncludePreService(e.target.checked)}
                   className="w-3.5 h-3.5 accent-black"
                 />
-                <span>Termasuk Konsultasi ({preServiceCount})</span>
+                <span>+ Konsultasi ({preServiceCount})</span>
               </label>
-            ) : <span />}
-
-            <button
-              type="button"
-              disabled={monthOpenCount === 0}
-              onClick={() => applySelection(monthPrefix)}
-              className="px-2.5 py-1 rounded-md border border-black/15 bg-white hover:border-black text-[11px] font-semibold text-black disabled:opacity-35 disabled:cursor-not-allowed transition"
-            >
-              Tampilkan sebulan penuh ({monthOpenCount})
-            </button>
-          </div>
-
-          {/* Shortcut Tanggal Terlama */}
-          {oldestOpenDates.length > 0 && (
-            <div className="pt-2 border-t border-black/10 flex items-center justify-between gap-2 flex-wrap">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-black/45">
-                Terlama:
+            ) : (
+              <span className="text-[11px] text-black/45">
+                {activeSelection ? `Aktif: ${formatDateFilterLabel(activeSelection.key, activeSelection.dateField)}` : ''}
               </span>
-              <div className="flex flex-wrap gap-1.5">
-                {oldestOpenDates.map(item => (
-                  <button
-                    key={item.key}
-                    type="button"
-                    onClick={() => applySelection(item.key)}
-                    className={`px-2 py-0.5 rounded-sm border text-[10px] font-mono font-semibold transition ${
-                      activeSelection?.key === item.key
-                        ? 'bg-black text-white border-black'
-                        : 'bg-white border-black/15 text-black/70 hover:border-black'
-                    }`}
-                  >
-                    {formatDateFilterLabel(item.key)} ({item.count})
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
+            )}
 
-        {/* Footer Reset bila filter tanggal aktif */}
-        {activeSelection && (
-          <div className="px-4 py-3 bg-white border-t border-black/10 flex items-center justify-between">
-            <span className="text-xs text-black/60">
-              Aktif: <strong className="text-black">{formatDateFilterLabel(activeSelection.key, activeSelection.dateField)}</strong>
-            </span>
-            <button
-              type="button"
-              onClick={() => { onApplyDateFilter(null); onClose(); }}
-              className="text-xs font-semibold text-rose-600 hover:underline"
-            >
-              Hapus Filter Tanggal
-            </button>
+            {rangeMode && (
+              <button
+                type="button"
+                disabled={!rangeStart}
+                onClick={() => applySelection(rangeEnd ? `${rangeStart}..${rangeEnd}` : rangeStart)}
+                className="h-8 px-3.5 rounded-lg bg-black text-white text-xs font-semibold disabled:opacity-35 transition"
+              >
+                {rangeStart ? `Terapkan (${rangeTicketCount})` : 'Pilih tgl awal–akhir'}
+              </button>
+            )}
           </div>
-        )}
+        </div>
       </div>
     </div>
   );
