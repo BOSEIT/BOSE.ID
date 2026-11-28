@@ -2,6 +2,8 @@
 
 import React, { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { isSLABreached } from '@/lib/slaCheck';
+import { isTicketWaitingHumanReply } from '@/lib/ticketReplyPriority';
 import { ticketTimestampMs } from '@/lib/serviceDeskHelpers';
 
 export type DateFieldMode = 'createdAt' | 'updatedAt' | 'completedAt' | 'scheduledShipDate';
@@ -402,6 +404,7 @@ export default function TicketByDateModal({
                 const count = cell.list.length;
                 const disabled = !rangeMode && count === 0;
                 const highlight = getCellHighlight(cell.key);
+                const hasUrgent = count > 0 && cell.list.some(t => isSLABreached(t) || isTicketWaitingHumanReply(t));
 
                 return (
                   <button
@@ -409,8 +412,8 @@ export default function TicketByDateModal({
                     type="button"
                     disabled={disabled}
                     onClick={() => handleCellClick(cell.key)}
-                    title={rangeMode ? `Pilih ${cell.key}` : disabled ? 'Tidak ada tiket open' : `${count} tiket open`}
-                    className={`h-10 rounded-lg px-1 py-1 flex flex-col items-center justify-between text-center transition ${
+                    title={rangeMode ? `Pilih ${cell.key}` : disabled ? 'Tidak ada tiket open' : `${count} tiket open${hasUrgent ? ' (ada SLA/chat mendesak)' : ''}`}
+                    className={`h-10 rounded-lg flex items-center justify-center transition ${
                       disabled
                         ? 'text-black/20 cursor-not-allowed'
                         : highlight === 'endpoint'
@@ -420,15 +423,21 @@ export default function TicketByDateModal({
                         : 'hover:bg-neutral-100 text-black cursor-pointer'
                     }`}
                   >
-                    <span className="text-[11px] font-semibold tabular-nums leading-none">{cell.day}</span>
-                    <span className={`text-[9px] font-mono tabular-nums leading-none ${
-                      count === 0
-                        ? 'opacity-0'
-                        : highlight === 'endpoint'
-                        ? 'text-white/75'
-                        : 'text-black/45'
-                    }`}>
-                      {count}
+                    <span className="inline-flex items-start leading-none">
+                      <span className="text-[12px] font-semibold tabular-nums">{cell.day}</span>
+                      {count > 0 && (
+                        <sup className={`ml-0.5 -top-1 text-[9px] font-mono font-bold tabular-nums leading-none ${
+                          hasUrgent
+                            ? highlight === 'endpoint'
+                              ? 'text-rose-300'
+                              : 'text-rose-600'
+                            : highlight === 'endpoint'
+                            ? 'text-white/75'
+                            : 'text-black/45'
+                        }`}>
+                          {count}
+                        </sup>
+                      )}
                     </span>
                   </button>
                 );
