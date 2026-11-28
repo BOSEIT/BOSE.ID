@@ -6,7 +6,7 @@ import { collection, doc, setDoc, getDocs, query, where, serverTimestamp, addDoc
 import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 import { onAuthStateChanged, updateProfile } from 'firebase/auth';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ShieldCheck, ArrowLeft, ArrowRight, Upload } from 'lucide-react';
+import { ShieldCheck, ArrowLeft, ArrowRight, CheckCircle2, Upload } from 'lucide-react';
 import Link from 'next/link';
 import Image from 'next/image';
 import toast, { Toaster } from 'react-hot-toast';
@@ -17,10 +17,14 @@ import { ensureSession } from '@/lib/ticketAccess';
 import { SAVED_PIN_KEY } from '@/components/ServiceTicketRoom';
 import { UNCLAIMED_POLICY_VERSION, unclaimedPolicyShort, unclaimedPolicyText } from '@/lib/unclaimedPolicy';
 import { SERVICE_CENTER_ADDRESS } from '@/lib/bot/consultationEngine';
+import { DEFAULT_ACCESSORY_PRESETS, DEFAULT_ISSUE_PRESETS_BREVILLE } from '@/lib/servicePresets';
 
 function BrevilleServiceContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const isCounterCheckIn = searchParams.get('checkin') === 'counter';
+  const counterStoreId = searchParams.get('store') || '';
+  const counterStoreName = searchParams.get('storeName') || '';
   
   const [user, setUser] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -46,6 +50,12 @@ function BrevilleServiceContent() {
   // Ruang chat sendiri ada di /breville/service/[id] (komponen sama dengan Bose).
   const [batchTickets, setBatchTickets] = useState<any[] | null>(null);
   const [trackEmail, setTrackEmail] = useState('');
+  const [counterReceipt, setCounterReceipt] = useState<{
+    tickets: Array<{ id: string; productName: string }>;
+    pin: string;
+    customerName: string;
+    storeName: string;
+  } | null>(null);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (currentUser) => {
@@ -177,6 +187,12 @@ function BrevilleServiceContent() {
   // Auto-track dari link ?pin=XXXXXX (dipakai tombol "Lihat Status" di email
   // Walk-In) — biar customer nggak perlu ngetik ulang PIN-nya manual.
   useEffect(() => {
+    if (isCounterCheckIn) {
+      setActiveTab('request');
+      setSubmissionMode('direct_send');
+      setDeliveryMethod(counterStoreId ? 'dropoff_store' : 'dropoff_pik');
+      return;
+    }
     if (searchParams.get('tab')?.toUpperCase() === 'TRACK') setActiveTab('track');
     const urlPin = searchParams.get('pin');
     if (urlPin && urlPin.length === 6) {
@@ -189,43 +205,44 @@ function BrevilleServiceContent() {
 
   const handleRequestSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    // Guest diperbolehkan — sama kayak /service (Bose), nggak perlu udah punya akun.
-    if (!formData.name || !formData.email || !formData.phone || !formData.product || !formData.issue) return toast.error("Lengkapi form terlebih dahulu!");
+    if (!formData.name.trim() || !formData.phone.trim() || (!isCounterCheckIn && !formData.email.trim()) || !formData.product.trim() || !formData.issue.trim()) {
+      return toast.error(isCounterCheckIn ? 'Lengkapi nama, no. HP, produk, dan keluhan.' : 'Lengkapi form terlebih dahulu!');
+    }
     if (!policyAccepted) return toast.error("Centang persetujuan ketentuan pengambilan unit dulu.");
 
     setIsSubmitting(true);
 
-    // Email ini masih punya tiket Breville aktif? Tawarin kirim PIN-nya dulu biar
-    // customer nggak bikin tiket dobel buat keluhan yang sama.
-    try {
-      const dupRes = await fetch('/api/service/lookup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'check_duplicate', value: formData.email, brand: 'Breville' }),
-      });
-      const dup = dupRes.ok ? await dupRes.json() : null;
-      if (dup?.found) {
-        const result = await PremiumAlert.fire({
-          title: 'Tiket Aktif Ditemukan',
-          html: `Email ini masih punya tiket aktif:<br><b>${dup.ticketId}</b> — ${dup.productName}<br><small>Status: ${dup.status}</small>`,
-          icon: 'info',
-          showCancelButton: true,
-          confirmButtonText: 'Kirim PIN ke Email',
-          cancelButtonText: 'Tetap Buat Baru',
+    if (!isCounterCheckIn && formData.email.trim()) {
+      try {
+        const dupRes = await fetch('/api/service/lookup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'check_duplicate', value: formData.email, brand: 'Breville' }),
         });
-        if (result.isConfirmed) {
-          await sendPinToEmail(formData.email);
-          setActiveTab('track');
-          setIsSubmitting(false);
-          return;
+        const dup = dupRes.ok ? await dupRes.json() : null;
+        if (dup?.found) {
+          const result = await PremiumAlert.fire({
+            title: 'Tiket Aktif Ditemukan',
+            html: `Email ini masih punya tiket aktif:<br><b>${dup.ticketId}</b> — ${dup.productName}<br><small>Status: ${dup.status}</small>`,
+            icon: 'info',
+            showCancelButton: true,
+            confirmButtonText: 'Kirim PIN ke Email',
+            cancelButtonText: 'Tetap Buat Baru',
+          });
+          if (result.isConfirmed) {
+            await sendPinToEmail(formData.email);
+            setActiveTab('track');
+            setIsSubmitting(false);
+            return;
+          }
+          if (result.dismiss && result.dismiss !== PremiumAlert.DismissReason.cancel) {
+            setIsSubmitting(false);
+            return;
+          }
         }
-        if (result.dismiss && result.dismiss !== PremiumAlert.DismissReason.cancel) {
-          setIsSubmitting(false);
-          return;
-        }
+      } catch {
+        // Gagal cek duplikat — lanjut buat tiket baru
       }
-    } catch {
-      // Gagal cek duplikat — lanjut buat tiket baru
     }
 
     const toastId = toast.loading("Memproses pengajuan...");
@@ -245,7 +262,8 @@ function BrevilleServiceContent() {
       const batchId = `BATCH-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
       const createdTickets: { id: string; productName: string }[] = [];
       const ticketIds = await reserveTicketIds(allUnits.length);
-      const isDirectSend = submissionMode === 'direct_send';
+      const isDirectSend = isCounterCheckIn || submissionMode === 'direct_send';
+      const cleanEmail = formData.email.trim().toLowerCase() || 'selfcheckin@store.local';
 
       let uploadedProofUrl = '';
       if (isDirectSend && shippingProofFile) {
@@ -262,7 +280,7 @@ function BrevilleServiceContent() {
         await setDoc(doc(db, "tickets", customId), {
           userId: currentUser.uid,
           userName: formData.name,
-          userEmail: formData.email.toLowerCase(),
+          userEmail: cleanEmail,
           phone: formData.phone ? normalizePhone(formData.phone) : '',
           productName: unit.product,
           serialNumber: 'NO-SN', // SN Diabaikan
@@ -271,17 +289,25 @@ function BrevilleServiceContent() {
           brand: 'Breville',
           unclaimedPolicyAccepted: true,
           unclaimedPolicyVersion: UNCLAIMED_POLICY_VERSION,
-          unclaimedPolicyAcceptedVia: 'online_form',
+          unclaimedPolicyAcceptedVia: isCounterCheckIn ? 'self_checkin' : 'online_form',
           trackingPin: pin,
           batchId,
           status: isDirectSend ? 'Awaiting Device' : 'Consultation',
           ...(isDirectSend ? { deliveryMethod, ...(uploadedProofUrl ? { shippingProofUrl: uploadedProofUrl } : {}) } : {}),
+          ...(isCounterCheckIn ? {
+            origin: 'self_checkin',
+            counterStoreId: counterStoreId || 'Pusat',
+            counterStoreName: counterStoreName || 'Service Center',
+            selfCheckInAt: serverTimestamp(),
+          } : {}),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
           unreadAdmin: isDirectSend,
           unreadCustomer: isDirectSend,
           totalCost: 0,
-          lastMessage: isDirectSend
+          lastMessage: isCounterCheckIn
+            ? 'Self Check-In Counter — Menunggu serah terima di meja Resepsionis'
+            : isDirectSend
             ? (uploadedProofUrl ? 'Langsung Kirim Unit (Resi Terlampir)' : 'Langsung Kirim Unit — Menunggu Pengiriman')
             : "Pendaftaran Layanan Perbaikan"
         });
@@ -304,7 +330,12 @@ function BrevilleServiceContent() {
           console.warn("Gagal simpan customer_units:", unitErr);
         }
 
-        if (isDirectSend) {
+        if (isCounterCheckIn) {
+          await addDoc(collection(db, `tickets/${customId}/messages`), {
+            text: `✨ Halo ${formData.name}! Pendaftaran Self Check-In Breville Care untuk ${unit.product} telah tercatat di ${counterStoreName || 'Service Center'}.\n\nID Tiket: ${customId}\nPIN: ${pin}\n\nSilakan tunjukkan ID Tiket / PIN ini kepada Resepsionis kami di meja.\n\nKetentuan: ${unclaimedPolicyShort()}`,
+            senderId: 'system', senderName: 'Breville Care', isSystem: true, createdAt: serverTimestamp()
+          });
+        } else if (isDirectSend) {
           const deliveryLabel =
             deliveryMethod === 'dropoff_pik'
               ? 'Antar Langsung ke PIK'
@@ -335,11 +366,13 @@ function BrevilleServiceContent() {
       }
 
       // Salinan tertulis buat customer — nggak di-await, gagal kirim jangan ganggu tiketnya.
-      fetch('/api/send-service-email', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: formData.email, ticketId: createdTickets[0].id, action: 'TICKET_CREATED', pin }),
-      }).catch(err => console.warn('Gagal kirim email konfirmasi tiket:', err));
+      if (formData.email.trim().includes('@') && !formData.email.trim().endsWith('.local')) {
+        fetch('/api/send-service-email', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: formData.email.trim(), ticketId: createdTickets[0].id, action: 'TICKET_CREATED', pin }),
+        }).catch(err => console.warn('Gagal kirim email konfirmasi tiket:', err));
+      }
 
       // Auto WhatsApp konfirmasi tiket baru Breville (PIN, link tracking & ketentuan 3 bulan / 90 hari).
       fetch('/api/service/send-wa', {
@@ -358,7 +391,14 @@ function BrevilleServiceContent() {
       setShippingProofFile(null);
       localStorage.setItem(SAVED_PIN_KEY, pin);
 
-      if (createdTickets.length === 1) {
+      if (isCounterCheckIn) {
+        setCounterReceipt({
+          tickets: createdTickets,
+          pin,
+          customerName: formData.name,
+          storeName: counterStoreName || 'Service Center',
+        });
+      } else if (createdTickets.length === 1) {
         await PremiumAlert.fire({
           title: 'Tiket Berhasil Dibuat!',
           html: `ID Tiket: <b>${createdTickets[0].id}</b><br>PIN Tracking: <b style="font-size:24px; letter-spacing:4px;">${pin}</b><br><br><small>${isDirectSend ? 'Tulis ID Tiket ini di luar kemasan paket saat mengirim/menitipkan unit Anda.' : 'Simpan PIN ini untuk melacak status servis Anda kapan saja.'}</small>`,
@@ -389,21 +429,75 @@ function BrevilleServiceContent() {
       <Toaster position="top-center" />
 
       {/* Top Nav Bar */}
-      <nav className="relative z-20 flex items-center justify-between px-6 md:px-12 py-6 border-b border-black/[0.06] bg-white/95 backdrop-blur-sm shrink-0">
-          <Link href="/" className="flex items-center gap-2 text-neutral-400 hover:text-black transition-colors text-[10px] font-bold uppercase tracking-[0.2em]">
-            <ArrowLeft size={13} /> Bose Indonesia
-          </Link>
-          <div className="flex items-center">
-            <Image src="/favicon-breville.png" alt="Breville" width={110} height={28} className="h-4 sm:h-[18px] w-auto object-contain" />
+      {isCounterCheckIn ? (
+        <header className="bg-[#111113] text-white px-5 h-14 border-b border-white/10 flex items-center shrink-0">
+          <div className="max-w-[540px] w-full mx-auto flex items-center justify-between gap-3">
+            <Image src="/favicon-breville.png" alt="Breville" width={104} height={24} className="h-4 w-auto object-contain brightness-0 invert" />
+            <span className="text-xs font-medium text-white/65 truncate">{counterStoreName || 'Service Center'}</span>
           </div>
-          <button onClick={() => { setBatchTickets(null); setActiveTab('track'); }} className="text-[10px] font-bold uppercase tracking-[0.2em] text-neutral-400 hover:text-black transition-colors hidden sm:block">
-            Lacak Status
-          </button>
-        </nav>
+        </header>
+      ) : (
+        <nav className="relative z-20 flex items-center justify-between px-6 md:px-12 py-6 border-b border-black/[0.06] bg-white/95 backdrop-blur-sm shrink-0">
+            <Link href="/" className="flex items-center gap-2 text-neutral-400 hover:text-black transition-colors text-[10px] font-bold uppercase tracking-[0.2em]">
+              <ArrowLeft size={13} /> Bose Indonesia
+            </Link>
+            <div className="flex items-center">
+              <Image src="/favicon-breville.png" alt="Breville" width={110} height={28} className="h-4 sm:h-[18px] w-auto object-contain" />
+            </div>
+            <button onClick={() => { setBatchTickets(null); setActiveTab('track'); }} className="text-[10px] font-bold uppercase tracking-[0.2em] text-neutral-400 hover:text-black transition-colors hidden sm:block">
+              Lacak Status
+            </button>
+          </nav>
+      )}
 
-      <main className="flex-grow flex flex-col items-center py-12 md:py-20 px-4 md:px-0 relative z-10">
+      <main className={`flex-grow flex flex-col items-center relative z-10 ${isCounterCheckIn ? 'py-6 sm:py-10 px-4 bg-[#f5f5f7]' : 'py-12 md:py-20 px-4 md:px-0'}`}>
 
-        {batchTickets ? (
+        {counterReceipt ? (
+          <div className="w-full max-w-[540px] bg-white rounded-3xl border border-black/10 p-7 sm:p-10 text-center space-y-6 shadow-xs">
+            <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
+              <CheckCircle2 size={28} />
+            </div>
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-emerald-600">Check-In Tercatat</p>
+              <h3 className="text-xl font-bold text-[#111113] mt-1">{counterReceipt.customerName}</h3>
+              <p className="text-xs text-gray-500 mt-1">Tunjukkan layar ini ke Resepsionis kami di {counterReceipt.storeName}</p>
+            </div>
+            <div className="bg-[#111113] text-white rounded-2xl p-6 space-y-4">
+              <div>
+                <p className="text-[11px] uppercase tracking-[0.2em] text-white/55">PIN Antrean</p>
+                <p className="font-mono text-3xl font-bold tracking-[0.22em] mt-1">{counterReceipt.pin}</p>
+              </div>
+              <div className="pt-3 border-t border-white/10 space-y-1.5 text-xs">
+                {counterReceipt.tickets.map((tk) => (
+                  <div key={tk.id} className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-bold text-white/85">{tk.id}</span>
+                    <span className="truncate text-white/70">{tk.productName}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <button
+                type="button"
+                onClick={() => openTicket(counterReceipt.tickets[0].id, counterReceipt.pin)}
+                className="flex-1 h-12 rounded-2xl bg-[#111113] text-white text-xs font-bold"
+              >
+                Pantau Status Tiket →
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCounterReceipt(null);
+                  setFormData(prev => ({ ...prev, product: '', issue: '', kelengkapan: '' }));
+                  setPolicyAccepted(false);
+                }}
+                className="h-12 px-4 rounded-2xl border border-gray-200 text-xs font-bold text-gray-700"
+              >
+                Daftar Unit Lagi
+              </button>
+            </div>
+          </div>
+        ) : batchTickets ? (
           // DASHBOARD BATCH — 1 PIN nunjuk ke banyak tiket (pengajuan banyak barang
           // sekaligus). Guest nggak perlu daftar akun buat lihat semuanya.
           <div className="w-full max-w-2xl animate-in fade-in zoom-in-95 duration-300">
@@ -440,26 +534,36 @@ function BrevilleServiceContent() {
           </div>
         ) : (
 
-          <div className="w-full max-w-3xl flex flex-col animate-in fade-in duration-500">
+          <div className={`w-full flex flex-col animate-in fade-in duration-500 ${isCounterCheckIn ? 'max-w-[540px]' : 'max-w-3xl'}`}>
             {/* Hero */}
-            <div className="bg-black rounded-tl-[10px] rounded-br-[10px] rounded-tr-[28%] rounded-bl-[28%] px-6 sm:px-12 md:px-16 py-14 sm:py-16 md:py-20 mb-6 sm:mb-8 text-center relative overflow-hidden ring-1 ring-white/[0.06]">
-              <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,rgba(15,76,51,0.5),transparent_60%)] pointer-events-none"></div>
-              <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_bottom_right,rgba(63,168,115,0.15),transparent_55%)] pointer-events-none"></div>
-              <div className="relative">
-                <Image src="/favicon-breville.png" alt="Breville" width={220} height={54} className="h-7 sm:h-8 w-auto object-contain brightness-0 invert mx-auto mb-8" />
-                <p className="text-[10px] sm:text-[11px] font-bold text-neutral-500 uppercase tracking-[0.3em] sm:tracking-[0.4em] mb-6">Concierge Service</p>
-                <div className="w-10 h-px bg-[#3FA873] mx-auto mb-6"></div>
-                <p className="text-[13px] sm:text-base text-neutral-400 font-medium max-w-md mx-auto leading-relaxed">Layanan perbaikan eksklusif untuk Coffee Machine, Cooking Appliances, dan Juicer & Blender Anda.</p>
+            {!isCounterCheckIn && (
+              <div className="bg-black rounded-tl-[10px] rounded-br-[10px] rounded-tr-[28%] rounded-bl-[28%] px-6 sm:px-12 md:px-16 py-14 sm:py-16 md:py-20 mb-6 sm:mb-8 text-center relative overflow-hidden ring-1 ring-white/[0.06]">
+                <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,rgba(15,76,51,0.5),transparent_60%)] pointer-events-none"></div>
+                <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_bottom_right,rgba(63,168,115,0.15),transparent_55%)] pointer-events-none"></div>
+                <div className="relative">
+                  <Image src="/favicon-breville.png" alt="Breville" width={220} height={54} className="h-7 sm:h-8 w-auto object-contain brightness-0 invert mx-auto mb-8" />
+                  <p className="text-[10px] sm:text-[11px] font-bold text-neutral-500 uppercase tracking-[0.3em] sm:tracking-[0.4em] mb-6">Concierge Service</p>
+                  <div className="w-10 h-px bg-[#3FA873] mx-auto mb-6"></div>
+                  <p className="text-[13px] sm:text-base text-neutral-400 font-medium max-w-md mx-auto leading-relaxed">Layanan perbaikan eksklusif untuk Coffee Machine, Cooking Appliances, dan Juicer & Blender Anda.</p>
+                </div>
               </div>
-            </div>
+            )}
 
-            <div className="bg-white border border-black/[0.08] rounded-tl-[8px] rounded-br-[8px] rounded-tr-[16%] rounded-bl-[16%] overflow-hidden shadow-[0_40px_100px_-30px_rgba(0,0,0,0.2)]">
-              <div className="flex border-b border-black/[0.06] px-6 sm:px-10 md:px-14 pt-2">
-                <button onClick={() => setActiveTab('request')} className={`px-1 py-5 mr-10 text-xs font-bold uppercase tracking-[0.15em] transition-all border-b-2 -mb-px ${activeTab === 'request' ? 'text-black border-black' : 'text-neutral-300 border-transparent hover:text-neutral-500'}`}>Ajukan Servis</button>
-                <button onClick={() => setActiveTab('track')} className={`px-1 py-5 text-xs font-bold uppercase tracking-[0.15em] transition-all border-b-2 -mb-px ${activeTab === 'track' ? 'text-black border-black' : 'text-neutral-300 border-transparent hover:text-neutral-500'}`}>Lacak Status</button>
-              </div>
+            <div className={`bg-white border border-black/[0.08] overflow-hidden ${isCounterCheckIn ? 'rounded-3xl shadow-xs' : 'rounded-tl-[8px] rounded-br-[8px] rounded-tr-[16%] rounded-bl-[16%] shadow-[0_40px_100px_-30px_rgba(0,0,0,0.2)]'}`}>
+              {!isCounterCheckIn && (
+                <div className="flex border-b border-black/[0.06] px-6 sm:px-10 md:px-14 pt-2">
+                  <button onClick={() => setActiveTab('request')} className={`px-1 py-5 mr-10 text-xs font-bold uppercase tracking-[0.15em] transition-all border-b-2 -mb-px ${activeTab === 'request' ? 'text-black border-black' : 'text-neutral-300 border-transparent hover:text-neutral-500'}`}>Ajukan Servis</button>
+                  <button onClick={() => setActiveTab('track')} className={`px-1 py-5 text-xs font-bold uppercase tracking-[0.15em] transition-all border-b-2 -mb-px ${activeTab === 'track' ? 'text-black border-black' : 'text-neutral-300 border-transparent hover:text-neutral-500'}`}>Lacak Status</button>
+                </div>
+              )}
 
-              <div className="p-6 sm:p-8 md:p-14">
+              <div className={isCounterCheckIn ? 'p-6 sm:p-8' : 'p-6 sm:p-8 md:p-14'}>
+                {isCounterCheckIn && (
+                  <div className="text-center mb-6">
+                    <h2 className="text-xl font-bold text-[#111113]">Self Check-In Breville</h2>
+                    <p className="text-xs text-gray-500 mt-1">Isi data unit Anda untuk mendapatkan PIN antrean.</p>
+                  </div>
+                )}
                 {activeTab === 'request' ? (
                   <form onSubmit={handleRequestSubmit} className="space-y-8">
                     {units.length > 0 && (
@@ -479,8 +583,10 @@ function BrevilleServiceContent() {
                         <input required type="text" value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} className="w-full bg-transparent border-b border-black/15 pb-3 text-sm font-semibold outline-none focus:border-[#0F4C33] text-black transition" />
                       </div>
                       <div>
-                        <label className="text-[10px] font-bold text-[#0F4C33] uppercase tracking-[0.15em] block mb-2.5">Email</label>
-                        <input required type="email" value={formData.email} onChange={e => setFormData({...formData, email: e.target.value})} placeholder="nama@email.com" className="w-full bg-transparent border-b border-black/15 pb-3 text-sm font-semibold outline-none focus:border-[#0F4C33] text-black transition" />
+                        <label className="text-[10px] font-bold text-[#0F4C33] uppercase tracking-[0.15em] block mb-2.5">
+                          Email {isCounterCheckIn && <span className="font-normal text-neutral-400">(Opsional)</span>}
+                        </label>
+                        <input required={!isCounterCheckIn} type="email" value={formData.email} onChange={e => setFormData({...formData, email: e.target.value})} placeholder="nama@email.com" className="w-full bg-transparent border-b border-black/15 pb-3 text-sm font-semibold outline-none focus:border-[#0F4C33] text-black transition" />
                       </div>
                       <div>
                         <label className="text-[10px] font-bold text-[#0F4C33] uppercase tracking-[0.15em] block mb-2.5">No. Telepon / WhatsApp</label>
@@ -503,64 +609,96 @@ function BrevilleServiceContent() {
 
                     <div>
                       <label className="text-[10px] font-bold text-[#0F4C33] uppercase tracking-[0.15em] block mb-2.5">Kendala / Kerusakan</label>
-                      <textarea required rows={3} value={formData.issue} onChange={e => setFormData({...formData, issue: e.target.value})} className="w-full bg-transparent border-b border-black/15 pb-3 text-sm font-medium outline-none focus:border-[#0F4C33] text-black transition resize-none"></textarea>
+                      <textarea required rows={3} value={formData.issue} onChange={e => setFormData({...formData, issue: e.target.value})} placeholder="Pilih cepat di bawah atau ketik kendala..." className="w-full bg-transparent border-b border-black/15 pb-3 text-sm font-medium outline-none focus:border-[#0F4C33] text-black transition resize-none"></textarea>
+                      <div className="flex flex-wrap gap-1.5 mt-2">
+                        {DEFAULT_ISSUE_PRESETS_BREVILLE.slice(0, 7).map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setFormData({ ...formData, issue: preset })}
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition ${
+                              formData.issue === preset ? 'bg-[#0F4C33] text-white border-[#0F4C33]' : 'bg-neutral-50 text-neutral-700 border-black/10 hover:border-black'
+                            }`}
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
                     </div>
 
                     <div>
                       <label className="text-[10px] font-bold text-[#0F4C33] uppercase tracking-[0.15em] block mb-2.5">Kelengkapan yang Disertakan (Opsional)</label>
-                      <input type="text" value={formData.kelengkapan} onChange={e => setFormData({...formData, kelengkapan: e.target.value})} placeholder="Cth: Charger, tanpa box" className="w-full bg-transparent border-b border-black/15 pb-3 text-sm font-medium outline-none focus:border-[#0F4C33] text-black transition" />
-                    </div>
-
-                    <div>
-                      <label className="text-[10px] font-bold text-[#0F4C33] uppercase tracking-[0.15em] block mb-3">Alur Layanan</label>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <button
-                          type="button"
-                          onClick={() => setSubmissionMode('consultation')}
-                          className={`p-4 rounded-xl border text-left transition ${submissionMode === 'consultation' ? 'bg-black text-white border-black' : 'bg-white text-black border-black/15 hover:border-black'}`}
-                        >
-                          <p className="text-xs font-bold uppercase tracking-wider">Konsultasi Dulu</p>
-                          <p className={`text-[11px] mt-1 ${submissionMode === 'consultation' ? 'text-neutral-300' : 'text-neutral-500'}`}>Tanya asisten &amp; tim teknisi sebelum kirim unit.</p>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSubmissionMode('direct_send')}
-                          className={`p-4 rounded-xl border text-left transition ${submissionMode === 'direct_send' ? 'bg-black text-white border-black' : 'bg-white text-black border-black/15 hover:border-black'}`}
-                        >
-                          <p className="text-xs font-bold uppercase tracking-wider">Langsung Kirim / Antar Unit</p>
-                          <p className={`text-[11px] mt-1 ${submissionMode === 'direct_send' ? 'text-neutral-300' : 'text-neutral-500'}`}>Sudah siap kirim ke PIK / titip store (tanpa konsultasi).</p>
-                        </button>
+                      <input type="text" value={formData.kelengkapan} onChange={e => setFormData({...formData, kelengkapan: e.target.value})} placeholder="Cth: Unit Only, Portafilter, Tamper" className="w-full bg-transparent border-b border-black/15 pb-3 text-sm font-medium outline-none focus:border-[#0F4C33] text-black transition" />
+                      <div className="flex flex-wrap gap-1.5 mt-2">
+                        {DEFAULT_ACCESSORY_PRESETS.slice(0, 5).map((acc) => (
+                          <button
+                            key={acc}
+                            type="button"
+                            onClick={() => setFormData({ ...formData, kelengkapan: acc })}
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition ${
+                              formData.kelengkapan === acc ? 'bg-[#0F4C33] text-white border-[#0F4C33]' : 'bg-neutral-50 text-neutral-700 border-black/10 hover:border-black'
+                            }`}
+                          >
+                            {acc}
+                          </button>
+                        ))}
                       </div>
                     </div>
 
-                    {submissionMode === 'direct_send' && (
-                      <div className="bg-[#0F4C33]/[0.04] border border-[#0F4C33]/15 rounded-xl p-4 space-y-3.5">
-                        <div className="grid grid-cols-3 gap-2">
-                          {[
-                            { id: 'courier_pik' as const, label: 'Kurir ke PIK' },
-                            { id: 'dropoff_pik' as const, label: 'Antar ke PIK' },
-                            { id: 'dropoff_store' as const, label: 'Titip Store' },
-                          ].map(opt => (
+                    {!isCounterCheckIn && (
+                      <>
+                        <div>
+                          <label className="text-[10px] font-bold text-[#0F4C33] uppercase tracking-[0.15em] block mb-3">Alur Layanan</label>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <button
-                              key={opt.id}
                               type="button"
-                              onClick={() => setDeliveryMethod(opt.id)}
-                              className={`py-2 px-2 rounded-lg text-[10px] font-bold uppercase tracking-wider border transition ${deliveryMethod === opt.id ? 'bg-[#0F4C33] text-white border-[#0F4C33]' : 'bg-white text-neutral-600 border-black/10 hover:border-black'}`}
+                              onClick={() => setSubmissionMode('consultation')}
+                              className={`p-4 rounded-xl border text-left transition ${submissionMode === 'consultation' ? 'bg-black text-white border-black' : 'bg-white text-black border-black/15 hover:border-black'}`}
                             >
-                              {opt.label}
+                              <p className="text-xs font-bold uppercase tracking-wider">Konsultasi Dulu</p>
+                              <p className={`text-[11px] mt-1 ${submissionMode === 'consultation' ? 'text-neutral-300' : 'text-neutral-500'}`}>Tanya asisten &amp; tim teknisi sebelum kirim unit.</p>
                             </button>
-                          ))}
+                            <button
+                              type="button"
+                              onClick={() => setSubmissionMode('direct_send')}
+                              className={`p-4 rounded-xl border text-left transition ${submissionMode === 'direct_send' ? 'bg-black text-white border-black' : 'bg-white text-black border-black/15 hover:border-black'}`}
+                            >
+                              <p className="text-xs font-bold uppercase tracking-wider">Langsung Kirim / Antar Unit</p>
+                              <p className={`text-[11px] mt-1 ${submissionMode === 'direct_send' ? 'text-neutral-300' : 'text-neutral-500'}`}>Sudah siap kirim ke PIK / titip store (tanpa konsultasi).</p>
+                            </button>
+                          </div>
                         </div>
-                        <div className="text-[11px] text-neutral-600 leading-relaxed whitespace-pre-line bg-white border border-black/10 rounded-lg p-3">
-                          <b className="text-black block mb-1">Alamat Service Center (tulis ID Tiket di luar paket):</b>
-                          {SERVICE_CENTER_ADDRESS}
-                        </div>
-                        <label className="flex items-center gap-2.5 bg-white border border-dashed border-black/20 hover:border-[#0F4C33] rounded-lg p-3 cursor-pointer text-[11px] text-neutral-600 transition">
-                          <Upload size={14} className="shrink-0 text-[#0F4C33]" />
-                          <span className="truncate">{shippingProofFile ? shippingProofFile.name : 'Unggah foto resi (opsional — boleh menyusul)'}</span>
-                          <input type="file" accept="image/*,.pdf" className="hidden" onChange={e => setShippingProofFile(e.target.files?.[0] || null)} />
-                        </label>
-                      </div>
+
+                        {submissionMode === 'direct_send' && (
+                          <div className="bg-[#0F4C33]/[0.04] border border-[#0F4C33]/15 rounded-xl p-4 space-y-3.5">
+                            <div className="grid grid-cols-3 gap-2">
+                              {[
+                                { id: 'courier_pik' as const, label: 'Kurir ke PIK' },
+                                { id: 'dropoff_pik' as const, label: 'Antar ke PIK' },
+                                { id: 'dropoff_store' as const, label: 'Titip Store' },
+                              ].map(opt => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => setDeliveryMethod(opt.id)}
+                                  className={`py-2 px-2 rounded-lg text-[10px] font-bold uppercase tracking-wider border transition ${deliveryMethod === opt.id ? 'bg-[#0F4C33] text-white border-[#0F4C33]' : 'bg-white text-neutral-600 border-black/10 hover:border-black'}`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                            <div className="text-[11px] text-neutral-600 leading-relaxed whitespace-pre-line bg-white border border-black/10 rounded-lg p-3">
+                              <b className="text-black block mb-1">Alamat Service Center (tulis ID Tiket di luar paket):</b>
+                              {SERVICE_CENTER_ADDRESS}
+                            </div>
+                            <label className="flex items-center gap-2.5 bg-white border border-dashed border-black/20 hover:border-[#0F4C33] rounded-lg p-3 cursor-pointer text-[11px] text-neutral-600 transition">
+                              <Upload size={14} className="shrink-0 text-[#0F4C33]" />
+                              <span className="truncate">{shippingProofFile ? shippingProofFile.name : 'Unggah foto resi (opsional — boleh menyusul)'}</span>
+                              <input type="file" accept="image/*,.pdf" className="hidden" onChange={e => setShippingProofFile(e.target.files?.[0] || null)} />
+                            </label>
+                          </div>
+                        )}
+                      </>
                     )}
 
                     <label className="flex items-start gap-3 bg-[#0F4C33]/[0.04] border border-[#0F4C33]/15 rounded-xl p-4 cursor-pointer select-none">

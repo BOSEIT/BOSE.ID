@@ -173,6 +173,7 @@ export default function ReceptionDesk({
 
   // Modals
   const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [qrBrand, setQrBrand] = useState<'Bose' | 'Breville'>('Bose');
   const [batchArrivalOpen, setBatchArrivalOpen] = useState(false);
 
   // Form Terima Barang 3 Langkah
@@ -198,6 +199,19 @@ export default function ReceptionDesk({
   const [submittingIntake, setSubmittingIntake] = useState(false);
   const [lookingUpCust, setLookingUpCust] = useState(false);
   const [matchedMemberId, setMatchedMemberId] = useState<string | null>(null);
+  const [queuedUnits, setQueuedUnits] = useState<Array<{
+    productName: string;
+    productCategory: ProductCategory;
+    serialNumber: string;
+    unitOrigin: 'DN' | 'LN';
+    issueText: string;
+    kelengkapanText: string;
+    physicalNotes: string;
+    warrantyStatus: string;
+    warrantyExpiry: string | null;
+    linkedOrderId: string | null;
+    warrantyProofUrl: string;
+  }>>([]);
   const [createdResult, setCreatedResult] = useState<{
     tickets: Array<{ id: string; productName: string }>;
     pin: string;
@@ -222,6 +236,7 @@ export default function ReceptionDesk({
   const [resiInput, setResiInput] = useState('');
   const [submittingExit, setSubmittingExit] = useState(false);
   const [receivingCheckInId, setReceivingCheckInId] = useState<string | null>(null);
+  const [cancellingCheckInId, setCancellingCheckInId] = useState<string | null>(null);
 
   const proofInputRef = useRef<HTMLInputElement>(null);
 
@@ -442,6 +457,63 @@ export default function ReceptionDesk({
     }
   };
 
+  const resolveCurrentWarranty = () => {
+    let warrantyStatus = 'PENDING_VERIFICATION';
+    let warrantyExpiry: string | null = null;
+    let linkedOrderId: string | null = null;
+    if (warrantyMode === 'OUR_ORDER' && warrantyInfo?.found) {
+      warrantyStatus = warrantyInfo.inWarranty ? 'IN_WARRANTY' : 'OUT_OF_WARRANTY';
+      warrantyExpiry = warrantyInfo.expiryDate || null;
+      linkedOrderId = warrantyInfo.orderId || null;
+    } else if (warrantyMode === 'RECEIPT' && purchaseDate) {
+      const exp = new Date(purchaseDate);
+      exp.setFullYear(exp.getFullYear() + 1);
+      warrantyExpiry = exp.toISOString();
+      warrantyStatus = exp > new Date() ? 'IN_WARRANTY' : 'OUT_OF_WARRANTY';
+    }
+    return { warrantyStatus, warrantyExpiry, linkedOrderId };
+  };
+
+  const resetUnitFieldsOnly = () => {
+    setProductName('');
+    setProductCategory(brand === 'Breville' ? 'Breville' : '');
+    setSerialNumber('');
+    setIssueText('');
+    setKelengkapanText('Unit Only');
+    setPhysicalNotes('');
+    setWarrantyMode('UNKNOWN');
+    setOrderIdInput('');
+    setWarrantyInfo(null);
+    setPurchaseDate('');
+    setReceiptUrl('');
+  };
+
+  const handleAddWalkInUnit = () => {
+    if (!productName.trim()) return toast.error('Pilih atau ketik nama perangkat.');
+    if (brand === 'Bose' && !productCategory) return toast.error('Pilih kategori CE atau PRO.');
+    if (!issueText.trim()) return toast.error('Isi keluhan perangkat.');
+    const w = resolveCurrentWarranty();
+    setQueuedUnits((prev) => [
+      ...prev,
+      {
+        productName: productName.trim(),
+        productCategory: brand === 'Breville' ? 'Breville' : productCategory,
+        serialNumber: serialNumber.trim(),
+        unitOrigin,
+        issueText: issueText.trim(),
+        kelengkapanText: kelengkapanText.trim() || 'Unit Only',
+        physicalNotes: physicalNotes.trim(),
+        warrantyStatus: w.warrantyStatus,
+        warrantyExpiry: w.warrantyExpiry,
+        linkedOrderId: w.linkedOrderId,
+        warrantyProofUrl: receiptUrl,
+      },
+    ]);
+    resetUnitFieldsOnly();
+    setIntakeStep(2);
+    toast.success('Unit ditambahkan. Isi unit berikutnya untuk tamu ini.');
+  };
+
   const handleCreateWalkIn = async (e: React.FormEvent) => {
     e.preventDefault();
     if (intakeStep < 3) {
@@ -454,8 +526,26 @@ export default function ReceptionDesk({
     if (brand === 'Bose' && !productCategory) return toast.error('Pilih kategori CE atau PRO.');
     if (!policyAck) return toast.error(`Centang konfirmasi ketentuan ${UNCLAIMED_DAYS} hari.`);
 
+    const currentW = resolveCurrentWarranty();
+    const allUnits = [
+      ...queuedUnits,
+      {
+        productName: productName.trim(),
+        productCategory: brand === 'Breville' ? 'Breville' : productCategory,
+        serialNumber: serialNumber.trim(),
+        unitOrigin,
+        issueText: issueText.trim(),
+        kelengkapanText: kelengkapanText.trim() || 'Unit Only',
+        physicalNotes: physicalNotes.trim(),
+        warrantyStatus: currentW.warrantyStatus,
+        warrantyExpiry: currentW.warrantyExpiry,
+        linkedOrderId: currentW.linkedOrderId,
+        warrantyProofUrl: receiptUrl,
+      },
+    ];
+
     setSubmittingIntake(true);
-    const toastId = toast.loading('Mendaftarkan tiket...');
+    const toastId = toast.loading(`Mendaftarkan ${allUnits.length} tiket...`);
     try {
       const reserveRes = await fetch('/api/service/reserve-ticket-id', {
         method: 'POST',
@@ -463,13 +553,13 @@ export default function ReceptionDesk({
           'Content-Type': 'application/json',
           Authorization: `Bearer ${await auth.currentUser?.getIdToken()}`,
         },
-        body: JSON.stringify({ brand, count: 1 }),
+        body: JSON.stringify({ brand, count: allUnits.length }),
       });
       const reserveJson = await reserveRes.json();
-      if (!reserveRes.ok || !Array.isArray(reserveJson.ids) || !reserveJson.ids[0]) {
+      if (!reserveRes.ok || !Array.isArray(reserveJson.ids) || reserveJson.ids.length < allUnits.length) {
         throw new Error(reserveJson.error || 'Gagal membuat nomor tiket');
       }
-      const ticketId: string = reserveJson.ids[0];
+      const ticketIds: string[] = reserveJson.ids;
       const pin = String(Math.floor(100000 + Math.random() * 900000));
       const batchId = `BATCH-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
       const selectedStoreId = originStoreId || agent?.storeId || 'Pusat';
@@ -478,104 +568,100 @@ export default function ReceptionDesk({
       const initialStatus = isSC ? 'In Queue' : 'In Transit to Center';
       const cleanName = customerName.trim().toUpperCase();
       const cleanPhone = phone ? normalizePhone(phone) : '';
-      const combinedKelengkapan = [
-        kelengkapanText.trim().toUpperCase() || 'UNIT ONLY',
-        physicalNotes.trim() ? `KONDISI: ${physicalNotes.trim().toUpperCase()}` : '',
-      ]
-        .filter(Boolean)
-        .join(' · ');
-
-      let finalWarrantyStatus = 'PENDING_VERIFICATION';
-      let finalWarrantyExpiry: string | null = null;
-      let finalLinkedOrderId: string | null = null;
-      if (warrantyMode === 'OUR_ORDER' && warrantyInfo?.found) {
-        finalWarrantyStatus = warrantyInfo.inWarranty ? 'IN_WARRANTY' : 'OUT_OF_WARRANTY';
-        finalWarrantyExpiry = warrantyInfo.expiryDate || null;
-        finalLinkedOrderId = warrantyInfo.orderId || null;
-      } else if (warrantyMode === 'RECEIPT' && purchaseDate) {
-        const exp = new Date(purchaseDate);
-        exp.setFullYear(exp.getFullYear() + 1);
-        finalWarrantyExpiry = exp.toISOString();
-        finalWarrantyStatus = exp > new Date() ? 'IN_WARRANTY' : 'OUT_OF_WARRANTY';
-      }
+      const cleanEmail = customerEmail.trim().toLowerCase() || 'walkin@store.local';
+      const finalUserId = matchedMemberId || `GUEST-${Date.now()}`;
+      const concierge = brand === 'Breville' ? 'Breville Care' : 'Bose Concierge';
 
       const batch = writeBatch(db);
-      const finalUserId = matchedMemberId || `GUEST-${Date.now()}`;
-      batch.set(doc(db, 'tickets', ticketId), {
-        userId: finalUserId,
-        userName: cleanName,
-        userEmail: customerEmail.trim().toLowerCase() || 'walkin@store.local',
-        phone: cleanPhone,
-        productName: productName.trim().toUpperCase(),
-        productCategory: brand === 'Breville' ? 'Breville' : productCategory,
-        serialNumber: serialNumber.trim().toUpperCase() || '-',
-        issueSummary: issueText.trim().toUpperCase(),
-        kelengkapan: combinedKelengkapan,
-        physicalNotes: physicalNotes.trim().toUpperCase(),
-        brand,
-        trackingPin: pin,
-        batchId,
-        status: initialStatus,
-        origin: 'walk_in',
-        location: selectedStoreId,
-        createdByEmail: actorEmail,
-        createdByName: actorName,
-        createdByStoreId: selectedStoreId,
-        originStoreId: selectedStoreId,
-        checkInBy: actorEmail,
-        checkInName: actorName,
-        checkInAt: serverTimestamp(),
-        unitOrigin,
-        unclaimedPolicyAccepted: true,
-        unclaimedPolicyVersion: UNCLAIMED_POLICY_VERSION,
-        unclaimedPolicyAcceptedVia: 'reception_desk',
-        unclaimedPolicyAcceptedBy: actorName,
-        warrantyStatus: finalWarrantyStatus,
-        warrantyExpiry: finalWarrantyExpiry,
-        linkedOrderId: finalLinkedOrderId,
-        ...(receiptUrl ? { warrantyProofUrl: receiptUrl } : {}),
-        ...(initialStatus === 'In Queue'
-          ? {
-              techQueuedAt: serverTimestamp(),
-              deviceArrivedAt: serverTimestamp(),
-              deviceReceivedBy: actorName,
-              ...buildHandoffSignal({
-                target: 'TECH',
-                byRole: 'ADMIN',
-                byName: actorName,
-                note: 'Diterima Resepsionis masuk antrean',
-                timestampValue: serverTimestamp(),
-              }),
-            }
-          : {
-              deviceShippedAt: serverTimestamp(),
-              inTransitAt: serverTimestamp(),
-              ...buildHandoffSignal({
-                target: 'ADMIN',
-                byRole: 'ADMIN',
-                byName: actorName,
-                note: `Drop cabang ${storeObj?.name || selectedStoreId}`,
-                timestampValue: serverTimestamp(),
-              }),
-            }),
-        totalCost: 0,
-        unreadAdmin: false,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      const createdTickets: Array<{ id: string; productName: string }> = [];
 
-      const concierge = brand === 'Breville' ? 'Breville Care' : 'Bose Concierge';
-      batch.set(doc(collection(db, `tickets/${ticketId}/messages`)), {
-        text: `✨ Halo ${cleanName}!\nUnit ${productName.trim().toUpperCase()} telah diterima di ${storeObj?.name || selectedStoreId} oleh ${actorName}.\n\nID Tiket: ${ticketId}\nPIN Lacak: ${pin}\nKelengkapan: ${combinedKelengkapan}\n\nKetentuan: ${unclaimedPolicyShort()}`,
-        senderId: 'system',
-        senderName: concierge,
-        isSystem: true,
-        createdAt: serverTimestamp(),
-      });
+      allUnits.forEach((u, idx) => {
+        const ticketId = ticketIds[idx];
+        const prodUpper = u.productName.toUpperCase();
+        const combinedKelengkapan = [
+          u.kelengkapanText.toUpperCase() || 'UNIT ONLY',
+          u.physicalNotes ? `KONDISI: ${u.physicalNotes.toUpperCase()}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ');
 
-      batch.set(doc(collection(db, `tickets/${ticketId}/logs`)), {
-        text: `Check-In Resepsionis oleh ${actorName} (${storeObj?.name || selectedStoreId}) → ${initialStatus}. Kelengkapan: ${combinedKelengkapan}.`,
-        createdAt: serverTimestamp(),
+        batch.set(doc(db, 'tickets', ticketId), {
+          userId: finalUserId,
+          userName: cleanName,
+          userEmail: cleanEmail,
+          phone: cleanPhone,
+          productName: prodUpper,
+          productCategory: brand === 'Breville' ? 'Breville' : u.productCategory,
+          serialNumber: u.serialNumber.toUpperCase() || '-',
+          issueSummary: u.issueText.toUpperCase(),
+          kelengkapan: combinedKelengkapan,
+          physicalNotes: u.physicalNotes.toUpperCase(),
+          brand,
+          trackingPin: pin,
+          batchId,
+          status: initialStatus,
+          origin: 'walk_in',
+          location: selectedStoreId,
+          createdByEmail: actorEmail,
+          createdByName: actorName,
+          createdByStoreId: selectedStoreId,
+          originStoreId: selectedStoreId,
+          checkInBy: actorEmail,
+          checkInName: actorName,
+          checkInAt: serverTimestamp(),
+          unitOrigin: u.unitOrigin,
+          unclaimedPolicyAccepted: true,
+          unclaimedPolicyVersion: UNCLAIMED_POLICY_VERSION,
+          unclaimedPolicyAcceptedVia: 'reception_desk',
+          unclaimedPolicyAcceptedBy: actorName,
+          warrantyStatus: u.warrantyStatus,
+          warrantyExpiry: u.warrantyExpiry,
+          linkedOrderId: u.linkedOrderId,
+          ...(u.warrantyProofUrl ? { warrantyProofUrl: u.warrantyProofUrl } : {}),
+          ...(initialStatus === 'In Queue'
+            ? {
+                techQueuedAt: serverTimestamp(),
+                deviceArrivedAt: serverTimestamp(),
+                deviceReceivedBy: actorName,
+                ...buildHandoffSignal({
+                  target: 'TECH',
+                  byRole: 'ADMIN',
+                  byName: actorName,
+                  note: 'Diterima Resepsionis masuk antrean',
+                  timestampValue: serverTimestamp(),
+                }),
+              }
+            : {
+                deviceShippedAt: serverTimestamp(),
+                inTransitAt: serverTimestamp(),
+                ...buildHandoffSignal({
+                  target: 'ADMIN',
+                  byRole: 'ADMIN',
+                  byName: actorName,
+                  note: `Drop cabang ${storeObj?.name || selectedStoreId}`,
+                  timestampValue: serverTimestamp(),
+                }),
+              }),
+          totalCost: 0,
+          unreadAdmin: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+
+        batch.set(doc(collection(db, `tickets/${ticketId}/messages`)), {
+          text: `✨ Halo ${cleanName}!\nUnit ${prodUpper} telah diterima di ${storeObj?.name || selectedStoreId} oleh ${actorName}.\n\nID Tiket: ${ticketId}\nPIN Lacak: ${pin}\nKelengkapan: ${combinedKelengkapan}\n\nKetentuan: ${unclaimedPolicyShort()}`,
+          senderId: 'system',
+          senderName: concierge,
+          isSystem: true,
+          createdAt: serverTimestamp(),
+        });
+
+        batch.set(doc(collection(db, `tickets/${ticketId}/logs`)), {
+          text: `Check-In Resepsionis oleh ${actorName} (${storeObj?.name || selectedStoreId}) → ${initialStatus}. Kelengkapan: ${combinedKelengkapan}.`,
+          createdAt: serverTimestamp(),
+        });
+
+        createdTickets.push({ id: ticketId, productName: prodUpper });
       });
 
       await batch.commit();
@@ -583,19 +669,20 @@ export default function ReceptionDesk({
       if (cleanPhone) {
         triggerTicketWa({
           event: 'TICKET_CREATED',
-          ticketId,
-          ticketIds: [ticketId],
+          ticketId: ticketIds[0],
+          ticketIds,
         }).catch(() => {});
       }
 
+      setQueuedUnits([]);
       setCreatedResult({
-        tickets: [{ id: ticketId, productName: productName.trim().toUpperCase() }],
+        tickets: createdTickets,
         pin,
         batchId,
         customerName: cleanName,
         storeName: storeObj?.name || selectedStoreId,
       });
-      toast.success(`Tiket ${ticketId} berhasil dibuat!`, { id: toastId });
+      toast.success(`${createdTickets.length} tiket berhasil dibuat!`, { id: toastId });
     } catch (err: unknown) {
       console.error(err);
       toast.error(err instanceof Error ? err.message : 'Gagal membuat tiket.', { id: toastId });
@@ -610,17 +697,8 @@ export default function ReceptionDesk({
     setPhone('');
     setCustomerName('');
     setCustomerEmail('');
-    setProductName('');
-    setProductCategory(brand === 'Breville' ? 'Breville' : '');
-    setSerialNumber('');
-    setIssueText('');
-    setKelengkapanText('Unit Only');
-    setPhysicalNotes('');
-    setWarrantyMode('UNKNOWN');
-    setOrderIdInput('');
-    setWarrantyInfo(null);
-    setPurchaseDate('');
-    setReceiptUrl('');
+    setQueuedUnits([]);
+    resetUnitFieldsOnly();
     setMatchedMemberId(null);
   };
 
@@ -663,11 +741,40 @@ export default function ReceptionDesk({
         createdAt: serverTimestamp(),
       });
       toast.success(`${t.productName || t.id} diterima → ${nextStatus}`);
-      window.open(labelUrl(t), '_blank');
+      setCreatedResult({
+        tickets: [{ id: t.id, productName: String(t.productName || t.id) }],
+        pin: String(t.trackingPin || '-'),
+        batchId: String(t.batchId || t.id),
+        customerName: String(t.userName || t.guestName || 'Pelanggan'),
+        storeName: storeObj?.name || targetStoreId,
+      });
+      setMode('intake');
     } catch {
       toast.error('Gagal mengonfirmasi unit Self Check-In.');
     } finally {
       setReceivingCheckInId(null);
+    }
+  };
+
+  const handleCancelSelfCheckIn = async (t: ReceptionTicket) => {
+    setCancellingCheckInId(t.id);
+    try {
+      await updateDoc(doc(db, 'tickets', t.id), {
+        status: 'Cancelled',
+        cancelledAt: serverTimestamp(),
+        cancelledBy: actorName,
+        updatedAt: serverTimestamp(),
+        unreadAdmin: false,
+      });
+      await addDoc(collection(db, `tickets/${t.id}/logs`), {
+        text: `Antrean Self Check-In dibatalkan di meja oleh ${actorName}.`,
+        createdAt: serverTimestamp(),
+      });
+      toast.success(`Antrean ${t.id} dibatalkan.`);
+    } catch {
+      toast.error('Gagal membatalkan antrean.');
+    } finally {
+      setCancellingCheckInId(null);
     }
   };
 
@@ -914,8 +1021,9 @@ export default function ReceptionDesk({
     const qs = new URLSearchParams({ checkin: 'counter' });
     if (stId) qs.set('store', stId);
     if (stName) qs.set('storeName', stName);
-    return `${base}/service?${qs.toString()}`;
-  }, [currentStoreObj, originStoreId, agent?.storeId]);
+    const path = qrBrand === 'Breville' ? '/breville/service' : '/service';
+    return `${base}${path}?${qs.toString()}`;
+  }, [currentStoreObj, originStoreId, agent?.storeId, qrBrand]);
 
   const activeIssuePresets = brand === 'Breville' ? issuesBreville : issuesBose;
   const displayLookupTickets =
@@ -1158,19 +1266,29 @@ export default function ReceptionDesk({
                               {t.issueSummary || '-'} · {t.kelengkapan || '-'}
                             </p>
                           </div>
-                          <button
-                            type="button"
-                            disabled={receivingCheckInId === t.id}
-                            onClick={() => handleConfirmSelfCheckIn(t)}
-                            className="h-10 px-4 rounded-xl bg-[#111113] hover:bg-black text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-50"
-                          >
-                            {receivingCheckInId === t.id ? (
-                              <Loader2 size={14} className="animate-spin" />
-                            ) : (
-                              <CheckCircle2 size={14} />
-                            )}
-                            <span>Terima Unit &amp; Cetak QR</span>
-                          </button>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              disabled={cancellingCheckInId === t.id || receivingCheckInId === t.id}
+                              onClick={() => void handleCancelSelfCheckIn(t)}
+                              className="h-10 px-3 rounded-xl border border-black/12 bg-white hover:border-rose-400 hover:text-rose-600 text-xs font-bold text-gray-600 transition disabled:opacity-40"
+                            >
+                              {cancellingCheckInId === t.id ? '...' : 'Batalkan'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={receivingCheckInId === t.id || cancellingCheckInId === t.id}
+                              onClick={() => void handleConfirmSelfCheckIn(t)}
+                              className="h-10 px-4 rounded-xl bg-[#111113] hover:bg-black text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition disabled:opacity-50"
+                            >
+                              {receivingCheckInId === t.id ? (
+                                <Loader2 size={14} className="animate-spin" />
+                              ) : (
+                                <CheckCircle2 size={14} />
+                              )}
+                              <span>Terima Unit</span>
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -1196,7 +1314,7 @@ export default function ReceptionDesk({
                     <div className="mt-5">
                       <h2 className="text-lg font-bold tracking-tight">Terima Unit Tamu</h2>
                       <p className="text-xs text-white/70 mt-1">
-                        Daftarkan unit customer di meja (3 langkah ringan)
+                        Daftarkan unit customer di meja (bisa sekaligus beberapa unit)
                       </p>
                     </div>
                   </button>
@@ -1227,7 +1345,7 @@ export default function ReceptionDesk({
                     <div className="mt-5">
                       <h2 className="text-lg font-bold tracking-tight text-[#111113]">Serahkan Unit Keluar</h2>
                       <p className="text-xs text-gray-500 mt-1">
-                        Cek status selesai &amp; kelengkapan fisik sebelum unit keluar
+                        Cari tiket, follow-up, dan cetak serah terima keluar
                       </p>
                     </div>
                   </button>
@@ -1244,9 +1362,9 @@ export default function ReceptionDesk({
                       <ArrowRight size={18} className="text-gray-300 group-hover:translate-x-0.5 group-hover:text-black transition" />
                     </div>
                     <div className="mt-4">
-                      <h2 className="text-base font-bold tracking-tight text-[#111113]">Tampilkan QR Check-In</h2>
+                      <h2 className="text-base font-bold tracking-tight text-[#111113]">QR Self Check-In (Untuk Tamu)</h2>
                       <p className="text-xs text-gray-500 mt-1">
-                        Buka layar QR agar tamu mengisi form lewat HP mereka
+                        Di-scan HP pelanggan saat ingin isi data sendiri
                       </p>
                     </div>
                   </button>
@@ -1295,15 +1413,25 @@ export default function ReceptionDesk({
                   <p className="text-xs text-gray-500 mt-1">{createdResult.storeName}</p>
                 </div>
 
-                <div className="rounded-2xl bg-[#111113] text-white p-6 space-y-2">
+                <div className="rounded-2xl bg-[#111113] text-white p-6 space-y-3 text-left">
                   <div className="flex items-center justify-between text-xs text-white/60">
-                    <span>Nomor Tiket</span>
+                    <span>{createdResult.tickets.length > 1 ? `${createdResult.tickets.length} Tiket Terbit` : 'Nomor Tiket'}</span>
                     <span>PIN Lacak</span>
                   </div>
                   <div className="flex items-baseline justify-between gap-3">
                     <span className="font-mono text-lg font-bold">{createdResult.tickets[0]?.id}</span>
                     <span className="font-mono text-3xl font-bold tracking-[0.18em]">{createdResult.pin}</span>
                   </div>
+                  {createdResult.tickets.length > 1 && (
+                    <div className="pt-2 border-t border-white/10 space-y-1 text-xs text-white/80">
+                      {createdResult.tickets.map((tk) => (
+                        <div key={tk.id} className="flex justify-between gap-2">
+                          <span className="font-mono font-bold">{tk.id}</span>
+                          <span className="truncate">{tk.productName}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1481,6 +1609,26 @@ export default function ReceptionDesk({
                         </button>
                       </div>
                     </>
+                  )}
+
+                  {intakeStep >= 2 && queuedUnits.length > 0 && (
+                    <div className="rounded-2xl bg-[#F8F8FA] border border-black/8 p-4 space-y-2">
+                      <p className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
+                        {queuedUnits.length} Unit Sudah Ditambahkan
+                      </p>
+                      {queuedUnits.map((qItem, idx) => (
+                        <div key={`${qItem.productName}-${idx}`} className="flex items-center justify-between gap-2 bg-white rounded-xl px-3 py-2 border border-black/6 text-xs">
+                          <span className="font-bold text-[#111113] truncate">{idx + 1}. {qItem.productName}</span>
+                          <button
+                            type="button"
+                            onClick={() => setQueuedUnits((prev) => prev.filter((_, i) => i !== idx))}
+                            className="text-rose-500 hover:text-rose-700 font-bold shrink-0"
+                          >
+                            Hapus
+                          </button>
+                        </div>
+                      ))}
+                    </div>
                   )}
 
                   {intakeStep === 2 && (
@@ -1729,6 +1877,15 @@ export default function ReceptionDesk({
                         </span>
                       </label>
 
+                      <button
+                        type="button"
+                        onClick={handleAddWalkInUnit}
+                        disabled={submittingIntake}
+                        className="w-full h-11 rounded-2xl border-2 border-dashed border-black/15 hover:border-black text-xs font-bold text-gray-600 hover:text-black transition disabled:opacity-50"
+                      >
+                        + Tambah Unit Lainnya (1 Tamu)
+                      </button>
+
                       <div className="pt-2 flex gap-2.5">
                         <button
                           type="button"
@@ -1743,7 +1900,7 @@ export default function ReceptionDesk({
                           className="flex-1 h-12 rounded-2xl bg-[#111113] hover:bg-black text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition disabled:opacity-50"
                         >
                           {submittingIntake ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
-                          <span>Buat Tiket &amp; Cetak Label</span>
+                          <span>{queuedUnits.length > 0 ? `Buat ${queuedUnits.length + 1} Tiket & Cetak Label` : 'Buat Tiket & Cetak Label'}</span>
                         </button>
                       </div>
                     </>
@@ -2100,9 +2257,11 @@ export default function ReceptionDesk({
                     );
                   }
 
+                  const shown = dispatchQuery.trim() ? list.slice(0, 20) : list.slice(0, 5);
                   return (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {list.slice(0, 30).map((t) => {
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {shown.map((t) => {
                         const isBlocked = BLOCKED_EXIT_STATUSES.has(t.status);
                         return (
                           <button
@@ -2140,6 +2299,12 @@ export default function ReceptionDesk({
                           </button>
                         );
                       })}
+                      </div>
+                      {!dispatchQuery.trim() && list.length > 5 && (
+                        <p className="text-center text-xs text-gray-400 pt-1">
+                          Menampilkan 5 unit teratas dari {list.length} siap keluar · ketik di atas untuk mencari lainnya
+                        </p>
+                      )}
                     </div>
                   );
                 })()}
@@ -2300,9 +2465,9 @@ export default function ReceptionDesk({
 
             <div className="pt-1 flex justify-center">
               <Image
-                src="/bose-logo.png"
-                alt="Bose"
-                width={136}
+                src={qrBrand === 'Breville' ? '/favicon-breville.png' : '/bose-logo.png'}
+                alt={qrBrand}
+                width={qrBrand === 'Breville' ? 120 : 136}
                 height={26}
                 className="object-contain brightness-0 invert"
               />
@@ -2312,9 +2477,25 @@ export default function ReceptionDesk({
               <QRCodeSVG value={selfCheckInUrl} size={220} level="M" />
             </div>
 
-            <div className="space-y-1.5">
-              <h3 className="text-lg font-bold tracking-tight text-white">Self Check-In</h3>
-              <p className="text-xs text-white/55">{storeDisplayName}</p>
+            <div className="space-y-2.5">
+              <div className="space-y-1">
+                <h3 className="text-lg font-bold tracking-tight text-white">Self Check-In</h3>
+                <p className="text-xs text-white/55">{storeDisplayName}</p>
+              </div>
+              <div className="inline-flex rounded-full bg-white/10 p-1">
+                {(['Bose', 'Breville'] as const).map((b) => (
+                  <button
+                    key={b}
+                    type="button"
+                    onClick={() => setQrBrand(b)}
+                    className={`px-3.5 py-1 rounded-full text-[11px] font-bold transition ${
+                      qrBrand === b ? 'bg-white text-black' : 'text-white/65 hover:text-white'
+                    }`}
+                  >
+                    {b}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <button

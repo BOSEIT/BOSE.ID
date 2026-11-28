@@ -41,6 +41,12 @@ export default function ServiceCenter() {
   const [deliveryMethod, setDeliveryMethod] = useState<'courier_pik' | 'dropoff_pik' | 'dropoff_store'>('courier_pik');
   const [counterCheckIn, setCounterCheckIn] = useState<{ active: boolean; storeId: string; storeName: string }>({ active: false, storeId: '', storeName: '' });
   const [shippingProofFile, setShippingProofFile] = useState<File | null>(null);
+  const [counterReceipt, setCounterReceipt] = useState<{
+    tickets: Array<{ id: string; productName: string }>;
+    pin: string;
+    customerName: string;
+    storeName: string;
+  } | null>(null);
   
   // Data Form
   const [guestEmail, setGuestEmail] = useState('');
@@ -208,9 +214,15 @@ export default function ServiceCenter() {
   const handleCreateTicket = async (e: React.FormEvent) => {
     e.preventDefault();
     if (formStep < 3) {
-      if (formStep === 1 && (!guestEmail || !guestName || !guestPhone)) return PremiumAlert.fire({ title: 'Invalid', text: 'Nama, email, dan nomor telepon wajib diisi', icon: 'warning' });
+      if (formStep === 1 && (!guestName.trim() || !guestPhone.trim() || (!counterCheckIn.active && !guestEmail.trim()))) {
+        return PremiumAlert.fire({
+          title: 'Invalid',
+          text: counterCheckIn.active ? 'Nama dan nomor telepon/WA wajib diisi' : 'Nama, email, dan nomor telepon wajib diisi',
+          icon: 'warning',
+        });
+      }
 
-      if (formStep === 1 && guestEmail) {
+      if (formStep === 1 && !counterCheckIn.active && guestEmail) {
         setIsSubmitting(true);
         try {
           const res = await fetch('/api/service/lookup', {
@@ -314,10 +326,11 @@ export default function ServiceCenter() {
         }
 
         // Simpan Tiket
+        const cleanEmail = guestEmail.trim().toLowerCase() || 'selfcheckin@store.local';
         await setDoc(doc(db, "tickets", customId), {
           userId: currentUser.uid,
           userName: guestName || currentUser.displayName || 'Pelanggan',
-          userEmail: guestEmail.toLowerCase(),
+          userEmail: cleanEmail,
           phone: guestPhone ? normalizePhone(guestPhone) : '',
           productName: unit.productName,
           serialNumber: unit.sn || '-',
@@ -327,7 +340,7 @@ export default function ServiceCenter() {
           brand: 'Bose',
           unclaimedPolicyAccepted: true,
           unclaimedPolicyVersion: UNCLAIMED_POLICY_VERSION,
-          unclaimedPolicyAcceptedVia: 'online_form',
+          unclaimedPolicyAcceptedVia: counterCheckIn.active ? 'self_checkin' : 'online_form',
           trackingPin: pin,
           batchId,
           status: isDirectSend ? 'Awaiting Device' : 'Consultation',
@@ -343,12 +356,22 @@ export default function ServiceCenter() {
           totalCost: 0,
           unreadAdmin: isDirectSend,
           unreadCustomer: true,
-          lastMessage: isDirectSend
+          lastMessage: counterCheckIn.active
+            ? 'Self Check-In Counter — Menunggu serah terima di meja Resepsionis'
+            : isDirectSend
             ? (uploadedProofUrl ? 'Langsung Kirim Unit (Resi Terlampir)' : 'Langsung Kirim Unit — Menunggu Pengiriman')
             : "Pendaftaran Layanan Perbaikan"
         });
 
-        if (isDirectSend) {
+        if (counterCheckIn.active) {
+          await addDoc(collection(db, `tickets/${customId}/messages`), {
+            text: `✨ Halo ${guestName}! Pendaftaran Self Check-In untuk ${unit.productName} sudah diterima di ${counterCheckIn.storeName || 'Service Center'}.\n\nID Tiket: ${customId}\nPIN: ${pin}\n\nSilakan tunjukkan ID Tiket / PIN ini kepada Resepsionis kami di meja.\n\nKetentuan: ${unclaimedPolicyShort()}`,
+            senderId: 'system',
+            senderName: `Bose Concierge`,
+            isSystem: true,
+            createdAt: serverTimestamp()
+          });
+        } else if (isDirectSend) {
           const deliveryLabel =
             deliveryMethod === 'dropoff_pik'
               ? 'Antar Langsung ke PIK'
@@ -394,11 +417,13 @@ export default function ServiceCenter() {
       }
 
       // Salinan tertulis buat customer — nggak di-await, gagal kirim jangan ganggu tiketnya.
-      fetch('/api/send-service-email', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: guestEmail, ticketId: createdTickets[0].id, action: 'TICKET_CREATED', pin }),
-      }).catch(err => console.warn('Gagal kirim email konfirmasi tiket:', err));
+      if (guestEmail.trim().includes('@') && !guestEmail.trim().endsWith('.local')) {
+        fetch('/api/send-service-email', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: guestEmail.trim(), ticketId: createdTickets[0].id, action: 'TICKET_CREATED', pin }),
+        }).catch(err => console.warn('Gagal kirim email konfirmasi tiket:', err));
+      }
 
       // Auto WhatsApp konfirmasi tiket baru (berisi PIN, link tracking & ketentuan 3 bulan / 90 hari).
       fetch('/api/service/send-wa', {
@@ -416,7 +441,14 @@ export default function ServiceCenter() {
       setUnits([]);
       setShippingProofFile(null);
 
-      if (createdTickets.length === 1) {
+      if (counterCheckIn.active) {
+        setCounterReceipt({
+          tickets: createdTickets,
+          pin,
+          customerName: guestName || currentUser.displayName || 'Tamu',
+          storeName: counterCheckIn.storeName || 'Service Center',
+        });
+      } else if (createdTickets.length === 1) {
         await PremiumAlert.fire({ title: 'Tiket Berhasil Dibuat!', html: `ID Tiket: <b>${createdTickets[0].id}</b><br>PIN Tracking: <b style="font-size:24px; letter-spacing:4px;">${pin}</b><br><br><small>${isDirectSend ? 'Tulis ID Tiket ini di luar kemasan paket saat mengirim/menitipkan unit Anda.' : 'Simpan PIN ini untuk konsultasi & melacak status unit Anda.'}</small>`, icon: 'success' });
         router.push(`/service/${createdTickets[0].id}`);
       } else {
@@ -568,7 +600,55 @@ export default function ServiceCenter() {
               </p>
             </div>
 
-            {batchTickets ? (
+            {counterReceipt ? (
+              <div className="text-center space-y-6 py-2 animate-in fade-in zoom-in-95">
+                <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
+                  <CheckCircle2 size={28} />
+                </div>
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-emerald-600">Check-In Tercatat</p>
+                  <h3 className="text-xl font-bold text-[#111113] mt-1">{counterReceipt.customerName}</h3>
+                  <p className="text-xs text-gray-500 mt-1">Tunjukkan layar ini ke Resepsionis kami di {counterReceipt.storeName}</p>
+                </div>
+
+                <div className="bg-[#111113] text-white rounded-2xl p-6 space-y-4">
+                  <div>
+                    <p className="text-[11px] uppercase tracking-[0.2em] text-white/55">PIN Antrean</p>
+                    <p className="font-mono text-3xl font-bold tracking-[0.22em] mt-1">{counterReceipt.pin}</p>
+                  </div>
+                  <div className="pt-3 border-t border-white/10 space-y-1.5 text-xs">
+                    {counterReceipt.tickets.map((tk) => (
+                      <div key={tk.id} className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-bold text-white/85">{tk.id}</span>
+                        <span className="truncate text-white/70">{tk.productName}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => router.push(`/service/${counterReceipt.tickets[0].id}`)}
+                    className="flex-1 h-12 rounded-2xl bg-[#111113] text-white text-xs font-bold"
+                  >
+                    Pantau Status Tiket →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCounterReceipt(null);
+                      setFormStep(1);
+                      setFormData({ productName: '', sn: '', issue: '', kelengkapan: '', unitOrigin: 'DN' });
+                      setPolicyAccepted(false);
+                    }}
+                    className="h-12 px-4 rounded-2xl border border-gray-200 text-xs font-bold text-gray-700"
+                  >
+                    Daftar Unit Lagi
+                  </button>
+                </div>
+              </div>
+            ) : batchTickets ? (
               // DASHBOARD BATCH — 1 PIN nunjuk ke banyak tiket (pengajuan banyak barang
               // sekaligus). Guest nggak perlu daftar akun buat lihat semuanya.
               <div className="animate-in fade-in zoom-in-95">
@@ -649,23 +729,27 @@ export default function ServiceCenter() {
                 {formStep === 1 && (
                   <div className="space-y-5 animate-in fade-in slide-in-from-right-4">
                     <div>
-                      <label className="text-[14px] font-bold text-[#181818] mb-2 block">Email</label>
-                      <input type="email" required value={guestEmail} onChange={e => setGuestEmail(e.target.value)} placeholder="nama@email.com" className="w-full border border-[#ccc] px-[14px] h-[48px] outline-none focus:border-[#181818] text-[15px] transition-colors" />
-                      {user && <p className="text-[12px] text-green-600 mt-1 font-bold ">Anda masuk sebagai member</p>}
-                    </div>
-                    <div>
                       <label className="text-[14px] font-bold text-[#181818] mb-2 block">Nama Lengkap</label>
-                      <input type="text" required value={guestName} onChange={e => setGuestName(e.target.value)} placeholder="Bose Member" className="w-full border border-[#ccc] px-[14px] h-[48px] outline-none focus:border-[#181818] text-[15px] transition-colors" />
+                      <input type="text" required value={guestName} onChange={e => setGuestName(e.target.value)} placeholder="Nama Anda" className="w-full border border-[#ccc] px-[14px] h-[48px] outline-none focus:border-[#181818] text-[15px] transition-colors" />
                     </div>
                     <div>
                       <label className="text-[14px] font-bold text-[#181818] mb-2 block">No. telepon / WhatsApp</label>
                       <input type="text" required value={guestPhone} onChange={e => setGuestPhone(e.target.value.replace(/[^0-9]/g, ''))} placeholder="0812xxxxxxxx" className="w-full border border-[#ccc] px-[14px] h-[48px] outline-none focus:border-[#181818] text-[15px] transition-colors" />
                     </div>
-                    <div className="pt-2 text-center">
-                      <button type="button" onClick={() => setActiveTab('TRACK')} className="text-[13px] font-bold text-gray-400 hover:text-black transition-colors underline underline-offset-2">
-                        Sudah pernah service? Cek status tiket →
-                      </button>
+                    <div>
+                      <label className="text-[14px] font-bold text-[#181818] mb-2 block">
+                        Email {counterCheckIn.active && <span className="font-normal text-gray-400">(opsional)</span>}
+                      </label>
+                      <input type="email" required={!counterCheckIn.active} value={guestEmail} onChange={e => setGuestEmail(e.target.value)} placeholder="nama@email.com" className="w-full border border-[#ccc] px-[14px] h-[48px] outline-none focus:border-[#181818] text-[15px] transition-colors" />
+                      {user && !counterCheckIn.active && <p className="text-[12px] text-green-600 mt-1 font-bold ">Anda masuk sebagai member</p>}
                     </div>
+                    {!counterCheckIn.active && (
+                      <div className="pt-2 text-center">
+                        <button type="button" onClick={() => setActiveTab('TRACK')} className="text-[13px] font-bold text-gray-400 hover:text-black transition-colors underline underline-offset-2">
+                          Sudah pernah service? Cek status tiket →
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
 
