@@ -4,28 +4,62 @@ import { formatIndoDate } from '@/lib/ticketExportHelper';
 // dan export semua staff, biar kolomnya selalu sama. Sengaja tanpa nominal biaya.
 const DIFFICULTY_LABELS: Record<number, string> = { 1: 'Gampang', 2: 'Sedang', 3: 'Lama' };
 
-const toDate = (v: any): Date => (v?.toDate ? v.toDate() : new Date(v));
+const toMs = (v: any): number | null => {
+  if (!v) return null;
+  if (typeof v?.toDate === 'function') return v.toDate().getTime();
+  if (typeof v?._seconds === 'number') return v._seconds * 1000;
+  if (typeof v?.seconds === 'number') return v.seconds * 1000;
+  const ms = new Date(v).getTime();
+  return isNaN(ms) ? null : ms;
+};
 
 export const customerNameOf = (t: any): string => t.userName || t.guestName || '-';
 
-// Waktu penanganan front desk = umur total tiket (createdAt -> closedAt),
-// dikurangi jendela aktif teknisi (techQueuedAt -> completedAt) kalau ada.
-// Sama polanya kayak fix di TechDashboard yang ngurangin waktu nunggu di luar
-// kendali si penanggung jawab metriknya.
+// Waktu pengerjaan aktif teknisi (jam): dimulai sejak tiket diambil (assignedAt,
+// fallback techQueuedAt untuk tiket lama) hingga Completed, dikurangi waktu tunggu
+// di luar kendali teknisi (ACC customer, tunggu part, dan tunggu harga admin).
+// Dipakai seragam oleh TeamPerformance, TechDashboard, dan Excel export.
+export function getTechActiveHours(t: any): number | null {
+  const startMs = toMs(t?.assignedAt) || toMs(t?.techQueuedAt) || toMs(t?.firstQueuedAt);
+  const endMs = toMs(t?.completedAt);
+  if (!startMs || !endMs || endMs < startMs) return null;
+  const waitingMs =
+    (Number(t?.waitingApprovalMs) || 0) +
+    (Number(t?.waitingSparepartMs) || 0) +
+    (Number(t?.waitingPricingMs) || 0);
+  return Math.max(0, (endMs - startMs) - waitingMs) / 3_600_000;
+}
+
+// Waktu penanganan front desk / after sales (jam): sejak unit diterima masuk
+// (firstQueuedAt / deviceArrivedAt, fallback createdAt) sampai siap diambil/dikirim
+// (customerNotifiedAt / readyAt, fallback closedAt), dikurangi waktu kerja aktif
+// teknisi dan waktu tunggu eksternal (ACC customer & tunggu part). Waktu pengajuan
+// harga (waitingPricingMs) tetap menjadi bagian tanggung jawab admin/CS.
 export function getFrontDeskHandlingHours(t: any): number {
-  const start = toDate(t.createdAt);
-  const end = toDate(t.closedAt);
-  let techActiveMs = 0;
-  if (t.techQueuedAt && t.completedAt) {
-    techActiveMs = Math.max(0, toDate(t.completedAt).getTime() - toDate(t.techQueuedAt).getTime());
+  const startMs = toMs(t?.firstQueuedAt) || toMs(t?.deviceArrivedAt) || toMs(t?.inQueueAt) || toMs(t?.createdAt);
+  const endMs = toMs(t?.customerNotifiedAt) || toMs(t?.readyAt) || toMs(t?.closedAt);
+  if (!startMs || !endMs || endMs < startMs) return 0;
+
+  const techStartMs = toMs(t?.assignedAt) || toMs(t?.techQueuedAt);
+  const techEndMs = toMs(t?.completedAt);
+  const allWaitMs =
+    (Number(t?.waitingApprovalMs) || 0) +
+    (Number(t?.waitingSparepartMs) || 0) +
+    (Number(t?.waitingPricingMs) || 0);
+  const externalWaitMs =
+    (Number(t?.waitingApprovalMs) || 0) +
+    (Number(t?.waitingSparepartMs) || 0);
+
+  let techBenchActiveMs = 0;
+  if (techStartMs && techEndMs && techEndMs >= techStartMs) {
+    techBenchActiveMs = Math.max(0, (techEndMs - techStartMs) - allWaitMs);
   }
-  return Math.max(0, (end.getTime() - start.getTime()) - techActiveMs) / 3_600_000;
+  return Math.max(0, (endMs - startMs) - techBenchActiveMs - externalWaitMs) / 3_600_000;
 }
 
 export function techExportRow(t: any, index: number, technicianName?: string): Record<string, string | number> {
-  const jamPengerjaan = t.techQueuedAt && t.completedAt
-    ? ((toDate(t.completedAt).getTime() - toDate(t.techQueuedAt).getTime()) / 3_600_000).toFixed(1)
-    : '-';
+  const activeHrs = getTechActiveHours(t);
+  const jamPengerjaan = activeHrs !== null ? activeHrs.toFixed(1) : '-';
   const statusBiaya = t.costStatus === 'Approved' ? 'Disetujui (ACC)'
     : t.costStatus === 'Offer Rejected' ? 'Ditolak (Butuh Negosiasi CS)'
     : t.costStatus === 'Awaiting Approval' ? 'Menunggu Konfirmasi Customer'

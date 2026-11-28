@@ -71,7 +71,8 @@ export default function RequestApprovals({ agent }: RequestApprovalsProps) {
           requestTakeStatus: null,
           ...(data.status === 'In Queue' ? {
             status: 'On Check',
-            techQueuedAt: serverTimestamp(),
+            firstQueuedAt: data.firstQueuedAt || data.techQueuedAt || data.deviceArrivedAt || data.inQueueAt || serverTimestamp(),
+            techQueuedAt: data.techQueuedAt || serverTimestamp(),
             assignedAt: serverTimestamp(),
             ...clearHandoffUnreadFor('TECH'),
             unreadCustomer: true,

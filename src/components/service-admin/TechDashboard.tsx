@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import { isSLABreached } from '@/lib/slaCheck';
+import { getTechActiveHours } from '@/lib/teamPerformanceExport';
 import { isCancelledTicket } from '@/lib/serviceBilling';
 import { canOpenChatRoom } from '@/lib/serviceRoles';
 import TicketDrawer from './TicketDrawer';
@@ -109,11 +110,12 @@ export default function TechDashboard({
   const slaBreachedTickets = brandFilteredTickets.filter(isSLABreached);
   const slaBreachCount = slaBreachedTickets.length;
 
-  // Filter PERIODE (jika selectedMonth kosong = Semua Waktu)
+  // Filter PERIODE (jika selectedMonth kosong = Semua Waktu) — selaras dengan TeamPerformance:
+  // tidak memakai updatedAt agar tiket bulan lama yang di-close/chat belakangan tidak ikut masuk.
   const periodTickets = useMemo(() => {
     if (!selectedMonth) return brandFilteredTickets;
     return brandFilteredTickets.filter(t =>
-      [t.techQueuedAt, t.completedAt, t.createdAt, t.updatedAt].some(v => monthKeyOf(v) === selectedMonth)
+      [t.firstQueuedAt, t.techQueuedAt, t.assignedAt, t.completedAt, t.createdAt].some(v => monthKeyOf(v) === selectedMonth)
     );
   }, [brandFilteredTickets, selectedMonth]);
 
@@ -128,8 +130,8 @@ export default function TechDashboard({
   const warrantyCount = periodTickets.filter(t => t.isWarranty).length;
   const priorityCount = periodTickets.filter(t => t.isPriority).length;
 
-  const voidCount = periodTickets.filter(t => t.voidCheck || t.status === 'Void' || t.partDiscontinued).length;
-  const ticketsWithDifficulty = periodTickets.filter(t => typeof t.difficulty === 'number' && !t.voidCheck && t.status !== 'Void' && !t.partDiscontinued);
+  const voidCount = periodTickets.filter(t => !isCancelledTicket(t) && (t.voidCheck || t.status === 'Void' || t.partDiscontinued)).length;
+  const ticketsWithDifficulty = periodTickets.filter(t => !isCancelledTicket(t) && typeof t.difficulty === 'number' && !t.voidCheck && t.status !== 'Void' && !t.partDiscontinued);
   const difficultyDistribution = [1, 2, 3].map(level => ({
     level,
     label: DIFFICULTY_LABELS[level],
@@ -137,22 +139,18 @@ export default function TechDashboard({
   }));
 
   const weightedScorePeriod = brandFilteredTickets
-    .filter(t => typeof t.difficulty === 'number' && !t.voidCheck && t.status !== 'Void' && !t.partDiscontinued && monthKeyOf(t.completedAt) === scoreMonthKey)
+    .filter(t => !isCancelledTicket(t) && typeof t.difficulty === 'number' && !t.voidCheck && t.status !== 'Void' && !t.partDiscontinued && monthKeyOf(t.completedAt) === scoreMonthKey)
     .reduce((sum, t) => sum + (DIFFICULTY_POINTS[t.difficulty] || 0), 0);
 
-  // Kurangi waktu tunggu di luar kendali teknisi (ACC biaya, sparepart, dan pengajuan harga admin).
+  // Pakai formula aktif seragam (assignedAt/techQueuedAt -> completedAt minus ACC/part/pricing).
   const avgTimeByDifficulty = [1, 2, 3].map(level => {
-    const withTimes = ticketsWithDifficulty.filter(t => t.difficulty === level && t.techQueuedAt && t.completedAt);
-    if (withTimes.length === 0) return { level, label: DIFFICULTY_LABELS[level], avgHours: null as number | null };
-    const totalHours = withTimes.reduce((sum, t) => {
-      const start = toDateObj(t.techQueuedAt);
-      const end = toDateObj(t.completedAt);
-      if (!start || !end) return sum;
-      const waitingMs = (t.waitingApprovalMs || 0) + (t.waitingSparepartMs || 0) + (t.waitingPricingMs || 0);
-      const activeMs = Math.max(0, (end.getTime() - start.getTime()) - waitingMs);
-      return sum + activeMs / 3_600_000;
-    }, 0);
-    return { level, label: DIFFICULTY_LABELS[level], avgHours: totalHours / withTimes.length };
+    const hoursList = ticketsWithDifficulty
+      .filter(t => t.difficulty === level)
+      .map(t => getTechActiveHours(t))
+      .filter((h): h is number => h !== null);
+    if (hoursList.length === 0) return { level, label: DIFFICULTY_LABELS[level], avgHours: null as number | null };
+    const totalHours = hoursList.reduce((sum, h) => sum + h, 0);
+    return { level, label: DIFFICULTY_LABELS[level], avgHours: totalHours / hoursList.length };
   });
 
   // Aktivitas 7 hari terakhir (memakai tanggal lokal WIB & mematuhi filter brand)

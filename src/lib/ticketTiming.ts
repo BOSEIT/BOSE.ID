@@ -37,7 +37,7 @@ const clientFieldValues: FieldValueFactory = { serverTimestamp, increment };
 // nggak ke-reset kayak techQueuedAt yang ditimpa pas teknisi ambil tiket.
 export function buildStageTimeFields(currentTicket: any, nextStatus: string, fv: FieldValueFactory = clientFieldValues): Record<string, any> {
   if (nextStatus === 'In Queue' && !currentTicket?.firstQueuedAt) {
-    return { firstQueuedAt: currentTicket?.inQueueAt || currentTicket?.deviceArrivedAt || fv.serverTimestamp() };
+    return { firstQueuedAt: currentTicket?.inQueueAt || currentTicket?.deviceArrivedAt || currentTicket?.techQueuedAt || fv.serverTimestamp() };
   }
   if (['Ready to Pickup', 'Ready to Ship'].includes(nextStatus) && !currentTicket?.customerNotifiedAt) {
     return { customerNotifiedAt: fv.serverTimestamp() };

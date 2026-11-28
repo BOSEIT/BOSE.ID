@@ -7,11 +7,11 @@ import { db, auth, storage } from "@/lib/firebase";
 import { collection, query, onSnapshot, doc, updateDoc, serverTimestamp, addDoc, getDocs, where, getDoc, writeBatch, limit } from 'firebase/firestore';
 import { activeTickets, listenWarm } from '@/lib/firestoreSaver';
 import { ref as storageRef, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { SlidersHorizontal, Truck, ClipboardCheck } from 'lucide-react';
+import { SlidersHorizontal, Truck, ClipboardCheck, CheckSquare, Square } from 'lucide-react';
 import { MessageSquare, Wrench, Package, ChevronRight, ChevronLeft, ChevronDown, X, CheckCircle2, DollarSign, RotateCcw, GripHorizontal, Activity, ShieldCheck, ShieldAlert, Flame, Ban, Plus, Search, UserCheck, Upload, Calendar, AlertTriangle, AlertCircle, Eye, Send, Info, Pencil, Archive, Glasses, MoreVertical, Copy, Barcode, Store, Clock, ExternalLink, Zap, Printer, FileText, Mail, Palette, Bell } from 'lucide-react';
 import TicketDrawer from './TicketDrawer';
 import ProcessTicketModal from './ProcessTicketModal';
-import TicketByDateModal, { formatDateFilterLabel, PRE_PHYSICAL_STATUSES, toLocalDateKey, type DateFilterSelection } from './TicketByDateModal';
+import TicketByDateModal, { formatDateFilterLabel, matchesDateFilterSelection, type DateFilterSelection } from './TicketByDateModal';
 import type { TicketWorkspaceEdit, TicketWorkspaceTab } from './TicketWorkspace';
 import ColumnGuideModal, { type ColumnGuide } from './ColumnGuideModal';
 import { TicketActionIcon, useTicketActions } from './useTicketActions';
@@ -43,8 +43,9 @@ import { buildStageTimeFields } from '@/lib/ticketTiming';
 import { outstandingCancelFee } from '@/lib/ticketCancel';
 import { buildHandoffSignal, formatHandoffAgo, getAdminHandoff, handoffTimestampMs, isAdminCompletedReadyTicket, isCostApprovedTicket, isCostPendingTicket, isNoRepairOutcome, isUnreadHandoffFor } from '@/lib/ticketHandoff';
 import { triggerTicketWa } from '@/lib/ticketWaClient';
-import { getTicketAgeDays } from '@/lib/slaCheck';
-import { isTicketPendingPart } from '@/lib/serviceSummaryMetrics';
+import { getTicketAgeDays, getTicketSlaMetrics } from '@/lib/slaCheck';
+import { billedTotal, isCancelledTicket } from '@/lib/serviceBilling';
+import { inferServiceCategory, isTicketPendingPart } from '@/lib/serviceSummaryMetrics';
 
 const sanityClient = createClient({
   projectId: process.env.NEXT_PUBLIC_SANITY_PROJECT_ID || '',
@@ -151,7 +152,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
   const setQuickChatTicket = (ticket: any) => setPanelTicket({ ticket, tab: 'customer' });
   const openTicketEdit = (ticket: any, edit: TicketWorkspaceEdit) => setPanelTicket({ ticket, tab: 'info', edit });
   const [onlyUnreadFilter, setOnlyUnreadFilter] = useState(false); // [+] Filter tiket dengan pesan pelanggan baru
-  const [focusFilter, setFocusFilter] = useState<'ALL' | 'NEEDS_ADMIN' | 'NEEDS_REPLY' | 'AI_UNREAD' | 'FROM_TECH' | 'COST_APPROVED' | 'COST_PENDING' | 'STALE_30D'>('ALL');
+  const [focusFilter, setFocusFilter] = useState<'ALL' | 'NEEDS_ADMIN' | 'NEEDS_REPLY' | 'AI_UNREAD' | 'FROM_TECH' | 'COST_APPROVED' | 'COST_PENDING' | 'SLA_BREACH' | 'STALE_30D'>('ALL');
   const [colQuickFilter, setColQuickFilter] = useState<Record<string, string>>({}); // Filter cepat per kolom (Konfirmasi Biaya / Selesai Service)
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10; 
@@ -169,11 +170,11 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
     });
   };
   // Urutan kartu: prioritas/garansi selalu paling atas, lalu sesuai pilihan ini.
-  const [sortMode, setSortMode] = useState<'oldest' | 'newest' | 'activity'>('oldest');
+  const [sortMode, setSortMode] = useState<'oldest' | 'newest' | 'activity' | 'sla'>('oldest');
   useEffect(() => {
-    try { const v = localStorage.getItem('kanban_sort_mode'); if (v === 'oldest' || v === 'newest' || v === 'activity') setSortMode(v); } catch {}
+    try { const v = localStorage.getItem('kanban_sort_mode'); if (v === 'oldest' || v === 'newest' || v === 'activity' || v === 'sla') setSortMode(v); } catch {}
   }, []);
-  const changeSortMode = (v: 'oldest' | 'newest' | 'activity') => { setSortMode(v); try { localStorage.setItem('kanban_sort_mode', v); } catch {} };
+  const changeSortMode = (v: 'oldest' | 'newest' | 'activity' | 'sla') => { setSortMode(v); try { localStorage.setItem('kanban_sort_mode', v); } catch {} };
 
   const [searchQuery, setSearchQuery] = useState('');
   const deferredSearch = useDeferredValue(searchQuery);
@@ -184,6 +185,12 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
 
   const [ticketTypeFilter, setTicketTypeFilter] = useState<'ALL' | 'CUSTOMER' | 'INTERNAL'>('ALL');
   const [storeScopeFilter, setStoreScopeFilter] = useState<'ALL' | 'MY_STORE' | string>('ALL');
+  const [categoryFilter, setCategoryFilter] = useState<'ALL' | 'CE' | 'PRO' | 'BRV'>('ALL');
+  const [paymentFilter, setPaymentFilter] = useState<'ALL' | 'PAID' | 'COD' | 'UNPAID'>('ALL');
+  const [techFilter, setTechFilter] = useState<string>('ALL');
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedTicketIds, setSelectedTicketIds] = useState<string[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
   const [activeMenuTicketId, setActiveMenuTicketId] = useState<string | null>(null);
   const [activeActionMenuTicketId, setActiveActionMenuTicketId] = useState<string | null>(null);
   const [actionMenuState, setActionMenuState] = useState<{
@@ -872,7 +879,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
           updatedAt: serverTimestamp(),
           ...buildStageTimeFields(t, nextStatus),
           ...(isAtServiceCenter
-            ? { techQueuedAt: serverTimestamp(), deviceArrivedAt: serverTimestamp(), deviceReceivedBy: byName }
+            ? { firstQueuedAt: serverTimestamp(), techQueuedAt: serverTimestamp(), deviceArrivedAt: serverTimestamp(), deviceReceivedBy: byName }
             : { deviceShippedAt: serverTimestamp(), inTransitAt: serverTimestamp() }),
         });
         batch.set(doc(collection(db, `tickets/${t.id}/messages`)), {
@@ -1059,6 +1066,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
           ...(initialStatus === 'In Queue' && {
+            firstQueuedAt: serverTimestamp(),
             techQueuedAt: serverTimestamp(),
             deviceArrivedAt: serverTimestamp(),
             deviceReceivedBy: agent?.name || 'Front Desk',
@@ -1259,21 +1267,20 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
       const scoreDiff = score(b) - score(a);
       if (scoreDiff !== 0) return scoreDiff;
       const created = (t: any) => toMillis(t.createdAt) || toMillis(t.updatedAt);
+      if (sortMode === 'sla') {
+        const remA = getTicketSlaMetrics(a).remainingHrs ?? 99999;
+        const remB = getTicketSlaMetrics(b).remainingHrs ?? 99999;
+        if (remA !== remB) return remA - remB;
+        return created(a) - created(b);
+      }
       if (sortMode === 'newest') return created(b) - created(a);
       if (sortMode === 'activity') return (toMillis(b.updatedAt) || created(b)) - (toMillis(a.updatedAt) || created(a));
       return created(a) - created(b);
     });
 
   const getSLAInfo = (ticket: any) => {
-    const toMs = (ts: any): number | null => {
-      if (!ts) return null;
-      if (ts.toDate) return ts.toDate().getTime();
-      const d = new Date(ts);
-      return isNaN(d.getTime()) ? null : d.getTime();
-    };
-    const fmt = (ms: number) => {
-      const h = (Date.now() - ms) / 3600000;
-      if (h < 1) return `${Math.floor(h * 60)}m`;
+    const fmtHrs = (h: number) => {
+      if (h < 1) return `${Math.max(1, Math.floor(h * 60))}m`;
       if (h < 24) return `${Math.floor(h)}j`;
       const days = Math.floor(h / 24);
       const rem = Math.floor(h % 24);
@@ -1283,20 +1290,13 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
       h === null ? '' : h < 24 ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : h < 48 ? 'bg-amber-50 text-amber-600 border-amber-100' : 'bg-red-50 text-red-600 border-red-100';
     const colorTech = (h: number | null) =>
       h === null ? '' : h < 8 ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : h < 24 ? 'bg-amber-50 text-amber-600 border-amber-100' : 'bg-red-50 text-red-600 border-red-100';
-    const createdMs = toMs(ticket.createdAt);
-    const techMs = toMs(ticket.techQueuedAt) || toMs(ticket.assignedAt);
-    // Waktu nunggu keputusan CUSTOMER approve/reject harga dikeluarin dari jam SLA —
-    // di luar kendali staff, jangan sampai bikin badge kelihatan merah cuma gara-gara
-    // customernya lama mikir. Sama persis prinsipnya kayak src/lib/slaCheck.ts.
-    const waitMs = (ticket.waitingApprovalMs || 0)
-      + (ticket.status === 'Waiting Approval' && toMs(ticket.waitingApprovalStartedAt) ? Date.now() - toMs(ticket.waitingApprovalStartedAt)! : 0);
-    const totalHrs = createdMs ? (Date.now() - createdMs - waitMs) / 3600000 : null;
-    const techHrs = techMs ? (Date.now() - techMs - waitMs) / 3600000 : null;
+    const sla = getTicketSlaMetrics(ticket);
     return {
-      total: createdMs ? fmt(createdMs) : null,
-      tech: techMs ? fmt(techMs) : null,
-      totalClass: colorTotal(totalHrs),
-      techClass: colorTech(techHrs)
+      total: sla.totalHrs !== null ? fmtHrs(sla.totalHrs) : null,
+      tech: sla.techHrs !== null ? fmtHrs(sla.techHrs) : null,
+      totalClass: colorTotal(sla.totalHrs),
+      techClass: colorTech(sla.techHrs),
+      isPaused: sla.isPaused,
     };
   };
 
@@ -1495,17 +1495,29 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
     ],
   };
 
-  // [+] SLA Breach — tiket aktif yang total waktunya udah masuk zona merah (>= 48j) atau fase teknisi >= 24j.
-  // Dikecualikan: Closed/Cancelled (arsip) + Ready / Delivery + Completed yang biayanya sudah ACC
+  // [+] SLA Breach — konsisten dengan getTicketSlaMetrics (di luar tunggu ACC/part/pricing)
   const isSLABreached = (ticket: any) => {
     const readyStatuses = columns.find(c => c.id === 'Ready')?.statuses || [];
     const deliveryStatuses = columns.find(c => c.id === 'Delivery')?.statuses || [];
     const doneStatuses = ['Closed', 'Cancelled', 'Void', ...readyStatuses, ...deliveryStatuses];
     if (doneStatuses.includes(ticket.status)) return false;
     if (ticket.status === 'Completed' && ticket.costStatus === 'Approved') return false;
-    const sla = getSLAInfo(ticket);
-    return sla.totalClass.includes('red') || sla.techClass.includes('red');
+    return getTicketSlaMetrics(ticket).breached;
   };
+
+  // Daftar teknisi aktif pada tiket open untuk dropdown filter per-teknisi
+  const availableTechs = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const t of tickets) {
+      if (t.status === 'Closed' || t.status === 'Cancelled' || !t.agentEmail) continue;
+      if (!map.has(t.agentEmail)) {
+        map.set(t.agentEmail, String(t.agentName || t.agentEmail.split('@')[0]));
+      }
+    }
+    return Array.from(map.entries())
+      .map(([email, name]) => ({ email, name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [tickets]);
 
   const preDateScopedTickets = useMemo(() => {
     return tickets.filter(t => {
@@ -1517,6 +1529,29 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
         if (t.ticketType && t.ticketType !== 'CUSTOMER') return false;
       } else if (ticketTypeFilter === 'INTERNAL') {
         if (t.ticketType !== 'INTERNAL_STOCK_REPAIR') return false;
+      }
+
+      if (categoryFilter !== 'ALL' && inferServiceCategory(t) !== categoryFilter) return false;
+
+      if (techFilter === 'UNASSIGNED') {
+        if (t.agentEmail) return false;
+      } else if (techFilter !== 'ALL') {
+        if (t.agentEmail !== techFilter) return false;
+      }
+
+      if (paymentFilter !== 'ALL') {
+        const bill = billedTotal(t);
+        const isPaidTicket =
+          !!t.paymentConfirmed ||
+          t.paymentStatus === 'PAID' ||
+          (isCancelledTicket(t) && !!t.cancelFeePaid);
+        if (paymentFilter === 'PAID') {
+          if (!isPaidTicket || bill <= 0) return false;
+        } else if (paymentFilter === 'COD') {
+          if (isPaidTicket || bill <= 0 || t.paymentPreference !== 'PAY_AT_PICKUP') return false;
+        } else if (paymentFilter === 'UNPAID') {
+          if (isPaidTicket || bill <= 0 || t.costStatus !== 'Approved') return false;
+        }
       }
 
       // [+] Filter Cabang Toko ('ALL' | 'MY_STORE' | storeId)
@@ -1552,16 +1587,11 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
       }
       return true;
     });
-  }, [tickets, activeBrandFilter, onlyUnreadFilter, storeScopeFilter, agent, ticketTypeFilter, deferredSearch]);
+  }, [tickets, activeBrandFilter, onlyUnreadFilter, storeScopeFilter, agent, ticketTypeFilter, categoryFilter, techFilter, paymentFilter, deferredSearch]);
 
   const baseScopedTickets = useMemo(() => {
     if (!dateFilter) return preDateScopedTickets;
-    return preDateScopedTickets.filter(t => {
-      if (!dateFilter.includePreService && PRE_PHYSICAL_STATUSES.has(String(t.status || ''))) return false;
-      const dayKey = toLocalDateKey(toMillis(t.createdAt || t.updatedAt));
-      if (!dayKey) return false;
-      return dateFilter.key.length === 7 ? dayKey.startsWith(`${dateFilter.key}-`) : dayKey === dateFilter.key;
-    });
+    return preDateScopedTickets.filter(t => matchesDateFilterSelection(t, dateFilter));
   }, [preDateScopedTickets, dateFilter]);
 
   const matchesFocusFilter = (t: any): boolean => {
@@ -1584,6 +1614,9 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
     }
     if (focusFilter === 'COST_PENDING') {
       return isCostPendingTicket(t);
+    }
+    if (focusFilter === 'SLA_BREACH') {
+      return isSLABreached(t);
     }
     if (focusFilter === 'STALE_30D') {
       return getTicketAgeDays(t) >= 30;
@@ -1615,8 +1648,140 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
     : tone === 'amber' ? 'bg-amber-50 text-amber-800 border-amber-200'
     : tone === 'sky' ? 'bg-sky-50 text-sky-700 border-sky-200'
     : 'bg-gray-100 text-gray-600 border-gray-200';
-  const activeFilterCount = (storeScopeFilter !== 'ALL' ? 1 : 0) + (ticketTypeFilter !== 'ALL' ? 1 : 0) + (onlyUnreadFilter ? 1 : 0) + (focusFilter !== 'ALL' ? 1 : 0) + (dateFilter ? 1 : 0);
-  const resetFilters = () => { setStoreScopeFilter('ALL'); setTicketTypeFilter('ALL'); setOnlyUnreadFilter(false); setFocusFilter('ALL'); setDateFilter(null); };
+  const activeFilterCount =
+    (storeScopeFilter !== 'ALL' ? 1 : 0) +
+    (ticketTypeFilter !== 'ALL' ? 1 : 0) +
+    (categoryFilter !== 'ALL' ? 1 : 0) +
+    (paymentFilter !== 'ALL' ? 1 : 0) +
+    (techFilter !== 'ALL' ? 1 : 0) +
+    (onlyUnreadFilter ? 1 : 0) +
+    (focusFilter !== 'ALL' ? 1 : 0) +
+    (dateFilter ? 1 : 0);
+  const resetFilters = () => {
+    setStoreScopeFilter('ALL');
+    setTicketTypeFilter('ALL');
+    setCategoryFilter('ALL');
+    setPaymentFilter('ALL');
+    setTechFilter('ALL');
+    setOnlyUnreadFilter(false);
+    setFocusFilter('ALL');
+    setDateFilter(null);
+  };
+
+  const selectedTicketSet = useMemo(() => new Set(selectedTicketIds), [selectedTicketIds]);
+  const selectedTicketObjs = useMemo(
+    () => tickets.filter(t => selectedTicketSet.has(t.id)),
+    [tickets, selectedTicketSet]
+  );
+  const toggleSelectTicket = (id: string) => {
+    setSelectedTicketIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+  };
+  const toggleSelectAllInColumn = (colTickets: any[]) => {
+    const ids = colTickets.map(t => t.id);
+    if (ids.length === 0) return;
+    const allSelected = ids.every(id => selectedTicketSet.has(id));
+    setSelectedTicketIds(prev => {
+      if (allSelected) return prev.filter(id => !ids.includes(id));
+      const set = new Set([...prev, ...ids]);
+      return Array.from(set);
+    });
+  };
+  const handleBatchReminderChat = async () => {
+    if (readOnly || selectedTicketObjs.length === 0 || batchBusy) return;
+    const ok = await PremiumConfirm.fire({
+      title: `Kirim Reminder ke ${selectedTicketObjs.length} Tiket?`,
+      text: 'Sistem akan mengirim pesan pengingat otomatis ke kolom chat customer sesuai status tiket masing-masing.',
+      icon: 'question',
+      showCancelButton: true,
+      confirmButtonText: 'Kirim Serentak',
+      cancelButtonText: 'Batal',
+    });
+    if (!ok.isConfirmed) return;
+    setBatchBusy(true);
+    const tid = toast.loading(`Mengirim pengingat ke ${selectedTicketObjs.length} tiket...`);
+    try {
+      const actor = agent?.name || agent?.email || 'Admin';
+      // Firestore batch max 500 ops; 3 ops per tiket -> chunk per 100 tiket
+      for (let i = 0; i < selectedTicketObjs.length; i += 100) {
+        const chunk = selectedTicketObjs.slice(i, i + 100);
+        const batch = writeBatch(db);
+        for (const t of chunk) {
+          const msg =
+            t.status === 'Waiting Approval' || t.costStatus === 'Awaiting Approval'
+              ? `Halo Kak ${t.userName || 'Pelanggan'}, pengingat mengenai rincian estimasi biaya servis ${t.productName || 'perangkat'} (#${t.id}) sebesar Rp ${Number(billedTotal(t) || 0).toLocaleString('id-ID')}. Mohon konfirmasinya agar tim kami bisa segera memproses langkah selanjutnya.`
+              : ['Ready to Pickup', 'Arrived at Store', 'Completed', 'Void'].includes(t.status)
+              ? `Halo Kak ${t.userName || 'Pelanggan'}, perangkat ${t.productName || 'Anda'} (#${t.id}) sudah siap diambil. Silakan kunjungi cabang atau hubungi tim kami di chat ini untuk penjadwalan pengambilan.`
+              : `Halo Kak ${t.userName || 'Pelanggan'}, ini pengingat update tiket servis #${t.id} (${t.productName || 'unit Anda'}). Bila ada pertanyaan, silakan balas langsung di ruang chat ini.`;
+          batch.update(doc(db, 'tickets', t.id), {
+            unreadCustomer: true,
+            lastMessage: msg,
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(doc(collection(db, `tickets/${t.id}/messages`)), {
+            text: msg,
+            senderId: auth.currentUser?.uid || 'staff',
+            senderName: actor,
+            isAdmin: true,
+            createdAt: serverTimestamp(),
+          });
+          batch.set(doc(collection(db, `tickets/${t.id}/logs`)), {
+            text: `${actor} mengirim pengingat massal ke chat pelanggan.`,
+            createdAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      }
+      toast.success(`Pengingat terkirim ke ${selectedTicketObjs.length} tiket!`, { id: tid });
+      setSelectedTicketIds([]);
+      setSelectMode(false);
+    } catch {
+      toast.error('Sebagian/semua pengingat gagal dikirim.', { id: tid });
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+  const handleBatchPriority = async (enable: boolean) => {
+    if (readOnly || selectedTicketObjs.length === 0 || batchBusy) return;
+    setBatchBusy(true);
+    const tid = toast.loading(`${enable ? 'Menandai' : 'Mencabut'} prioritas ${selectedTicketObjs.length} tiket...`);
+    try {
+      const actor = agent?.name || agent?.email || 'Admin';
+      for (let i = 0; i < selectedTicketObjs.length; i += 150) {
+        const chunk = selectedTicketObjs.slice(i, i + 150);
+        const batch = writeBatch(db);
+        for (const t of chunk) {
+          batch.update(doc(db, 'tickets', t.id), {
+            isPriority: enable,
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(doc(collection(db, `tickets/${t.id}/logs`)), {
+            text: `${actor} ${enable ? 'menandai Prioritas' : 'mencabut Prioritas'} secara massal.`,
+            createdAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      }
+      toast.success(`Prioritas ${selectedTicketObjs.length} tiket diperbarui!`, { id: tid });
+      setSelectedTicketIds([]);
+      setSelectMode(false);
+    } catch {
+      toast.error('Gagal memperbarui prioritas massal.', { id: tid });
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+  const handleCopyBatchSummary = async () => {
+    if (selectedTicketObjs.length === 0) return;
+    const lines = selectedTicketObjs.map((t, idx) =>
+      `${idx + 1}. #${t.id} | ${t.userName || 'Walk-In'} | ${t.productName || '-'} | ${t.status}${t.trackingPin ? ` | PIN: ${t.trackingPin}` : ''}`
+    );
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      toast.success(`Ringkasan ${selectedTicketObjs.length} tiket disalin ke clipboard!`);
+    } catch {
+      toast.error('Gagal menyalin ringkasan.');
+    }
+  };
 
   // Satu model per tiket: dipakai kartu Papan & baris List supaya tombol dan menunya selalu sama.
   const getCardModel = (ticket: any) => {
@@ -2317,6 +2482,43 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
               </select>
             </SheetField>
           )}
+          <SheetField label="Kategori Produk">
+            <SheetSegmented
+              value={categoryFilter}
+              onChange={(v) => setCategoryFilter(v as typeof categoryFilter)}
+              options={[
+                { id: 'ALL', label: 'Semua' },
+                { id: 'CE', label: 'CE' },
+                { id: 'PRO', label: 'PRO' },
+                { id: 'BRV', label: 'Breville' },
+              ]}
+            />
+          </SheetField>
+          <SheetField label="Status Pembayaran">
+            <SheetSegmented
+              value={paymentFilter}
+              onChange={(v) => setPaymentFilter(v as typeof paymentFilter)}
+              options={[
+                { id: 'ALL', label: 'Semua' },
+                { id: 'PAID', label: 'Lunas' },
+                { id: 'COD', label: 'COD' },
+                { id: 'UNPAID', label: 'Belum' },
+              ]}
+            />
+          </SheetField>
+          {availableTechs.length > 0 && (
+            <SheetField label="Teknisi">
+              <select
+                value={techFilter}
+                onChange={(e) => setTechFilter(e.target.value)}
+                className="w-full h-12 px-3.5 bg-gray-100 rounded-2xl font-semibold text-black focus:outline-none"
+              >
+                <option value="ALL">Semua Teknisi</option>
+                <option value="UNASSIGNED">Belum Diambil</option>
+                {availableTechs.map(t => <option key={t.email} value={t.email}>{t.name}</option>)}
+              </select>
+            </SheetField>
+          )}
           <SheetField label="Tipe tiket">
             <SheetSegmented value={ticketTypeFilter} onChange={(v) => setTicketTypeFilter(v as typeof ticketTypeFilter)} options={[{ id: 'ALL', label: 'Semua' }, { id: 'CUSTOMER', label: 'Pelanggan' }, { id: 'INTERNAL', label: 'Stok' }]} />
           </SheetField>
@@ -2329,9 +2531,9 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
       {/* ── TOOLBAR DESKTOP: Editorial Monochrome Command Bar ── */}
       <div className="max-md:hidden shrink-0 mb-3 bg-white border border-black/10 rounded-xl px-4 py-3 space-y-2.5">
         <div className="flex items-center gap-2.5">
-          <div className="flex items-center gap-2.5 shrink-0 mr-1">
-            <h1 className="text-base font-bold text-black tracking-tight">Ticket Manager</h1>
-            <span className="px-2 py-0.5 rounded-sm bg-neutral-100 border border-black/10 text-black font-mono text-[11px] font-semibold tabular-nums">
+          <div className="flex items-center gap-2 shrink-0">
+            <h1 className="text-[15px] font-bold text-black tracking-tight">Ticket Manager</h1>
+            <span className="px-2 py-0.5 rounded-md bg-neutral-100 border border-black/10 text-black font-mono text-[11px] font-semibold tabular-nums">
               {baseScopedTickets.length} open
             </span>
           </div>
@@ -2339,67 +2541,101 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
             <span className="flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-neutral-100 text-black/65 text-xs font-semibold shrink-0"><Eye size={13}/> Lihat saja</span>
           )}
 
-          <div className="relative flex-1 max-w-md">
+          {/* Search bar mengisi ruang tengah agar tidak meninggalkan ruang kosong lebar */}
+          <div className="relative flex-1 min-w-[200px]">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-black/40" />
             <EnterSearchInput
               value={searchQuery}
               onSearch={(term) => setSearchQuery(term)}
               placeholder="Cari ID, invoice, nama, SN, HP ↵"
-              className="w-full h-9 pl-9 pr-8 bg-[#FAFAFA] border border-black/15 rounded-lg text-xs sm:text-sm focus:outline-none focus:bg-white focus:border-black transition"
+              className="w-full h-9 pl-9 pr-8 bg-[#FAFAFA] border border-black/12 rounded-lg text-xs sm:text-sm focus:outline-none focus:bg-white focus:border-black transition"
             />
             {searchQuery && (
               <button type="button" onClick={() => setSearchQuery('')} aria-label="Hapus pencarian" className="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full text-black/40 hover:text-black hover:bg-neutral-200/70 flex items-center justify-center"><X size={13}/></button>
             )}
           </div>
 
-          {/* FILTER */}
-          <Dropdown
-            label="Filter tiket"
-            align="left"
-            panelClassName="w-[300px] p-3"
-            triggerClassName={`flex items-center gap-1.5 h-9 px-3 rounded-lg border text-xs font-semibold transition ${activeFilterCount > 0 ? 'border-black bg-black text-white' : 'border-black/15 bg-white text-black hover:border-black'}`}
-            trigger={(open) => (<><SlidersHorizontal size={14} /><span>Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span><Chevron open={open} /></>)}
-          >
-            {() => (
-              <div className="space-y-3">
-                {stores.length > 0 && (
-                  <label className="block text-xs font-semibold text-gray-500">
-                    Cabang
-                    <select value={storeScopeFilter} onChange={(e) => setStoreScopeFilter(e.target.value)} className="mt-1 w-full h-10 px-2.5 border border-gray-200 bg-white text-sm font-medium text-gray-800 outline-none focus:border-black">
-                      <option value="ALL">Semua cabang</option>
-                      {agent?.storeId && <option value="MY_STORE">Cabang saya</option>}
-                      {stores.map(s => <option key={s.id} value={s.id}>{s.name || s.id}</option>)}
-                    </select>
-                  </label>
-                )}
-                <div>
-                  <p className="text-xs font-semibold text-gray-500 mb-1">Tipe tiket</p>
-                  <div className="grid grid-cols-3 gap-1 bg-gray-100 p-1 rounded-xl">
-                    {([['ALL', 'Semua'], ['CUSTOMER', 'Pelanggan'], ['INTERNAL', 'Stok']] as const).map(([id, label]) => (
-                      <button key={id} type="button" onClick={() => setTicketTypeFilter(id)} className={`h-8 rounded-lg text-xs font-semibold transition ${ticketTypeFilter === id ? 'bg-white shadow-xs text-black' : 'text-gray-500 hover:text-black'}`}>{label}</button>
-                    ))}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* FILTER POPOVER */}
+            <Dropdown
+              label="Filter tiket"
+              align="right"
+              panelClassName="w-[340px] p-3.5"
+              triggerClassName={`flex items-center gap-1.5 h-9 px-3 rounded-lg border text-xs font-semibold transition ${activeFilterCount > 0 ? 'border-black bg-black text-white' : 'border-black/15 bg-white text-black hover:border-black'}`}
+              trigger={(open) => (<><SlidersHorizontal size={14} /><span>Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span><Chevron open={open} /></>)}
+            >
+              {() => (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 gap-2">
+                    {stores.length > 0 && (
+                      <label className="block text-[11px] font-semibold text-gray-500">
+                        Cabang
+                        <select value={storeScopeFilter} onChange={(e) => setStoreScopeFilter(e.target.value)} className="mt-1 w-full h-9 px-2 rounded-lg border border-gray-200 bg-white text-xs font-semibold text-gray-800 outline-none focus:border-black">
+                          <option value="ALL">Semua cabang</option>
+                          {agent?.storeId && <option value="MY_STORE">Cabang saya</option>}
+                          {stores.map(s => <option key={s.id} value={s.id}>{s.name || s.id}</option>)}
+                        </select>
+                      </label>
+                    )}
+                    <label className="block text-[11px] font-semibold text-gray-500">
+                      Teknisi PIC
+                      <select value={techFilter} onChange={(e) => setTechFilter(e.target.value)} className="mt-1 w-full h-9 px-2 rounded-lg border border-gray-200 bg-white text-xs font-semibold text-gray-800 outline-none focus:border-black">
+                        <option value="ALL">Semua teknisi</option>
+                        <option value="UNASSIGNED">Belum diambil</option>
+                        {availableTechs.map(t => <option key={t.email} value={t.email}>{t.name}</option>)}
+                      </select>
+                    </label>
                   </div>
-                </div>
-                <label className="block text-xs font-semibold text-gray-500">
-                  Urutkan (prioritas/garansi selalu di atas)
-                  <select value={sortMode} onChange={(e) => changeSortMode(e.target.value as 'oldest' | 'newest' | 'activity')} className="mt-1 w-full h-10 px-2.5 border border-gray-200 bg-white text-sm font-medium text-gray-800 outline-none focus:border-black">
-                    <option value="oldest">Terlama dulu (antrean)</option>
-                    <option value="newest">Terbaru dulu</option>
-                    <option value="activity">Aktivitas terbaru</option>
-                  </select>
-                </label>
-                <label className="flex items-center justify-between gap-3 text-sm font-medium text-gray-800 cursor-pointer">
-                  <span>Hanya chat belum dibalas <span className="text-gray-400">({replyCount})</span></span>
-                  <input type="checkbox" checked={onlyUnreadFilter} onChange={(e) => setOnlyUnreadFilter(e.target.checked)} className="w-4 h-4 accent-black" />
-                </label>
-                {activeFilterCount > 0 && (
-                  <button type="button" onClick={resetFilters} className="w-full h-9 rounded-xl border border-gray-200 text-sm font-semibold text-gray-700 hover:bg-gray-50">Reset semua filter</button>
-                )}
-              </div>
-            )}
-          </Dropdown>
 
-          <div className="ml-auto flex items-center gap-2 shrink-0">
+                  <div>
+                    <p className="text-[11px] font-semibold text-gray-500 mb-1">Kategori Produk</p>
+                    <div className="grid grid-cols-4 gap-1 bg-gray-100 p-1 rounded-lg">
+                      {([['ALL', 'Semua'], ['CE', 'CE'], ['PRO', 'PRO'], ['BRV', 'Breville']] as const).map(([id, label]) => (
+                        <button key={id} type="button" onClick={() => setCategoryFilter(id)} className={`h-7 rounded-md text-[11px] font-semibold transition ${categoryFilter === id ? 'bg-white shadow-xs text-black' : 'text-gray-500 hover:text-black'}`}>{label}</button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <p className="text-[11px] font-semibold text-gray-500 mb-1">Status Pembayaran</p>
+                    <div className="grid grid-cols-4 gap-1 bg-gray-100 p-1 rounded-lg">
+                      {([['ALL', 'Semua'], ['PAID', 'Lunas'], ['COD', 'COD'], ['UNPAID', 'Belum']] as const).map(([id, label]) => (
+                        <button key={id} type="button" onClick={() => setPaymentFilter(id)} className={`h-7 rounded-md text-[11px] font-semibold transition ${paymentFilter === id ? 'bg-white shadow-xs text-black' : 'text-gray-500 hover:text-black'}`}>{label}</button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <p className="text-[11px] font-semibold text-gray-500 mb-1">Tipe tiket</p>
+                      <select value={ticketTypeFilter} onChange={(e) => setTicketTypeFilter(e.target.value as typeof ticketTypeFilter)} className="w-full h-9 px-2 rounded-lg border border-gray-200 bg-white text-xs font-semibold text-gray-800 outline-none focus:border-black">
+                        <option value="ALL">Semua</option>
+                        <option value="CUSTOMER">Pelanggan</option>
+                        <option value="INTERNAL">Stok Internal</option>
+                      </select>
+                    </div>
+                    <label className="block text-[11px] font-semibold text-gray-500">
+                      Urutkan
+                      <select value={sortMode} onChange={(e) => changeSortMode(e.target.value as 'oldest' | 'newest' | 'activity' | 'sla')} className="mt-1 w-full h-9 px-2 rounded-lg border border-gray-200 bg-white text-xs font-semibold text-gray-800 outline-none focus:border-black">
+                        <option value="oldest">Terlama dulu</option>
+                        <option value="newest">Terbaru dulu</option>
+                        <option value="activity">Aktivitas terbaru</option>
+                        <option value="sla">SLA mendesak</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  <label className="flex items-center justify-between gap-3 text-xs font-semibold text-gray-800 cursor-pointer pt-1">
+                    <span>Hanya chat belum dibalas <span className="text-gray-400">({replyCount})</span></span>
+                    <input type="checkbox" checked={onlyUnreadFilter} onChange={(e) => setOnlyUnreadFilter(e.target.checked)} className="w-4 h-4 accent-black" />
+                  </label>
+                  {activeFilterCount > 0 && (
+                    <button type="button" onClick={resetFilters} className="w-full h-8 rounded-lg border border-gray-200 text-xs font-semibold text-gray-700 hover:bg-gray-50">Reset semua filter</button>
+                  )}
+                </div>
+              )}
+            </Dropdown>
+
             {/* BY DATE — Pop-up Kalender Filter Kanban */}
             <button
               type="button"
@@ -2409,11 +2645,31 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                   ? 'border-black bg-black text-white'
                   : 'border-black/15 bg-white text-black hover:border-black'
               }`}
-              title="Pilih tanggal / bulan tiket open untuk ditampilkan di papan Kanban"
+              title="Pilih tanggal / rentang / jenis tanggal untuk memfilter Kanban"
             >
               <Calendar size={14} className={dateFilter ? 'text-white/80' : 'text-black/60'} />
-              <span>{dateFilter ? formatDateFilterLabel(dateFilter.key) : 'By Date'}</span>
+              <span className="max-w-[140px] truncate">{dateFilter ? formatDateFilterLabel(dateFilter.key, dateFilter.dateField) : 'By Date'}</span>
             </button>
+
+            {/* PILIH MASSAL (BATCH MULTI-SELECT) */}
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectMode(v => !v);
+                  if (selectMode) setSelectedTicketIds([]);
+                }}
+                className={`flex items-center gap-1.5 h-9 px-3 rounded-lg border text-xs font-semibold transition ${
+                  selectMode
+                    ? 'border-black bg-black text-white'
+                    : 'border-black/15 bg-white text-black hover:border-black'
+                }`}
+                title="Pilih beberapa tiket sekaligus untuk kirim reminder atau ubah prioritas"
+              >
+                <CheckSquare size={14} />
+                <span>{selectMode ? `Pilih (${selectedTicketIds.length})` : 'Pilih'}</span>
+              </button>
+            )}
 
             {/* AKSI */}
             <Dropdown
@@ -2451,7 +2707,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
           </div>
         </div>
 
-        {/* Saved Views Strip */}
+        {/* Saved Views Segmented Strip (Ringkas, rapi, anti berantakan) */}
         {(() => {
           const needsAdminCount = baseScopedTickets.filter(t => { const h = getAdminHandoff(t); return (h.owner === 'ADMIN' || h.owner === 'BRANCH') && h.actionNeeded; }).length;
           const needsHumanReplyCount = baseScopedTickets.filter(isTicketWaitingHumanReply).length;
@@ -2459,22 +2715,24 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
           const fromTechCount = baseScopedTickets.filter(t => t.status === 'Waiting Pricing' || t.status === 'Completed' || t.status === 'Void' || (t.status === 'Waiting Sparepart' && t.costStatus === 'Needs Pricing')).length;
           const approvedCount = baseScopedTickets.filter(isCostApprovedTicket).length;
           const pendingCostCount = baseScopedTickets.filter(isCostPendingTicket).length;
+          const slaBreachCount = baseScopedTickets.filter(isSLABreached).length;
           const stale30Count = baseScopedTickets.filter(t => getTicketAgeDays(t) >= 30).length;
 
-          const focusTabs: Array<{ id: typeof focusFilter; label: string; count: number; dotColor?: string; show?: boolean }> = [
+          const focusTabs: Array<{ id: typeof focusFilter; label: string; count: number; alertDot?: boolean; show?: boolean }> = [
             { id: 'ALL', label: 'Semua', count: baseScopedTickets.length, show: true },
-            { id: 'NEEDS_REPLY', label: 'Wajib Dijawab', count: needsHumanReplyCount, dotColor: 'bg-rose-500', show: true },
-            { id: 'AI_UNREAD', label: 'Cek Jawaban AI', count: aiUnreadCount, dotColor: 'bg-amber-500', show: aiUnreadCount > 0 || focusFilter === 'AI_UNREAD' },
-            { id: 'NEEDS_ADMIN', label: 'Perlu Aksi Admin', count: needsAdminCount, dotColor: 'bg-black', show: true },
-            { id: 'FROM_TECH', label: 'Dari Teknisi', count: fromTechCount, dotColor: 'bg-neutral-500', show: true },
-            { id: 'COST_PENDING', label: 'Belum ACC Biaya', count: pendingCostCount, dotColor: 'bg-amber-500', show: true },
-            { id: 'COST_APPROVED', label: 'Sudah ACC · Teknisi', count: approvedCount, dotColor: 'bg-emerald-600', show: true },
-            { id: 'STALE_30D', label: '>30 Hari', count: stale30Count, dotColor: 'bg-rose-600', show: stale30Count > 0 },
+            { id: 'NEEDS_REPLY', label: 'Wajib Balas', count: needsHumanReplyCount, alertDot: needsHumanReplyCount > 0, show: true },
+            { id: 'AI_UNREAD', label: 'Cek AI', count: aiUnreadCount, alertDot: true, show: aiUnreadCount > 0 || focusFilter === 'AI_UNREAD' },
+            { id: 'NEEDS_ADMIN', label: 'Aksi Admin', count: needsAdminCount, show: true },
+            { id: 'FROM_TECH', label: 'Dari Teknisi', count: fromTechCount, show: true },
+            { id: 'COST_PENDING', label: 'Tunggu ACC', count: pendingCostCount, show: true },
+            { id: 'COST_APPROVED', label: 'ACC · Teknisi', count: approvedCount, show: true },
+            { id: 'SLA_BREACH', label: 'Lewat SLA', count: slaBreachCount, alertDot: slaBreachCount > 0, show: slaBreachCount > 0 || focusFilter === 'SLA_BREACH' },
+            { id: 'STALE_30D', label: '>30 Hari', count: stale30Count, alertDot: stale30Count > 0, show: stale30Count > 0 || focusFilter === 'STALE_30D' },
           ];
 
           return (
-            <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-black/10 flex-wrap">
-              <div className="flex items-center gap-1 flex-wrap">
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-black/8 flex-wrap">
+              <div className="inline-flex items-center gap-0.5 bg-neutral-100/90 border border-black/8 p-1 rounded-lg flex-wrap">
                 {focusTabs.filter(tab => tab.show).map(tab => {
                   const active = focusFilter === tab.id;
                   return (
@@ -2484,15 +2742,15 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                       onClick={() => setFocusFilter(f => (tab.id !== 'ALL' && f === tab.id ? 'ALL' : tab.id))}
                       className={`h-7 px-2.5 rounded-md text-xs font-semibold transition inline-flex items-center gap-1.5 ${
                         active
-                          ? 'bg-black text-white'
-                          : 'text-black/60 hover:text-black hover:bg-neutral-100'
+                          ? 'bg-black text-white shadow-xs'
+                          : 'text-black/65 hover:text-black hover:bg-white/70'
                       }`}
                     >
-                      {tab.dotColor && (
-                        <span className={`w-1.5 h-1.5 rounded-full ${active ? 'bg-white' : tab.dotColor}`} />
+                      {tab.alertDot && !active && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
                       )}
                       <span>{tab.label}</span>
-                      <span className={`tabular-nums font-mono text-[11px] font-semibold ${active ? 'text-white/75' : 'text-black/40'}`}>
+                      <span className={`tabular-nums font-mono text-[10px] font-bold ${active ? 'text-white/75' : 'text-black/40'}`}>
                         {tab.count}
                       </span>
                     </button>
@@ -2505,14 +2763,14 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                   type="button"
                   onClick={() => setOnlyUnreadFilter(v => !v)}
                   aria-pressed={onlyUnreadFilter}
-                  className={`flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-semibold transition ${
+                  className={`flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-semibold transition shrink-0 ${
                     onlyUnreadFilter
                       ? 'bg-rose-600 text-white'
                       : 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100'
                   }`}
                 >
                   <span className={`w-1.5 h-1.5 rounded-full ${onlyUnreadFilter ? 'bg-white' : 'bg-rose-500'}`} />
-                  {replyCount} chat menunggu
+                  <span>{replyCount} belum dibalas</span>
                 </button>
               )}
             </div>
@@ -2521,14 +2779,17 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
 
         {/* Chip filter aktif */}
         {activeFilterCount > 0 && (
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-semibold text-black/45">Filter aktif:</span>
-            {dateFilter && <FilterChip label={`Tanggal: ${formatDateFilterLabel(dateFilter.key)}`} onClear={() => setDateFilter(null)} />}
+          <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+            <span className="text-[11px] font-semibold text-black/45">Aktif:</span>
+            {dateFilter && <FilterChip label={`Tanggal: ${formatDateFilterLabel(dateFilter.key, dateFilter.dateField)}`} onClear={() => setDateFilter(null)} />}
+            {categoryFilter !== 'ALL' && <FilterChip label={`Kategori: ${categoryFilter === 'BRV' ? 'Breville' : categoryFilter}`} onClear={() => setCategoryFilter('ALL')} />}
+            {paymentFilter !== 'ALL' && <FilterChip label={`Bayar: ${paymentFilter === 'PAID' ? 'Lunas' : paymentFilter === 'COD' ? 'COD' : 'Belum'}`} onClear={() => setPaymentFilter('ALL')} />}
+            {techFilter !== 'ALL' && <FilterChip label={`Teknisi: ${techFilter === 'UNASSIGNED' ? 'Belum diambil' : availableTechs.find(x => x.email === techFilter)?.name || techFilter}`} onClear={() => setTechFilter('ALL')} />}
             {storeScopeFilter !== 'ALL' && <FilterChip label={`Cabang: ${storeScopeFilter === 'MY_STORE' ? 'saya' : getStoreName(storeScopeFilter)}`} onClear={() => setStoreScopeFilter('ALL')} />}
             {ticketTypeFilter !== 'ALL' && <FilterChip label={`Tipe: ${ticketTypeFilter === 'CUSTOMER' ? 'Pelanggan' : 'Stok'}`} onClear={() => setTicketTypeFilter('ALL')} />}
             {onlyUnreadFilter && <FilterChip label="Chat belum dibalas" onClear={() => setOnlyUnreadFilter(false)} />}
-            {activeBrandFilter !== 'All' && <span className="text-xs text-black/45">· Brand: {activeBrandFilter} (ubah di bar atas)</span>}
-            <button type="button" onClick={resetFilters} className="text-xs font-semibold text-black/60 hover:text-black underline underline-offset-2">Reset</button>
+            {activeBrandFilter !== 'All' && <span className="text-[11px] text-black/45">· Brand: {activeBrandFilter}</span>}
+            <button type="button" onClick={resetFilters} className="text-[11px] font-semibold text-black/60 hover:text-black underline underline-offset-2 ml-1">Reset</button>
           </div>
         )}
       </div>
@@ -2576,6 +2837,16 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                     </button>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
+                    {selectMode && colTickets.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); toggleSelectAllInColumn(colTickets); }}
+                        className="h-6 px-2 rounded-md border border-black/15 bg-white hover:border-black text-[10px] font-semibold text-black transition"
+                        title={`Pilih semua ${colTickets.length} tiket di kolom ini`}
+                      >
+                        {colTickets.every(t => selectedTicketSet.has(t.id)) ? 'Batal Semua' : 'Pilih Semua'}
+                      </button>
+                    )}
                     {unreadColCount > 0 && (
                       <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-full bg-rose-600 text-white" title="Chat menunggu balasan">{unreadColCount}</span>
                     )}
@@ -2635,18 +2906,39 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                     const h = m.handoff;
                     const unreadHandoff = isUnreadHandoffFor(ticket, 'ADMIN');
                     const ctaStrong = h.actionNeeded || !!m.chat?.fresh || unreadHandoff || isTransitOverdue(ticket);
+                    const isSelected = selectedTicketSet.has(ticket.id);
                     return (
                       <article
                         key={ticket.id}
                         role="button"
                         tabIndex={0}
-                        onClick={() => setProcessTicket(ticket)}
-                        onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) setProcessTicket(ticket); }}
+                        onClick={() => (selectMode ? toggleSelectTicket(ticket.id) : setProcessTicket(ticket))}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && e.target === e.currentTarget) {
+                            if (selectMode) toggleSelectTicket(ticket.id);
+                            else setProcessTicket(ticket);
+                          }
+                        }}
                         className={`relative rounded-xl border border-l-[3px] ${h.accentBorder} bg-white cursor-pointer transition hover:border-black/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/30 ${
-                          m.chat?.fresh ? 'border-rose-300 ring-1 ring-rose-200' : unreadHandoff ? 'border-amber-300 ring-1 ring-amber-200/70' : 'border-black/10'
+                          isSelected
+                            ? 'border-black ring-2 ring-black bg-neutral-50/70'
+                            : m.chat?.fresh
+                            ? 'border-rose-300 ring-1 ring-rose-200'
+                            : unreadHandoff
+                            ? 'border-amber-300 ring-1 ring-amber-200/70'
+                            : 'border-black/10'
                         } ${activeActionMenuTicketId === ticket.id ? 'z-40 ring-2 ring-black/20' : ''}`}
                       >
                         <div className={`${comfortMode ? 'p-4 space-y-3' : 'p-3.5 space-y-2.5'}`}>
+                          {selectMode && (
+                            <div className="flex items-center justify-between gap-2 pb-1 border-b border-black/8">
+                              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-black">
+                                {isSelected ? <CheckSquare size={14} className="text-black" /> : <Square size={14} className="text-black/35" />}
+                                <span>{isSelected ? 'Dipilih' : 'Pilih tiket'}</span>
+                              </span>
+                              <span className="font-mono text-[10px] text-black/45">#{ticket.id.slice(0, 10)}</span>
+                            </div>
+                          )}
                           {unreadHandoff && (
                             <div className="flex items-center justify-between gap-1.5 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1 text-[11px] font-semibold text-amber-900">
                               <span className="flex items-center gap-1 min-w-0">
@@ -2789,6 +3081,55 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
         activeSelection={dateFilter}
         onApplyDateFilter={setDateFilter}
       />
+
+      {/* FLOATING BATCH ACTION BAR */}
+      {selectMode && selectedTicketIds.length > 0 && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[90] max-w-[95vw] bg-[#111113] text-white border border-white/15 rounded-2xl shadow-2xl px-4 py-2.5 flex items-center gap-2.5 flex-wrap">
+          <div className="flex items-center gap-2 pr-2 border-r border-white/15">
+            <CheckSquare size={15} className="text-emerald-400 shrink-0" />
+            <span className="text-xs font-bold tabular-nums">{selectedTicketIds.length} tiket dipilih</span>
+          </div>
+          <button
+            type="button"
+            disabled={batchBusy}
+            onClick={() => void handleBatchReminderChat()}
+            className="h-8 px-3 rounded-xl bg-white text-black hover:bg-neutral-200 text-xs font-bold inline-flex items-center gap-1.5 transition disabled:opacity-50"
+          >
+            <Send size={13} /> Kirim Reminder Chat
+          </button>
+          <button
+            type="button"
+            disabled={batchBusy}
+            onClick={() => void handleBatchPriority(true)}
+            className="h-8 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition disabled:opacity-50"
+          >
+            <Flame size={13} /> Set Prioritas
+          </button>
+          <button
+            type="button"
+            disabled={batchBusy}
+            onClick={() => void handleBatchPriority(false)}
+            className="h-8 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold transition disabled:opacity-50"
+          >
+            Cabut Prioritas
+          </button>
+          <button
+            type="button"
+            disabled={batchBusy}
+            onClick={() => void handleCopyBatchSummary()}
+            className="h-8 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition disabled:opacity-50"
+          >
+            <Copy size={13} /> Salin Ringkasan
+          </button>
+          <button
+            type="button"
+            onClick={() => { setSelectedTicketIds([]); setSelectMode(false); }}
+            className="h-8 px-2.5 rounded-xl text-xs font-semibold text-white/70 hover:text-white transition ml-auto"
+          >
+            Batal
+          </button>
+        </div>
+      )}
 
       {duplicateModalOpen && (
         <DuplicateTicketsModal

@@ -668,6 +668,7 @@ export default function ReceptionDesk({
           ...(u.warrantyProofUrl ? { warrantyProofUrl: u.warrantyProofUrl } : {}),
           ...(initialStatus === 'In Queue'
             ? {
+                firstQueuedAt: serverTimestamp(),
                 techQueuedAt: serverTimestamp(),
                 deviceArrivedAt: serverTimestamp(),
                 deviceReceivedBy: actorName,
@@ -769,6 +770,7 @@ export default function ReceptionDesk({
         unreadAdmin: false,
         ...(isSC
           ? {
+              firstQueuedAt: serverTimestamp(),
               techQueuedAt: serverTimestamp(),
               deviceArrivedAt: serverTimestamp(),
               ...buildHandoffSignal({

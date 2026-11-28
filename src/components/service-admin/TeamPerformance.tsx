@@ -10,7 +10,7 @@ import {
   Users, Ticket, Ban, Trophy, Medal, AlertTriangle, Store, Zap, RefreshCw,
   TrendingUp, TrendingDown, ArrowUpDown, Percent
 } from 'lucide-react';
-import { getFrontDeskHandlingHours } from '@/lib/teamPerformanceExport';
+import { getFrontDeskHandlingHours, getTechActiveHours } from '@/lib/teamPerformanceExport';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import TechDashboard from './TechDashboard';
 import CSDashboard from './CSDashboard';
@@ -138,8 +138,10 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
     const isAllTime = selectedMonth === 'ALL';
     const summaries = storeFilteredStaff.filter(s => s.role === 'TECH').map(s => {
       const mine = storeFilteredTickets.filter(t => t.agentEmail === s.email);
-      // Void & Part Discontinued dikecualikan dari skor
-      const withDifficulty = mine.filter(t => typeof t.difficulty === 'number' && !t.voidCheck && t.status !== 'Void' && !t.partDiscontinued);
+      // Void, Part Discontinued & Cancelled dikecualikan dari skor agar poin selaras dengan unit selesai
+      const withDifficulty = mine.filter(
+        t => !isCancelledTicket(t) && typeof t.difficulty === 'number' && !t.voidCheck && t.status !== 'Void' && !t.partDiscontinued
+      );
 
       // Tiket scorable di periode terpilih
       const scorablePeriod = withDifficulty.filter(t => isAllTime || monthKeyOf(t.completedAt) === selectedMonth);
@@ -164,37 +166,25 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
       const slaBreached = activeTickets.filter(isSLABreached).length;
       const staleActive = activeTickets.filter(t => getTicketAgeDays(t) >= 3).length;
 
-      // Void / Part Disc
-      const voidAll = mine.filter(t => t.voidCheck || t.status === 'Void' || t.partDiscontinued).length;
+      // Void / Part Disc (kecuali batal)
+      const voidAll = mine.filter(t => !isCancelledTicket(t) && (t.voidCheck || t.status === 'Void' || t.partDiscontinued)).length;
       const voidPeriod = isAllTime
         ? voidAll
-        : mine.filter(t => (t.voidCheck || t.status === 'Void' || t.partDiscontinued) && monthKeyOf(t.completedAt) === selectedMonth).length;
+        : mine.filter(t => !isCancelledTicket(t) && (t.voidCheck || t.status === 'Void' || t.partDiscontinued) && monthKeyOf(t.completedAt) === selectedMonth).length;
 
-      // Waktu Penyelesaian rata-rata di periode ini (tidak termasuk tunggu harga/ACC/part)
-      const withCompletionTime = scorablePeriod.filter(t => t.techQueuedAt && t.completedAt);
-      const avgCompletionHoursPeriod = withCompletionTime.length > 0
-        ? withCompletionTime.reduce((sum, t) => {
-            const start = t.techQueuedAt.toDate ? t.techQueuedAt.toDate() : new Date(t.techQueuedAt);
-            const end = t.completedAt.toDate ? t.completedAt.toDate() : new Date(t.completedAt);
-            const waitingMs = (t.waitingApprovalMs || 0) + (t.waitingSparepartMs || 0) + (t.waitingPricingMs || 0);
-            const activeMs = Math.max(0, (end.getTime() - start.getTime()) - waitingMs);
-            return sum + activeMs / 3_600_000;
-          }, 0) / withCompletionTime.length
-        : null;
+      // Waktu Penyelesaian rata-rata di periode ini (pakai helper seragam getTechActiveHours)
+      const completionHoursList = scorablePeriod
+        .map(t => getTechActiveHours(t))
+        .filter((h): h is number => h !== null);
+      const completionHoursSum = completionHoursList.reduce((sum, h) => sum + h, 0);
+      const completionHoursCount = completionHoursList.length;
+      const avgCompletionHoursPeriod = completionHoursCount > 0 ? completionHoursSum / completionHoursCount : null;
 
       // Total tiket yang ditangani/masuk di periode ini
-      const assignedPeriod = isAllTime ? mine.length : mine.filter(t => {
-        const mQueued = monthKeyOf(t.techQueuedAt);
-        const mCreated = monthKeyOf(t.createdAt);
-        const mCompleted = monthKeyOf(t.completedAt);
-        return mQueued === selectedMonth || mCreated === selectedMonth || mCompleted === selectedMonth;
-      }).length;
-      const assignedPrev = isAllTime ? 0 : mine.filter(t => {
-        const mQueued = monthKeyOf(t.techQueuedAt);
-        const mCreated = monthKeyOf(t.createdAt);
-        const mCompleted = monthKeyOf(t.completedAt);
-        return mQueued === prevMonthKey || mCreated === prevMonthKey || mCompleted === prevMonthKey;
-      }).length;
+      const matchesMonth = (t: any, mk: string) =>
+        [t.firstQueuedAt, t.techQueuedAt, t.assignedAt, t.createdAt, t.completedAt].some(v => monthKeyOf(v) === mk);
+      const assignedPeriod = isAllTime ? mine.length : mine.filter(t => matchesMonth(t, selectedMonth)).length;
+      const assignedPrev = isAllTime ? 0 : mine.filter(t => matchesMonth(t, prevMonthKey)).length;
 
       const completionRate = assignedPeriod > 0
         ? Math.round((completedPeriod / assignedPeriod) * 100)
@@ -219,6 +209,8 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
         ownScorePeriodRaw: ownScorePeriod,
         prevScore: ownScorePrev,
         avgCompletionHoursPeriod,
+        completionHoursSum,
+        completionHoursCount,
         voidOrDiscontinued: voidAll,
         voidPeriod,
         scoreShare: 0,
@@ -236,7 +228,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
       for (const sup of summaries.filter(s => s.isSupervisor)) {
         const supTicket = storeFilteredTickets.filter(t => t.agentEmail === sup.email);
         const supScorable = supTicket.filter(t =>
-          typeof t.difficulty === 'number' && !t.voidCheck && t.status !== 'Void' && !t.partDiscontinued &&
+          !isCancelledTicket(t) && typeof t.difficulty === 'number' && !t.voidCheck && t.status !== 'Void' && !t.partDiscontinued &&
           (isAllTime || monthKeyOf(t.completedAt) === selectedMonth)
         );
         for (const t of supScorable) {
@@ -253,7 +245,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
         for (const sup of summaries.filter(s => s.isSupervisor)) {
           const supTicket = storeFilteredTickets.filter(t => t.agentEmail === sup.email);
           const supPrevScorable = supTicket.filter(t =>
-            typeof t.difficulty === 'number' && !t.voidCheck && t.status !== 'Void' && !t.partDiscontinued &&
+            !isCancelledTicket(t) && typeof t.difficulty === 'number' && !t.voidCheck && t.status !== 'Void' && !t.partDiscontinued &&
             monthKeyOf(t.completedAt) === prevMonthKey
           );
           for (const t of supPrevScorable) {
@@ -300,10 +292,11 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
     const summaries = storeFilteredStaff.filter(s => s.role === 'AFTER_SALES').map(s => {
       const mine = storeFilteredTickets.filter(t => t.closedByEmail === s.email);
 
-      const calcAvgHours = (ticketList: any[]) => {
+      const calcHoursStats = (ticketList: any[]) => {
         const valid = ticketList.filter(t => t.createdAt && t.closedAt);
-        if (valid.length === 0) return null;
-        return valid.reduce((sum, t) => sum + getFrontDeskHandlingHours(t), 0) / valid.length;
+        if (valid.length === 0) return { avgHours: null as number | null, sumHours: 0, count: 0 };
+        const sumHours = valid.reduce((sum, t) => sum + getFrontDeskHandlingHours(t), 0);
+        return { avgHours: sumHours / valid.length, sumHours, count: valid.length };
       };
 
       const closedPeriodTickets = mine.filter(t => isAllTime ? true : monthKeyOf(t.closedAt) === selectedMonth);
@@ -311,7 +304,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
 
       const closedPeriod = closedPeriodTickets.length;
       const closedPrev = closedPrevTickets.length;
-      const avgHours = calcAvgHours(closedPeriodTickets);
+      const hoursStats = calcHoursStats(closedPeriodTickets);
 
       return {
         email: s.email,
@@ -320,7 +313,9 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
         totalClosed: mine.length,
         closedPeriod,
         closedPrev,
-        avgHours,
+        avgHours: hoursStats.avgHours,
+        handlingHoursSum: hoursStats.sumHours,
+        handlingHoursCount: hoursStats.count,
         closedShare: 0,
         closedGrowthPct: 0,
       };
@@ -405,8 +400,9 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
       ? Math.round(((totalClosedPeriod - totalClosedPrev) / totalClosedPrev) * 100)
       : (totalClosedPeriod > 0 ? 100 : 0);
 
-    const withAvg = csSummaries.filter(s => s.avgHours != null);
-    const teamAvgHours = withAvg.length > 0 ? withAvg.reduce((sum, s) => sum + (s.avgHours || 0), 0) / withAvg.length : null;
+    const handlingSum = csSummaries.reduce((sum, s) => sum + (s.handlingHoursSum || 0), 0);
+    const handlingCnt = csSummaries.reduce((sum, s) => sum + (s.handlingHoursCount || 0), 0);
+    const teamAvgHours = handlingCnt > 0 ? handlingSum / handlingCnt : null;
 
     return {
       totalStaff,

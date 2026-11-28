@@ -12,7 +12,7 @@ import ColumnGuideModal, { type ColumnGuide } from './ColumnGuideModal';
 import ProcessTicketModal from './ProcessTicketModal';
 import TechWorkbench from './TechWorkbench';
 import { canOverrideTechOwnership } from '@/lib/serviceRoles';
-import TicketByDateModal, { formatDateFilterLabel, PRE_PHYSICAL_STATUSES, toLocalDateKey, type DateFilterSelection } from './TicketByDateModal';
+import TicketByDateModal, { formatDateFilterLabel, matchesDateFilterSelection, type DateFilterSelection } from './TicketByDateModal';
 import { createViewModeStore, ticketTimestampMs, type ServiceViewMode } from '@/lib/serviceDeskHelpers';
 import { createSnapshotToastGate, type SnapshotAlertItem } from '@/lib/serviceNotificationGuard';
 
@@ -22,7 +22,7 @@ import ColumnFilterChips from './ColumnFilterChips';
 import { useBoardSwipe, MobileStageTabs, MobileSearchBar, MobileChip, MobileSheet, SheetField, SheetSegmented, SheetToggle } from './MobileBoard';
 import { buildWaitingTimeFields } from '@/lib/ticketTiming';
 import { cancelFlagsForTransition } from '@/lib/ticketCancel';
-import { SLA_DONE_STATUSES } from '@/lib/slaCheck';
+import { SLA_DONE_STATUSES, getTicketSlaMetrics } from '@/lib/slaCheck';
 import toast from 'react-hot-toast';
 import { partApprovalFieldsFor, partApprovalGate, isPartApprovalPending } from '@/lib/partApproval';
 import TechOutcomeModal, { type TechModalMode } from './TechOutcomeModal';
@@ -270,10 +270,10 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
           requestTakeName: null,
           requestTakeStatus: null,
           status: 'On Check',
-          // Dulu nggak pernah kestempel di titik ini — metrik "Rata-rata Waktu
-          // Penyelesaian" (My Performance/Team Performance) jadi lebih akurat
-          // sekarang karena beneran ngukur dari saat teknisi mulai pegang tiket.
-          techQueuedAt: serverTimestamp(),
+          // Jaga firstQueuedAt/techQueuedAt awal sebagai jam masuk antrean (untuk SLA 24j),
+          // dan catat assignedAt sebagai jam teknisi mulai pegang unit (untuk metrik kerja aktif).
+          firstQueuedAt: data.firstQueuedAt || data.techQueuedAt || data.deviceArrivedAt || data.inQueueAt || serverTimestamp(),
+          techQueuedAt: data.techQueuedAt || serverTimestamp(),
           assignedAt: serverTimestamp(),
           ...clearHandoffUnreadFor('TECH'),
           unreadCustomer: true,
@@ -598,7 +598,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
         status: 'Completed',
         repairVerdict: verdict,
         difficulty: selectedDifficulty,
-        completedAt: serverTimestamp(),
+        ...(ticket.completedAt ? {} : { completedAt: serverTimestamp() }),
         ...buildWaitingTimeFields(ticket, 'Completed'),
         updatedAt: serverTimestamp()
       });
@@ -780,12 +780,6 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
   }, []);
 
   const getSLAInfo = (ticket: any) => {
-    const toMs = (ts: any): number | null => {
-      if (!ts) return null;
-      if (ts.toDate) return ts.toDate().getTime();
-      const d = new Date(ts);
-      return isNaN(d.getTime()) ? null : d.getTime();
-    };
     const fmtHours = (h: number) => {
       if (h < 1) return `${Math.max(1, Math.floor(h * 60))}m`;
       if (h < 24) return `${Math.floor(h)}j`;
@@ -808,25 +802,12 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
     const colorTech = (h: number | null) =>
       h === null ? '' : h < 8 ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : h < 24 ? 'bg-amber-50 text-amber-600 border-amber-100' : 'bg-red-50 text-red-600 border-red-100';
 
-    const createdMs = toMs(ticket.createdAt);
-    const techMs = toMs(ticket.techQueuedAt) || toMs(ticket.assignedAt);
-    // Selaras dengan slaCheck.ts: kurangi waktu tunggu keputusan customer (waitingApprovalMs + durasi berjalan).
-    const committedWaitMs = ticket.waitingApprovalMs || 0;
-    const approvalStart = ticket.status === 'Waiting Approval' ? toMs(ticket.waitingApprovalStartedAt) : null;
-    const waitMs = committedWaitMs + (approvalStart ? Math.max(0, nowMs - approvalStart) : 0);
-
-    const totalHrs = createdMs ? Math.max(0, nowMs - createdMs - waitMs) / 3600000 : null;
-    const techHrs = techMs ? Math.max(0, nowMs - techMs - waitMs) / 3600000 : null;
-    const isDone = SLA_DONE_STATUSES.includes(ticket.status);
-    const isPaused = ticket.status === 'Waiting Approval';
-
-    const techDeadlineMs = techMs !== null ? techMs + 24 * 3600000 + waitMs : null;
-    const totalDeadlineMs = createdMs !== null ? createdMs + 48 * 3600000 + waitMs : null;
+    const sla = getTicketSlaMetrics(ticket, nowMs);
+    const { totalHrs, techHrs, totalDeadlineMs, techDeadlineMs, remainingHrs, isDone, isPaused } = sla;
     const targetDeadlineMs =
       techDeadlineMs !== null && totalDeadlineMs !== null
         ? Math.min(techDeadlineMs, totalDeadlineMs)
         : (techDeadlineMs ?? totalDeadlineMs);
-    const remainingHrs = targetDeadlineMs !== null ? (targetDeadlineMs - nowMs) / 3600000 : null;
 
     const total = totalHrs !== null ? fmtHours(totalHrs) : null;
     const tech = techHrs !== null ? fmtHours(techHrs) : null;
@@ -842,7 +823,11 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
       barClass = 'bg-emerald-50/60 text-emerald-700 border-emerald-200/80';
       targetBadgeClass = barClass;
     } else if (isPaused) {
-      targetLabel = 'Dijeda (Tunggu ACC)';
+      targetLabel = ticket.status === 'Waiting Approval'
+        ? 'Dijeda (Tunggu ACC)'
+        : ticket.status === 'Waiting Sparepart'
+        ? 'Dijeda (Tunggu Part)'
+        : 'Dijeda (Tunggu Harga)';
       barClass = 'bg-amber-50/70 text-amber-800 border-amber-200';
       targetBadgeClass = barClass;
     } else if (remainingHrs !== null) {
@@ -862,9 +847,9 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
     const tooltip = isDone
       ? `Tiket sudah selesai (${elapsedLabel})`
       : isPaused
-      ? `Timer SLA dijeda menunggu persetujuan harga pelanggan (${elapsedLabel})`
+      ? `Timer SLA dijeda selama ${targetLabel.replace('Dijeda ', '')} (${elapsedLabel})`
       : deadlineText
-      ? `${elapsedLabel} | Target wajib selesai sebelum SLA: ${deadlineText} (24j fase teknisi / 48j total, di luar waktu ACC customer)`
+      ? `${elapsedLabel} | Target wajib selesai sebelum SLA: ${deadlineText} (24j fase teknisi / 48j total, di luar waktu ACC/part/pricing)`
       : elapsedLabel;
 
     return {
@@ -1061,12 +1046,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
 
   const baseActiveTechTickets = useMemo(() => {
     if (!dateFilter) return brandScopedTechTickets;
-    return brandScopedTechTickets.filter(t => {
-      if (!dateFilter.includePreService && PRE_PHYSICAL_STATUSES.has(String(t.status || ''))) return false;
-      const dayKey = toLocalDateKey(ticketTimestampMs(t.createdAt || t.updatedAt));
-      if (!dayKey) return false;
-      return dateFilter.key.length === 7 ? dayKey.startsWith(`${dateFilter.key}-`) : dayKey === dateFilter.key;
-    });
+    return brandScopedTechTickets.filter(t => matchesDateFilterSelection(t, dateFilter));
   }, [brandScopedTechTickets, dateFilter]);
 
   // Tiket teknisi lain tetap tampil (view-only) — focusFilter memudahkan melihat apa yang perlu ditangani sekarang.
@@ -1622,7 +1602,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
             title="Pilih tanggal / bulan unit aktif untuk difilter"
           >
             <Calendar size={14} className={dateFilter ? 'text-white/80' : 'text-gray-500'} />
-            <span>{dateFilter ? formatDateFilterLabel(dateFilter.key) : 'By Date'}</span>
+            <span>{dateFilter ? formatDateFilterLabel(dateFilter.key, dateFilter.dateField) : 'By Date'}</span>
           </button>
 
           {/* [+] Mode Nyaman / Mata Minus toggle */}
