@@ -71,6 +71,7 @@ interface SmartScanModalProps {
   onOpenTicketProcess: (ticket: ScanTicketRecord) => void;
   onOpenChat?: (ticket: ScanTicketRecord) => void;
   onNavigateTab?: (tab: string) => void;
+  onVerifyExitInReception?: (ticket: ScanTicketRecord) => void;
 }
 
 type ScanMatch =
@@ -124,6 +125,7 @@ export default function SmartScanModal({
   onOpenTicketProcess,
   onOpenChat,
   onNavigateTab,
+  onVerifyExitInReception,
 }: SmartScanModalProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -794,6 +796,20 @@ export default function SmartScanModal({
                         className="w-full py-2.5 px-4 rounded-xl bg-black hover:bg-gray-800 text-white text-xs font-bold flex items-center justify-center gap-2 transition disabled:opacity-50"
                       >
                         <CheckCircle2 size={14} /> Terima Unit Fisik → In Queue
+                      </button>
+                    )}
+
+                    {onVerifyExitInReception && access.canAccessReception && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          stopCamera();
+                          onClose();
+                          onVerifyExitInReception(ticket);
+                        }}
+                        className="w-full py-2.5 px-4 rounded-xl bg-[#111113] hover:bg-black text-white text-xs font-bold flex items-center justify-center gap-2 transition"
+                      >
+                        <CheckCircle2 size={14} /> Cek &amp; Verifikasi Keluar (Meja Resepsionis)
                       </button>
                     )}
 

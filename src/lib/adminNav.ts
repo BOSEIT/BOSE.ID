@@ -36,15 +36,18 @@ export function getServiceAccess(agent: AdminAgent) {
   const canAccessTeamPerformance = role === 'SUPERADMIN' || !!p?.teamPerformance;
   const canAccessRequestApprovals = role === 'SUPERADMIN' || !!p?.requestApprovals;
   const canAccessSparepartApproval = role === 'SUPERADMIN' || !!p?.sparepartApproval;
-  // Frontliner: Ticket Manager mode lihat saja, berlaku apa pun role dasarnya.
+  // Frontliner: mode lihat saja; Receptionist / Admin Cabang: meja resepsionis & toko sederhana.
   const canAccessFrontliner = !!p?.frontliner;
+  const canAccessReception = !!p?.receptionist || canAccessFrontliner || isRetailAdmin;
+  const useDedicatedReception = role !== 'SUPERADMIN' && canAccessReception;
   const frontDesk = isAfterSales || isRetailAdmin || canAccessFrontliner;
   const techAccess = canAccessTechWorkspace || role === 'SUPERADMIN';
   const warehouseAccess = canAccessSpareparts || canAccessSparepartApproval;
   const canAccessReports = isAfterSales || isRetailAdmin || canAccessTeamPerformance || warehouseAccess;
   return {
     isTechnician, isAfterSales, isRetailAdmin, canAccessSpareparts, canAccessTechWorkspace, canAccessTeamPerformance,
-    canAccessRequestApprovals, canAccessSparepartApproval, canAccessFrontliner, frontDesk, techAccess, warehouseAccess, canAccessReports,
+    canAccessRequestApprovals, canAccessSparepartApproval, canAccessFrontliner, canAccessReception, useDedicatedReception,
+    frontDesk, techAccess, warehouseAccess, canAccessReports,
   };
 }
 
@@ -56,9 +59,10 @@ export function getServiceTabs(agent: AdminAgent): ServiceTab[] {
   const hasMultiplePerf =
     [a.canAccessTeamPerformance, a.isAfterSales && !a.canAccessFrontliner, a.techAccess].filter(Boolean).length > 1;
   const tabs: ServiceTab[] = [
-    { id: 'dashboard', label: 'Dashboard', group: 'Operasional', show: a.isAfterSales || a.frontDesk || a.canAccessReports, primary: true },
-    { id: 'kanban', label: a.canAccessFrontliner ? 'Ticket Manager (Lihat)' : 'Ticket Manager', group: 'Operasional', show: a.frontDesk, primary: true },
-    { id: 'admin_chat', label: 'Chat Room', group: 'Operasional', show: a.isAfterSales && !a.canAccessFrontliner, primary: true },
+    { id: 'reception', label: 'Resepsionis', group: 'Operasional', show: a.canAccessReception || a.isAfterSales, primary: a.useDedicatedReception },
+    { id: 'dashboard', label: 'Dashboard', group: 'Operasional', show: a.isAfterSales || a.canAccessReports, primary: !a.useDedicatedReception },
+    { id: 'kanban', label: 'Ticket Manager', group: 'Operasional', show: a.isAfterSales && !a.useDedicatedReception, primary: !a.useDedicatedReception },
+    { id: 'admin_chat', label: 'Chat Room', group: 'Operasional', show: a.isAfterSales && !a.canAccessFrontliner && !a.useDedicatedReception, primary: !a.useDedicatedReception },
     { id: 'tech_kanban', label: 'Workspace', group: 'Teknisi', show: a.techAccess, primary: true },
     // Gabungkan Arsip Master + Arsip Saya dalam 1 menu saat punya akses After Sales (sub-filter ada di dalam halaman)
     { id: 'master_archive', label: 'Arsip', group: 'Operasional', show: a.isAfterSales },
@@ -174,6 +178,7 @@ export function getAdminGroups(role: string, permissions: Record<string, boolean
     ] },
     { id: 'service', label: persona === 'sales' ? 'Servis Pelanggan' : 'Service Center', desc: 'Tiket servis, chat pelanggan, dan kerjaan teknisi', sections: [
       ['Tiket & chat', [
+        tab('reception', 'Meja resepsionis & toko: terima unit, cek status, verifikasi keluar'),
         tab('kanban', readOnlyTickets ? 'Lihat status tiket dan terima unit walk-in' : 'Daftar tiket, terima unit, ubah status', undefined, counts.serviceChats),
         tab('admin_chat', 'Balas chat pelanggan servis'),
         tab('warranty', 'Pengajuan dan verifikasi garansi', undefined, counts.warranty),

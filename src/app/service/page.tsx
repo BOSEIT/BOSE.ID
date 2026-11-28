@@ -37,6 +37,7 @@ export default function ServiceCenter() {
   const [policyAccepted, setPolicyAccepted] = useState(false);
   const [submissionMode, setSubmissionMode] = useState<'consultation' | 'direct_send'>('consultation');
   const [deliveryMethod, setDeliveryMethod] = useState<'courier_pik' | 'dropoff_pik' | 'dropoff_store'>('courier_pik');
+  const [counterCheckIn, setCounterCheckIn] = useState<{ active: boolean; storeId: string; storeName: string }>({ active: false, storeId: '', storeName: '' });
   const [shippingProofFile, setShippingProofFile] = useState<File | null>(null);
   
   // Data Form
@@ -329,6 +330,12 @@ export default function ServiceCenter() {
           batchId,
           status: isDirectSend ? 'Awaiting Device' : 'Consultation',
           ...(isDirectSend ? { deliveryMethod, ...(uploadedProofUrl ? { shippingProofUrl: uploadedProofUrl } : {}) } : {}),
+          ...(counterCheckIn.active ? {
+            origin: 'self_checkin',
+            counterStoreId: counterCheckIn.storeId || 'Pusat',
+            counterStoreName: counterCheckIn.storeName || 'Service Center',
+            selfCheckInAt: serverTimestamp(),
+          } : {}),
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
           totalCost: 0,
@@ -483,6 +490,16 @@ export default function ServiceCenter() {
     const searchParams = new URLSearchParams(window.location.search);
     const urlTab = searchParams.get('tab');
     const urlPin = searchParams.get('pin');
+    const urlCheckin = searchParams.get('checkin');
+    const urlStore = searchParams.get('store') || '';
+    const urlStoreName = searchParams.get('storeName') || '';
+
+    if (urlCheckin === 'counter') {
+      setActiveTab('NEW');
+      setSubmissionMode('direct_send');
+      setDeliveryMethod(urlStore ? 'dropoff_store' : 'dropoff_pik');
+      setCounterCheckIn({ active: true, storeId: urlStore, storeName: urlStoreName });
+    }
 
     // Paksa buka tab TRACK
     if (urlTab === 'TRACK') {
@@ -521,6 +538,16 @@ export default function ServiceCenter() {
       <main id="ajukan-servis" className="kr-ui flex-1 flex items-start justify-center py-[40px] md:py-[60px] px-[15px] scroll-mt-[120px] bg-[#f2f2f2] mt-[32px] md:mt-[48px]">
         <div className="w-full max-w-[640px] bg-white">
           <div className="p-[20px] md:p-[40px]">
+            {counterCheckIn.active && activeTab === 'NEW' && (
+              <div className="mb-6 bg-[#131317] text-white p-4 border border-black/15">
+                <p className="text-[11px] uppercase tracking-[0.16em] text-white/65 font-bold">
+                  Self Check-In Counter{counterCheckIn.storeName ? ` · ${counterCheckIn.storeName}` : ''}
+                </p>
+                <p className="text-sm font-bold mt-1">
+                  Silakan isi data Anda dan perangkat di bawah ini, lalu tunjukkan PIN / ID Tiket ke Resepsionis kami.
+                </p>
+              </div>
+            )}
             <div className="text-center mb-[24px] md:mb-[32px]">
               <h2 className="text-[22px] md:text-[26px] font-normal">Ajukan servis</h2>
               <p className="mt-2 text-[13px] md:text-[14px] text-[rgba(24,24,24,0.65)]">Isi data di bawah. Setelah dikirim, Anda mendapat nomor tiket dan PIN untuk memantau status unit.</p>

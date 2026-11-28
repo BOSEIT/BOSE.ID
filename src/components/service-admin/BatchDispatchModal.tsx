@@ -265,6 +265,9 @@ export default function BatchDispatchModal({
         const nextStatus = targetAction === 'AUTO_READY' ? readyStatus : targetAction;
         const patch: Record<string, unknown> = {
           status: nextStatus,
+          exitVerifiedAt: serverTimestamp(),
+          exitVerifiedBy: agent?.email || agent?.uid || 'staff',
+          exitVerifiedName: actor,
           updatedAt: serverTimestamp(),
           unreadAdmin: false,
           ...buildHandoffSignal({

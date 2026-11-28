@@ -17,6 +17,13 @@ export const isTechnicianAgent = (agent: ServiceAgentLike): boolean =>
 // tiket, termasuk kalau panelnya dibuka dari notifikasi.
 export const isFrontlinerAgent = (agent: ServiceAgentLike): boolean => !!agent?.permissions?.frontliner;
 
+// Akun khusus Meja Resepsionis / Admin Toko yang memakai UI sederhana (terima & verifikasi keluar).
+export const isReceptionModeAgent = (agent: ServiceAgentLike): boolean => {
+  if (!agent) return false;
+  if (agent.permissions?.receptionist || agent.permissions?.frontliner) return true;
+  return agent.role === 'ADMIN';
+};
+
 // Staff Front Desk: Retail Admin & After Sales (plus SUPERADMIN), bukan teknisi dan bukan
 // yang lagi di-downgrade ke Frontliner.
 export const isFrontDeskAgent = (agent: ServiceAgentLike): boolean =>

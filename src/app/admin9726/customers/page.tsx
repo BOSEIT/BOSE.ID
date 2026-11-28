@@ -23,12 +23,12 @@ import EnterSearchInput from '@/components/admin/EnterSearchInput';
   ];
 
   const DEFAULT_PERMISSIONS: Record<string, Record<string, boolean>> = {
-    SUPERADMIN:  { inventory: true,  pos: true,  orders: true,  vouchers: true,  reviews: true,  frontdesk: true,  techwork: true,  spareparts: true,  customers: true,  analytics: true,  teamPerformance: false, requestApprovals: false, frontliner: false, sparepartApproval: true, partRequest: true, replacementApproval: false, replacementWarehouse: false },
-    ADMIN:       { inventory: true,  pos: true,  orders: true,  vouchers: false, reviews: true,  frontdesk: true,  techwork: false, spareparts: false, customers: false, analytics: true,  teamPerformance: false, requestApprovals: false, frontliner: false, sparepartApproval: false, partRequest: true, replacementApproval: false, replacementWarehouse: false },
-    AFTER_SALES: { inventory: false, pos: false, orders: false, vouchers: false, reviews: false, frontdesk: true,  techwork: false, spareparts: false, customers: true,  analytics: false, teamPerformance: false, requestApprovals: false, frontliner: false, sparepartApproval: false, partRequest: false, replacementApproval: false, replacementWarehouse: false },
-    TECH:        { inventory: false, pos: false, orders: false, vouchers: false, reviews: false, frontdesk: false, techwork: true,  spareparts: true,  customers: false, analytics: false, teamPerformance: false, requestApprovals: false, frontliner: false, sparepartApproval: false, partRequest: false, replacementApproval: false, replacementWarehouse: false },
-    CASHIER:     { inventory: false, pos: true,  orders: false, vouchers: false, reviews: false, frontdesk: false, techwork: false, spareparts: false, customers: false, analytics: false, teamPerformance: false, requestApprovals: false, frontliner: false, sparepartApproval: false, partRequest: false, replacementApproval: false, replacementWarehouse: false },
-    CUSTOMER:    { inventory: false, pos: false, orders: false, vouchers: false, reviews: false, frontdesk: false, techwork: false, spareparts: false, customers: false, analytics: false, teamPerformance: false, requestApprovals: false, frontliner: false, sparepartApproval: false, partRequest: false, replacementApproval: false, replacementWarehouse: false },
+    SUPERADMIN:  { inventory: true,  pos: true,  orders: true,  vouchers: true,  reviews: true,  frontdesk: true,  techwork: true,  spareparts: true,  customers: true,  analytics: true,  teamPerformance: false, requestApprovals: false, frontliner: false, receptionist: false, sparepartApproval: true, partRequest: true, replacementApproval: false, replacementWarehouse: false },
+    ADMIN:       { inventory: true,  pos: true,  orders: true,  vouchers: false, reviews: true,  frontdesk: true,  techwork: false, spareparts: false, customers: false, analytics: true,  teamPerformance: false, requestApprovals: false, frontliner: false, receptionist: true, sparepartApproval: false, partRequest: true, replacementApproval: false, replacementWarehouse: false },
+    AFTER_SALES: { inventory: false, pos: false, orders: false, vouchers: false, reviews: false, frontdesk: true,  techwork: false, spareparts: false, customers: true,  analytics: false, teamPerformance: false, requestApprovals: false, frontliner: false, receptionist: false, sparepartApproval: false, partRequest: false, replacementApproval: false, replacementWarehouse: false },
+    TECH:        { inventory: false, pos: false, orders: false, vouchers: false, reviews: false, frontdesk: false, techwork: true,  spareparts: true,  customers: false, analytics: false, teamPerformance: false, requestApprovals: false, frontliner: false, receptionist: false, sparepartApproval: false, partRequest: false, replacementApproval: false, replacementWarehouse: false },
+    CASHIER:     { inventory: false, pos: true,  orders: false, vouchers: false, reviews: false, frontdesk: false, techwork: false, spareparts: false, customers: false, analytics: false, teamPerformance: false, requestApprovals: false, frontliner: false, receptionist: false, sparepartApproval: false, partRequest: false, replacementApproval: false, replacementWarehouse: false },
+    CUSTOMER:    { inventory: false, pos: false, orders: false, vouchers: false, reviews: false, frontdesk: false, techwork: false, spareparts: false, customers: false, analytics: false, teamPerformance: false, requestApprovals: false, frontliner: false, receptionist: false, sparepartApproval: false, partRequest: false, replacementApproval: false, replacementWarehouse: false },
   };
 
   const PERM_LIST = [
@@ -48,6 +48,7 @@ import EnterSearchInput from '@/components/admin/EnterSearchInput';
     // terima barang servis yang sampai toko, dan konfirmasi pickup + pembayaran.
     // Nggak bisa chat atau ubah status lain. Cocok buat SPG/kasir toko di Front Desk.
     { key: 'frontliner', label: 'Frontliner (Lihat Tiket + Walk-In + Pickup)', icon: Eye },
+    { key: 'receptionist', label: 'Mode Resepsionis & Toko (Simpel · Anti Ticket Manager)', icon: ClipboardCheck },
     // Warehouse sparepart — satu-satunya yang boleh ACC pemakaian part dari teknisi
     // & request part dari toko (stok terpotong saat ACC). Sengaja terpisah dari
     // "Master Sparepart" yang default-nya nyala buat teknisi.
