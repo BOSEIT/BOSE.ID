@@ -21,8 +21,6 @@ import AdminChatRoom from '@/components/service-admin/AdminChatRoom';
 import AdminSettings from '@/components/service-admin/AdminSettings';
 import WarrantyRequests from '@/components/service-admin/WarrantyRequests';
 import TeamPerformance from '@/components/service-admin/TeamPerformance';
-import ReceptionDesk from '@/components/service-admin/ReceptionDesk';
-import TicketDrawer from '@/components/service-admin/TicketDrawer';
 import RequestApprovals from '@/components/service-admin/RequestApprovals';
 import SparepartApprovals from '@/components/service-admin/SparepartApprovals';
 import StorePartLoans from '@/components/service-admin/StorePartLoans';
@@ -78,12 +76,10 @@ function AdminServicePortal() {
   const [gsheetResult, setGsheetResult] = useState<{ ok?: boolean; error?: string; sheetTitle?: string; updatedCount?: number; insertedCount?: number; totalSynced?: number } | null>(null);
   const [smartScanOpen, setSmartScanOpen] = useState(false);
   const [scannedProcessTicket, setScannedProcessTicket] = useState<any | null>(null);
-  const [receptionDetailTicket, setReceptionDetailTicket] = useState<any | null>(null);
-  const [receptionExitRequest, setReceptionExitRequest] = useState<{ ticket: any; seq: number } | null>(null);
   // 2. PENENTUAN HAK AKSES — aturannya ada di lib/adminNav (satu sumber dengan menu admin).
   const {
     isTechnician, isAfterSales, isRetailAdmin, canAccessSpareparts, canAccessTeamPerformance,
-    canAccessRequestApprovals, canAccessSparepartApproval, canAccessFrontliner, canAccessReception, useDedicatedReception,
+    canAccessRequestApprovals, canAccessSparepartApproval, canAccessFrontliner, useDedicatedReception,
     frontDesk, techAccess, warehouseAccess, canAccessReports,
   } = getServiceAccess(agent);
   const [pendingPartCount, setPendingPartCount] = useState(0);
@@ -162,19 +158,25 @@ function AdminServicePortal() {
   }, [agent]);
 
   // 5. EFFECT 3: DEFAULT TAB HANDLING
-  useEffect(() => {
-    if (agent) {
-      if (isTechnician) setActiveTab('tech_kanban');
-      else if (useDedicatedReception) setActiveTab('reception');
-      else if (isRetailAdmin || isTicketManagerReadOnly) setActiveTab('kanban');
-      else setActiveTab('dashboard');
-    }
-  }, [agent, isTechnician, useDedicatedReception, isRetailAdmin, isTicketManagerReadOnly]);
-
-  // Dari menu admin (?tab=…). Mendukung ID tab baru (merged hub) maupun link legacy.
   const tabParam = searchParams.get('tab');
   useEffect(() => {
+    if (!agent) return;
+    if (useDedicatedReception && !tabParam) {
+      router.replace('/admin9726/resepsionis');
+      return;
+    }
+    if (isTechnician) setActiveTab('tech_kanban');
+    else if (isRetailAdmin || isTicketManagerReadOnly) setActiveTab('kanban');
+    else setActiveTab('dashboard');
+  }, [agent, isTechnician, useDedicatedReception, tabParam, isRetailAdmin, isTicketManagerReadOnly, router]);
+
+  // Dari menu admin (?tab=…). Mendukung ID tab baru (merged hub) maupun link legacy.
+  useEffect(() => {
     if (!agent || !tabParam) return;
+    if (tabParam === 'reception') {
+      router.replace('/admin9726/resepsionis');
+      return;
+    }
     handleSetActiveTab(tabParam);
     router.replace('/admin9726/service');
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -278,7 +280,6 @@ function AdminServicePortal() {
   // ===============================================================
   const totalWarehouseBadge = (canAccessSparepartApproval ? pendingPartCount : 0) + (warehouseAccess ? activeLoanCount : 0);
   const tabMeta: Record<string, { icon: any; badge?: number; alert?: boolean }> = {
-    reception: { icon: ClipboardCheck },
     dashboard: { icon: LayoutDashboard, badge: frontDesk ? paidPendingHandoverCount : undefined },
     kanban: { icon: Kanban, badge: unreadCustomerChatsCount },
     admin_chat: { icon: MessageSquare, badge: unreadCustomerChatsCount },
@@ -363,7 +364,6 @@ function AdminServicePortal() {
 
   // Tab bawah di HP: maksimal 4 menu utama sesuai akses, plus tombol Menu.
   const mobileTabs = [
-    { id: 'reception', tabs: ['reception'], label: 'Resepsionis', icon: ClipboardCheck, badge: 0, show: canAccessReception },
     { id: 'kanban', tabs: ['kanban'], label: 'Manager', icon: Kanban, badge: unreadCustomerChatsCount, show: frontDesk && !useDedicatedReception },
     { id: 'tech_kanban', tabs: ['tech_kanban'], label: 'Workspace', icon: Wrench, badge: techUnreadChatsCount, show: techAccess },
     { id: 'admin_chat', tabs: ['admin_chat'], label: 'Chat', icon: MessageSquare, badge: unreadCustomerChatsCount, show: isAfterSales && !canAccessFrontliner },
@@ -434,16 +434,18 @@ function AdminServicePortal() {
         </nav>
 
         <div className="flex items-center gap-2 ml-auto shrink-0">
-          {/* SMART SCAN — kamera QR tiket & barcode order web */}
-          <button
-            type="button"
-            onClick={() => setSmartScanOpen(true)}
-            title="Scan QR Stiker Tiket atau Barcode Order ID (Kamera HP / Webcam)"
-            className="flex items-center gap-1.5 h-10 md:h-9 px-3 rounded-xl border border-gray-200 bg-white hover:border-black hover:bg-gray-50 text-[13px] font-bold text-black transition active:scale-95"
-          >
-            <QrCode size={15} />
-            <span className="max-sm:hidden">Scan QR</span>
-          </button>
+          {/* SMART SCAN — hanya di Workspace Teknisi & Gudang (Resepsionis punya di /admin9726/resepsionis) */}
+          {(activeTab === 'tech_kanban' || activeTab === 'warehouse') && (
+            <button
+              type="button"
+              onClick={() => setSmartScanOpen(true)}
+              title="Scan QR Stiker Tiket (Kamera HP / Webcam)"
+              className="flex items-center gap-1.5 h-10 md:h-9 px-3 rounded-xl border border-gray-200 bg-white hover:border-black hover:bg-gray-50 text-[13px] font-bold text-black transition active:scale-95"
+            >
+              <QrCode size={15} />
+              <span className="max-sm:hidden">Scan QR</span>
+            </button>
+          )}
 
           {/* BRAND — satu dropdown menggantikan deretan tombol */}
           {showBrand && (
@@ -539,15 +541,6 @@ function AdminServicePortal() {
 
       {/* ── KONTEN ── */}
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative bg-white">
-        {activeTab === 'reception' && (
-          <ReceptionDesk
-            agent={agent}
-            tickets={tickets}
-            onOpenScanner={() => setSmartScanOpen(true)}
-            onOpenTicketDetail={(tk) => setReceptionDetailTicket(tk)}
-            externalExitRequest={receptionExitRequest}
-          />
-        )}
         {activeTab === 'dashboard' && (
           <TicketDashboard
             agent={agent}
@@ -860,10 +853,6 @@ function AdminServicePortal() {
           handleSetActiveTab('admin_chat');
         }}
         onNavigateTab={(tab) => handleSetActiveTab(tab)}
-        onVerifyExitInReception={(tk) => {
-          setReceptionExitRequest({ ticket: tk, seq: Date.now() });
-          handleSetActiveTab('reception');
-        }}
       />
 
       <ProcessTicketModal
@@ -878,16 +867,6 @@ function AdminServicePortal() {
           handleSetActiveTab('admin_chat');
         }}
       />
-
-      {receptionDetailTicket && (
-        <TicketDrawer
-          ticket={receptionDetailTicket}
-          agent={agent}
-          initialTab="info"
-          readOnly={!isAfterSales}
-          onClose={() => setReceptionDetailTicket(null)}
-        />
-      )}
     </div>
   );
 }

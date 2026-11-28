@@ -100,11 +100,11 @@ export default function SmartPresetInput({
             if (!open) setOpen(true);
           }}
           placeholder={placeholder}
-          className="w-full h-11 pl-9 pr-3.5 bg-white border border-gray-200 rounded-xl text-sm font-medium text-gray-900 placeholder:text-gray-400 focus:outline-none focus:border-black focus:ring-2 focus:ring-black/5 transition"
+          className="w-full h-12 pl-9 pr-3.5 bg-[#FAFAFB] border border-black/12 rounded-2xl text-[15px] font-medium text-[#111113] placeholder:text-gray-400 focus:bg-white focus:outline-none focus:border-black focus:ring-2 focus:ring-black/5 transition"
         />
 
         {open && (filtered.length > 0 || canSaveNew) && (
-          <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-gray-200 rounded-2xl shadow-xl z-30 max-h-60 overflow-y-auto divide-y divide-gray-50">
+          <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-black/10 rounded-2xl shadow-xl z-30 max-h-60 overflow-y-auto divide-y divide-gray-50">
             {filtered.slice(0, 10).map((item) => {
               const selected = value.trim().toLowerCase() === item.toLowerCase();
               return (
@@ -115,10 +115,10 @@ export default function SmartPresetInput({
                     e.preventDefault();
                     applyValue(item);
                   }}
-                  className="w-full text-left px-3.5 py-2.5 text-xs font-semibold text-gray-800 hover:bg-gray-50 flex items-center justify-between gap-2 transition"
+                  className="w-full text-left px-4 py-3 text-sm font-medium text-gray-800 hover:bg-gray-50 flex items-center justify-between gap-2 transition"
                 >
                   <span className="truncate">{item}</span>
-                  {selected && <Check size={13} className="text-emerald-600 shrink-0" />}
+                  {selected && <Check size={14} className="text-emerald-600 shrink-0" />}
                 </button>
               );
             })}
@@ -130,18 +130,18 @@ export default function SmartPresetInput({
                   e.preventDefault();
                   void handleSaveToServer();
                 }}
-                className="w-full text-left px-3.5 py-2.5 bg-gray-50 hover:bg-black hover:text-white text-xs font-bold text-black flex items-center gap-2 transition disabled:opacity-50"
+                className="w-full text-left px-4 py-3 bg-gray-50 hover:bg-black hover:text-white text-xs font-bold text-black flex items-center gap-2 transition disabled:opacity-50"
               >
                 {savingNew ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
-                <span>Simpan &ldquo;{trimmed}&rdquo; ke database preset server</span>
+                <span>Simpan &ldquo;{trimmed}&rdquo; ke database server</span>
               </button>
             )}
           </div>
         )}
       </div>
 
-      {/* Tombol pilihan cepat sehari-hari */}
-      <div className="flex flex-wrap gap-1.5">
+      {/* Pilihan cepat */}
+      <div className="flex flex-wrap gap-2 pt-0.5">
         {topChips.map((chip) => {
           const active = value.toLowerCase().includes(chip.toLowerCase());
           return (
@@ -149,10 +149,10 @@ export default function SmartPresetInput({
               key={chip}
               type="button"
               onClick={() => applyValue(chip)}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+              className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition ${
                 active
-                  ? 'bg-black text-white border-black'
-                  : 'bg-gray-50 text-gray-700 border-gray-200 hover:border-black hover:bg-white'
+                  ? 'bg-[#111113] text-white border-[#111113]'
+                  : 'bg-white text-gray-700 border-black/10 hover:border-black/40'
               }`}
             >
               {chip}

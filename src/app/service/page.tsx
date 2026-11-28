@@ -18,6 +18,7 @@ import { NAV_QUERY } from '@/lib/navQuery';
 import ServiceProductAutocomplete from '@/components/ServiceProductAutocomplete';
 import { UNCLAIMED_POLICY_VERSION, unclaimedPolicyShort, unclaimedPolicyText } from '@/lib/unclaimedPolicy';
 import { getProductServiceNotice, SERVICE_CENTER_ADDRESS } from '@/lib/bot/consultationEngine';
+import { DEFAULT_ACCESSORY_PRESETS, DEFAULT_ISSUE_PRESETS_BOSE } from '@/lib/servicePresets';
 
 const sanityClient = createClient({
   projectId: process.env.NEXT_PUBLIC_SANITY_PROJECT_ID || '',
@@ -494,63 +495,75 @@ export default function ServiceCenter() {
     const urlStore = searchParams.get('store') || '';
     const urlStoreName = searchParams.get('storeName') || '';
 
-    if (urlCheckin === 'counter') {
-      setActiveTab('NEW');
-      setSubmissionMode('direct_send');
-      setDeliveryMethod(urlStore ? 'dropoff_store' : 'dropoff_pik');
-      setCounterCheckIn({ active: true, storeId: urlStore, storeName: urlStoreName });
-    }
+    queueMicrotask(() => {
+      if (urlCheckin === 'counter') {
+        setActiveTab('NEW');
+        setSubmissionMode('direct_send');
+        setDeliveryMethod(urlStore ? 'dropoff_store' : 'dropoff_pik');
+        setCounterCheckIn({ active: true, storeId: urlStore, storeName: urlStoreName });
+      }
 
-    // Paksa buka tab TRACK
-    if (urlTab === 'TRACK') {
-      setActiveTab('TRACK');
-    }
-    
-    // Auto-isi PIN dan otomatis jalankan pelacakan
-    if (urlPin && urlPin.length === 6) {
-      setPinArray(urlPin.split(''));
-      setTrackingPin(urlPin);
-      
-      // Beri jeda sangat singkat agar UI pindah tab dulu, baru nembak database
-      setTimeout(() => {
-        handleTrackTicket(null, urlPin);
-      }, 500);
-    }
+      if (urlTab === 'TRACK') {
+        setActiveTab('TRACK');
+      }
+
+      if (urlPin && urlPin.length === 6) {
+        setPinArray(urlPin.split(''));
+        setTrackingPin(urlPin);
+        setTimeout(() => {
+          handleTrackTicket(null, urlPin);
+        }, 500);
+      }
+    });
   }, []);
 
   return (
-    <div className="min-h-screen bg-white flex flex-col font-sans">
-      <Header navData={navData} />
-      <SupportHero subtitle="Perbaikan resmi dengan suku cadang asli." />
+    <div className="min-h-screen bg-[#f5f5f7] flex flex-col font-sans">
+      {counterCheckIn.active ? (
+        <header className="bg-[#111113] text-white px-4 py-4 border-b border-white/10">
+          <div className="max-w-[640px] mx-auto flex items-center justify-between gap-3">
+            <div>
+              <p className="text-[10px] font-black uppercase tracking-[0.22em] text-white/60">Bose Service Center Indonesia</p>
+              <h1 className="text-base font-black tracking-tight mt-0.5">
+                Self Check-In Counter{counterCheckIn.storeName ? ` · ${counterCheckIn.storeName}` : ''}
+              </h1>
+            </div>
+            <span className="px-2.5 py-1 rounded-full bg-white/10 text-[11px] font-bold text-white/85 shrink-0">
+              Drop Unit
+            </span>
+          </div>
+        </header>
+      ) : (
+        <>
+          <Header navData={navData} />
+          <SupportHero subtitle="Perbaikan resmi dengan suku cadang asli." />
 
-      {/* Info Service Center (pola 서비스 센터 bose.co.kr) */}
-      <div className="kr-ui w-full max-w-[1440px] mx-auto px-[20px] md:px-[70px] pt-[28px] md:pt-[67px] text-[#181818]">
-        <SupportTabs active="/service" />
-        <section className="mt-[50px] md:mt-[80px] text-center">
-          <h2 className="text-[26px] md:text-[36px] leading-[1.3] font-bold">Service Center</h2>
-          <p className="mt-[20px] mx-auto max-w-[760px] text-[14px] md:text-[15px] leading-[1.9] text-[rgba(24,24,24,0.65)]">
-            Bose Indonesia melayani klaim garansi dan perbaikan produk Bose lewat jaringan servis resmi.
-            Ajukan servis secara online, lalu pantau perkembangan unit Anda kapan saja dengan nomor tiket.
-          </p>
-        </section>
-      </div>
+          {/* Info Service Center (pola 서비스 센터 bose.co.kr) */}
+          <div className="kr-ui w-full max-w-[1440px] mx-auto px-[20px] md:px-[70px] pt-[28px] md:pt-[67px] text-[#181818] bg-white">
+            <SupportTabs active="/service" />
+            <section className="mt-[50px] md:mt-[80px] pb-[32px] md:pb-[48px] text-center">
+              <h2 className="text-[26px] md:text-[36px] leading-[1.3] font-bold">Service Center</h2>
+              <p className="mt-[20px] mx-auto max-w-[760px] text-[14px] md:text-[15px] leading-[1.9] text-[rgba(24,24,24,0.65)]">
+                Bose Indonesia melayani klaim garansi dan perbaikan produk Bose lewat jaringan servis resmi.
+                Ajukan servis secara online, lalu pantau perkembangan unit Anda kapan saja dengan nomor tiket.
+              </p>
+            </section>
+          </div>
+        </>
+      )}
 
-      <main id="ajukan-servis" className="kr-ui flex-1 flex items-start justify-center py-[40px] md:py-[60px] px-[15px] scroll-mt-[120px] bg-[#f2f2f2] mt-[32px] md:mt-[48px]">
-        <div className="w-full max-w-[640px] bg-white">
+      <main id="ajukan-servis" className={`kr-ui flex-1 flex items-start justify-center px-[15px] scroll-mt-[120px] bg-[#f2f2f2] ${counterCheckIn.active ? 'py-[24px] md:py-[36px]' : 'py-[40px] md:py-[60px]'}`}>
+        <div className={`w-full max-w-[640px] bg-white ${counterCheckIn.active ? 'rounded-3xl border border-black/10 shadow-sm overflow-hidden' : ''}`}>
           <div className="p-[20px] md:p-[40px]">
-            {counterCheckIn.active && activeTab === 'NEW' && (
-              <div className="mb-6 bg-[#131317] text-white p-4 border border-black/15">
-                <p className="text-[11px] uppercase tracking-[0.16em] text-white/65 font-bold">
-                  Self Check-In Counter{counterCheckIn.storeName ? ` · ${counterCheckIn.storeName}` : ''}
-                </p>
-                <p className="text-sm font-bold mt-1">
-                  Silakan isi data Anda dan perangkat di bawah ini, lalu tunjukkan PIN / ID Tiket ke Resepsionis kami.
-                </p>
-              </div>
-            )}
             <div className="text-center mb-[24px] md:mb-[32px]">
-              <h2 className="text-[22px] md:text-[26px] font-normal">Ajukan servis</h2>
-              <p className="mt-2 text-[13px] md:text-[14px] text-[rgba(24,24,24,0.65)]">Isi data di bawah. Setelah dikirim, Anda mendapat nomor tiket dan PIN untuk memantau status unit.</p>
+              <h2 className="text-[22px] md:text-[26px] font-bold text-[#111113]">
+                {counterCheckIn.active ? 'Daftarkan Unit di Counter' : 'Ajukan servis'}
+              </h2>
+              <p className="mt-2 text-[13px] md:text-[14px] text-[rgba(24,24,24,0.65)]">
+                {counterCheckIn.active
+                  ? 'Isi data singkat di bawah, lalu tunjukkan ID Tiket & PIN Anda ke Resepsionis kami.'
+                  : 'Isi data di bawah. Setelah dikirim, Anda mendapat nomor tiket dan PIN untuk memantau status unit.'}
+              </p>
             </div>
 
             {batchTickets ? (
@@ -590,21 +603,23 @@ export default function ServiceCenter() {
               </div>
             ) : (
             <>
-            {user && (
+            {user && !counterCheckIn.active && (
             <button onClick={() => router.push('/account')} className="flex items-center gap-2 text-[12px] font-bold text-gray-500 hover:text-black transition-colors mb-6 w-max mx-auto md:mx-0">
               <ArrowLeft size={14} /> Kembali ke akun
             </button>
             )}
 
             {/* [+] FIX: Tombol Toggle Kiri-Kanan Lebar Penuh agar nyaman ditekan */}
-            <div className="flex border-b border-[#ddd] mb-[28px] w-full">
-              <button onClick={() => setActiveTab('NEW')} className={`flex-1 h-[48px] text-[15px] border-b-2 -mb-px transition-colors ${activeTab === 'NEW' ? 'font-bold text-[#181818] border-[#181818]' : 'text-[#757575] border-transparent hover:text-[#181818]'}`}>
-                Ajukan servis
-              </button>
-              <button onClick={() => setActiveTab('TRACK')} className={`flex-1 h-[48px] text-[15px] border-b-2 -mb-px transition-colors ${activeTab === 'TRACK' ? 'font-bold text-[#181818] border-[#181818]' : 'text-[#757575] border-transparent hover:text-[#181818]'}`}>
-                Lacak status
-              </button>
-            </div>
+            {!counterCheckIn.active && (
+              <div className="flex border-b border-[#ddd] mb-[28px] w-full">
+                <button onClick={() => setActiveTab('NEW')} className={`flex-1 h-[48px] text-[15px] border-b-2 -mb-px transition-colors ${activeTab === 'NEW' ? 'font-bold text-[#181818] border-[#181818]' : 'text-[#757575] border-transparent hover:text-[#181818]'}`}>
+                  Ajukan servis
+                </button>
+                <button onClick={() => setActiveTab('TRACK')} className={`flex-1 h-[48px] text-[15px] border-b-2 -mb-px transition-colors ${activeTab === 'TRACK' ? 'font-bold text-[#181818] border-[#181818]' : 'text-[#757575] border-transparent hover:text-[#181818]'}`}>
+                  Lacak status
+                </button>
+              </div>
+            )}
 
             {activeTab === 'NEW' ? (
               <form onSubmit={handleCreateTicket} className="space-y-6">
@@ -696,12 +711,26 @@ export default function ServiceCenter() {
                       <label className="text-[14px] font-bold text-[#181818] mb-2 block">Keluhan / kerusakan</label>
                       <textarea 
                         required 
-                        rows={4} 
+                        rows={3} 
                         value={formData.issue} 
                         onChange={e => setFormData({...formData, issue: e.target.value})} 
-                        placeholder="Deskripsikan kerusakan secara detail (cth: Baterai boros, noise sebelah kiri)..."
+                        placeholder="Pilih cepat di bawah atau ketik kerusakan (cth: Mati total, blink merah)..."
                         className="w-full border border-[#ccc] p-[14px] outline-none focus:border-[#181818] text-[15px] resize-none transition-all"
                       ></textarea>
+                      <div className="flex flex-wrap gap-1.5 mt-2">
+                        {DEFAULT_ISSUE_PRESETS_BOSE.slice(0, 8).map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setFormData({ ...formData, issue: preset })}
+                            className={`px-2.5 py-1 text-[11px] font-bold border transition ${
+                              formData.issue === preset ? 'bg-[#181818] text-white border-[#181818]' : 'bg-gray-50 text-gray-700 border-gray-200 hover:border-black'
+                            }`}
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                     <div>
                       <label className="text-[14px] font-bold text-[#181818] mb-2 block">Kelengkapan yang disertakan (opsional)</label>
@@ -709,9 +738,23 @@ export default function ServiceCenter() {
                         type="text"
                         value={formData.kelengkapan}
                         onChange={e => setFormData({...formData, kelengkapan: e.target.value})}
-                        placeholder="Cth: Charger, kabel USB-C, tanpa box"
+                        placeholder="Cth: Unit Only, Charger, kabel USB-C"
                         className="w-full border border-[#ccc] p-[14px] outline-none focus:border-[#181818] text-[15px] transition-all"
                       />
+                      <div className="flex flex-wrap gap-1.5 mt-2">
+                        {DEFAULT_ACCESSORY_PRESETS.slice(0, 6).map((acc) => (
+                          <button
+                            key={acc}
+                            type="button"
+                            onClick={() => setFormData({ ...formData, kelengkapan: acc })}
+                            className={`px-2.5 py-1 text-[11px] font-bold border transition ${
+                              formData.kelengkapan === acc ? 'bg-[#181818] text-white border-[#181818]' : 'bg-gray-50 text-gray-700 border-gray-200 hover:border-black'
+                            }`}
+                          >
+                            {acc}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                     <div>
                       <label className="text-[14px] font-bold text-[#181818] mb-2 block">Unit dibeli di mana?</label>
@@ -735,76 +778,80 @@ export default function ServiceCenter() {
                     </div>
 
                     {/* PILIH ALUR: KONSULTASI DULU VS LANGSUNG KIRIM */}
-                    <div>
-                      <label className="text-[14px] font-bold text-[#181818] mb-2 block">Alur layanan</label>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <button
-                          type="button"
-                          onClick={() => setSubmissionMode('consultation')}
-                          className={`p-3.5 text-left border transition-all ${submissionMode === 'consultation' ? 'bg-[#181818] text-white border-[#181818]' : 'bg-white text-[#181818] border-[#ccc] hover:border-[#181818]'}`}
-                        >
-                          <p className="text-[13px] font-bold">Konsultasi dulu</p>
-                          <p className={`text-[11px] mt-1 leading-snug ${submissionMode === 'consultation' ? 'text-white/75' : 'text-gray-500'}`}>
-                            Dijawab asisten &amp; tim SC sebelum kirim unit.
-                          </p>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSubmissionMode('direct_send')}
-                          className={`p-3.5 text-left border transition-all ${submissionMode === 'direct_send' ? 'bg-[#181818] text-white border-[#181818]' : 'bg-white text-[#181818] border-[#ccc] hover:border-[#181818]'}`}
-                        >
-                          <p className="text-[13px] font-bold">Langsung kirim / antar unit</p>
-                          <p className={`text-[11px] mt-1 leading-snug ${submissionMode === 'direct_send' ? 'text-white/75' : 'text-gray-500'}`}>
-                            Sudah siap kirim ke PIK / titip store (tanpa konsultasi).
-                          </p>
-                        </button>
-                      </div>
-                    </div>
-
-                    {submissionMode === 'direct_send' && (() => {
-                      const notice = getProductServiceNotice(formData.productName, 'Bose');
-                      return (
-                        <div className="bg-[#f8f8f8] border border-[#ddd] p-4 space-y-3.5">
-                          {notice && (
-                            <div className={`p-3 border text-[12px] leading-relaxed ${notice.tone === 'rose' ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-amber-50 border-amber-200 text-amber-900'}`}>
-                              <p className="font-bold">{notice.title}</p>
-                              <p className="mt-0.5">{notice.message}</p>
-                            </div>
-                          )}
-                          <div>
-                            <p className="text-[12px] font-bold text-[#181818] mb-2">Cara penyerahan unit</p>
-                            <div className="grid grid-cols-3 gap-1.5">
-                              {[
-                                { id: 'courier_pik' as const, label: 'Kurir ke PIK' },
-                                { id: 'dropoff_pik' as const, label: 'Antar ke PIK' },
-                                { id: 'dropoff_store' as const, label: 'Titip Store' },
-                              ].map(opt => (
-                                <button
-                                  key={opt.id}
-                                  type="button"
-                                  onClick={() => setDeliveryMethod(opt.id)}
-                                  className={`py-2 px-2 text-[11px] font-bold border transition ${deliveryMethod === opt.id ? 'bg-black text-white border-black' : 'bg-white text-gray-600 border-gray-300 hover:border-black'}`}
-                                >
-                                  {opt.label}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                          <div className="text-[11px] text-gray-600 leading-relaxed whitespace-pre-line bg-white border border-gray-200 p-3">
-                            <b className="text-[#181818] block mb-1">Alamat Service Center (tulis ID Tiket di luar paket):</b>
-                            {SERVICE_CENTER_ADDRESS}
-                          </div>
-                          <div>
-                            <label className="text-[12px] font-bold text-[#181818] block mb-1.5">Foto resi / bukti kirim (opsional)</label>
-                            <label className="flex items-center gap-2.5 bg-white border border-dashed border-gray-300 hover:border-black p-3 cursor-pointer text-[12px] text-gray-600 transition">
-                              <Upload size={15} className="shrink-0" />
-                              <span className="truncate">{shippingProofFile ? shippingProofFile.name : 'Pilih foto resi jika sudah dikirim (boleh menyusul)'}</span>
-                              <input type="file" accept="image/*,.pdf" className="hidden" onChange={e => setShippingProofFile(e.target.files?.[0] || null)} />
-                            </label>
+                    {!counterCheckIn.active && (
+                      <>
+                        <div>
+                          <label className="text-[14px] font-bold text-[#181818] mb-2 block">Alur layanan</label>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <button
+                              type="button"
+                              onClick={() => setSubmissionMode('consultation')}
+                              className={`p-3.5 text-left border transition-all ${submissionMode === 'consultation' ? 'bg-[#181818] text-white border-[#181818]' : 'bg-white text-[#181818] border-[#ccc] hover:border-[#181818]'}`}
+                            >
+                              <p className="text-[13px] font-bold">Konsultasi dulu</p>
+                              <p className={`text-[11px] mt-1 leading-snug ${submissionMode === 'consultation' ? 'text-white/75' : 'text-gray-500'}`}>
+                                Dijawab asisten &amp; tim SC sebelum kirim unit.
+                              </p>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSubmissionMode('direct_send')}
+                              className={`p-3.5 text-left border transition-all ${submissionMode === 'direct_send' ? 'bg-[#181818] text-white border-[#181818]' : 'bg-white text-[#181818] border-[#ccc] hover:border-[#181818]'}`}
+                            >
+                              <p className="text-[13px] font-bold">Langsung kirim / antar unit</p>
+                              <p className={`text-[11px] mt-1 leading-snug ${submissionMode === 'direct_send' ? 'text-white/75' : 'text-gray-500'}`}>
+                                Sudah siap kirim ke PIK / titip store (tanpa konsultasi).
+                              </p>
+                            </button>
                           </div>
                         </div>
-                      );
-                    })()}
+
+                        {submissionMode === 'direct_send' && (() => {
+                          const notice = getProductServiceNotice(formData.productName, 'Bose');
+                          return (
+                            <div className="bg-[#f8f8f8] border border-[#ddd] p-4 space-y-3.5">
+                              {notice && (
+                                <div className={`p-3 border text-[12px] leading-relaxed ${notice.tone === 'rose' ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-amber-50 border-amber-200 text-amber-900'}`}>
+                                  <p className="font-bold">{notice.title}</p>
+                                  <p className="mt-0.5">{notice.message}</p>
+                                </div>
+                              )}
+                              <div>
+                                <p className="text-[12px] font-bold text-[#181818] mb-2">Cara penyerahan unit</p>
+                                <div className="grid grid-cols-3 gap-1.5">
+                                  {[
+                                    { id: 'courier_pik' as const, label: 'Kurir ke PIK' },
+                                    { id: 'dropoff_pik' as const, label: 'Antar ke PIK' },
+                                    { id: 'dropoff_store' as const, label: 'Titip Store' },
+                                  ].map(opt => (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      onClick={() => setDeliveryMethod(opt.id)}
+                                      className={`py-2 px-2 text-[11px] font-bold border transition ${deliveryMethod === opt.id ? 'bg-black text-white border-black' : 'bg-white text-gray-600 border-gray-300 hover:border-black'}`}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                              <div className="text-[11px] text-gray-600 leading-relaxed whitespace-pre-line bg-white border border-gray-200 p-3">
+                                <b className="text-[#181818] block mb-1">Alamat Service Center (tulis ID Tiket di luar paket):</b>
+                                {SERVICE_CENTER_ADDRESS}
+                              </div>
+                              <div>
+                                <label className="text-[12px] font-bold text-[#181818] block mb-1.5">Foto resi / bukti kirim (opsional)</label>
+                                <label className="flex items-center gap-2.5 bg-white border border-dashed border-gray-300 hover:border-black p-3 cursor-pointer text-[12px] text-gray-600 transition">
+                                  <Upload size={15} className="shrink-0" />
+                                  <span className="truncate">{shippingProofFile ? shippingProofFile.name : 'Pilih foto resi jika sudah dikirim (boleh menyusul)'}</span>
+                                  <input type="file" accept="image/*,.pdf" className="hidden" onChange={e => setShippingProofFile(e.target.files?.[0] || null)} />
+                                </label>
+                              </div>
+                            </div>
+                          );
+                        })()}
+                      </>
+                    )}
                   </div>
                 )}
 
@@ -897,6 +944,7 @@ export default function ServiceCenter() {
         </div>
       </main>
 
+      {!counterCheckIn.active && (
       <div className="kr-ui w-full max-w-[1440px] mx-auto px-[20px] md:px-[70px] pt-[40px] md:pt-[64px] pb-[40px] text-[#181818]">
         <ol className="grid grid-cols-1 md:grid-cols-3 gap-[28px] md:gap-[40px] border-t border-[#181818] pt-[32px] md:pt-[44px]">
           {[
@@ -942,9 +990,9 @@ export default function ServiceCenter() {
           </div>
         )}
       </div>
+      )}
 
-
-      <Footer />
+      {!counterCheckIn.active && <Footer />}
     </div>
   );
 }
