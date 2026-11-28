@@ -36,6 +36,8 @@ export interface HandoverDocumentTicket {
   createdAt?: { toDate?: () => Date } | unknown;
   shippingCourier?: string;
   shippingResi?: string;
+  destinationStoreName?: string;
+  status?: string;
   paymentConfirmed?: boolean;
   paymentMethod?: string;
   totalCost?: number;
@@ -76,9 +78,11 @@ export default function ServiceHandoverDocument({
   const bill = Number(first.totalCost || first.repairCost || first.cancelFee || 0);
   const resiText = [first.shippingCourier, first.shippingResi].filter(Boolean).join(' · ');
 
+  const isStoreTransferOut = isOut && first.status === 'Shipped to Store';
   const meta: [string, string][] = [
     [isOut ? 'Tanggal Keluar / Released' : 'Tanggal / Date', dateOf(first, mode).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Jakarta' })],
     ['Cabang / Branch', storeName || 'Service Center Pusat'],
+    ...(isStoreTransferOut && first.destinationStoreName ? [['Tujuan Cabang / Store', String(first.destinationStoreName)] as [string, string]] : []),
     ...(officer ? [[isOut ? 'Petugas Penyerah / Released by' : 'Petugas / Officer', officer] as [string, string]] : []),
     ...(isOut && resiText ? [['Ekspedisi / Resi', resiText] as [string, string]] : []),
   ];
@@ -234,7 +238,10 @@ export default function ServiceHandoverDocument({
 
           <div className="mt-4 flex justify-between gap-10">
             <div className="w-[38%]">
-              <Signature label={isOut ? 'Diterima Oleh / Customer' : 'Pelanggan / Customer'} name={customerName} />
+              <Signature
+                label={isStoreTransferOut ? 'Penerima Cabang / Kurir' : isOut ? 'Diterima Oleh / Customer' : 'Pelanggan / Customer'}
+                name={isStoreTransferOut ? String(first.destinationStoreName || 'Staf Toko') : customerName}
+              />
             </div>
             <div className="w-[38%]">
               <Signature label={isOut ? 'Diserahkan Oleh / Released by' : 'Petugas Penerima / Received by'} name={officer} />

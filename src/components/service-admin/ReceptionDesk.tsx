@@ -230,7 +230,8 @@ export default function ReceptionDesk({
   } | null>(null);
   const [sendingFollowUpId, setSendingFollowUpId] = useState<string | null>(null);
   const [physicalChecked, setPhysicalChecked] = useState(false);
-  const [exitMethod, setExitMethod] = useState<'CUSTOMER' | 'SHIP_STORE' | 'SHIP_CUSTOMER' | 'READY'>('CUSTOMER');
+  const [exitMethod, setExitMethod] = useState<'CUSTOMER' | 'SHIP_STORE' | 'SHIP_CUSTOMER' | 'ARRIVED_STORE'>('CUSTOMER');
+  const [destinationStoreId, setDestinationStoreId] = useState('');
   const [handoverPaymentNote, setHandoverPaymentNote] = useState<'NONE' | 'CASH' | 'TRANSFER'>('NONE');
   const [courierInput, setCourierInput] = useState('');
   const [resiInput, setResiInput] = useState('');
@@ -878,8 +879,18 @@ export default function ReceptionDesk({
       setSelectedExitTicket(ticket);
       setPhysicalChecked(false);
       const { fromBranch } = resolveReadyTargetForTicket(ticket, stores);
+      const branchStores = stores.filter((s) => !s.isServiceCenter);
+      const preferredStore =
+        stores.find((s) => s.id === ticket.destinationStoreId && !s.isServiceCenter)?.id ||
+        stores.find((s) => s.id === ticket.location && !s.isServiceCenter)?.id ||
+        stores.find((s) => s.id === ticket.originStoreId && !s.isServiceCenter)?.id ||
+        branchStores[0]?.id ||
+        '';
+      setDestinationStoreId(preferredStore);
       setExitMethod(
-        fromBranch && ['Completed', 'Void', 'Ready to Ship'].includes(ticket.status)
+        ticket.status === 'Shipped to Store'
+          ? 'ARRIVED_STORE'
+          : fromBranch && ['Completed', 'Void', 'Ready to Ship'].includes(ticket.status)
           ? 'SHIP_STORE'
           : 'CUSTOMER'
       );
@@ -939,10 +950,11 @@ export default function ReceptionDesk({
           ? 'Closed'
           : exitMethod === 'SHIP_STORE'
           ? 'Shipped to Store'
-          : exitMethod === 'SHIP_CUSTOMER'
-          ? 'Shipped to Customer'
-          : 'Ready to Pickup';
+          : exitMethod === 'ARRIVED_STORE'
+          ? 'Arrived at Store'
+          : 'Shipped to Customer';
 
+      const destStoreObj = stores.find((s) => s.id === destinationStoreId);
       const patch: Record<string, unknown> = {
         status: nextStatus,
         exitVerifiedAt: serverTimestamp(),
@@ -968,16 +980,28 @@ export default function ReceptionDesk({
       }
       if (nextStatus === 'Shipped to Store') {
         patch.shippedToStoreAt = serverTimestamp();
+        if (destinationStoreId) {
+          patch.destinationStoreId = destinationStoreId;
+          patch.destinationStoreName = destStoreObj?.name || destinationStoreId;
+          patch.location = destinationStoreId;
+        }
         if (courierInput) patch.shippingCourier = courierInput.trim();
         if (resiInput) patch.shippingResi = resiInput.trim();
+      }
+      if (nextStatus === 'Arrived at Store') {
+        const arrivedStoreId = originStoreId || String(selectedExitTicket.location || '');
+        const arrivedStoreName = stores.find((s) => s.id === arrivedStoreId)?.name || arrivedStoreId;
+        patch.arrivedAtStoreAt = serverTimestamp();
+        patch.arrivedAtStoreBy = actorName;
+        if (arrivedStoreId) {
+          patch.location = arrivedStoreId;
+          patch.destinationStoreId = arrivedStoreId;
+          patch.destinationStoreName = arrivedStoreName;
+        }
       }
       if (nextStatus === 'Shipped to Customer') {
         if (courierInput) patch.shippingCourier = courierInput.trim();
         if (resiInput) patch.shippingResi = resiInput.trim();
-      }
-      if (nextStatus === 'Ready to Pickup') {
-        patch.readyAt = serverTimestamp();
-        patch.readyStatus = nextStatus;
       }
 
       await updateDoc(doc(db, 'tickets', selectedExitTicket.id), patch);
@@ -985,17 +1009,24 @@ export default function ReceptionDesk({
         nextStatus === 'Closed' && handoverPaymentNote !== 'NONE'
           ? ` (Pembayaran ${handoverPaymentNote} dicatat di meja)`
           : '';
+      const destText =
+        nextStatus === 'Shipped to Store' && destinationStoreId
+          ? ` → Tujuan: ${destStoreObj?.name || destinationStoreId}`
+          : '';
       await addDoc(collection(db, `tickets/${selectedExitTicket.id}/logs`), {
-        text: `Verifikasi Keluar Barang disahkan oleh ${actorName} → ${nextStatus}${resiInput ? ` (Resi: ${resiInput.trim()})` : ''}${payText}.`,
+        text: `Verifikasi Keluar Barang disahkan oleh ${actorName} → ${nextStatus}${destText}${resiInput ? ` (Resi: ${resiInput.trim()})` : ''}${payText}.`,
         createdAt: serverTimestamp(),
       });
 
-      toast.success(`Barang keluar disahkan (${nextStatus})!`, { id: toastId });
+      toast.success(`Status unit diperbarui (${nextStatus})!`, { id: toastId });
       setExitResult({
         ticket: {
           ...selectedExitTicket,
           status: nextStatus,
           exitVerifiedName: actorName,
+          ...(nextStatus === 'Shipped to Store' && destinationStoreId
+            ? { destinationStoreId, destinationStoreName: destStoreObj?.name || destinationStoreId }
+            : {}),
           ...(nextStatus === 'Closed' && (handoverPaymentNote === 'CASH' || handoverPaymentNote === 'TRANSFER')
             ? { paymentConfirmed: true, paymentStatus: 'PAID', paymentMethod: handoverPaymentNote }
             : {}),
@@ -2081,10 +2112,13 @@ export default function ReceptionDesk({
                   <div className="space-y-4">
                     <div>
                       <p className="text-xs font-bold text-gray-700 mb-2">Tujuan Barang Keluar</p>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         {[
                           { id: 'CUSTOMER' as const, label: 'Serahkan ke Tamu (Closed)' },
-                          { id: 'SHIP_STORE' as const, label: 'Kirim ke Cabang' },
+                          ...(selectedExitTicket.status === 'Shipped to Store'
+                            ? [{ id: 'ARRIVED_STORE' as const, label: 'Tiba di Toko · Siap Diambil Tamu' }]
+                            : []),
+                          { id: 'SHIP_STORE' as const, label: 'Kirim / Drop ke Toko Cabang' },
                           { id: 'SHIP_CUSTOMER' as const, label: 'Kirim Kurir ke Tamu' },
                         ].map((opt) => (
                           <button
@@ -2146,21 +2180,41 @@ export default function ReceptionDesk({
                       })()}
 
                     {(exitMethod === 'SHIP_STORE' || exitMethod === 'SHIP_CUSTOMER') && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <input
-                          type="text"
-                          value={courierInput}
-                          onChange={(e) => setCourierInput(e.target.value)}
-                          placeholder="Nama Kurir / Ekspedisi (opsional)"
-                          className="h-11 px-3.5 rounded-2xl border border-black/12 text-sm font-medium outline-none focus:border-black"
-                        />
-                        <input
-                          type="text"
-                          value={resiInput}
-                          onChange={(e) => setResiInput(e.target.value)}
-                          placeholder="Nomor Resi (opsional)"
-                          className="h-11 px-3.5 rounded-2xl border border-black/12 text-sm font-mono font-bold outline-none focus:border-black"
-                        />
+                      <div className="space-y-3">
+                        {exitMethod === 'SHIP_STORE' && (
+                          <div>
+                            <label className="text-xs font-bold text-gray-700 mb-1.5 block">Toko Cabang Tujuan</label>
+                            <select
+                              value={destinationStoreId}
+                              onChange={(e) => setDestinationStoreId(e.target.value)}
+                              className="w-full h-11 px-3.5 rounded-2xl border border-black/12 bg-white text-sm font-semibold outline-none focus:border-black"
+                            >
+                              {stores
+                                .filter((s) => !s.isServiceCenter)
+                                .map((s) => (
+                                  <option key={s.id} value={s.id}>
+                                    {s.name || s.id}
+                                  </option>
+                                ))}
+                            </select>
+                          </div>
+                        )}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <input
+                            type="text"
+                            value={courierInput}
+                            onChange={(e) => setCourierInput(e.target.value)}
+                            placeholder="Nama Kurir / Ekspedisi (opsional)"
+                            className="h-11 px-3.5 rounded-2xl border border-black/12 text-sm font-medium outline-none focus:border-black"
+                          />
+                          <input
+                            type="text"
+                            value={resiInput}
+                            onChange={(e) => setResiInput(e.target.value)}
+                            placeholder="Nomor Resi / Keterangan (opsional)"
+                            className="h-11 px-3.5 rounded-2xl border border-black/12 text-sm font-mono font-bold outline-none focus:border-black"
+                          />
+                        </div>
                       </div>
                     )}
 
