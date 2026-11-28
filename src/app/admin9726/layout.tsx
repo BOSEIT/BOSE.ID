@@ -342,10 +342,11 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     ? PERSONA_LABEL[persona]
     : `${PERSONA_LABEL[persona]} · ${storeName.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}`;
   const isService = pathname.startsWith('/admin9726/service');
+  const isReception = pathname.startsWith('/admin9726/resepsionis');
   const isPos = pathname.startsWith('/admin9726/pos');
   const isDocument = pathname.startsWith('/admin9726/po/');
   const isHome = pathname === '/admin9726';
-  const showBottomNav = !isService && !isPos && !isDocument;
+  const showBottomNav = !isService && !isReception && !isPos && !isDocument;
 
   return (
     <AdminNavContext.Provider value={{ groups, userName, subtitle: roleLabel, replacementOn }}>
@@ -573,7 +574,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       })()}
 
       {/* ── MAIN CONTENT ── */}
-      <main className={`flex-1 min-w-0 ${isService || isHome || isDocument || pathname.startsWith('/admin9726/ganti-unit') ? '' : isPos ? 'admin-fit' : 'p-3 sm:p-4 lg:p-6'} ${showBottomNav ? 'max-md:pb-[calc(76px+env(safe-area-inset-bottom))]' : ''}`}>
+      <main className={`flex-1 min-w-0 ${isService || isReception || isHome || isDocument || pathname.startsWith('/admin9726/ganti-unit') ? '' : isPos ? 'admin-fit' : 'p-3 sm:p-4 lg:p-6'} ${showBottomNav ? 'max-md:pb-[calc(76px+env(safe-area-inset-bottom))]' : ''}`}>
         {children}
       </main>
 

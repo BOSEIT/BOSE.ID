@@ -89,7 +89,7 @@ export default function ReceptionistStandalonePage() {
   }
 
   return (
-    <div className="h-[calc(100dvh-56px)] flex flex-col overflow-hidden bg-[#F5F5F7]">
+    <div className="min-h-[calc(100dvh-56px)] md:h-[calc(100dvh-56px)] flex flex-col md:overflow-hidden bg-[#F6F6F8]">
       <ReceptionDesk
         agent={agent}
         tickets={tickets}

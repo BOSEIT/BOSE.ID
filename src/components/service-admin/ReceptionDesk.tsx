@@ -11,7 +11,7 @@ import {
 import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage';
 import {
   AlertTriangle, ArrowLeft, ArrowRight, BellRing, CheckCircle2, ClipboardCheck, Copy,
-  ExternalLink, FileText, Loader2, Package, PackageCheck, Phone, Printer,
+  ExternalLink, FileText, Home, Loader2, Package, PackageCheck, Phone, Printer,
   QrCode, Search, ShieldCheck, Smartphone, Truck, Upload, UserCheck, X,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -1067,9 +1067,9 @@ export default function ReceptionDesk({
   const storeDisplayName = currentStoreObj?.name || agent?.storeId || 'Service Center';
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-[#F6F6F8] overflow-hidden">
+    <div className="flex-1 min-h-0 flex flex-col bg-[#F6F6F8]">
       {/* HEADER TUNGGAL TENANG & RINGAN */}
-      <header className="shrink-0 h-14 bg-white/90 backdrop-blur-md border-b border-black/6 px-4 sm:px-6 flex items-center justify-between gap-3">
+      <header className="shrink-0 h-14 bg-white/95 backdrop-blur-md border-b border-black/6 px-4 sm:px-6 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           {mode === 'home' ? (
             <div className="flex items-center gap-3 min-w-0">
@@ -1105,7 +1105,7 @@ export default function ReceptionDesk({
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="hidden md:flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={onOpenScanner}
@@ -1119,7 +1119,7 @@ export default function ReceptionDesk({
       </header>
 
       {/* AREA KONTEN LEGA */}
-      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6 sm:py-10 custom-scrollbar">
+      <div className="flex-1 md:overflow-y-auto px-4 sm:px-6 pt-5 pb-28 md:py-10 custom-scrollbar">
         {/* ══ BERANDA CONCIERGE (LEGA, PERSONAL, 1 TUGAS JELAS) ══ */}
         {mode === 'home' && (
           <div className="max-w-3xl mx-auto space-y-7 sm:space-y-9">
@@ -2575,6 +2575,83 @@ export default function ReceptionDesk({
         stores={stores}
         agent={agent}
       />
+
+      {/* BOTTOM NAVBAR KHUSUS RESEPSIONIS DI TAMPILAN HP */}
+      <nav
+        aria-label="Navigasi Meja Resepsionis"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-black/10 px-2 pb-[calc(6px+env(safe-area-inset-bottom))] pt-1.5 grid grid-cols-5 gap-1"
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setSelectedExitTicket(null);
+            setExitResult(null);
+            setMode('home');
+          }}
+          className={`flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-bold transition ${
+            mode === 'home' ? 'text-[#111113]' : 'text-gray-400 hover:text-gray-700'
+          }`}
+        >
+          <Home size={18} strokeWidth={mode === 'home' ? 2.4 : 1.8} />
+          <span className="mt-0.5">Beranda</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            resetIntakeForm();
+            setMode('intake');
+          }}
+          className={`flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-bold transition ${
+            mode === 'intake' ? 'text-[#111113]' : 'text-gray-400 hover:text-gray-700'
+          }`}
+        >
+          <ClipboardCheck size={18} strokeWidth={mode === 'intake' ? 2.4 : 1.8} />
+          <span className="mt-0.5">Terima</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setDispatchQuery('');
+            setExitResult(null);
+            setSelectedExitTicket(null);
+            setDeepSearchResults(null);
+            setMode('dispatch');
+          }}
+          className={`relative flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-bold transition ${
+            mode === 'dispatch' ? 'text-[#111113]' : 'text-gray-400 hover:text-gray-700'
+          }`}
+        >
+          <ShieldCheck size={18} strokeWidth={mode === 'dispatch' ? 2.4 : 1.8} />
+          {readyToExitList.length > 0 && (
+            <span className="absolute top-0.5 right-3 min-w-[16px] h-4 px-1 rounded-full bg-emerald-600 text-white text-[9px] font-black flex items-center justify-center">
+              {readyToExitList.length > 99 ? '99+' : readyToExitList.length}
+            </span>
+          )}
+          <span className="mt-0.5">Keluar</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setQrModalOpen(true)}
+          className={`flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-bold transition ${
+            qrModalOpen ? 'text-[#111113]' : 'text-gray-400 hover:text-gray-700'
+          }`}
+        >
+          <QrCode size={18} strokeWidth={qrModalOpen ? 2.4 : 1.8} />
+          <span className="mt-0.5">QR Tamu</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenScanner}
+          className="flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-bold text-gray-500 hover:text-[#111113] transition"
+        >
+          <Smartphone size={18} strokeWidth={2} />
+          <span className="mt-0.5">Scan</span>
+        </button>
+      </nav>
     </div>
   );
 }
