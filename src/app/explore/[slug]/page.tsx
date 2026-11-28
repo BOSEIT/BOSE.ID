@@ -5,15 +5,18 @@ import { notFound } from 'next/navigation';
 import { NAV_QUERY } from '@/lib/navQuery';
 import { getSanityClient, publishedSanityClient } from '@/lib/sanityServer';
 
-// Paksa selalu fetch data terbaru dari Sanity, jangan pakai static cache
-export const revalidate = 0;
+export const revalidate = 300;
 
 // [+] FUNGSI DEWA: Kasih tau Next.js semua URL explore biar di-build statis (Loading 0 Detik!)
 export async function generateStaticParams() {
-  const purposes = await publishedSanityClient.fetch(`*[_type == "purpose" && defined(slug.current)]{ "slug": slug.current }`);
-  return purposes.map((purpose: any) => ({
-    slug: purpose.slug,
-  }));
+  try {
+    const purposes = await publishedSanityClient.fetch(`*[_type == "purpose" && defined(slug.current)]{ "slug": slug.current }`);
+    return purposes.map((purpose: { slug: string }) => ({
+      slug: purpose.slug,
+    }));
+  } catch {
+    return [];
+  }
 }
 
 // Ingat: Next.js 15 mewajibkan params berupa Promise yang di-await

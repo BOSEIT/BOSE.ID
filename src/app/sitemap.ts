@@ -13,11 +13,11 @@ const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://bose-indonesia.ver
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const products = await sanityClient.fetch<{ slug: string; _updatedAt: string }[]>(`
     *[_type == "product"] { "slug": slug.current, _updatedAt }
-  `);
+  `).catch(() => []);
 
   const categories = await sanityClient.fetch<{ slug: string }[]>(`
     *[_type == "category"] { "slug": slug.current }
-  `);
+  `).catch(() => []);
 
   const staticPages: MetadataRoute.Sitemap = [
     { url: BASE_URL, lastModified: new Date(), changeFrequency: 'daily', priority: 1 },

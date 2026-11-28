@@ -7,7 +7,7 @@ import SearchControls from '@/components/search/SearchControls';
 import { getSanityClient } from '@/lib/sanityServer';
 
 export const metadata: Metadata = { title: 'Cari | Bose Indonesia', robots: { index: false } };
-export const revalidate = 0;
+export const revalidate = 300;
 
 const rp = (n: number) => `Rp ${Math.round(n).toLocaleString('id-ID')}`;
 

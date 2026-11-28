@@ -3,7 +3,7 @@ import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { getSanityClient } from '@/lib/sanityServer';
 
-export const revalidate = 0;
+export const revalidate = 300;
 
 export default async function ShopPage({ searchParams }: { searchParams: Promise<{ category?: string, q?: string, filter?: string, preview?: string }> }) {
 

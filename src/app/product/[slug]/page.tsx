@@ -5,14 +5,18 @@ import ProductDetail from '../../../components/ProductDetail';
 import { notFound } from 'next/navigation';
 import { getSanityClient, publishedSanityClient } from '@/lib/sanityServer';
 
-export const revalidate = 0;
+export const revalidate = 300;
 
 // [+] FUNGSI DEWA: Kasih tau Next.js semua URL produk biar di-build statis (Loading 0 Detik!)
 export async function generateStaticParams() {
-  const products = await publishedSanityClient.fetch(`*[_type == "product" && defined(slug.current)]{ "slug": slug.current }`);
-  return products.map((product: any) => ({
-    slug: product.slug,
-  }));
+  try {
+    const products = await publishedSanityClient.fetch(`*[_type == "product" && defined(slug.current)]{ "slug": slug.current }`);
+    return products.map((product: { slug: string }) => ({
+      slug: product.slug,
+    }));
+  } catch {
+    return [];
+  }
 }
 
 // 1. FUNGSI BARU: Generate SEO Meta Tags Dinamis

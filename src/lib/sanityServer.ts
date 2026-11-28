@@ -14,7 +14,7 @@ export const publishedSanityClient = createClient({
   projectId,
   dataset,
   apiVersion: '2024-01-01',
-  useCdn: false,
+  useCdn: true,
   perspective: 'published',
 });
 

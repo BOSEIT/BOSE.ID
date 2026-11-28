@@ -16,7 +16,7 @@ import BundleSection from '@/components/BundleSection';
 import { sanityImageUrl, getSanityImageUrl } from '@/lib/sanityImage';
 import { getSanityClient } from '@/lib/sanityServer';
 
-export const revalidate = 0;
+export const revalidate = 300;
 
 /*
  * Homepage — urutan & ukuran mengikuti bose.co.kr (diukur dari DOM-nya):
