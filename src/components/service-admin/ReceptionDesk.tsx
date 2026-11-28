@@ -1068,72 +1068,68 @@ export default function ReceptionDesk({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-[#F6F6F8]">
-      {/* HEADER TUNGGAL TENANG & RINGAN */}
-      <header className="shrink-0 h-14 bg-white/95 backdrop-blur-md border-b border-black/6 px-4 sm:px-6 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          {mode === 'home' ? (
-            <div className="flex items-center gap-3 min-w-0">
-              <Image
-                src="/bose-logo.png"
-                alt="Bose"
-                width={72}
-                height={14}
-                className="object-contain brightness-0 shrink-0"
-              />
-              <span className="text-xs text-gray-400 truncate">· {storeDisplayName}</span>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                if (mode === 'dispatch' && (selectedExitTicket || exitResult)) {
-                  setSelectedExitTicket(null);
-                  setExitResult(null);
-                  return;
-                }
-                setMode('home');
-              }}
-              className="h-9 px-3 -ml-1.5 rounded-xl hover:bg-black/5 text-xs sm:text-sm font-bold text-[#111113] inline-flex items-center gap-1.5 transition"
-            >
-              <ArrowLeft size={16} />
-              <span>
-                {mode === 'dispatch' && (selectedExitTicket || exitResult)
-                  ? 'Daftar Unit Keluar'
-                  : 'Beranda Meja'}
-              </span>
-            </button>
-          )}
-        </div>
+      {/* SUB-BAR KONTEKSTUAL (HANYA SAAT DI DALAM TUGAS AGAR HEADER ATAS TIDAK DOUBLE BOSE) */}
+      {mode !== 'home' && (
+        <div className="shrink-0 h-12 bg-white/95 backdrop-blur-md border-b border-black/6 px-4 sm:px-6 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              if (mode === 'dispatch' && (selectedExitTicket || exitResult)) {
+                setSelectedExitTicket(null);
+                setExitResult(null);
+                return;
+              }
+              setMode('home');
+            }}
+            className="h-8 px-2.5 -ml-1.5 rounded-xl hover:bg-black/5 text-xs sm:text-sm font-bold text-[#111113] inline-flex items-center gap-1.5 transition"
+          >
+            <ArrowLeft size={16} />
+            <span>
+              {mode === 'dispatch' && (selectedExitTicket || exitResult)
+                ? 'Daftar Unit Keluar'
+                : 'Beranda Meja'}
+            </span>
+          </button>
 
-        <div className="hidden md:flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={onOpenScanner}
-            className="h-9 px-3.5 rounded-xl bg-[#111113] hover:bg-black text-white text-xs font-bold inline-flex items-center gap-1.5 transition active:scale-95"
+            className="hidden md:inline-flex h-8 px-3 rounded-xl bg-[#111113] hover:bg-black text-white text-xs font-bold items-center gap-1.5 transition active:scale-95"
             title="Scan stiker QR tiket pada unit"
           >
-            <Smartphone size={15} />
+            <Smartphone size={14} />
             <span>Scan Unit</span>
           </button>
         </div>
-      </header>
+      )}
 
       {/* AREA KONTEN LEGA */}
-      <div className="flex-1 md:overflow-y-auto px-4 sm:px-6 pt-5 pb-28 md:py-10 custom-scrollbar">
+      <div className="flex-1 md:overflow-y-auto px-4 sm:px-6 pt-6 pb-28 md:py-10 custom-scrollbar">
         {/* ══ BERANDA CONCIERGE (LEGA, PERSONAL, 1 TUGAS JELAS) ══ */}
         {mode === 'home' && (
-          <div className="max-w-3xl mx-auto space-y-7 sm:space-y-9">
-            {/* Sapaan Personal */}
-            <div className="space-y-1.5 pt-1">
-              <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-gray-400">
-                Meja Resepsionis · {storeDisplayName}
-              </p>
-              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111113]">
-                {getTimeGreeting()}, {firstName}.
-              </h1>
-              <p className="text-sm sm:text-[15px] text-gray-500">
-                Apa yang ingin dibantu untuk tamu di meja saat ini?
-              </p>
+          <div className="max-w-3xl mx-auto space-y-6 sm:space-y-8">
+            {/* Sapaan Personal + Aksi Scan Desktop */}
+            <div className="flex items-start justify-between gap-4 pt-1">
+              <div className="space-y-1.5 min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-gray-400 truncate">
+                  Meja Resepsionis · {storeDisplayName}
+                </p>
+                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111113]">
+                  {getTimeGreeting()}, {firstName}.
+                </h1>
+                <p className="text-sm sm:text-[15px] text-gray-500">
+                  Apa yang ingin dibantu untuk tamu di meja saat ini?
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenScanner}
+                className="hidden md:inline-flex h-10 px-4 rounded-2xl bg-[#111113] hover:bg-black text-white text-xs font-bold items-center gap-2 shrink-0 transition active:scale-95"
+                title="Scan stiker QR tiket pada unit"
+              >
+                <Smartphone size={15} />
+                <span>Scan Unit</span>
+              </button>
             </div>
 
             {/* 1 Kolom Pencarian Bersih */}
