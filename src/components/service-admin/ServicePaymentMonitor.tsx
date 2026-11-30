@@ -6,7 +6,6 @@ import { collection, getDocs, query } from 'firebase/firestore';
 import { getAllTickets } from '@/lib/firestoreSaver';
 import {
   AlertCircle,
-  Ban,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -110,8 +109,7 @@ interface ServicePaymentMonitorProps {
 type PaymentBucket =
   | 'PAID_PENDING_HANDOVER'
   | 'UNPAID_READY'
-  | 'UNPAID_IN_PROGRESS'
-  | 'SETTLED_HANDED_OVER';
+  | 'UNPAID_IN_PROGRESS';
 
 interface ClassifiedTicket {
   ticket: PaymentMonitorTicket;
@@ -120,10 +118,8 @@ interface ClassifiedTicket {
   recordedPaid: number;
   effectivePaid: number;
   outstanding: number;
-  isHandedOver: boolean;
   isPaidRecord: boolean;
   isPartialPaid: boolean;
-  isLegacyClosedAssumption: boolean;
   isDokuSandbox: boolean;
   methodLabel: string;
   sortMs: number;
@@ -178,13 +174,19 @@ function formatDateShort(val: unknown): string {
 }
 
 function classifyTicket(t: PaymentMonitorTicket): ClassifiedTicket | null {
-  if (t.mergedIntoTicketId || t.ticketType === 'INTERNAL_STOCK_REPAIR') {
+  const status = String(t.status || '');
+  // Monitor Pembayaran khusus untuk tiket AKTIF (yang arsip/selesai serah terima dilihat di Arsip & Laporan).
+  if (
+    t.mergedIntoTicketId ||
+    t.ticketType === 'INTERNAL_STOCK_REPAIR' ||
+    !status ||
+    status === 'Closed' ||
+    status === 'Cancelled'
+  ) {
     return null;
   }
 
-  const status = String(t.status || '');
   const cancelled = isCancelledTicket(t);
-  const isHandedOver = status === 'Closed' || status === 'Cancelled';
   const totalBill = cancelled
     ? Math.max(0, Number(t.cancelFee) || 0)
     : Math.max(0, billedRepairAmount(t));
@@ -192,7 +194,7 @@ function classifyTicket(t: PaymentMonitorTicket): ClassifiedTicket | null {
   const paidByFlag = !!(t.paymentConfirmed || t.cancelFeePaid || t.paymentStatus === 'PAID');
   const rawPaidAmt = Number(t.paymentConfirmedAmount) || 0;
   const recordedPaid = paidByFlag
-    ? Math.max(rawPaidAmt, totalBill > 0 && (t.cancelFeePaid || status === 'Closed') ? totalBill : rawPaidAmt)
+    ? Math.max(rawPaidAmt, totalBill > 0 && t.cancelFeePaid ? totalBill : rawPaidAmt)
     : t.paymentStatus === 'PARTIAL'
     ? Math.max(0, rawPaidAmt)
     : 0;
@@ -202,7 +204,6 @@ function classifyTicket(t: PaymentMonitorTicket): ClassifiedTicket | null {
     totalBill > 0 &&
     (paidByFlag ||
       recordedPaid > 0 ||
-      isHandedOver ||
       status === 'Cancelled - Pending Payment' ||
       (!PRE_BILLING_STATUSES.has(status) && !UNBILLED_COST_STATUSES.has(String(t.costStatus || ''))));
 
@@ -211,22 +212,14 @@ function classifyTicket(t: PaymentMonitorTicket): ClassifiedTicket | null {
   }
 
   const isPartialPaid =
-    totalBill > 0 && recordedPaid > 0 && recordedPaid < totalBill && !isHandedOver;
+    totalBill > 0 && recordedPaid > 0 && recordedPaid < totalBill;
   const isPaidRecord =
     (paidByFlag && !isPartialPaid) || (totalBill > 0 && recordedPaid >= totalBill);
-  const isLegacyClosedAssumption = status === 'Closed' && !isPaidRecord && totalBill > 0;
-  const effectivePaid = isPaidRecord
-    ? Math.max(recordedPaid, totalBill)
-    : isLegacyClosedAssumption
-    ? totalBill
-    : recordedPaid;
-  const outstanding =
-    isPaidRecord || isHandedOver ? 0 : Math.max(0, totalBill - recordedPaid);
+  const effectivePaid = isPaidRecord ? Math.max(recordedPaid, totalBill) : recordedPaid;
+  const outstanding = isPaidRecord ? 0 : Math.max(0, totalBill - recordedPaid);
 
   let bucket: PaymentBucket;
-  if (isHandedOver) {
-    bucket = 'SETTLED_HANDED_OVER';
-  } else if (isPaidRecord) {
+  if (isPaidRecord) {
     bucket = 'PAID_PENDING_HANDOVER';
   } else if (READY_FOR_PAYMENT_STATUSES.has(status)) {
     bucket = 'UNPAID_READY';
@@ -236,7 +229,7 @@ function classifyTicket(t: PaymentMonitorTicket): ClassifiedTicket | null {
 
   const methodLabel =
     String(t.paymentMethod || t.dokuPayment?.channelLabel || '').trim() ||
-    (isLegacyClosedAssumption ? 'Sudah Serah Terima (Arsip)' : t.paymentPreference === 'PAY_AT_PICKUP' ? 'Bayar di Toko' : '-');
+    (t.paymentPreference === 'PAY_AT_PICKUP' ? 'Bayar di Toko' : '-');
 
   return {
     ticket: t,
@@ -245,10 +238,8 @@ function classifyTicket(t: PaymentMonitorTicket): ClassifiedTicket | null {
     recordedPaid,
     effectivePaid,
     outstanding,
-    isHandedOver,
     isPaidRecord,
     isPartialPaid,
-    isLegacyClosedAssumption,
     isDokuSandbox: t.dokuPayment?.env === 'sandbox',
     methodLabel,
     sortMs: timestampMs(t.updatedAt) || timestampMs(t.createdAt),
@@ -266,7 +257,7 @@ export default function ServicePaymentMonitor({
   const [isLoading, setIsLoading] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [activeBucket, setActiveBucket] = useState<'ALL' | PaymentBucket>('UNPAID_READY');
-  const [methodFilter, setMethodFilter] = useState<'ALL' | 'DOKU' | 'MANUAL' | 'LEGACY'>('ALL');
+  const [methodFilter, setMethodFilter] = useState<'ALL' | 'DOKU' | 'MANUAL'>('ALL');
   const [selectedMonth, setSelectedMonth] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
@@ -342,10 +333,8 @@ export default function ServicePaymentMonitor({
       PAID_PENDING_HANDOVER: { count: 0, bill: 0, paid: 0, outstanding: 0 },
       UNPAID_READY: { count: 0, bill: 0, paid: 0, outstanding: 0 },
       UNPAID_IN_PROGRESS: { count: 0, bill: 0, paid: 0, outstanding: 0 },
-      SETTLED_HANDED_OVER: { count: 0, bill: 0, paid: 0, outstanding: 0 },
     };
     let dokuPaidTotal = 0;
-    let legacyClosedCount = 0;
     for (const item of classifiedAll) {
       const g = groups[item.bucket];
       g.count += 1;
@@ -355,17 +344,13 @@ export default function ServicePaymentMonitor({
       if ((item.isPaidRecord || item.isPartialPaid) && item.methodLabel.toUpperCase().includes('DOKU')) {
         dokuPaidTotal += item.recordedPaid;
       }
-      if (item.isLegacyClosedAssumption) {
-        legacyClosedCount += 1;
-      }
     }
     const totalCollected =
       groups.PAID_PENDING_HANDOVER.paid +
-      groups.SETTLED_HANDED_OVER.paid +
       groups.UNPAID_READY.paid +
       groups.UNPAID_IN_PROGRESS.paid;
     const totalOutstanding = groups.UNPAID_READY.outstanding + groups.UNPAID_IN_PROGRESS.outstanding;
-    return { groups, totalCollected, totalOutstanding, dokuPaidTotal, legacyClosedCount };
+    return { groups, totalCollected, totalOutstanding, dokuPaidTotal };
   }, [classifiedAll]);
 
   const filteredList = useMemo(() => {
@@ -375,11 +360,10 @@ export default function ServicePaymentMonitor({
       if (methodFilter === 'DOKU' && !item.methodLabel.toUpperCase().includes('DOKU')) return false;
       if (
         methodFilter === 'MANUAL' &&
-        (item.methodLabel.toUpperCase().includes('DOKU') || item.isLegacyClosedAssumption || !item.isPaidRecord)
+        (item.methodLabel.toUpperCase().includes('DOKU') || !item.isPaidRecord)
       ) {
         return false;
       }
-      if (methodFilter === 'LEGACY' && !item.isLegacyClosedAssumption) return false;
       if (!q) return true;
       const t = item.ticket;
       return (
@@ -481,14 +465,8 @@ export default function ServicePaymentMonitor({
       tone: 'text-amber-700',
     },
     {
-      id: 'SETTLED_HANDED_OVER',
-      label: 'Sudah Serah Terima / Lunas (Arsip)',
-      count: stats.groups.SETTLED_HANDED_OVER.count,
-      tone: 'text-slate-700',
-    },
-    {
       id: 'ALL',
-      label: 'Semua Tagihan',
+      label: 'Semua Tiket Aktif',
       count: classifiedAll.length,
       tone: 'text-black',
     },
@@ -505,9 +483,9 @@ export default function ServicePaymentMonitor({
             </div>
           )}
           <div className="min-w-0">
-            <h2 className="text-base md:text-lg font-black text-gray-900">Monitor Pembayaran &amp; Serah Terima</h2>
+            <h2 className="text-base md:text-lg font-black text-gray-900">Monitor Pembayaran &amp; Serah Terima (Tiket Aktif)</h2>
             <p className="text-xs text-gray-500 mt-0.5">
-              Pantau tiket yang belum dibayar, yang sudah lunas DOKU tapi belum serah terima, serta arsip yang sudah serah terima
+              Pantau tiket aktif yang belum dibayar dan yang sudah lunas DOKU/transfer tapi belum diserahterimakan
               {lastUpdated ? ` · Diperbarui ${lastUpdated.toLocaleTimeString('id-ID')}` : ''}.
             </p>
           </div>
@@ -538,8 +516,8 @@ export default function ServicePaymentMonitor({
         </div>
       </div>
 
-      {/* KPI Ringkas */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      {/* KPI Ringkas (Tiket Aktif Only) */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <button
           type="button"
           onClick={() => { setActiveBucket('PAID_PENDING_HANDOVER'); setCurrentPage(1); }}
@@ -596,25 +574,6 @@ export default function ServicePaymentMonitor({
             <b className="text-amber-700">{stats.groups.UNPAID_IN_PROGRESS.count} unit</b> sudah ACC, sedang dikerjakan
           </p>
         </button>
-
-        <button
-          type="button"
-          onClick={() => { setActiveBucket('SETTLED_HANDED_OVER'); setCurrentPage(1); }}
-          className={`text-left bg-white p-4 rounded-2xl border transition shadow-2xs ${
-            activeBucket === 'SETTLED_HANDED_OVER' ? 'border-black ring-1 ring-black/15' : 'border-gray-200/80 hover:border-gray-400'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2 mb-1.5">
-            <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Sudah Serah Terima (Arsip)</span>
-            <CheckCircle2 size={16} className="text-gray-700 shrink-0" />
-          </div>
-          <p className="text-lg sm:text-xl font-black text-gray-900">
-            Rp {stats.groups.SETTLED_HANDED_OVER.paid.toLocaleString('id-ID')}
-          </p>
-          <p className="text-xs text-gray-500 mt-1">
-            <b className="text-gray-800">{stats.groups.SETTLED_HANDED_OVER.count} tiket</b> selesai ({stats.legacyClosedCount} arsip lama dianggap lunas)
-          </p>
-        </button>
       </div>
 
       {/* Filter Bar & Tabs */}
@@ -661,7 +620,6 @@ export default function ServicePaymentMonitor({
               { id: 'ALL', label: 'Semua Metode' },
               { id: 'DOKU', label: 'DOKU' },
               { id: 'MANUAL', label: 'Kasir Manual' },
-              { id: 'LEGACY', label: 'Arsip Serah Terima' },
             ].map(opt => (
               <button
                 key={opt.id}
@@ -704,9 +662,9 @@ export default function ServicePaymentMonitor({
                   const t = item.ticket;
                   const canManage = !isReadOnly;
                   const canGenerateDoku =
-                    dokuEnabled && canManage && !item.isHandedOver && item.outstanding > 0;
+                    dokuEnabled && canManage && item.outstanding > 0;
                   const canCheckDoku =
-                    dokuEnabled && canManage && !item.isHandedOver && t.dokuPayment?.status === 'PENDING';
+                    dokuEnabled && canManage && t.dokuPayment?.status === 'PENDING';
 
                   return (
                     <tr key={t.id} className="hover:bg-slate-50/80 transition-colors">
@@ -770,18 +728,6 @@ export default function ServicePaymentMonitor({
                               <CheckCircle2 size={11} /> Sudah Bayar · Belum Serah
                             </span>
                             <p className="text-[11px] text-gray-600 font-medium mt-1">{item.methodLabel}</p>
-                          </div>
-                        ) : item.bucket === 'SETTLED_HANDED_OVER' ? (
-                          <div>
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-bold">
-                              {t.status === 'Cancelled' ? <Ban size={11} /> : <CheckCircle2 size={11} />}
-                              {item.isLegacyClosedAssumption
-                                ? 'Sudah Serah Terima (Lunas)'
-                                : t.status === 'Cancelled'
-                                ? 'Cancelled (Selesai)'
-                                : 'Lunas & Serah Terima'}
-                            </span>
-                            <p className="text-[11px] text-gray-500 mt-1">{item.methodLabel}</p>
                           </div>
                         ) : item.isPartialPaid ? (
                           <div>
