@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
-import { FieldValue } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { dbAdmin, verifyAdminRequest } from '@/lib/firebaseAdmin';
 import { callAiJson, extractJsonObject, hasAiProviderConfigured } from '@/lib/bot/aiProvider';
 import { analyzeTicketSlaForAi } from '@/lib/serviceSlaAnalysis';
-import { auditTicketsForAreaManager, type ManagerDivision } from '@/lib/areaManagerAudit';
+import { auditTicketsForAreaManager, WORKSHOP_LOAD_MODES, type ManagerDivision, type WorkshopLoadMode } from '@/lib/areaManagerAudit';
 import { buildHandoffSignal } from '@/lib/ticketHandoff';
+import { canManageAllTechArea } from '@/lib/serviceRoles';
 import {
   redactPiiText,
   resolveAreaManagerEscalation,
@@ -235,17 +236,20 @@ async function handleBoardAuditSummary(body: Record<string, unknown>) {
   }
 
   const systemPrompt = `
-PERAN: Kamu adalah ${division === 'TECH' ? 'Manager Teknisi' : 'Manager After Sales'} Bose Professional Service Center.
-TUGAS: Audit daftar bottleneck berikut lalu keluarkan pertanyaan kritis untuk tim agar tiket yang mandek segera bergerak. Jangan basa-basi, fokus ke kenapa belum diproses dan siapa yang harus ditanya.
+PERAN: Kamu adalah asisten manajer operasional senior di Bose & Breville Service Center.
+KONTEKS KAPASITAS NYATA: Bengkel menangani ~400 tiket/bulan dengan total 3 teknisi Bose + 2 teknisi Breville. Jangan pernah menganggap semua tiket antrean normal sebagai kesalahan — fokus ONLY pada konsen yang benar-benar mendesak (chat/minta staf nyangkut, diagnosa/unit selesai mengendap di After Sales, garansi/prioritas kesalip, atau unit yang mandek melebihi batas beban).
+TUGAS: Berikan arahan eksekutif yang realistis, singkat, dan langsung menunjuk tiket mana yang paling perlu disentuh dulu.
 `.trim();
 
+  const capacityBlock = body.capacityContext ? `KAPASITAS REAL TIM:\n${JSON.stringify(body.capacityContext)}` : '';
   const userPrompt = [
-    `PERTANYAAN MANAGER: "${focusQuestion || 'Kenapa antrean/tiket ini tertahan dan siapa yang harus ditegur/ditanya sekarang?'}"`,
-    `RINGKASAN JUMLAH:\n${JSON.stringify(summaryCounts)}`,
-    `TOP TIKET BERMASALAH (MAKS 12):\n${JSON.stringify(topItems)}`,
+    `PERTANYAAN MANAGER: "${focusQuestion || 'Dengan kapasitas 3 teknisi Bose & 2 Breville, mana 3-5 konsen paling penting yang wajib dibereskan duluan?'}"`,
+    capacityBlock,
+    `RINGKASAN KONSEN:\n${JSON.stringify(summaryCounts)}`,
+    `TOP KONSEN TERATAS (MAKS 12):\n${JSON.stringify(topItems)}`,
     'Balas HANYA JSON valid:',
-    '{"headline":"1 kalimat kesimpulan utama","topBottlenecks":["poin masalah 1","poin masalah 2","poin masalah 3"],"questionsForTeam":[{"ticketId":"ID","target":"Nama PIC/Tim","question":"pertanyaan kritis spesifik"}],"immediatePlan":["tindakan 1","tindakan 2"]}',
-  ].join('\n\n');
+    '{"headline":"1 kalimat kesimpulan realistis & padat","topBottlenecks":["konsen utama 1","konsen utama 2","konsen utama 3"],"questionsForTeam":[{"ticketId":"ID","target":"PIC/Tim","question":"pertanyaan/tindakan konkret"}],"immediatePlan":["prioritas kerja 1","prioritas kerja 2"]}',
+  ].filter(Boolean).join('\n\n');
 
   const parsed = await callAiJson<BoardAuditAiResult>(
     systemPrompt,
@@ -370,6 +374,103 @@ export async function POST(request: Request) {
     const resolved = await resolveAreaManagerEscalation(ticketId, actor);
     if (!resolved) return NextResponse.json({ error: 'Tiket tidak ditemukan.' }, { status: 404 });
     return NextResponse.json({ ok: true, ticketId });
+  }
+
+  if (action === 'snooze_concern') {
+    const ticketId = String(body.ticketId || '').trim();
+    const days = Math.min(Math.max(Number(body.days) || 0, 0), 30);
+    const reason = String(body.reason || '').trim().slice(0, 140);
+    if (!ticketId) return NextResponse.json({ error: 'ticketId wajib diisi.' }, { status: 400 });
+    const staffDoc = await dbAdmin.collection('users').doc(staff.uid).get().catch(() => null);
+    const staffData = staffDoc?.data() as { permissions?: Record<string, boolean>; fullName?: string; firstName?: string; email?: string } | undefined;
+    if (staffData?.permissions?.frontliner) {
+      return NextResponse.json({ error: 'Akun Frontliner tidak dapat menunda konsen.' }, { status: 403 });
+    }
+    const actor = staffData?.fullName || staffData?.firstName || staffData?.email || 'Manager';
+    const ref = dbAdmin.collection('tickets').doc(ticketId);
+    const snap = await ref.get();
+    if (!snap.exists) return NextResponse.json({ error: 'Tiket tidak ditemukan.' }, { status: 404 });
+
+    const untilMs = days > 0 ? Date.now() + days * 24 * 60 * 60 * 1000 : 0;
+    await ref.update({
+      areaManagerSnoozedUntil: days > 0 ? Timestamp.fromMillis(untilMs) : null,
+      areaManagerSnoozeReason: days > 0 ? (reason || `Ditunda ${days} hari — antrean/proses wajar`) : null,
+      areaManagerSnoozedBy: days > 0 ? actor : null,
+    });
+    await ref.collection('logs').add({
+      text: days > 0
+        ? `Area Manager (${actor}) menunda konsen ${days} hari${reason ? `: ${reason}` : ''}.`
+        : `Area Manager (${actor}) mengaktifkan kembali pantauan konsen tiket ini.`,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    return NextResponse.json({ ok: true, ticketId, days, untilMs });
+  }
+
+  if (action === 'set_load_mode') {
+    const mode = String(body.mode || 'busy') as WorkshopLoadMode;
+    if (!(mode in WORKSHOP_LOAD_MODES)) {
+      return NextResponse.json({ error: 'Mode beban tidak valid.' }, { status: 400 });
+    }
+    const staffDoc = await dbAdmin.collection('users').doc(staff.uid).get().catch(() => null);
+    const staffData = staffDoc?.data() as { role?: string; permissions?: Record<string, boolean>; fullName?: string; email?: string } | undefined;
+    if (!canManageAllTechArea({ role: staffData?.role || staff.role, permissions: staffData?.permissions })) {
+      return NextResponse.json({ error: 'Hanya Admin / Supervisor Area Manager yang dapat mengubah mode beban.' }, { status: 403 });
+    }
+    await dbAdmin.collection('settings').doc('area_manager').set(
+      {
+        loadMode: mode,
+        updatedBy: staffData?.fullName || staffData?.email || 'Admin',
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+    return NextResponse.json({ ok: true, loadMode: mode });
+  }
+
+  if (action === 'assign_tech') {
+    const ticketId = String(body.ticketId || '').trim();
+    const targetEmail = String(body.agentEmail || '').trim();
+    const targetName = String(body.agentName || '').trim();
+    if (!ticketId || !targetEmail) {
+      return NextResponse.json({ error: 'ticketId dan agentEmail wajib diisi.' }, { status: 400 });
+    }
+    const staffDoc = await dbAdmin.collection('users').doc(staff.uid).get().catch(() => null);
+    const staffData = staffDoc?.data() as { role?: string; permissions?: Record<string, boolean>; fullName?: string; email?: string } | undefined;
+    if (!canManageAllTechArea({ role: staffData?.role || staff.role, permissions: staffData?.permissions })) {
+      return NextResponse.json({ error: 'Hanya Admin / Supervisor yang dapat membagi tiket teknisi.' }, { status: 403 });
+    }
+    const ref = dbAdmin.collection('tickets').doc(ticketId);
+    const snap = await ref.get();
+    if (!snap.exists) return NextResponse.json({ error: 'Tiket tidak ditemukan.' }, { status: 404 });
+    const data = snap.data() || {};
+    const actor = staffData?.fullName || staffData?.email || 'Manager';
+    const nextStatus = data.status === 'In Queue' ? 'On Check' : String(data.status || 'On Check');
+    const techLabel = targetName || targetEmail.split('@')[0];
+
+    await ref.update({
+      agentEmail: targetEmail,
+      agentName: techLabel,
+      status: nextStatus,
+      ...(data.status === 'In Queue'
+        ? {
+            firstQueuedAt: data.firstQueuedAt || data.techQueuedAt || data.deviceArrivedAt || data.inQueueAt || FieldValue.serverTimestamp(),
+            assignedAt: FieldValue.serverTimestamp(),
+          }
+        : {}),
+      ...buildHandoffSignal({
+        target: 'TECH',
+        byRole: 'ADMIN',
+        byName: actor,
+        note: `Ditugaskan ke ${techLabel} lewat Area Manager`,
+        timestampValue: FieldValue.serverTimestamp(),
+      }),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    await ref.collection('logs').add({
+      text: `Area Manager (${actor}) menugaskan tiket ke teknisi ${techLabel}.`,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    return NextResponse.json({ ok: true, ticketId, agentEmail: targetEmail, agentName: techLabel, status: nextStatus });
   }
 
   return NextResponse.json({ error: 'Action tidak dikenali.' }, { status: 400 });

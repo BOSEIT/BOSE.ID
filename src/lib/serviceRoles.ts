@@ -45,3 +45,15 @@ export const canOverrideTechOwnership = (agent: ServiceAgentLike): boolean => {
   const email = String(agent?.email || '').trim().toLowerCase();
   return TECH_SUPERVISOR_EMAILS.has(email);
 };
+
+// Hak melihat & mengawasi Area Manager untuk SEMUA teknisi:
+// berlaku untuk SUPERADMIN, After Sales non-frontliner, pengawas Performa Tim,
+// atau user yang secara eksplisit ditunjuk lewat izin `techAreaManager` / supervisor IT.
+// Jika false (teknisi biasa), Area Manager hanya menampilkan tiket miliknya + antrean belum diambil beserta konteksnya.
+export const canManageAllTechArea = (agent: ServiceAgentLike): boolean => {
+  if (!agent || isFrontlinerAgent(agent)) return false;
+  if (agent.role === 'SUPERADMIN') return true;
+  if (agent.role === 'AFTER_SALES') return true;
+  if (agent.permissions?.teamPerformance || agent.permissions?.techAreaManager) return true;
+  return canOverrideTechOwnership(agent);
+};

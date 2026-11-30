@@ -72,6 +72,7 @@ const norm = (s: string) =>
     .replace(/\bhilamg\b|\bmissing\b|\blost\b/g, 'hilang')
     .replace(/\b(ditoped|tokped)\b/g, 'tokopedia')
     .replace(/\b(benrrin|benerin|serpis|servis|servs|repairs?)\b/g, 'service')
+    .replace(/\b(ambli|diambil|di ambil)\b/g, 'ambil')
     .replace(/\b(udah|udh|sdh)\b/g, 'sudah')
     .replace(/\b(gmna|gmn|gimna)\b/g, 'gimana')
     .replace(/\b(dmana|dmna)\b/g, 'dimana')
@@ -519,8 +520,9 @@ export function buildConsultationFollowUpReply(
     return buildLiveStatusText(ctx, product, name, en);
   }
 
-  // Konfirmasi sudah dikirim / mau kirim unit / resi
+  // Konfirmasi sudah dikirim / mau kirim unit / resi (hanya di tahap pra-fisik sebelum unit selesai)
   if (
+    !isPostWorkshopPhase &&
     hasAny(t, [
       /\b(sudah|telah|barusan|baru saja)\s*(saya\s*)?(di)?kirim(kan)?\b/,
       /\bmau kirim\b/,

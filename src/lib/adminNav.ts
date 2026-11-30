@@ -34,6 +34,7 @@ export function getServiceAccess(agent: AdminAgent) {
   const canAccessTechWorkspace = p ? !!p.techwork : isTechnician;
   // Murni izin manual (Users & Staff); SUPERADMIN selalu punya.
   const canAccessTeamPerformance = role === 'SUPERADMIN' || !!p?.teamPerformance;
+  const canAccessTechAreaManager = role === 'SUPERADMIN' || !!p?.techAreaManager;
   const canAccessRequestApprovals = role === 'SUPERADMIN' || !!p?.requestApprovals;
   const canAccessSparepartApproval = role === 'SUPERADMIN' || !!p?.sparepartApproval;
   // Frontliner: mode lihat saja; Receptionist / Admin Cabang: meja resepsionis & toko sederhana.
@@ -46,7 +47,7 @@ export function getServiceAccess(agent: AdminAgent) {
   const canAccessReports = isAfterSales || isRetailAdmin || canAccessTeamPerformance || warehouseAccess;
   return {
     isTechnician, isAfterSales, isRetailAdmin, canAccessSpareparts, canAccessTechWorkspace, canAccessTeamPerformance,
-    canAccessRequestApprovals, canAccessSparepartApproval, canAccessFrontliner, canAccessReception, useDedicatedReception,
+    canAccessTechAreaManager, canAccessRequestApprovals, canAccessSparepartApproval, canAccessFrontliner, canAccessReception, useDedicatedReception,
     frontDesk, techAccess, warehouseAccess, canAccessReports,
   };
 }
@@ -62,7 +63,7 @@ export function getServiceTabs(agent: AdminAgent): ServiceTab[] {
     { id: 'dashboard', label: 'Dashboard', group: 'Operasional', show: a.isAfterSales || a.canAccessReports, primary: true },
     { id: 'kanban', label: a.canAccessFrontliner ? 'Ticket Manager (Lihat)' : 'Ticket Manager', group: 'Operasional', show: a.isAfterSales && !a.useDedicatedReception, primary: true },
     { id: 'admin_chat', label: 'Chat Room', group: 'Operasional', show: a.isAfterSales && !a.canAccessFrontliner && !a.useDedicatedReception, primary: true },
-    { id: 'area_manager', label: 'Area Manager', group: 'Operasional', show: (a.isAfterSales && !a.canAccessFrontliner) || a.canAccessTeamPerformance || a.techAccess, primary: (a.isAfterSales && !a.canAccessFrontliner) || a.canAccessTeamPerformance },
+    { id: 'area_manager', label: 'Area Manager', group: 'Operasional', show: (a.isAfterSales && !a.canAccessFrontliner) || a.canAccessTeamPerformance || a.canAccessTechAreaManager || a.techAccess, primary: (a.isAfterSales && !a.canAccessFrontliner) || a.canAccessTeamPerformance || a.canAccessTechAreaManager },
     { id: 'tech_kanban', label: 'Workspace', group: 'Teknisi', show: a.techAccess, primary: true },
     // Gabungkan Arsip Master + Arsip Saya dalam 1 menu saat punya akses After Sales (sub-filter ada di dalam halaman)
     { id: 'master_archive', label: 'Arsip', group: 'Operasional', show: a.isAfterSales },
