@@ -128,10 +128,14 @@ export async function buildLiveAppDataForAi(params: {
   const tokens = tokenizeForSearch(combinedQuery);
   const qLower = combinedQuery.toLowerCase();
 
-  // 1. Seluruh daftar store resmi (ringkas supaya AI bisa bantu pertanyaan lokasi terdekat seperti "dari Pancoran")
-  const storesCompact = catalog.stores
-    .map((s) => `${s.name}${s.floor ? ` (${s.floor})` : ''}: ${s.address}`)
-    .join('\n');
+  // 1. Daftar store resmi: hanya muat lengkap saat pertanyaan menyinggung lokasi/toko/cabang/drop/pick
+  // supaya tidak memenuhi token & tidak memancing AI membahas alamat ketika tidak relevan.
+  const locationRelevant = /\b(alamat|lokasi|dimana|di mana|kemana|ke mana|toko|store|cabang|mall|terdekat|drop|titip|ambil|kirim|pickup|pik|gi|pim|ps|moi|puri|serpong|bintaro|bandung|medan|surabaya|bali|senayan|pondok indah|grand indonesia|kemang|where|address|location|branch)\b/i.test(qLower);
+  const storesCompact = locationRelevant
+    ? catalog.stores
+        .map((s) => `${s.name}${s.floor ? ` (${s.floor})` : ''}: ${s.address}`)
+        .join('\n')
+    : '';
 
   // 2. Produk Sanity yang relevan (+ produk promo bila ditanya promo/trade-in/rekomendasi)
   const scoredProducts = catalog.products

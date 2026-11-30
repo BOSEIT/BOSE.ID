@@ -1,7 +1,7 @@
 /**
- * Shared provider wrapper untuk panggilan LLM ringan (Groq primary + Gemini Flash fallback).
- * Dipakai oleh serviceAiAgent & area-manager API agar konfigurasi key, timeout,
- * dan fallback model terpusat di satu tempat.
+ * Shared provider wrapper untuk panggilan LLM (Groq 120B / Qwen3 / OSS-20B + Gemini Flash fallback).
+ * Mengaktifkan JSON mode & reasoning_effort: 'low' agar model penalaran tidak kehabisan
+ * budget token sebelum menghasilkan JSON utuh (mencegah fallback ke regex statis).
  */
 
 export function getGroqKey(): string {
@@ -9,7 +9,7 @@ export function getGroqKey(): string {
 }
 
 export function getGeminiKey(): string {
-  return String(process.env.GEMINI_API_KEY || process.env.GOOGLE_AI_API_KEY || '').trim();
+  return String(process.env.GEMINI_API_KEY || process.env.GOOGLE_AI_API_KEY || process.env.gemini || '').trim();
 }
 
 export function hasAiProviderConfigured(): boolean {
@@ -35,6 +35,7 @@ export interface AiJsonCallOptions {
   maxTokens?: number;
   temperature?: number;
   timeoutMs?: number;
+  jsonMode?: boolean;
 }
 
 async function callGroqRaw(
@@ -49,23 +50,55 @@ async function callGroqRaw(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs);
   try {
-    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    const isReasoning = model.startsWith('openai/gpt-oss') || model.startsWith('qwen/');
+    const payload: Record<string, unknown> = {
+      model,
+      temperature: opts.temperature,
+      max_tokens: opts.maxTokens,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+    };
+    if (opts.jsonMode) {
+      payload.response_format = { type: 'json_object' };
+    }
+    if (model.startsWith('openai/gpt-oss')) {
+      payload.reasoning_effort = 'low';
+    } else if (isReasoning && model.startsWith('qwen/')) {
+      // qwen3 mendukung reasoning_effort di Groq bila tersedia; bila ditolak API akan retry di blok !res.ok
+      payload.reasoning_effort = 'none';
+    }
+
+    let res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`,
       },
-      body: JSON.stringify({
+      body: JSON.stringify(payload),
+    });
+
+    // Jika parameter opsional (response_format / reasoning_effort) tidak didukung salah satu model, ulangi dengan payload standar
+    if (res.status === 400) {
+      const retryPayload = {
         model,
         temperature: opts.temperature,
         max_tokens: opts.maxTokens,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
-      }),
-    });
+        messages: payload.messages,
+      };
+      res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify(retryPayload),
+      });
+    }
+
     if (!res.ok) return null;
     const data = await res.json();
     const content = data?.choices?.[0]?.message?.content;
@@ -96,7 +129,11 @@ async function callGeminiRaw(
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: { temperature: opts.temperature, maxOutputTokens: opts.maxTokens },
+        generationConfig: {
+          temperature: opts.temperature,
+          maxOutputTokens: opts.maxTokens,
+          ...(opts.jsonMode ? { responseMimeType: 'application/json' } : {}),
+        },
       }),
     });
     if (!res.ok) return null;
@@ -119,12 +156,14 @@ export async function callAiJson<T>(
   if (!hasAiProviderConfigured()) return null;
 
   const opts: Required<AiJsonCallOptions> = {
-    maxTokens: options.maxTokens ?? 480,
-    temperature: options.temperature ?? 0.2,
-    timeoutMs: options.timeoutMs ?? 9000,
+    maxTokens: options.maxTokens ?? 900,
+    temperature: options.temperature ?? 0.25,
+    timeoutMs: options.timeoutMs ?? 12000,
+    jsonMode: options.jsonMode ?? true,
   };
 
-  for (const model of ['qwen/qwen3.8-27b', 'openai/gpt-oss-20b']) {
+  // Prioritaskan gpt-oss-120b (pemahaman konteks paling tajam) lalu qwen3.8-27b & gpt-oss-20b
+  for (const model of ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b']) {
     const raw = await callGroqRaw(systemPrompt, userPrompt, model, opts);
     if (raw) {
       const parsed = parseFn(raw);
