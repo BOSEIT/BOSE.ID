@@ -2,18 +2,25 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import {
-  AlertCircle, ArrowRight, Bot, CheckCircle2, ChevronRight, Clock,
-  Headset, Loader2, MoreHorizontal, PauseCircle, RotateCcw, Search,
-  Send, Sparkles, UserCheck, Wrench, X
+  AlertCircle, ArrowRight, Bot, CheckCircle2, ChevronLeft, ChevronRight,
+  Clock, Headset, Loader2, MapPin, MoreHorizontal, PauseCircle, RotateCcw,
+  Search, Send, Sparkles, UserCheck, Wrench, X,
 } from 'lucide-react';
+import {
+  Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis,
+} from 'recharts';
 import toast from 'react-hot-toast';
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
 import { auth, db } from '@/lib/firebase';
 import {
   auditConcernsForAreaManager,
+  MANAGER_CATEGORIES,
   WORKSHOP_LOAD_MODES,
+  type ActiveManagerTicketRow,
+  type AgingBucket,
   type AreaManagerIssue,
   type ManagerDivision,
+  type StageKey,
   type WorkshopLoadMode,
 } from '@/lib/areaManagerAudit';
 import type {
@@ -42,6 +49,16 @@ interface StaffTechOption {
   name: string;
 }
 
+type WorkTableTab = 'CONCERNS' | 'ALL' | 'PUSHED' | 'SNOOZED';
+type WorkSortKey = 'priority' | 'stage_desc' | 'age_desc' | 'newest';
+
+const AGING_LABELS: Record<AgingBucket, { short: string; full: string; color: string }> = {
+  d0_3: { short: '0–3h', full: '0–3 hr kerja', color: '#171717' },
+  d4_7: { short: '4–7h', full: '4–7 hr kerja', color: '#737373' },
+  d8_14: { short: '8–14h', full: '8–14 hr kerja', color: '#D97706' },
+  d15plus: { short: '>14h', full: '>14 hr kerja', color: '#E11D48' },
+};
+
 const QUICK_TICKET_QUESTIONS = [
   'Kenapa macet & langkah tercepatnya apa?',
   'Susun teguran singkat untuk PIC',
@@ -50,7 +67,7 @@ const QUICK_TICKET_QUESTIONS = [
 const QUICK_EXECUTIVE_QUESTIONS: Record<ManagerDivision, string[]> = {
   AFTER_SALES: [
     'Mana 5 prioritas utama hari ini?',
-    'Chat customer mana yang paling rawan?',
+    'Cabang & chat customer mana yang paling rawan?',
   ],
   TECH: [
     'Mana unit antrean yang wajib ditarik duluan?',
@@ -67,6 +84,47 @@ function formatShortDate(ms: number): string {
   }).format(new Date(ms));
 }
 
+function buildPageNumbers(current: number, total: number): Array<number | 'ellipsis'> {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const pages: Array<number | 'ellipsis'> = [1];
+  const left = Math.max(2, current - 1);
+  const right = Math.min(total - 1, current + 1);
+  if (left > 2) pages.push('ellipsis');
+  for (let p = left; p <= right; p++) pages.push(p);
+  if (right < total - 1) pages.push('ellipsis');
+  pages.push(total);
+  return pages;
+}
+
+function rowToIssue(row: ActiveManagerTicketRow, division: ManagerDivision): AreaManagerIssue {
+  const existing = division === 'TECH' ? row.techConcern : row.asConcern;
+  if (existing) return existing;
+  return {
+    key: `${division}:LIVE:${row.ticketId}`,
+    ticketId: row.ticketId,
+    division,
+    category: division === 'TECH' ? 'TECH_BENCH_STALLED' : 'AS_CHAT_ACTION',
+    categoryLabel: row.stageLabel,
+    severity: 'attention',
+    severityScore: row.stageBusinessDays * 8 + row.idleDays * 2,
+    stageBusinessDays: row.stageBusinessDays,
+    maxExpectedBusinessDays: null,
+    idleDays: row.idleDays,
+    ageDays: row.ageDays,
+    picName: row.picName,
+    picEmail: row.picEmail,
+    storeLabel: row.storeLabel,
+    headline: `Status ${row.ticket.status || '-'} (${row.stageBusinessDays} hr kerja di tahap ini)`,
+    contextNote: `Dipegang ${row.picName} · ${row.storeLabel} · Umur total ${row.ageDays} hr`,
+    question: `Cek status ${row.ticket.status || '-'} (${row.stageBusinessDays} hr kerja) di ${row.storeLabel}`,
+    nextStep: 'Tinjau progres atau kirim arahan ke PIC.',
+    suggestedPushNote: `[Manager] Mohon update progres #${row.ticketId} (${row.ticket.productName || 'unit'}).`,
+    isSnoozed: row.isSnoozed,
+    snoozedUntilMs: row.snoozedUntilMs,
+    ticket: row.ticket,
+  };
+}
+
 export default function AreaManagerView({
   agent,
   tickets,
@@ -77,7 +135,8 @@ export default function AreaManagerView({
   defaultDivision = 'AFTER_SALES',
 }: AreaManagerViewProps) {
   const canSeeAllTech = canManageAllTechArea(agent);
-  const canSeeAfterSales = agent?.role === 'SUPERADMIN' || (agent?.role === 'AFTER_SALES' && !isFrontlinerAgent(agent));
+  const canSeeAfterSales =
+    agent?.role === 'SUPERADMIN' || (agent?.role === 'AFTER_SALES' && !isFrontlinerAgent(agent));
   const readOnly = isFrontlinerAgent(agent);
 
   const initialDiv: ManagerDivision = canSeeAfterSales ? defaultDivision : 'TECH';
@@ -118,7 +177,7 @@ export default function AreaManagerView({
         const list: StaffTechOption[] = [];
         snap.docs.forEach(d => {
           const u = d.data();
-          const email = String(u.email || '').trim();
+          const email = String(u.email || '').trim().toLowerCase();
           const isTech = u.role === 'TECH' || u.permissions?.techwork;
           if (email && isTech && u.isApproved !== false) {
             list.push({ email, name: String(u.fullName || u.firstName || email.split('@')[0]) });
@@ -133,18 +192,26 @@ export default function AreaManagerView({
 
   const stores = storesProp && storesProp.length > 0 ? storesProp : fetchedStores;
 
-  const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
-  const [techFilterEmail, setTechFilterEmail] = useState<string>('ALL');
-  const [showSnoozed, setShowSnoozed] = useState(false);
-  const [showAllRows, setShowAllRows] = useState(false);
+  // Filter, tab, sort, & pagination state
+  const [tableTab, setTableTab] = useState<WorkTableTab>('CONCERNS');
+  const [sortBy, setSortBy] = useState<WorkSortKey>('priority');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<10 | 25 | 50>(10);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Menu aksi per baris (menghindari deretan 5 tombol bertumpuk di setiap baris)
+  const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
+  const [stageFilter, setStageFilter] = useState<StageKey | 'ALL'>('ALL');
+  const [agingFilter, setAgingFilter] = useState<AgingBucket | 'ALL'>('ALL');
+  const [storeFilter, setStoreFilter] = useState<string>('ALL');
+  const [techFilterEmail, setTechFilterEmail] = useState<string>('ALL');
+  const [showAllStores, setShowAllStores] = useState(false);
+
+  // Row menus
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
   const [assignPickerKey, setAssignPickerKey] = useState<string | null>(null);
   const [busyTicketId, setBusyTicketId] = useState<string | null>(null);
 
-  // Slide-over AI Manager (hanya terbuka saat manager meminta — tidak memakan layar utama)
+  // Slide-over AI Manager Drawer
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
   const [selectedIssue, setSelectedIssue] = useState<AreaManagerIssue | null>(null);
   const [customQuestion, setCustomQuestion] = useState('');
@@ -192,46 +259,156 @@ export default function AreaManagerView({
     [scopedTickets, stores, loadMode, canSeeAllTech, agent?.email]
   );
 
-  const activeList = division === 'TECH'
-    ? (showSnoozed ? audit.snoozedTechIssues : audit.techIssues)
-    : (showSnoozed ? audit.snoozedAfterSalesIssues : audit.afterSalesIssues);
   const activeSummary = division === 'TECH' ? audit.techSummary : audit.afterSalesSummary;
+  const divisionActiveIssues = division === 'TECH' ? audit.techIssues : audit.afterSalesIssues;
 
-  const filteredIssues = useMemo(() => {
+  // Map ticketId -> concern in selected division
+  const concernByTicketId = useMemo(() => {
+    const map = new Map<string, AreaManagerIssue>();
+    for (const row of audit.activeRows) {
+      const c = division === 'TECH' ? row.techConcern : row.asConcern;
+      if (c) map.set(row.ticketId, c);
+    }
+    return map;
+  }, [audit.activeRows, division]);
+
+  // Technician roster sorted by LOWEST active workload first (helps manager rebalance evenly!)
+  const sortedAssignRoster = useMemo(() => {
+    const loadByEmail = new Map(audit.techWorkloads.map(w => [w.email, w.totalActive]));
+    return [...techRoster]
+      .map(t => ({ ...t, activeCount: loadByEmail.get(t.email) || 0 }))
+      .sort((a, b) => a.activeCount - b.activeCount || a.name.localeCompare(b.name));
+  }, [techRoster, audit.techWorkloads]);
+
+  // Counts for the 4 table tabs (scoped to current division where applicable)
+  const tabCounts = useMemo(() => {
+    let concerns = 0;
+    let pushed = 0;
+    let snoozed = 0;
+    for (const row of audit.activeRows) {
+      const c = concernByTicketId.get(row.ticketId);
+      if (c && !c.isSnoozed) concerns += 1;
+      if (c && c.isSnoozed) snoozed += 1;
+      if (row.isPushed) pushed += 1;
+    }
+    return {
+      CONCERNS: concerns,
+      ALL: audit.activeRows.length,
+      PUSHED: pushed,
+      SNOOZED: snoozed,
+    };
+  }, [audit.activeRows, concernByTicketId]);
+
+  const applyFilterResetPage = () => setPage(1);
+
+  const clearAllFilters = () => {
+    setCategoryFilter('ALL');
+    setStageFilter('ALL');
+    setAgingFilter('ALL');
+    setStoreFilter('ALL');
+    setTechFilterEmail('ALL');
+    setSearchQuery('');
+    setPage(1);
+  };
+
+  const hasAnyFilter =
+    categoryFilter !== 'ALL' ||
+    stageFilter !== 'ALL' ||
+    agingFilter !== 'ALL' ||
+    storeFilter !== 'ALL' ||
+    techFilterEmail !== 'ALL' ||
+    Boolean(searchQuery.trim());
+
+  // Filter & sort table rows cleanly
+  const filteredSortedRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return activeList.filter(item => {
-      if (categoryFilter !== 'ALL' && item.category !== categoryFilter) return false;
-      if (division === 'TECH' && techFilterEmail !== 'ALL') {
+
+    const matches = audit.activeRows.filter(row => {
+      const c = concernByTicketId.get(row.ticketId);
+
+      if (tableTab === 'CONCERNS') {
+        if (!c || c.isSnoozed) return false;
+      } else if (tableTab === 'PUSHED') {
+        if (!row.isPushed) return false;
+      } else if (tableTab === 'SNOOZED') {
+        if (!c || !c.isSnoozed) return false;
+      }
+
+      if (categoryFilter !== 'ALL') {
+        if (!c || c.category !== categoryFilter) return false;
+      }
+      if (stageFilter !== 'ALL' && row.stageKey !== stageFilter) return false;
+      if (agingFilter !== 'ALL' && row.agingBucket !== agingFilter) return false;
+      if (storeFilter !== 'ALL' && row.storeLabel !== storeFilter) return false;
+      if (techFilterEmail !== 'ALL') {
         if (techFilterEmail === 'UNCLAIMED') {
-          if (item.category !== 'TECH_QUEUE_UNCLAIMED') return false;
-        } else if ((item.picEmail || '') !== techFilterEmail) {
+          if (row.stageKey !== 'queue') return false;
+        } else if ((row.picEmail || '') !== techFilterEmail) {
           return false;
         }
       }
+
       if (!q) return true;
       return (
-        item.ticketId.toLowerCase().includes(q) ||
-        String(item.ticket.productName || '').toLowerCase().includes(q) ||
-        String(item.ticket.userName || '').toLowerCase().includes(q) ||
-        item.picName.toLowerCase().includes(q) ||
-        item.headline.toLowerCase().includes(q)
+        row.ticketId.toLowerCase().includes(q) ||
+        String(row.ticket.productName || '').toLowerCase().includes(q) ||
+        String(row.ticket.userName || '').toLowerCase().includes(q) ||
+        row.storeLabel.toLowerCase().includes(q) ||
+        row.picName.toLowerCase().includes(q) ||
+        String(row.ticket.status || '').toLowerCase().includes(q) ||
+        (c?.headline || '').toLowerCase().includes(q)
       );
     });
-  }, [activeList, categoryFilter, division, techFilterEmail, searchQuery]);
 
-  const visibleRows = showAllRows || categoryFilter !== 'ALL' || techFilterEmail !== 'ALL' || searchQuery.trim()
-    ? filteredIssues
-    : filteredIssues.slice(0, 8);
+    const sorted = [...matches].sort((a, b) => {
+      const ca = concernByTicketId.get(a.ticketId);
+      const cb = concernByTicketId.get(b.ticketId);
+      if (sortBy === 'stage_desc') {
+        return b.stageBusinessDays - a.stageBusinessDays || b.ageDays - a.ageDays;
+      }
+      if (sortBy === 'age_desc') {
+        return b.ageDays - a.ageDays || b.stageBusinessDays - a.stageBusinessDays;
+      }
+      if (sortBy === 'newest') {
+        const ta = a.ticket.createdAt?.toMillis?.() || Date.parse(String(a.ticket.createdAt || '')) || 0;
+        const tb = b.ticket.createdAt?.toMillis?.() || Date.parse(String(b.ticket.createdAt || '')) || 0;
+        return tb - ta;
+      }
+      // priority default
+      const sa = ca && !ca.isSnoozed ? ca.severityScore : a.stageBusinessDays * 5;
+      const sb = cb && !cb.isSnoozed ? cb.severityScore : b.stageBusinessDays * 5;
+      return sb - sa || b.stageBusinessDays - a.stageBusinessDays;
+    });
+
+    return sorted;
+  }, [
+    audit.activeRows,
+    concernByTicketId,
+    tableTab,
+    categoryFilter,
+    stageFilter,
+    agingFilter,
+    storeFilter,
+    techFilterEmail,
+    searchQuery,
+    sortBy,
+  ]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredSortedRows.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedRows = useMemo(
+    () => filteredSortedRows.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filteredSortedRows, safePage, pageSize]
+  );
+  const pageNumbers = useMemo(() => buildPageNumbers(safePage, totalPages), [safePage, totalPages]);
 
   const switchDivision = (next: ManagerDivision) => {
     if (next === 'AFTER_SALES' && !canSeeAfterSales) return;
     setDivision(next);
     setCategoryFilter('ALL');
-    setTechFilterEmail('ALL');
-    setShowSnoozed(false);
-    setShowAllRows(false);
     setSelectedIssue(null);
     setPushTarget(next === 'TECH' ? 'TECH' : 'ADMIN');
+    setPage(1);
   };
 
   const getToken = async () => {
@@ -333,6 +510,29 @@ export default function AreaManagerView({
     }
   };
 
+  const handleQuickPushRow = async (row: ActiveManagerTicketRow, target: 'TECH' | 'ADMIN') => {
+    if (readOnly || busyTicketId) return;
+    const c = concernByTicketId.get(row.ticketId);
+    const note = c?.suggestedPushNote || `[Manager] Mohon tindak lanjut #${row.ticketId} (${row.stageLabel}, ${row.stageBusinessDays} hr kerja).`;
+    setBusyTicketId(row.ticketId);
+    setOpenMenuKey(null);
+    try {
+      const token = await getToken();
+      const res = await fetch('/api/service/area-manager', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ action: 'push_pic', ticketId: row.ticketId, target, note }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || 'Gagal mengirim push.');
+      toast.success(`Push terkirim ke ${target === 'TECH' ? 'Teknisi' : 'After Sales'} untuk #${row.ticketId}.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Gagal mengirim push.');
+    } finally {
+      setBusyTicketId(null);
+    }
+  };
+
   const openAiForTicket = async (issue: AreaManagerIssue, questionOverride?: string) => {
     setSelectedIssue(issue);
     setAiDrawerOpen(true);
@@ -381,7 +581,7 @@ export default function AreaManagerView({
   const runExecutiveAi = async (questionOverride?: string) => {
     setSelectedIssue(null);
     setAiDrawerOpen(true);
-    const sourceList = audit[division === 'TECH' ? 'techIssues' : 'afterSalesIssues'].slice(0, 12);
+    const sourceList = divisionActiveIssues.slice(0, 12);
     setAuditingBoard(true);
     try {
       const token = await getToken();
@@ -495,88 +695,38 @@ export default function AreaManagerView({
 
   const currentBoardAudit = boardAuditCache[division];
   const maxTechActive = Math.max(1, ...audit.techWorkloads.map(t => t.totalActive));
-
-  // Overview KPI cards per divisi — clean, roomy, dan seluruh kartu bisa diklik untuk filter tabel
-  const kpiCards = division === 'AFTER_SALES'
-    ? [
-        {
-          id: 'AS_CHAT_ACTION',
-          label: 'Chat & Minta Staf',
-          count: audit.afterSalesSummary.byCategory.AS_CHAT_ACTION || 0,
-          sub: 'Butuh balasan / koordinasi cabang',
-          tone: 'rose' as const,
-        },
-        {
-          id: 'AS_WORKSHOP_READY',
-          label: 'Hasil Teknisi Mengendap',
-          count: audit.afterSalesSummary.byCategory.AS_WORKSHOP_READY || 0,
-          sub: 'Butuh harga atau belum kirim cabang',
-          tone: 'amber' as const,
-        },
-        {
-          id: 'AS_STALE_HANDOVER',
-          label: 'ACC & Ambil Lama',
-          count: audit.afterSalesSummary.byCategory.AS_STALE_HANDOVER || 0,
-          sub: 'Lewat 4 hr ACC atau 14 hr mengendap',
-          tone: 'neutral' as const,
-        },
-      ]
-    : [
-        {
-          id: 'TECH_QUEUE_UNCLAIMED',
-          label: 'Antrean Belum Diambil',
-          count: audit.techSummary.byCategory.TECH_QUEUE_UNCLAIMED || 0,
-          sub: `Lewat ${audit.loadSpec.inQueueMaxDays} hr kerja atau Prioritas`,
-          tone: 'rose' as const,
-        },
-        {
-          id: 'TECH_BENCH_STALLED',
-          label: 'Mandek di Meja Teknisi',
-          count: audit.techSummary.byCategory.TECH_BENCH_STALLED || 0,
-          sub: `On Check >${audit.loadSpec.onCheckMaxDays}h atau Repair >${audit.loadSpec.repairMaxDays}h`,
-          tone: 'amber' as const,
-        },
-        {
-          id: 'TECH_PART_ANOMALY',
-          label: 'Anomali Sparepart',
-          count: audit.techSummary.byCategory.TECH_PART_ANOMALY || 0,
-          sub: 'ACC tapi diam atau inden >10 hr',
-          tone: 'neutral' as const,
-        },
-      ];
+  const netFlow14d = audit.overviewTotals.completed14d - audit.overviewTotals.inbound14d;
+  const visibleStores = showAllStores ? audit.storeSummaries : audit.storeSummaries.slice(0, 6);
 
   return (
     <div
-      className="flex-1 min-h-0 overflow-y-auto bg-[#FAFAFA]"
+      className="flex-1 min-h-0 overflow-y-auto custom-scrollbar bg-[#FAFAFA]"
       onClick={() => {
         if (openMenuKey) setOpenMenuKey(null);
         if (assignPickerKey) setAssignPickerKey(null);
       }}
     >
-      <div className="max-w-7xl mx-auto px-4 md:px-8 py-6 space-y-6">
-        {/* 1. CLEAN EXECUTIVE HEADER */}
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <h2 className="text-xl md:text-2xl font-bold tracking-tight text-black">
-                {canSeeAfterSales || canSeeAllTech ? 'Area Manager' : 'Area Manager Saya'}
-              </h2>
-              <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full border border-black/15 bg-white text-black/65">
-                {canSeeAllTech ? 'Overview Tim' : 'Tiket Saya + Antrean'}
+      <div className="max-w-[1360px] mx-auto px-4 md:px-8 py-6 space-y-6">
+        {/* 1. EXECUTIVE HEADER */}
+        <div className="border-b border-black/10 pb-5 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-black/45">
+                Service Center · {canSeeAllTech ? 'Area Manager Overview' : 'Area Saya'}
+              </p>
+              <span className="text-[10px] font-mono font-semibold text-black/70 bg-white border border-black/15 px-2 py-0.5 rounded-sm">
+                {activeBrandFilter === 'All' ? 'Semua Brand' : activeBrandFilter} · {WORKSHOP_LOAD_MODES[loadMode].shortLabel}
               </span>
-              {activeBrandFilter !== 'All' && (
-                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-black text-white">
-                  {activeBrandFilter}
-                </span>
-              )}
             </div>
-            <p className="text-xs text-black/50 mt-1">
-              Klik kartu di bawah untuk fokus ke konsen tertentu · {activeSummary.healthySkippedCount} tiket normal tidak perlu tindakan
+            <h2 className="text-[26px] md:text-[32px] font-bold tracking-[-0.03em] text-black leading-tight">
+              {canSeeAfterSales || canSeeAllTech ? 'Kontrol Area & Eskalasi' : 'Area Kerja Saya'}
+            </h2>
+            <p className="text-xs text-black/55">
+              Klik grafik tahap, kartu cabang, atau beban teknisi untuk memfilter daftar kerja di bawah.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Switcher After Sales vs Teknisi */}
             {canSeeAfterSales && (
               <div className="inline-flex items-center bg-white border border-black/10 rounded-xl p-1">
                 <button
@@ -608,8 +758,7 @@ export default function AreaManagerView({
               </div>
             )}
 
-            {/* Mode Beban */}
-            <div className="inline-flex items-center bg-white border border-black/10 rounded-xl p-1" title="Atur batas hari kerja sesuai kondisi antrean bengkel">
+            <div className="inline-flex items-center bg-white border border-black/10 rounded-xl p-1" title="Atur toleransi hari kerja sesuai beban antrean">
               {(['normal', 'busy', 'peak'] as WorkshopLoadMode[]).map(m => (
                 <button
                   key={m}
@@ -625,234 +774,541 @@ export default function AreaManagerView({
               ))}
             </div>
 
-            {/* Tombol AI Ringkas */}
+            {canSeeAfterSales && !readOnly && (
+              <button
+                type="button"
+                disabled={autoScanning}
+                onClick={handleAutoScanChats}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-black/15 bg-white text-xs font-semibold text-black hover:border-black transition cursor-pointer disabled:opacity-50"
+              >
+                {autoScanning ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
+                <span>{autoScanning ? 'Memindai...' : 'Scan Chat'}</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => { setSelectedIssue(null); setAiDrawerOpen(true); }}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-black text-white text-xs font-bold hover:bg-neutral-800 transition cursor-pointer"
             >
-              <Sparkles size={13} />
+              <Bot size={13} />
               <span>Tanya AI</span>
             </button>
           </div>
         </div>
 
-        {/* 2. CLICKABLE 4-CARD OVERVIEW GRID (Lega, Rapi, Tidak Sumpek) */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
-          {kpiCards.map(card => {
-            const active = !showSnoozed && categoryFilter === card.id;
-            const accentCount =
-              card.count === 0 ? 'text-black/30'
-              : card.tone === 'rose' ? 'text-rose-600'
-              : card.tone === 'amber' ? 'text-amber-600'
-              : 'text-black';
-            return (
-              <button
-                key={card.id}
-                type="button"
-                onClick={() => {
-                  setShowSnoozed(false);
-                  setCategoryFilter(c => (c === card.id ? 'ALL' : card.id));
-                }}
-                className={`text-left bg-white p-5 rounded-2xl border transition cursor-pointer flex flex-col justify-between gap-3 ${
-                  active
-                    ? 'border-black ring-2 ring-black/10'
-                    : 'border-black/10 hover:border-black/35'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-black/50">
-                    {card.label}
-                  </span>
-                  <ChevronRight size={14} className={`transition ${active ? 'text-black rotate-90' : 'text-black/25'}`} />
-                </div>
-                <div>
-                  <p className={`text-3xl md:text-4xl font-bold tracking-tight tabular-nums ${accentCount}`}>
-                    {card.count}
-                  </p>
-                  <p className="text-xs text-black/50 mt-1 line-clamp-1">{card.sub}</p>
-                </div>
-              </button>
-            );
-          })}
-
-          {/* Card ke-4: Tiket Normal + Snooze Overview */}
+        {/* 2. HAIRLINE 4 KPI STRIP (CLICKABLE) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 bg-white border border-black/10 rounded-xl overflow-hidden divide-y sm:divide-y-0 sm:divide-x divide-black/10">
           <button
             type="button"
-            onClick={() => {
-              if (activeSummary.snoozedCount > 0) setShowSnoozed(v => !v);
-              else { setShowSnoozed(false); setCategoryFilter('ALL'); setTechFilterEmail('ALL'); }
-            }}
-            className={`text-left bg-white p-5 rounded-2xl border transition cursor-pointer flex flex-col justify-between gap-3 ${
-              showSnoozed ? 'border-black ring-2 ring-black/10' : 'border-black/10 hover:border-black/35'
+            onClick={() => { clearAllFilters(); setTableTab('ALL'); }}
+            className={`p-5 text-left flex flex-col justify-between gap-2.5 transition cursor-pointer ${
+              tableTab === 'ALL' && !hasAnyFilter ? 'bg-neutral-50' : 'hover:bg-neutral-50/70'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-black/50">
-                {showSnoozed ? 'Sedang Ditunda' : 'Berjalan Normal'}
+              <span className="text-[10px] font-semibold text-black/45 uppercase tracking-[0.14em]">Beban Aktif Live</span>
+              <Wrench size={14} className="text-black/35" />
+            </div>
+            <div className="flex items-baseline justify-between gap-2">
+              <p className="text-2xl sm:text-3xl font-bold tracking-tight text-black tabular-nums">{audit.overviewTotals.totalActive}</p>
+              <span className="text-[11px] font-mono font-medium px-2 py-0.5 rounded-sm bg-neutral-100 text-black/70">
+                {audit.overviewTotals.unclaimedQueueCount} antre
               </span>
-              {activeSummary.snoozedCount > 0 && (
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-black/5 text-black/70">
-                  {activeSummary.snoozedCount} ditunda
-                </span>
-              )}
             </div>
-            <div>
-              <p className="text-3xl md:text-4xl font-bold tracking-tight tabular-nums text-emerald-700">
-                {showSnoozed ? activeSummary.snoozedCount : activeSummary.healthySkippedCount}
-              </p>
-              <p className="text-xs text-black/50 mt-1 line-clamp-1">
-                {showSnoozed ? 'Klik untuk kembali ke daftar aktif' : 'Dalam kapasitas · tidak jadi konsen'}
-              </p>
+            <p className="text-xs text-black/50 truncate tabular-nums">
+              <strong className="text-black">{audit.overviewTotals.readyMengendapCount}</strong> siap ambil mengendap ≥2h
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => { clearAllFilters(); setTableTab('CONCERNS'); }}
+            className={`p-5 text-left flex flex-col justify-between gap-2.5 transition cursor-pointer ${
+              tableTab === 'CONCERNS' && !hasAnyFilter ? 'bg-neutral-50' : 'hover:bg-neutral-50/70'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold text-black/45 uppercase tracking-[0.14em]">Perlu Keputusan ({division === 'TECH' ? 'Teknisi' : 'AS'})</span>
+              <AlertCircle size={14} className={activeSummary.criticalCount > 0 ? 'text-rose-600' : 'text-black/35'} />
             </div>
+            <div className="flex items-baseline justify-between gap-2">
+              <p className={`text-2xl sm:text-3xl font-bold tracking-tight tabular-nums ${activeSummary.totalConcerns > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                {activeSummary.totalConcerns}
+              </p>
+              <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-sm border border-rose-200 bg-rose-50 text-rose-700">
+                {activeSummary.criticalCount} kritis
+              </span>
+            </div>
+            <p className="text-xs text-black/50 truncate tabular-nums">
+              {activeSummary.attentionCount} perhatian · {activeSummary.healthySkippedCount} berjalan normal
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const targetCat = division === 'TECH' ? 'TECH_QUEUE_UNCLAIMED' : 'AS_CHAT_ACTION';
+              setTableTab('CONCERNS');
+              setCategoryFilter(c => (c === targetCat ? 'ALL' : targetCat));
+              applyFilterResetPage();
+            }}
+            className={`p-5 text-left flex flex-col justify-between gap-2.5 transition cursor-pointer ${
+              (categoryFilter === 'TECH_QUEUE_UNCLAIMED' || categoryFilter === 'AS_CHAT_ACTION') ? 'bg-neutral-50' : 'hover:bg-neutral-50/70'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold text-black/45 uppercase tracking-[0.14em]">
+                {division === 'TECH' ? `Antrean Lewat ${audit.loadSpec.inQueueMaxDays}h` : 'Chat & Minta Staf'}
+              </span>
+              <Headset size={14} className="text-black/35" />
+            </div>
+            <div className="flex items-baseline justify-between gap-2">
+              <p className="text-2xl sm:text-3xl font-bold tracking-tight text-black tabular-nums">
+                {division === 'TECH'
+                  ? (audit.techSummary.byCategory.TECH_QUEUE_UNCLAIMED || 0)
+                  : (audit.afterSalesSummary.byCategory.AS_CHAT_ACTION || 0)}
+              </p>
+              <span className="text-[11px] font-mono text-black/60 bg-neutral-100 px-2 py-0.5 rounded-sm">
+                Klik filter
+              </span>
+            </div>
+            <p className="text-xs text-black/50 truncate">
+              {division === 'TECH'
+                ? 'Antrean belum diambil / prioritas kesalip'
+                : 'Butuh balasan staf & koordinasi cabang'}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => { clearAllFilters(); setTableTab(t => (t === 'PUSHED' ? 'SNOOZED' : 'PUSHED')); }}
+            className={`p-5 text-left flex flex-col justify-between gap-2.5 transition cursor-pointer ${
+              tableTab === 'PUSHED' || tableTab === 'SNOOZED' ? 'bg-neutral-50' : 'hover:bg-neutral-50/70'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold text-black/45 uppercase tracking-[0.14em]">Sudah Di-Push Manager</span>
+              <Send size={14} className="text-black/35" />
+            </div>
+            <div className="flex items-baseline justify-between gap-2">
+              <p className="text-2xl sm:text-3xl font-bold tracking-tight text-black tabular-nums">{audit.overviewTotals.pushedCount}</p>
+              <span className="text-[11px] font-mono font-medium px-2 py-0.5 rounded-sm bg-neutral-100 text-black/70">
+                {activeSummary.snoozedCount} ditunda
+              </span>
+            </div>
+            <p className="text-xs text-black/50 truncate">
+              Klik untuk pantau follow-up tim &amp; tiket ditunda
+            </p>
           </button>
         </div>
 
-        {/* 3. KAPASITAS & BEBAN TIM (Clickable Visual Overview untuk Teknisi & Antrean) */}
-        {division === 'TECH' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            {/* Ringkasan Antrean Brand */}
-            <div className="lg:col-span-5 bg-white rounded-2xl border border-black/10 p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs font-bold uppercase tracking-[0.12em] text-black/50">
-                  Antrean Workshop Saat Ini
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setTechFilterEmail(f => (f === 'UNCLAIMED' ? 'ALL' : 'UNCLAIMED'))}
-                  className={`text-[11px] font-bold px-2.5 py-1 rounded-full border transition cursor-pointer ${
-                    techFilterEmail === 'UNCLAIMED' ? 'bg-black text-white border-black' : 'border-black/15 text-black/70 hover:border-black'
-                  }`}
-                >
-                  Filter Belum Diambil
-                </button>
+        {/* 3. GRAFIK EKSEKUTIF: BOTTLENECK PIPELINE × UMUR + ARUS 14 HARI */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          {/* Grafik 1: Bottleneck Tahap × Umur (Clickable!) */}
+          <div className="lg:col-span-7 bg-white border border-black/10 rounded-xl p-5 flex flex-col justify-between gap-4">
+            <div className="flex items-start justify-between gap-3 flex-wrap">
+              <div>
+                <h3 className="text-sm font-semibold text-black">Bottleneck Tahap &amp; Umur Tiket Aktif</h3>
+                <p className="text-xs text-black/50 mt-0.5">Klik batang tahap atau pill umur untuk menyaring tabel kerja</p>
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                {audit.brandStats.map(b => (
-                  <div key={b.brand} className="p-3.5 rounded-xl bg-[#FAFAFA] border border-black/8">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-black">{b.brand}</span>
-                      {b.inQueuePriority > 0 && (
-                        <span className="text-[10px] font-bold text-rose-600">{b.inQueuePriority} prioritas</span>
-                      )}
-                    </div>
-                    <p className="text-xl font-bold tabular-nums text-black mt-1">
-                      {b.inQueueTotal} <span className="text-xs font-normal text-black/50">antre</span>
-                    </p>
-                    <p className="text-[11px] text-black/50 mt-0.5 tabular-nums">
-                      {b.onBenchTotal} dikerjakan · {b.inQueueOverdue} lewat {audit.loadSpec.inQueueMaxDays}h
-                    </p>
-                  </div>
-                ))}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(['d0_3', 'd4_7', 'd8_14', 'd15plus'] as AgingBucket[]).map(bKey => {
+                  const meta = AGING_LABELS[bKey];
+                  const active = agingFilter === bKey;
+                  return (
+                    <button
+                      key={bKey}
+                      type="button"
+                      onClick={() => {
+                        setAgingFilter(prev => (prev === bKey ? 'ALL' : bKey));
+                        if (tableTab === 'CONCERNS' && (bKey === 'd0_3' || bKey === 'd4_7')) setTableTab('ALL');
+                        applyFilterResetPage();
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-semibold transition cursor-pointer ${
+                        active ? 'border-black bg-black text-white' : 'border-black/10 bg-white text-black/75 hover:border-black'
+                      }`}
+                    >
+                      <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: active ? '#fff' : meta.color }} />
+                      <span>{meta.short}</span>
+                      <span className={`font-mono ${active ? 'text-white/80' : 'text-black/45'}`}>
+                        {audit.overviewTotals.aging[bKey]}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            {/* Beban Kerja Per Teknisi (Clickable Bars) */}
-            <div className="lg:col-span-7 bg-white rounded-2xl border border-black/10 p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs font-bold uppercase tracking-[0.12em] text-black/50">
-                  {canSeeAllTech ? 'Beban Per Teknisi (Klik untuk Filter)' : 'Beban Kerja Saya'}
-                </h3>
-                {techFilterEmail !== 'ALL' && (
+            <div className="h-[235px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={audit.stageBottleneck} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#EFEFF1" />
+                  <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#525252' }} axisLine={false} tickLine={false} interval={0} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: '#737373' }} axisLine={false} tickLine={false} />
+                  <Tooltip
+                    contentStyle={{ borderRadius: 8, borderColor: '#E5E5E7', fontSize: 12, boxShadow: 'none' }}
+                    cursor={{ fill: '#FAFAFA' }}
+                  />
+                  {(['d0_3', 'd4_7', 'd8_14', 'd15plus'] as AgingBucket[]).map((bucket, idx) => (
+                    <Bar
+                      key={bucket}
+                      dataKey={bucket}
+                      name={AGING_LABELS[bucket].full}
+                      stackId="aging"
+                      fill={AGING_LABELS[bucket].color}
+                      radius={idx === 3 ? [3, 3, 0, 0] : [0, 0, 0, 0]}
+                      maxBarSize={34}
+                      className="cursor-pointer"
+                      onClick={(entry) => {
+                        const key = (entry as { stageKey?: StageKey })?.stageKey;
+                        if (!key) return;
+                        setStageFilter(prev => (prev === key ? 'ALL' : key));
+                        setTableTab('ALL');
+                        applyFilterResetPage();
+                      }}
+                    />
+                  ))}
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          {/* Grafik 2: Arus Masuk vs Selesai 14 Hari */}
+          <div className="lg:col-span-5 bg-white border border-black/10 rounded-xl p-5 flex flex-col justify-between gap-4">
+            <div className="flex items-start justify-between gap-2 flex-wrap">
+              <div>
+                <h3 className="text-sm font-semibold text-black">Arus Masuk vs Selesai (14 Hari)</h3>
+                <p className="text-xs text-black/50 mt-0.5">
+                  Masuk <strong className="text-black">{audit.overviewTotals.inbound14d}</strong> · Selesai{' '}
+                  <strong className="text-black">{audit.overviewTotals.completed14d}</strong>
+                </p>
+              </div>
+              <span
+                className={`text-[11px] font-mono font-semibold px-2 py-0.5 rounded-sm border ${
+                  netFlow14d >= 0
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                }`}
+              >
+                {netFlow14d >= 0 ? `+${netFlow14d} terkejar` : `${netFlow14d} backlog`}
+              </span>
+            </div>
+
+            <div className="h-[235px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={audit.flowTrend14d} margin={{ top: 8, right: 4, left: -18, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#EFEFF1" />
+                  <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#737373' }} axisLine={false} tickLine={false} minTickGap={16} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: '#737373' }} axisLine={false} tickLine={false} />
+                  <Tooltip
+                    contentStyle={{ borderRadius: 8, borderColor: '#E5E5E7', fontSize: 12, boxShadow: 'none' }}
+                    cursor={{ fill: '#FAFAFA' }}
+                  />
+                  <Bar dataKey="masuk" name="Tiket Masuk" fill="#171717" radius={[2, 2, 0, 0]} maxBarSize={12} />
+                  <Bar dataKey="selesai" name="Selesai" fill="#A3A3A3" radius={[2, 2, 0, 0]} maxBarSize={12} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        </div>
+
+        {/* 4. PETA AREA CABANG & KAPASITAS TEKNISI (CLICKABLE) */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+          {/* Peta Cabang / Area (Untuk Admin / Koordinator) */}
+          {canSeeAllTech && (
+            <div className="lg:col-span-6 bg-white border border-black/10 rounded-xl overflow-hidden flex flex-col">
+              <div className="px-5 py-4 border-b border-black/10 flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-black">Kontrol Area Cabang (Klik untuk Filter)</h3>
+                  <p className="text-xs text-black/50 mt-0.5">Titip/transit belum ke PIK vs selesai siap ambil di toko</p>
+                </div>
+                {audit.storeSummaries.length > 6 && (
                   <button
                     type="button"
-                    onClick={() => setTechFilterEmail('ALL')}
-                    className="text-[11px] font-semibold text-black/60 hover:text-black underline cursor-pointer"
+                    onClick={() => setShowAllStores(v => !v)}
+                    className="text-[11px] font-semibold text-black/75 hover:text-black border border-black/15 px-2.5 py-1 rounded-md cursor-pointer"
                   >
-                    Reset filter
+                    {showAllStores ? 'Ringkas (6)' : `Semua (${audit.storeSummaries.length})`}
                   </button>
                 )}
               </div>
 
-              {audit.techWorkloads.length === 0 ? (
-                <p className="text-xs text-black/45 py-4">Belum ada unit yang sedang dipegang teknisi di scope ini.</p>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {audit.techWorkloads.map(tw => {
-                    const active = techFilterEmail === tw.email;
-                    const pct = Math.round((tw.totalActive / maxTechActive) * 100);
-                    return (
-                      <button
-                        key={tw.email}
-                        type="button"
-                        onClick={() => setTechFilterEmail(f => (f === tw.email ? 'ALL' : tw.email))}
-                        className={`text-left p-3 rounded-xl border transition cursor-pointer ${
-                          active ? 'border-black bg-[#F5F5F7]' : 'border-black/10 bg-white hover:border-black/35'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="font-bold text-black truncate">{tw.name}</span>
-                          <span className="tabular-nums font-bold text-black shrink-0">
-                            {tw.totalActive} unit
-                            {tw.concernCount > 0 && (
-                              <span className="ml-1.5 text-rose-600">· {tw.concernCount} konsen</span>
-                            )}
-                          </span>
-                        </div>
-                        <div className="w-full h-1.5 bg-black/8 rounded-full mt-2 overflow-hidden">
-                          <div className="h-full bg-black rounded-full" style={{ width: `${pct}%` }} />
-                        </div>
-                        <p className="text-[10px] text-black/45 mt-1.5 tabular-nums">
-                          {tw.onCheckCount} On Check · {tw.inRepairCount} Repair{tw.cancelCount > 0 ? ` · ${tw.cancelCount} Cancel` : ''}
-                        </p>
-                      </button>
-                    );
-                  })}
+              <div className={`overflow-x-auto flex-1 ${showAllStores ? 'max-h-[300px] overflow-y-auto custom-scrollbar' : ''}`}>
+                <table className="w-full text-xs">
+                  <thead className="sticky top-0 bg-neutral-50 z-10">
+                    <tr className="border-b border-black/10 text-[10px] uppercase tracking-[0.12em] text-black/45">
+                      <th className="text-left px-4 py-2.5 font-semibold">Cabang / Area</th>
+                      <th className="text-right px-3 py-2.5 font-semibold">Aktif</th>
+                      <th className="text-right px-3 py-2.5 font-semibold">Transit</th>
+                      <th className="text-right px-3 py-2.5 font-semibold">Workshop</th>
+                      <th className="text-right px-3 py-2.5 font-semibold">Siap / Toko</th>
+                      <th className="text-right px-4 py-2.5 font-semibold">Konsen</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-black/6">
+                    {visibleStores.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="text-center py-8 text-black/45">Belum ada tiket aktif.</td>
+                      </tr>
+                    ) : (
+                      visibleStores.map(st => {
+                        const active = storeFilter === st.storeLabel;
+                        return (
+                          <tr
+                            key={st.storeLabel}
+                            onClick={() => {
+                              setStoreFilter(prev => (prev === st.storeLabel ? 'ALL' : st.storeLabel));
+                              setTableTab('ALL');
+                              applyFilterResetPage();
+                            }}
+                            className={`cursor-pointer transition ${
+                              active ? 'bg-neutral-100 font-semibold' : 'hover:bg-neutral-50/80'
+                            }`}
+                          >
+                            <td className="px-4 py-2.5 font-medium text-black flex items-center gap-1.5 whitespace-nowrap">
+                              <MapPin size={12} className={active ? 'text-black' : 'text-black/35'} />
+                              <span>{st.storeLabel}</span>
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{st.totalActive}</td>
+                            <td className="px-3 py-2.5 text-right text-black/65 tabular-nums">{st.waitingInbound}</td>
+                            <td className="px-3 py-2.5 text-right text-black/65 tabular-nums">{st.inWorkshop}</td>
+                            <td className="px-3 py-2.5 text-right text-black/65 tabular-nums">{st.readyAtStoreOrReturn}</td>
+                            <td className="px-4 py-2.5 text-right tabular-nums">
+                              <span
+                                className={`px-1.5 py-0.5 rounded-sm font-mono font-semibold ${
+                                  st.concernCount > 0 ? 'bg-rose-50 text-rose-700' : 'text-black/30'
+                                }`}
+                              >
+                                {st.concernCount}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Kapasitas Antrean Brand & Beban Per Teknisi */}
+          <div className={`${canSeeAllTech ? 'lg:col-span-6' : 'lg:col-span-12'} bg-white border border-black/10 rounded-xl p-5 space-y-4`}>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h3 className="text-sm font-semibold text-black">
+                  {canSeeAllTech ? 'Antrean Brand & Beban Teknisi' : 'Antrean Brand & Beban Saya'}
+                </h3>
+                <p className="text-xs text-black/50 mt-0.5">Klik teknisi atau tombol Antrean Belum Diambil untuk filter tabel</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setTechFilterEmail(f => (f === 'UNCLAIMED' ? 'ALL' : 'UNCLAIMED'));
+                  setTableTab('ALL');
+                  applyFilterResetPage();
+                }}
+                className={`text-[11px] font-bold px-2.5 py-1 rounded-full border transition cursor-pointer ${
+                  techFilterEmail === 'UNCLAIMED' ? 'bg-black text-white border-black' : 'border-black/15 text-black/75 hover:border-black'
+                }`}
+              >
+                Antrean Belum Diambil
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              {audit.brandStats.map(b => (
+                <div key={b.brand} className="p-3 rounded-xl bg-[#FAFAFA] border border-black/8">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-black">{b.brand}</span>
+                    {b.inQueuePriority > 0 && (
+                      <span className="text-[10px] font-bold text-rose-600">{b.inQueuePriority} prioritas</span>
+                    )}
+                  </div>
+                  <p className="text-lg font-bold tabular-nums text-black mt-0.5">
+                    {b.inQueueTotal} <span className="text-[11px] font-normal text-black/50">antre</span> ·{' '}
+                    <span className="text-sm font-semibold">{b.onBenchTotal}</span>{' '}
+                    <span className="text-[11px] font-normal text-black/50">dipegang</span>
+                  </p>
+                  <p className="text-[11px] text-black/50 tabular-nums">
+                    {b.inQueueOverdue} lewat {audit.loadSpec.inQueueMaxDays} hr kerja
+                  </p>
                 </div>
-              )}
+              ))}
             </div>
+
+            {audit.techWorkloads.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                {audit.techWorkloads.map(tw => {
+                  const active = techFilterEmail === tw.email;
+                  const pct = Math.round((tw.totalActive / maxTechActive) * 100);
+                  return (
+                    <button
+                      key={tw.email}
+                      type="button"
+                      onClick={() => {
+                        setTechFilterEmail(f => (f === tw.email ? 'ALL' : tw.email));
+                        setTableTab('ALL');
+                        applyFilterResetPage();
+                      }}
+                      className={`text-left p-3 rounded-xl border transition cursor-pointer ${
+                        active ? 'border-black bg-[#F5F5F7]' : 'border-black/10 bg-white hover:border-black/35'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-bold text-black truncate">{tw.name}</span>
+                        <span className="tabular-nums font-bold text-black shrink-0">
+                          {tw.totalActive} unit
+                          {tw.concernCount > 0 && (
+                            <span className="ml-1.5 text-rose-600">· {tw.concernCount} konsen</span>
+                          )}
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 bg-black/8 rounded-full mt-2 overflow-hidden">
+                        <div className="h-full bg-black rounded-full" style={{ width: `${pct}%` }} />
+                      </div>
+                      <p className="text-[10px] text-black/45 mt-1.5 tabular-nums">
+                        {tw.onCheckCount} On Check · {tw.inRepairCount} Repair
+                        {tw.cancelCount > 0 ? ` · ${tw.cancelCount} Cancel` : ''}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
-        )}
+        </div>
 
-        {/* 4. CLEAN SCANNABLE TABLE — HANYA DAFTAR KONSEN RINGKAS (1 Baris = 1 Tiket) */}
-        <div className="bg-white rounded-2xl border border-black/10 overflow-visible">
-          <div className="px-5 py-3.5 border-b border-black/10 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h3 className="text-sm font-bold text-black">
-                {showSnoozed
-                  ? 'Konsen yang Ditunda'
-                  : categoryFilter !== 'ALL'
-                  ? kpiCards.find(c => c.id === categoryFilter)?.label || 'Daftar Konsen'
-                  : 'Prioritas Teratas'}
-              </h3>
-              <span className="text-xs font-semibold text-black/45 tabular-nums">
-                ({filteredIssues.length})
-              </span>
-              {(categoryFilter !== 'ALL' || techFilterEmail !== 'ALL' || showSnoozed) && (
+        {/* 5. TABEL KERJA OPERASIONAL + TABS + FILTER CHIPS + PAGINATION ANGKA */}
+        <div className="bg-white rounded-xl border border-black/10 overflow-visible">
+          {/* Header tabs + controls */}
+          <div className="px-5 pt-3 border-b border-black/10 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-5 -mb-px overflow-x-auto no-scrollbar">
+              {[
+                { id: 'CONCERNS' as const, label: 'Perlu Keputusan', count: tabCounts.CONCERNS },
+                { id: 'ALL' as const, label: 'Semua Aktif', count: tabCounts.ALL },
+                { id: 'PUSHED' as const, label: 'Sudah Di-Push', count: tabCounts.PUSHED },
+                { id: 'SNOOZED' as const, label: 'Ditunda', count: tabCounts.SNOOZED },
+              ].map(t => (
                 <button
+                  key={t.id}
                   type="button"
-                  onClick={() => { setCategoryFilter('ALL'); setTechFilterEmail('ALL'); setShowSnoozed(false); }}
-                  className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-black/5 text-black/70 hover:bg-black hover:text-white transition cursor-pointer"
+                  onClick={() => { setTableTab(t.id); setPage(1); }}
+                  className={`shrink-0 pb-3 text-xs font-bold border-b-2 inline-flex items-center gap-1.5 transition cursor-pointer ${
+                    tableTab === t.id ? 'border-black text-black' : 'border-transparent text-black/45 hover:text-black'
+                  }`}
                 >
-                  Tampilkan Semua
+                  <span>{t.label}</span>
+                  <span className={`font-mono text-[11px] px-1.5 py-0.2 rounded-sm ${tableTab === t.id ? 'bg-black text-white' : 'bg-black/6 text-black/60'}`}>
+                    {t.count}
+                  </span>
                 </button>
-              )}
+              ))}
             </div>
 
-            <div className="flex items-center gap-2">
-              {canSeeAfterSales && !readOnly && (
-                <button
-                  type="button"
-                  disabled={autoScanning}
-                  onClick={handleAutoScanChats}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-black/15 text-xs font-semibold text-black hover:border-black transition cursor-pointer disabled:opacity-50"
-                >
-                  {autoScanning ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
-                  <span>{autoScanning ? 'Memindai...' : 'Scan Chat Baru'}</span>
-                </button>
-              )}
+            <div className="flex flex-wrap items-center gap-2 pb-3">
+              <select
+                value={sortBy}
+                onChange={(e) => { setSortBy(e.target.value as WorkSortKey); setPage(1); }}
+                aria-label="Urutkan tiket"
+                className="h-8 px-2.5 rounded-lg border border-black/15 bg-white text-xs font-semibold text-black outline-none focus:border-black cursor-pointer"
+              >
+                <option value="priority">Urut: Prioritas</option>
+                <option value="stage_desc">Urut: Tahap Terlama</option>
+                <option value="age_desc">Urut: Umur Terlama</option>
+                <option value="newest">Urut: Terbaru Masuk</option>
+              </select>
+
+              <select
+                value={pageSize}
+                onChange={(e) => { setPageSize(Number(e.target.value) as 10 | 25 | 50); setPage(1); }}
+                aria-label="Jumlah baris per halaman"
+                className="h-8 px-2 rounded-lg border border-black/15 bg-white text-xs font-semibold text-black outline-none focus:border-black cursor-pointer"
+              >
+                <option value={10}>10 / hal</option>
+                <option value={25}>25 / hal</option>
+                <option value={50}>50 / hal</option>
+              </select>
+
               <div className="relative">
-                <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-black/35" />
+                <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-black/35" />
                 <input
                   type="text"
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Cari #tiket, unit, PIC..."
-                  className="pl-8 pr-3 py-1.5 text-xs rounded-xl border border-black/15 bg-[#FAFAFA] focus:bg-white text-black outline-none focus:border-black w-44 md:w-56"
+                  onChange={(e) => { setSearchQuery(e.target.value); setPage(1); }}
+                  placeholder="Cari #tiket, unit, cabang, PIC..."
+                  className="h-8 pl-8 pr-3 text-xs rounded-lg border border-black/15 bg-[#FAFAFA] focus:bg-white text-black outline-none focus:border-black w-48 md:w-60"
                 />
               </div>
             </div>
           </div>
+
+          {/* Active filter chips bar */}
+          {hasAnyFilter && (
+            <div className="px-5 py-2.5 bg-[#FAFAFA] border-b border-black/8 flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-[11px] font-semibold text-black/50">Filter aktif:</span>
+              {categoryFilter !== 'ALL' && (
+                <button
+                  type="button"
+                  onClick={() => { setCategoryFilter('ALL'); setPage(1); }}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black text-white text-[11px] font-semibold cursor-pointer"
+                >
+                  {MANAGER_CATEGORIES.find(c => c.id === categoryFilter)?.shortLabel || categoryFilter}
+                  <X size={11} />
+                </button>
+              )}
+              {stageFilter !== 'ALL' && (
+                <button
+                  type="button"
+                  onClick={() => { setStageFilter('ALL'); setPage(1); }}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black text-white text-[11px] font-semibold cursor-pointer"
+                >
+                  Tahap: {audit.stageBottleneck.find(s => s.stageKey === stageFilter)?.label || stageFilter}
+                  <X size={11} />
+                </button>
+              )}
+              {agingFilter !== 'ALL' && (
+                <button
+                  type="button"
+                  onClick={() => { setAgingFilter('ALL'); setPage(1); }}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black text-white text-[11px] font-semibold cursor-pointer"
+                >
+                  Umur: {AGING_LABELS[agingFilter].full}
+                  <X size={11} />
+                </button>
+              )}
+              {storeFilter !== 'ALL' && (
+                <button
+                  type="button"
+                  onClick={() => { setStoreFilter('ALL'); setPage(1); }}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black text-white text-[11px] font-semibold cursor-pointer"
+                >
+                  Cabang: {storeFilter}
+                  <X size={11} />
+                </button>
+              )}
+              {techFilterEmail !== 'ALL' && (
+                <button
+                  type="button"
+                  onClick={() => { setTechFilterEmail('ALL'); setPage(1); }}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black text-white text-[11px] font-semibold cursor-pointer"
+                >
+                  {techFilterEmail === 'UNCLAIMED'
+                    ? 'Antrean Belum Diambil'
+                    : `PIC: ${audit.techWorkloads.find(t => t.email === techFilterEmail)?.name || techFilterEmail}`}
+                  <X size={11} />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={clearAllFilters}
+                className="text-[11px] font-bold text-black/65 hover:text-black underline ml-auto cursor-pointer"
+              >
+                Reset Semua
+              </button>
+            </div>
+          )}
 
           {lastScanReport && (
             <div className="px-5 py-2 bg-[#FAFAFA] border-b border-black/8 flex items-center justify-between text-xs text-black/70">
@@ -867,72 +1323,92 @@ export default function AreaManagerView({
             </div>
           )}
 
-          {visibleRows.length === 0 ? (
+          {/* Rows list */}
+          {paginatedRows.length === 0 ? (
             <div className="p-12 text-center">
               <CheckCircle2 size={28} className="mx-auto text-emerald-600 mb-2" />
-              <p className="text-sm font-bold text-black">Semua terkendali</p>
+              <p className="text-sm font-bold text-black">Tidak ada tiket di filter ini</p>
               <p className="text-xs text-black/50 mt-1">
-                Tidak ada konsen di kategori ini. {activeSummary.healthySkippedCount} tiket berjalan normal.
+                {hasAnyFilter
+                  ? 'Coba reset filter atau pindah ke tab Semua Aktif.'
+                  : `${activeSummary.healthySkippedCount} tiket berjalan normal dalam kapasitas bengkel.`}
               </p>
             </div>
           ) : (
             <div className="divide-y divide-black/8">
-              {visibleRows.map(issue => {
-                const isBusy = busyTicketId === issue.ticketId;
-                const canAssignHere = canSeeAllTech && division === 'TECH' && ['In Queue', 'On Check', 'Approved - Ready to Repair'].includes(String(issue.ticket.status || ''));
-                const canResolveEsc = Boolean(issue.ticket.aiManagerEscalated || issue.ticket.humanRequested);
-                const menuOpen = openMenuKey === issue.key;
+              {paginatedRows.map(row => {
+                const concern = concernByTicketId.get(row.ticketId);
+                const isBusy = busyTicketId === row.ticketId;
+                const statusStr = String(row.ticket.status || '-');
+                const canAssignHere =
+                  canSeeAllTech &&
+                  ['In Queue', 'On Check', 'Approved - Ready to Repair'].includes(statusStr);
+                const canResolveEsc = Boolean(row.ticket.aiManagerEscalated || row.ticket.humanRequested);
+                const menuKey = `${division}:${row.ticketId}`;
+                const menuOpen = openMenuKey === menuKey;
+                const issueForAi = rowToIssue(row, division);
+
+                const dotColor = concern
+                  ? concern.severity === 'critical'
+                    ? 'bg-rose-600'
+                    : 'bg-amber-500'
+                  : 'bg-emerald-500';
 
                 return (
                   <div
-                    key={issue.key}
-                    onClick={() => setProcessModalTicket(issue.ticket)}
+                    key={row.ticketId}
+                    onClick={() => setProcessModalTicket(row.ticket)}
                     className="px-5 py-3.5 hover:bg-[#FAFAFA] transition cursor-pointer flex items-center justify-between gap-4"
                   >
-                    {/* Kiri: Titik Urgensi + Unit/Tiket + Alasan Ringkas */}
                     <div className="min-w-0 flex-1 flex items-start gap-3">
-                      <span
-                        className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${
-                          issue.severity === 'critical' ? 'bg-rose-600' : 'bg-amber-500'
-                        }`}
-                      />
+                      <span className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${dotColor}`} />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-sm font-bold text-black truncate">
-                            {issue.ticket.productName || 'Unit'}
+                            {row.ticket.productName || 'Unit'}
                           </span>
-                          <span className="text-[11px] font-mono text-black/45">#{issue.ticketId}</span>
+                          <span className="text-[11px] font-mono text-black/45">#{row.ticketId}</span>
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-sm bg-neutral-100 text-black/70">
+                            {statusStr}
+                          </span>
                           <span className="text-[11px] text-black/45">
-                            · {issue.ticket.userName || 'Pelanggan'} · {issue.storeLabel}
+                            · {row.ticket.userName || 'Pelanggan'} · {row.storeLabel}
                           </span>
+                          {row.isPushed && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-sm bg-blue-50 text-blue-700 border border-blue-200">
+                              Di-Push {row.pushedAtMs ? formatShortDate(row.pushedAtMs) : ''}
+                            </span>
+                          )}
                         </div>
-                        <p className="text-xs text-black/75 mt-0.5 line-clamp-1">
-                          {issue.headline}
+                        <p className="text-xs text-black/80 mt-0.5 line-clamp-1">
+                          {concern ? concern.headline : `Berjalan normal di tahap ${row.stageLabel} (${row.stageBusinessDays} hr kerja)`}
                         </p>
                         <p className="text-[11px] text-black/45 mt-0.5 line-clamp-1">
-                          {issue.contextNote}
-                          {issue.isSnoozed && ` · Ditunda s/d ${formatShortDate(issue.snoozedUntilMs)}`}
+                          {concern
+                            ? concern.contextNote
+                            : `Umur total ${row.ageDays} hr · Idle ${row.idleDays} hr`}
+                          {row.isPushed && row.pushedNote ? ` · Push: "${row.pushedNote}"` : ''}
+                          {row.isSnoozed && row.snoozedUntilMs ? ` · Ditunda s/d ${formatShortDate(row.snoozedUntilMs)}` : ''}
                         </p>
                       </div>
                     </div>
 
-                    {/* Kanan: PIC + Umur + 1 Tombol AI + 1 Menu Aksi Ringkas */}
                     <div
-                      className="flex items-center gap-3 shrink-0"
+                      className="flex items-center gap-2.5 shrink-0"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <div className="hidden md:block text-right">
-                        <p className="text-xs font-semibold text-black">{issue.picName}</p>
+                        <p className="text-xs font-semibold text-black">{row.picName}</p>
                         <p className="text-[11px] text-black/45 tabular-nums flex items-center justify-end gap-1">
                           <Clock size={10} />
-                          {issue.stageBusinessDays} hr kerja
+                          {row.stageBusinessDays} hr kerja · #{row.ageDays}h total
                         </p>
                       </div>
 
                       <button
                         type="button"
-                        onClick={() => openAiForTicket(issue)}
-                        title="Tanya AI soal tiket ini"
+                        onClick={() => openAiForTicket(issueForAi)}
+                        title="Bedah AI & kirim Push"
                         className="h-8 px-2.5 rounded-lg border border-black/15 bg-white hover:border-black text-[11px] font-bold text-black inline-flex items-center gap-1 transition cursor-pointer"
                       >
                         <Sparkles size={11} />
@@ -946,20 +1422,20 @@ export default function AreaManagerView({
                             disabled={isBusy}
                             onClick={() => {
                               setAssignPickerKey(null);
-                              setOpenMenuKey(k => (k === issue.key ? null : issue.key));
+                              setOpenMenuKey(k => (k === menuKey ? null : menuKey));
                             }}
-                            aria-label="Kontrol tiket"
+                            aria-label="Aksi manager"
                             className="w-8 h-8 rounded-lg border border-black/15 bg-white hover:border-black flex items-center justify-center text-black/70 hover:text-black transition cursor-pointer disabled:opacity-50"
                           >
                             {isBusy ? <Loader2 size={13} className="animate-spin" /> : <MoreHorizontal size={14} />}
                           </button>
 
                           {menuOpen && (
-                            <div className="absolute right-0 top-full mt-1 w-52 bg-white rounded-xl border border-black/15 shadow-xl z-40 py-1.5 text-xs">
+                            <div className="absolute right-0 top-full mt-1 w-56 bg-white rounded-xl border border-black/15 shadow-xl z-40 py-1.5 text-xs">
                               {canResolveEsc && (
                                 <button
                                   type="button"
-                                  onClick={() => handleResolveEscalation(issue.ticketId)}
+                                  onClick={() => handleResolveEscalation(row.ticketId)}
                                   className="w-full text-left px-3.5 py-2 hover:bg-[#FAFAFA] font-semibold text-emerald-700 flex items-center gap-2 cursor-pointer"
                                 >
                                   <CheckCircle2 size={13} />
@@ -967,10 +1443,19 @@ export default function AreaManagerView({
                                 </button>
                               )}
 
-                              {canAssignHere && techRoster.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => handleQuickPushRow(row, division === 'TECH' ? 'TECH' : 'ADMIN')}
+                                className="w-full text-left px-3.5 py-2 hover:bg-[#FAFAFA] font-semibold text-blue-700 flex items-center gap-2 cursor-pointer"
+                              >
+                                <Send size={13} />
+                                <span>Push ke {division === 'TECH' ? 'Teknisi' : 'After Sales'}</span>
+                              </button>
+
+                              {canAssignHere && sortedAssignRoster.length > 0 && (
                                 <button
                                   type="button"
-                                  onClick={() => setAssignPickerKey(p => (p === issue.key ? null : issue.key))}
+                                  onClick={() => setAssignPickerKey(p => (p === menuKey ? null : menuKey))}
                                   className="w-full text-left px-3.5 py-2 hover:bg-[#FAFAFA] font-semibold text-black flex items-center justify-between gap-2 cursor-pointer"
                                 >
                                   <span className="inline-flex items-center gap-2"><UserCheck size={13} /> Oper ke Teknisi</span>
@@ -978,25 +1463,26 @@ export default function AreaManagerView({
                                 </button>
                               )}
 
-                              {assignPickerKey === issue.key && (
-                                <div className="border-y border-black/8 bg-[#FAFAFA] py-1 max-h-40 overflow-y-auto">
-                                  {techRoster.map(tr => (
+                              {assignPickerKey === menuKey && (
+                                <div className="border-y border-black/8 bg-[#FAFAFA] py-1 max-h-44 overflow-y-auto">
+                                  {sortedAssignRoster.map(tr => (
                                     <button
                                       key={tr.email}
                                       type="button"
-                                      onClick={() => handleAssignTech(issue.ticketId, tr)}
-                                      className="w-full text-left px-6 py-1.5 text-xs hover:bg-black hover:text-white transition cursor-pointer"
+                                      onClick={() => handleAssignTech(row.ticketId, tr)}
+                                      className="w-full text-left px-5 py-1.5 text-xs hover:bg-black hover:text-white flex items-center justify-between transition cursor-pointer"
                                     >
-                                      {tr.name}
+                                      <span>{tr.name}</span>
+                                      <span className="text-[10px] opacity-65 tabular-nums">{tr.activeCount} unit</span>
                                     </button>
                                   ))}
                                 </div>
                               )}
 
-                              {issue.isSnoozed ? (
+                              {row.isSnoozed ? (
                                 <button
                                   type="button"
-                                  onClick={() => handleSnooze(issue.ticketId, 0)}
+                                  onClick={() => handleSnooze(row.ticketId, 0)}
                                   className="w-full text-left px-3.5 py-2 hover:bg-[#FAFAFA] font-semibold text-black flex items-center gap-2 cursor-pointer"
                                 >
                                   <RotateCcw size={13} />
@@ -1006,7 +1492,7 @@ export default function AreaManagerView({
                                 <>
                                   <button
                                     type="button"
-                                    onClick={() => handleSnooze(issue.ticketId, 3, 'Antrean/proses wajar')}
+                                    onClick={() => handleSnooze(row.ticketId, 3, 'Antrean/proses wajar')}
                                     className="w-full text-left px-3.5 py-2 hover:bg-[#FAFAFA] text-black/80 flex items-center gap-2 cursor-pointer"
                                   >
                                     <PauseCircle size={13} />
@@ -1014,7 +1500,7 @@ export default function AreaManagerView({
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => handleSnooze(issue.ticketId, 7, 'Ditunda 7 hari — kapasitas penuh')}
+                                    onClick={() => handleSnooze(row.ticketId, 7, 'Ditunda 7 hari — kapasitas penuh')}
                                     className="w-full text-left px-3.5 py-2 hover:bg-[#FAFAFA] text-black/80 flex items-center gap-2 cursor-pointer"
                                   >
                                     <PauseCircle size={13} />
@@ -1033,21 +1519,61 @@ export default function AreaManagerView({
             </div>
           )}
 
-          {!showAllRows && filteredIssues.length > visibleRows.length && (
-            <div className="px-5 py-3 border-t border-black/8 text-center">
-              <button
-                type="button"
-                onClick={() => setShowAllRows(true)}
-                className="text-xs font-bold text-black hover:underline cursor-pointer"
-              >
-                Lihat semua {filteredIssues.length} konsen →
-              </button>
+          {/* PROPER NUMERIC PAGINATION FOOTER */}
+          {filteredSortedRows.length > 0 && (
+            <div className="px-5 py-3.5 border-t border-black/10 bg-[#FAFAFA]/70 flex flex-wrap items-center justify-between gap-3 text-xs text-black/60">
+              <span className="tabular-nums">
+                Menampilkan <strong className="text-black">{(safePage - 1) * pageSize + 1}</strong>–
+                <strong className="text-black">{Math.min(safePage * pageSize, filteredSortedRows.length)}</strong> dari{' '}
+                <strong className="text-black">{filteredSortedRows.length}</strong> tiket
+              </span>
+
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setPage(p => Math.max(1, p - 1))}
+                  aria-label="Halaman sebelumnya"
+                  className="h-8 w-8 rounded-lg border border-black/15 bg-white hover:border-black disabled:opacity-40 flex items-center justify-center text-black cursor-pointer disabled:cursor-default"
+                >
+                  <ChevronLeft size={14} />
+                </button>
+
+                {pageNumbers.map((item, i) =>
+                  item === 'ellipsis' ? (
+                    <span key={`e-${i}`} className="px-1.5 text-black/40">…</span>
+                  ) : (
+                    <button
+                      key={item}
+                      type="button"
+                      onClick={() => setPage(item)}
+                      className={`h-8 min-w-[32px] px-2 rounded-lg text-xs font-bold tabular-nums transition cursor-pointer ${
+                        item === safePage
+                          ? 'bg-black text-white'
+                          : 'border border-black/15 bg-white text-black hover:border-black'
+                      }`}
+                    >
+                      {item}
+                    </button>
+                  )
+                )}
+
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                  aria-label="Halaman berikutnya"
+                  className="h-8 w-8 rounded-lg border border-black/15 bg-white hover:border-black disabled:opacity-40 flex items-center justify-center text-black cursor-pointer disabled:cursor-default"
+                >
+                  <ChevronRight size={14} />
+                </button>
+              </div>
             </div>
           )}
         </div>
       </div>
 
-      {/* SLIDE-OVER AI ASSISTANT DRAWER (Hanya muncul saat diklik — tidak menuhin layar) */}
+      {/* SLIDE-OVER AI ASSISTANT DRAWER */}
       {aiDrawerOpen && (
         <div
           className="fixed inset-0 z-50 bg-black/35 backdrop-blur-2xs flex justify-end"
@@ -1065,7 +1591,7 @@ export default function AreaManagerView({
                     {selectedIssue ? `Bedah #${selectedIssue.ticketId}` : `Asisten Eksekutif · ${division === 'TECH' ? 'Teknisi' : 'After Sales'}`}
                   </h3>
                   <p className="text-[11px] text-black/50">
-                    {selectedIssue ? selectedIssue.ticket.productName || 'Unit' : 'Tanya prioritas realistis berbasis kapasitas'}
+                    {selectedIssue ? selectedIssue.ticket.productName || 'Unit' : 'Analisa bottleneck & prioritas tim'}
                   </p>
                 </div>
               </div>
@@ -1154,7 +1680,7 @@ export default function AreaManagerView({
                       {!readOnly && (
                         <div className="bg-white rounded-2xl border border-black/15 p-4 space-y-2.5">
                           <div className="flex items-center justify-between">
-                            <span className="text-xs font-bold text-black">Push ke Kanban</span>
+                            <span className="text-xs font-bold text-black">Push ke Kanban Tim</span>
                             <div className="inline-flex border border-black/15 rounded-lg overflow-hidden">
                               <button
                                 type="button"
@@ -1254,7 +1780,7 @@ export default function AreaManagerView({
                           key={`${qItem.ticketId}-${idx}`}
                           type="button"
                           onClick={() => {
-                            const found = activeList.find(i => i.ticketId === qItem.ticketId);
+                            const found = divisionActiveIssues.find(i => i.ticketId === qItem.ticketId);
                             if (found) openAiForTicket(found, qItem.question);
                           }}
                           className="w-full text-left p-3.5 rounded-2xl border border-black/10 hover:border-black bg-white transition cursor-pointer"

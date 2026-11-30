@@ -134,6 +134,69 @@ export interface DivisionAuditSummary {
   byCategory: Record<string, number>;
 }
 
+export type StageKey = 'transit' | 'queue' | 'check' | 'approval' | 'part' | 'repair' | 'ready';
+export type AgingBucket = 'd0_3' | 'd4_7' | 'd8_14' | 'd15plus';
+
+export interface StageBottleneckMetric {
+  stageKey: StageKey;
+  label: string;
+  total: number;
+  d0_3: number;
+  d4_7: number;
+  d8_14: number;
+  d15plus: number;
+  concernCount: number;
+}
+
+export interface FlowTrendDay {
+  dateKey: string;
+  label: string;
+  masuk: number;
+  selesai: number;
+}
+
+export interface StoreAreaMetric {
+  storeLabel: string;
+  totalActive: number;
+  waitingInbound: number;
+  inWorkshop: number;
+  readyAtStoreOrReturn: number;
+  concernCount: number;
+}
+
+export interface ActiveManagerTicketRow {
+  ticketId: string;
+  stageKey: StageKey;
+  stageLabel: string;
+  agingBucket: AgingBucket;
+  stageBusinessDays: number;
+  idleDays: number;
+  ageDays: number;
+  storeLabel: string;
+  picName: string;
+  picEmail?: string;
+  isSnoozed: boolean;
+  snoozedUntilMs: number;
+  isPushed: boolean;
+  pushedNote?: string;
+  pushedByName?: string;
+  pushedAtMs: number;
+  techConcern: AreaManagerIssue | null;
+  asConcern: AreaManagerIssue | null;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  ticket: Record<string, any> & { id: string };
+}
+
+export interface OverviewTotals {
+  totalActive: number;
+  inbound14d: number;
+  completed14d: number;
+  pushedCount: number;
+  unclaimedQueueCount: number;
+  readyMengendapCount: number;
+  aging: Record<AgingBucket, number>;
+}
+
 export interface AreaManagerAuditResult {
   loadSpec: LoadModeSpec;
   techIssues: AreaManagerIssue[];
@@ -144,6 +207,11 @@ export interface AreaManagerAuditResult {
   afterSalesSummary: DivisionAuditSummary;
   brandStats: BrandQueueStats[];
   techWorkloads: TechWorkloadMetric[];
+  stageBottleneck: StageBottleneckMetric[];
+  flowTrend14d: FlowTrendDay[];
+  storeSummaries: StoreAreaMetric[];
+  activeRows: ActiveManagerTicketRow[];
+  overviewTotals: OverviewTotals;
 }
 
 const DONE_CLOSED = new Set(['Closed', 'Cancelled']);
@@ -656,6 +724,54 @@ function summarizeDivision(
  * Memperhitungkan mode beban bengkel (Normal / Padat ~400/bln / Peak), beban per teknisi,
  * dan status tunda (Snooze) oleh manager.
  */
+const STAGE_DEFS: Array<{ key: StageKey; label: string }> = [
+  { key: 'transit', label: 'Konsul / Transit' },
+  { key: 'queue', label: 'Antre Workshop' },
+  { key: 'check', label: 'On Check / Harga' },
+  { key: 'approval', label: 'Tunggu ACC' },
+  { key: 'part', label: 'Tunggu Part' },
+  { key: 'repair', label: 'Proses Repair' },
+  { key: 'ready', label: 'Siap Ambil / Kirim' },
+];
+
+function classifyStageKey(status: string): StageKey {
+  if (['Consultation', 'Awaiting Device', 'In Transit to Center'].includes(status)) return 'transit';
+  if (status === 'In Queue') return 'queue';
+  if (['On Check', 'Waiting Pricing'].includes(status)) return 'check';
+  if (status === 'Waiting Approval') return 'approval';
+  if (status === 'Waiting Sparepart') return 'part';
+  if (['Approved - Ready to Repair', 'In Repair', 'Cancel Perbaikan'].includes(status)) return 'repair';
+  return 'ready';
+}
+
+function classifyAgingBucket(days: number): AgingBucket {
+  if (days <= 3) return 'd0_3';
+  if (days <= 7) return 'd4_7';
+  if (days <= 14) return 'd8_14';
+  return 'd15plus';
+}
+
+function jakartaDateKey(ms: number): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date(ms));
+  const y = parts.find(p => p.type === 'year')?.value || '2026';
+  const m = parts.find(p => p.type === 'month')?.value || '01';
+  const d = parts.find(p => p.type === 'day')?.value || '01';
+  return `${y}-${m}-${d}`;
+}
+
+function jakartaShortDay(ms: number): string {
+  return new Intl.DateTimeFormat('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    day: 'numeric',
+    month: 'short',
+  }).format(new Date(ms));
+}
+
 export function auditConcernsForAreaManager(params: {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   tickets: Array<Record<string, any> & { id: string }>;
@@ -678,6 +794,47 @@ export function auditConcernsForAreaManager(params: {
     const s = String(t.status || '');
     return Boolean(s) && !DONE_CLOSED.has(s) && !t.mergedIntoTicketId;
   });
+
+  // 14-day inflow vs completion trend (WIB calendar days)
+  const dayBuckets: FlowTrendDay[] = [];
+  const dayMap = new Map<string, FlowTrendDay>();
+  for (let i = 13; i >= 0; i--) {
+    const dayMs = nowMs - i * 86_400_000;
+    const dateKey = jakartaDateKey(dayMs);
+    const entry: FlowTrendDay = { dateKey, label: jakartaShortDay(dayMs), masuk: 0, selesai: 0 };
+    dayBuckets.push(entry);
+    dayMap.set(dateKey, entry);
+  }
+  let inbound14d = 0;
+  let completed14d = 0;
+
+  for (const t of tickets) {
+    if (t.mergedIntoTicketId) continue;
+    const isMineOrQueue =
+      canViewAllTech ||
+      (viewerEmailLower && String(t.agentEmail || '').trim().toLowerCase() === viewerEmailLower) ||
+      String(t.status || '') === 'In Queue';
+    if (!isMineOrQueue) continue;
+
+    const createdMs = toMs(t.createdAt);
+    if (createdMs) {
+      const ck = jakartaDateKey(createdMs);
+      const b = dayMap.get(ck);
+      if (b) {
+        b.masuk += 1;
+        inbound14d += 1;
+      }
+    }
+    const doneMs = toMs(t.completedAt || t.cancelledAt || (DONE_CLOSED.has(String(t.status || '')) ? t.closedAt : 0));
+    if (doneMs) {
+      const dk = jakartaDateKey(doneMs);
+      const b = dayMap.get(dk);
+      if (b) {
+        b.selesai += 1;
+        completed14d += 1;
+      }
+    }
+  }
 
   // Hitung kapasitas per brand & beban per teknisi terlebih dahulu (untuk memberi konteks!)
   const brandStatsMap = new Map<string, BrandQueueStats>();
@@ -726,12 +883,25 @@ export function auditConcernsForAreaManager(params: {
     }
   }
 
+  const stageMap = new Map<StageKey, StageBottleneckMetric>(
+    STAGE_DEFS.map(s => [
+      s.key,
+      { stageKey: s.key, label: s.label, total: 0, d0_3: 0, d4_7: 0, d8_14: 0, d15plus: 0, concernCount: 0 },
+    ])
+  );
+  const storeSummaryMap = new Map<string, StoreAreaMetric>();
+  const agingTotals: Record<AgingBucket, number> = { d0_3: 0, d4_7: 0, d8_14: 0, d15plus: 0 };
+  const activeRows: ActiveManagerTicketRow[] = [];
+
   const techIssues: AreaManagerIssue[] = [];
   const snoozedTechIssues: AreaManagerIssue[] = [];
   const afterSalesIssues: AreaManagerIssue[] = [];
   const snoozedAfterSalesIssues: AreaManagerIssue[] = [];
   let healthyTechSkipped = 0;
   let healthyAsSkipped = 0;
+  let pushedCount = 0;
+  let unclaimedQueueCount = 0;
+  let readyMengendapCount = 0;
 
   for (const t of activeTickets) {
     const sla = analyzeTicketSlaForAi(t, nowMs);
@@ -739,6 +909,11 @@ export function auditConcernsForAreaManager(params: {
     const ageDays = getTicketAgeDays(t);
     const storeLabel = resolveStoreLabel(t, storesMap);
     const snoozedUntilMs = toMs(t.areaManagerSnoozedUntil);
+    const isSnoozed = snoozedUntilMs > nowMs;
+    const status = String(t.status || '');
+    const stageKey = classifyStageKey(status);
+    const stageDef = STAGE_DEFS.find(s => s.key === stageKey)!;
+    const agingBucket = classifyAgingBucket(sla.stageBusinessDays);
 
     const techIssue = evaluateTechConcerns(
       t,
@@ -753,7 +928,6 @@ export function auditConcernsForAreaManager(params: {
       nowMs
     );
     if (techIssue) {
-      // Aturan scope teknisi: Admin/Ditunjuk lihat semua; Teknisi biasa lihat milik sendiri + In Queue belum diambil
       const isMine = Boolean(viewerEmailLower && techIssue.picEmail && techIssue.picEmail === viewerEmailLower);
       const isUnclaimedQueue = techIssue.category === 'TECH_QUEUE_UNCLAIMED';
       if (canViewAllTech || isMine || isUnclaimedQueue) {
@@ -766,7 +940,7 @@ export function auditConcernsForAreaManager(params: {
           }
         }
       }
-    } else if (t.status === 'In Queue' || TECH_BENCH_STATUSES.has(String(t.status || ''))) {
+    } else if (status === 'In Queue' || TECH_BENCH_STATUSES.has(status)) {
       healthyTechSkipped += 1;
     }
 
@@ -779,6 +953,77 @@ export function auditConcernsForAreaManager(params: {
     } else {
       healthyAsSkipped += 1;
     }
+
+    // Visual & table row scope: Admin/Coordinator lihat semua; Teknisi biasa lihat miliknya + antrean In Queue
+    const agentEmailLower = String(t.agentEmail || '').trim().toLowerCase() || undefined;
+    const rowVisible =
+      canViewAllTech ||
+      (viewerEmailLower && agentEmailLower === viewerEmailLower) ||
+      status === 'In Queue';
+    if (!rowVisible) continue;
+
+    if (status === 'In Queue') unclaimedQueueCount += 1;
+    if (['Completed', 'Void', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store', 'Ready to Pickup'].includes(status) && idleDays >= 2) {
+      readyMengendapCount += 1;
+    }
+
+    const stageBucket = stageMap.get(stageKey)!;
+    stageBucket.total += 1;
+    stageBucket[agingBucket] += 1;
+    agingTotals[agingBucket] += 1;
+
+    const hasActiveConcern = Boolean((techIssue && !techIssue.isSnoozed) || asList.some(x => !x.isSnoozed));
+    if (hasActiveConcern) stageBucket.concernCount += 1;
+
+    if (!storeSummaryMap.has(storeLabel)) {
+      storeSummaryMap.set(storeLabel, {
+        storeLabel,
+        totalActive: 0,
+        waitingInbound: 0,
+        inWorkshop: 0,
+        readyAtStoreOrReturn: 0,
+        concernCount: 0,
+      });
+    }
+    const sm = storeSummaryMap.get(storeLabel)!;
+    sm.totalActive += 1;
+    if (['Awaiting Device', 'In Transit to Center'].includes(status)) sm.waitingInbound += 1;
+    else if (status === 'In Queue' || TECH_BENCH_STATUSES.has(status)) sm.inWorkshop += 1;
+    else if (['Completed', 'Void', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store', 'Ready to Pickup'].includes(status)) {
+      sm.readyAtStoreOrReturn += 1;
+    }
+    if (hasActiveConcern) sm.concernCount += 1;
+
+    const handoffAtMs = toMs(t.lastHandoffAt);
+    const handoffByName = String(t.lastHandoffByName || '').trim();
+    const isManagerPush = Boolean(
+      handoffByName.startsWith('Manager') ||
+      handoffByName.startsWith('AI Manager') ||
+      t.aiManagerEscalated
+    );
+    if (isManagerPush) pushedCount += 1;
+
+    activeRows.push({
+      ticketId: t.id,
+      stageKey,
+      stageLabel: stageDef.label,
+      agingBucket,
+      stageBusinessDays: sla.stageBusinessDays,
+      idleDays,
+      ageDays,
+      storeLabel,
+      picName: String(t.agentName || '').trim() || (stageKey === 'queue' ? 'Antrean Workshop' : 'After Sales'),
+      picEmail: agentEmailLower,
+      isSnoozed,
+      snoozedUntilMs,
+      isPushed: isManagerPush,
+      pushedNote: String(t.lastHandoffNote || t.aiManagerReason || '').trim() || undefined,
+      pushedByName: handoffByName || undefined,
+      pushedAtMs: handoffAtMs,
+      techConcern: techIssue,
+      asConcern: asList[0] || null,
+      ticket: t,
+    });
   }
 
   techIssues.sort((a, b) => b.severityScore - a.severityScore);
@@ -787,6 +1032,10 @@ export function auditConcernsForAreaManager(params: {
   const techWorkloads = canViewAllTech
     ? Array.from(techLoadMap.values()).sort((a, b) => b.totalActive - a.totalActive)
     : Array.from(techLoadMap.values()).filter(x => x.email === viewerEmailLower);
+
+  const storeSummaries = Array.from(storeSummaryMap.values()).sort(
+    (a, b) => b.concernCount - a.concernCount || b.totalActive - a.totalActive
+  );
 
   return {
     loadSpec: spec,
@@ -798,6 +1047,19 @@ export function auditConcernsForAreaManager(params: {
     afterSalesSummary: summarizeDivision(afterSalesIssues, snoozedAfterSalesIssues, healthyAsSkipped),
     brandStats: Array.from(brandStatsMap.values()),
     techWorkloads,
+    stageBottleneck: STAGE_DEFS.map(s => stageMap.get(s.key)!),
+    flowTrend14d: dayBuckets,
+    storeSummaries,
+    activeRows,
+    overviewTotals: {
+      totalActive: activeRows.length,
+      inbound14d,
+      completed14d,
+      pushedCount,
+      unclaimedQueueCount,
+      readyMengendapCount,
+      aging: agingTotals,
+    },
   };
 }
 
