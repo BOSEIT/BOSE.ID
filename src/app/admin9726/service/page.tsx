@@ -24,8 +24,9 @@ import TeamPerformance from '@/components/service-admin/TeamPerformance';
 import RequestApprovals from '@/components/service-admin/RequestApprovals';
 import SparepartApprovals from '@/components/service-admin/SparepartApprovals';
 import StorePartLoans from '@/components/service-admin/StorePartLoans';
+import AreaManagerView from '@/components/service-admin/AreaManagerView';
 
-import { LayoutDashboard, Kanban, ShieldCheck, Headset, Wrench, Archive, MessageSquare, Settings, BadgeCheck, Gauge, ClipboardCheck, FileSpreadsheet, PackageCheck, Package, Menu, X, ArrowLeftRight, Zap, ExternalLink, Copy, RefreshCw, QrCode } from 'lucide-react';
+import { LayoutDashboard, Kanban, ShieldCheck, Headset, Wrench, Archive, MessageSquare, Settings, BadgeCheck, Gauge, ClipboardCheck, FileSpreadsheet, PackageCheck, Package, Menu, X, ArrowLeftRight, Zap, ExternalLink, Copy, RefreshCw, QrCode, Bot } from 'lucide-react';
 import { Dropdown, MenuItem, MenuLabel, MenuDivider, Chevron } from '@/components/service-admin/ui';
 import { hasAnyChatNotification } from '@/lib/ticketReplyPriority';
 import SmartScanModal from '@/components/service-admin/SmartScanModal';
@@ -283,6 +284,7 @@ function AdminServicePortal() {
     dashboard: { icon: LayoutDashboard, badge: frontDesk ? paidPendingHandoverCount : undefined },
     kanban: { icon: Kanban, badge: unreadCustomerChatsCount },
     admin_chat: { icon: MessageSquare, badge: unreadCustomerChatsCount },
+    area_manager: { icon: Bot },
     master_archive: { icon: Archive }, warranty: { icon: BadgeCheck }, cs_dashboard: { icon: Headset },
     tech_kanban: { icon: Wrench, badge: techUnreadChatsCount }, tech_dashboard: { icon: ShieldCheck }, tech_archive: { icon: Archive },
     performance: { icon: Gauge },
@@ -302,7 +304,7 @@ function AdminServicePortal() {
   const activeItem = navItems.find(i => i.id === activeTab);
 
   // Brand Scope & Sync hanya relevan di tab yang membaca data tiket.
-  const brandTabs = ['dashboard', 'kanban', 'admin_chat', 'master_archive', 'cs_dashboard', 'tech_dashboard', 'tech_kanban', 'tech_archive', 'team_performance', 'performance'];
+  const brandTabs = ['dashboard', 'kanban', 'admin_chat', 'area_manager', 'master_archive', 'cs_dashboard', 'tech_dashboard', 'tech_kanban', 'tech_archive', 'team_performance', 'performance'];
   const syncTabs = ['dashboard', 'kanban', 'admin_chat'];
   const showBrand = brands.length > 0 && brandTabs.includes(activeTab);
   const showSyncAction = (isAfterSales || isRetailAdmin) && syncTabs.includes(activeTab);
@@ -557,6 +559,16 @@ function AdminServicePortal() {
         )}
         {activeTab === 'kanban' && <TicketManagement agent={agent} activeBrandFilter={activeBrandFilter} setActiveTab={handleSetActiveTab} setSelectedChatTicketId={setSelectedChatTicketId} readOnly={isTicketManagerReadOnly} />}
         {activeTab === 'admin_chat' && <AdminChatRoom agent={agent} activeBrandFilter={activeBrandFilter} selectedChatTicketId={selectedChatTicketId} setActiveTab={handleSetActiveTab} setSelectedChatTicketId={setSelectedChatTicketId} />}
+        {activeTab === 'area_manager' && (
+          <AreaManagerView
+            agent={agent}
+            tickets={tickets}
+            activeBrandFilter={activeBrandFilter}
+            setActiveTab={handleSetActiveTab}
+            setSelectedChatTicketId={setSelectedChatTicketId}
+            defaultDivision={isTechnician && !isAfterSales ? 'TECH' : 'AFTER_SALES'}
+          />
+        )}
         {activeTab === 'master_archive' && (
           <TicketArchive
             key={`master-${archiveInitialMode}`}

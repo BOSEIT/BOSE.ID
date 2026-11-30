@@ -6,7 +6,7 @@ import { collection, doc, setDoc, getDocs, query, where, serverTimestamp, addDoc
 import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 import { onAuthStateChanged, updateProfile } from 'firebase/auth';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ShieldCheck, ArrowLeft, ArrowRight, CheckCircle2, Upload } from 'lucide-react';
+import { ShieldCheck, ArrowLeft, ArrowRight, Upload } from 'lucide-react';
 import Link from 'next/link';
 import Image from 'next/image';
 import toast, { Toaster } from 'react-hot-toast';
@@ -50,12 +50,6 @@ function BrevilleServiceContent() {
   // Ruang chat sendiri ada di /breville/service/[id] (komponen sama dengan Bose).
   const [batchTickets, setBatchTickets] = useState<any[] | null>(null);
   const [trackEmail, setTrackEmail] = useState('');
-  const [counterReceipt, setCounterReceipt] = useState<{
-    tickets: Array<{ id: string; productName: string }>;
-    pin: string;
-    customerName: string;
-    storeName: string;
-  } | null>(null);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (currentUser) => {
@@ -205,10 +199,17 @@ function BrevilleServiceContent() {
 
   const handleRequestSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.name.trim() || !formData.phone.trim() || (!isCounterCheckIn && !formData.email.trim()) || !formData.product.trim() || !formData.issue.trim()) {
-      return toast.error(isCounterCheckIn ? 'Lengkapi nama, no. HP, produk, dan keluhan.' : 'Lengkapi form terlebih dahulu!');
+    if (isCounterCheckIn) {
+      if (!formData.name.trim() || !formData.phone.trim()) {
+        return toast.error('Lengkapi nama lengkap dan no. telepon / WhatsApp.');
+      }
+      if (!policyAccepted) return toast.error("Centang persetujuan ketentuan pengambilan unit dulu.");
+    } else {
+      if (!formData.name.trim() || !formData.phone.trim() || !formData.email.trim() || !formData.product.trim() || !formData.issue.trim()) {
+        return toast.error('Lengkapi form terlebih dahulu!');
+      }
+      if (!policyAccepted) return toast.error("Centang persetujuan ketentuan pengambilan unit dulu.");
     }
-    if (!policyAccepted) return toast.error("Centang persetujuan ketentuan pengambilan unit dulu.");
 
     setIsSubmitting(true);
 
@@ -255,6 +256,54 @@ function BrevilleServiceContent() {
         setUser(currentUser);
       }
 
+      if (isCounterCheckIn) {
+        const [customId] = await reserveTicketIds(1);
+        const pin = generatePin();
+        const batchId = `BATCH-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+        const cleanEmail = formData.email.trim().toLowerCase() || 'selfcheckin@store.local';
+        const cleanName = formData.name.trim() || currentUser.displayName || 'Pelanggan';
+
+        await setDoc(doc(db, "tickets", customId), {
+          userId: currentUser.uid,
+          userName: cleanName,
+          userEmail: cleanEmail,
+          phone: formData.phone ? normalizePhone(formData.phone) : '',
+          productName: '',
+          serialNumber: '',
+          issueSummary: '',
+          kelengkapan: '',
+          brand: 'Breville',
+          unclaimedPolicyAccepted: true,
+          unclaimedPolicyVersion: UNCLAIMED_POLICY_VERSION,
+          unclaimedPolicyAcceptedVia: 'self_checkin',
+          trackingPin: pin,
+          batchId,
+          status: 'Awaiting Device',
+          deliveryMethod,
+          origin: 'self_checkin',
+          selfCheckInPendingIntake: true,
+          counterStoreId: counterStoreId || 'Pusat',
+          counterStoreName: counterStoreName || 'Service Center',
+          selfCheckInAt: serverTimestamp(),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+          unreadAdmin: true,
+          unreadCustomer: false,
+          totalCost: 0,
+          lastMessage: 'Self Check-In Counter — Menunggu Resepsionis melengkapi data unit',
+        });
+
+        await addDoc(collection(db, `tickets/${customId}/messages`), {
+          text: `✨ Halo ${cleanName}! Data diri Anda sudah masuk antrean Meja Resepsionis Breville Care (${counterStoreName || 'Service Center'}).\n\nID Tiket: ${customId}\nPIN Lacak: ${pin}\n\nSilakan serahkan unit Anda ke petugas Resepsionis untuk melengkapi data produk, keluhan, SN, garansi, dan kondisi fisik.\n\nKetentuan: ${unclaimedPolicyShort()}`,
+          senderId: 'system', senderName: 'Breville Care', isSystem: true, createdAt: serverTimestamp()
+        });
+
+        toast.success("Data masuk antrean Resepsionis!", { id: toastId });
+        localStorage.setItem(SAVED_PIN_KEY, pin);
+        router.replace(`/breville/service/${customId}?pin=${pin}`);
+        return;
+      }
+
       // Semua unit yang di-antre + unit yang lagi diisi sekarang — jadi tiket TERPISAH
       // per unit, tapi berbagi 1 PIN & batchId biar cukup lacak sekali buat lihat semuanya.
       const allUnits = [...units, { product: formData.product, issue: formData.issue, kelengkapan: formData.kelengkapan }];
@@ -262,7 +311,7 @@ function BrevilleServiceContent() {
       const batchId = `BATCH-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
       const createdTickets: { id: string; productName: string }[] = [];
       const ticketIds = await reserveTicketIds(allUnits.length);
-      const isDirectSend = isCounterCheckIn || submissionMode === 'direct_send';
+      const isDirectSend = submissionMode === 'direct_send';
       const cleanEmail = formData.email.trim().toLowerCase() || 'selfcheckin@store.local';
 
       let uploadedProofUrl = '';
@@ -391,14 +440,7 @@ function BrevilleServiceContent() {
       setShippingProofFile(null);
       localStorage.setItem(SAVED_PIN_KEY, pin);
 
-      if (isCounterCheckIn) {
-        setCounterReceipt({
-          tickets: createdTickets,
-          pin,
-          customerName: formData.name,
-          storeName: counterStoreName || 'Service Center',
-        });
-      } else if (createdTickets.length === 1) {
+      if (createdTickets.length === 1) {
         await PremiumAlert.fire({
           title: 'Tiket Berhasil Dibuat!',
           html: `ID Tiket: <b>${createdTickets[0].id}</b><br>PIN Tracking: <b style="font-size:24px; letter-spacing:4px;">${pin}</b><br><br><small>${isDirectSend ? 'Tulis ID Tiket ini di luar kemasan paket saat mengirim/menitipkan unit Anda.' : 'Simpan PIN ini untuk melacak status servis Anda kapan saja.'}</small>`,
@@ -452,52 +494,7 @@ function BrevilleServiceContent() {
 
       <main className={`flex-grow flex flex-col items-center relative z-10 ${isCounterCheckIn ? 'py-6 sm:py-10 px-4 bg-[#f5f5f7]' : 'py-12 md:py-20 px-4 md:px-0'}`}>
 
-        {counterReceipt ? (
-          <div className="w-full max-w-[540px] bg-white rounded-3xl border border-black/10 p-7 sm:p-10 text-center space-y-6 shadow-xs">
-            <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
-              <CheckCircle2 size={28} />
-            </div>
-            <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-emerald-600">Check-In Tercatat</p>
-              <h3 className="text-xl font-bold text-[#111113] mt-1">{counterReceipt.customerName}</h3>
-              <p className="text-xs text-gray-500 mt-1">Tunjukkan layar ini ke Resepsionis kami di {counterReceipt.storeName}</p>
-            </div>
-            <div className="bg-[#111113] text-white rounded-2xl p-6 space-y-4">
-              <div>
-                <p className="text-[11px] uppercase tracking-[0.2em] text-white/55">PIN Antrean</p>
-                <p className="font-mono text-3xl font-bold tracking-[0.22em] mt-1">{counterReceipt.pin}</p>
-              </div>
-              <div className="pt-3 border-t border-white/10 space-y-1.5 text-xs">
-                {counterReceipt.tickets.map((tk) => (
-                  <div key={tk.id} className="flex items-center justify-between gap-2">
-                    <span className="font-mono font-bold text-white/85">{tk.id}</span>
-                    <span className="truncate text-white/70">{tk.productName}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-            <div className="flex flex-col sm:flex-row gap-2.5">
-              <button
-                type="button"
-                onClick={() => openTicket(counterReceipt.tickets[0].id, counterReceipt.pin)}
-                className="flex-1 h-12 rounded-2xl bg-[#111113] text-white text-xs font-bold"
-              >
-                Pantau Status Tiket →
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setCounterReceipt(null);
-                  setFormData(prev => ({ ...prev, product: '', issue: '', kelengkapan: '' }));
-                  setPolicyAccepted(false);
-                }}
-                className="h-12 px-4 rounded-2xl border border-gray-200 text-xs font-bold text-gray-700"
-              >
-                Daftar Unit Lagi
-              </button>
-            </div>
-          </div>
-        ) : batchTickets ? (
+        {batchTickets ? (
           // DASHBOARD BATCH — 1 PIN nunjuk ke banyak tiket (pengajuan banyak barang
           // sekaligus). Guest nggak perlu daftar akun buat lihat semuanya.
           <div className="w-full max-w-2xl animate-in fade-in zoom-in-95 duration-300">
@@ -561,7 +558,7 @@ function BrevilleServiceContent() {
                 {isCounterCheckIn && (
                   <div className="text-center mb-6">
                     <h2 className="text-xl font-bold text-[#111113]">Self Check-In Breville</h2>
-                    <p className="text-xs text-gray-500 mt-1">Isi data unit Anda untuk mendapatkan PIN antrean.</p>
+                    <p className="text-xs text-gray-500 mt-1">Isi data diri Anda. Data produk, keluhan, SN, garansi &amp; kondisi fisik akan dilengkapi oleh Resepsionis kami di meja.</p>
                   </div>
                 )}
                 {activeTab === 'request' ? (
@@ -592,58 +589,64 @@ function BrevilleServiceContent() {
                         <label className="text-[10px] font-bold text-[#0F4C33] uppercase tracking-[0.15em] block mb-2.5">No. Telepon / WhatsApp</label>
                         <input required type="text" value={formData.phone} onChange={e => setFormData({...formData, phone: e.target.value.replace(/[^0-9]/g, '')})} placeholder="0812xxxxxxxx" className="w-full bg-transparent border-b border-black/15 pb-3 text-sm font-semibold outline-none focus:border-[#0F4C33] text-black transition" />
                       </div>
-                      <div>
-                        <label className="text-[10px] font-bold text-[#0F4C33] uppercase tracking-[0.15em] block mb-2.5">Pilih Produk</label>
-                        <ServiceProductAutocomplete
-                          required
-                          products={brevilleProducts}
-                          value={formData.product}
-                          onChange={name => setFormData({ ...formData, product: name })}
-                          placeholder="Ketik nama produk Breville..."
-                          inputClassName="w-full bg-transparent border-b border-black/15 pb-3 text-sm font-semibold outline-none focus:border-[#0F4C33] text-black transition"
-                          dropdownClassName="absolute z-30 top-full left-0 right-0 mt-3 bg-white border border-black/[0.08] rounded-xl shadow-[0_20px_50px_-15px_rgba(0,0,0,0.2)] max-h-56 overflow-y-auto py-1"
-                          itemClassName="w-full text-left px-4 py-2.5 text-sm font-semibold text-black hover:text-[#0F4C33] hover:bg-neutral-50 transition-colors"
-                        />
-                      </div>
+                      {!isCounterCheckIn && (
+                        <div>
+                          <label className="text-[10px] font-bold text-[#0F4C33] uppercase tracking-[0.15em] block mb-2.5">Pilih Produk</label>
+                          <ServiceProductAutocomplete
+                            required
+                            products={brevilleProducts}
+                            value={formData.product}
+                            onChange={name => setFormData({ ...formData, product: name })}
+                            placeholder="Ketik nama produk Breville..."
+                            inputClassName="w-full bg-transparent border-b border-black/15 pb-3 text-sm font-semibold outline-none focus:border-[#0F4C33] text-black transition"
+                            dropdownClassName="absolute z-30 top-full left-0 right-0 mt-3 bg-white border border-black/[0.08] rounded-xl shadow-[0_20px_50px_-15px_rgba(0,0,0,0.2)] max-h-56 overflow-y-auto py-1"
+                            itemClassName="w-full text-left px-4 py-2.5 text-sm font-semibold text-black hover:text-[#0F4C33] hover:bg-neutral-50 transition-colors"
+                          />
+                        </div>
+                      )}
                     </div>
 
-                    <div>
-                      <label className="text-[10px] font-bold text-[#0F4C33] uppercase tracking-[0.15em] block mb-2.5">Kendala / Kerusakan</label>
-                      <textarea required rows={3} value={formData.issue} onChange={e => setFormData({...formData, issue: e.target.value})} placeholder="Pilih cepat di bawah atau ketik kendala..." className="w-full bg-transparent border-b border-black/15 pb-3 text-sm font-medium outline-none focus:border-[#0F4C33] text-black transition resize-none"></textarea>
-                      <div className="flex flex-wrap gap-1.5 mt-2">
-                        {DEFAULT_ISSUE_PRESETS_BREVILLE.slice(0, 7).map((preset) => (
-                          <button
-                            key={preset}
-                            type="button"
-                            onClick={() => setFormData({ ...formData, issue: preset })}
-                            className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition ${
-                              formData.issue === preset ? 'bg-[#0F4C33] text-white border-[#0F4C33]' : 'bg-neutral-50 text-neutral-700 border-black/10 hover:border-black'
-                            }`}
-                          >
-                            {preset}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+                    {!isCounterCheckIn && (
+                      <>
+                        <div>
+                          <label className="text-[10px] font-bold text-[#0F4C33] uppercase tracking-[0.15em] block mb-2.5">Kendala / Kerusakan</label>
+                          <textarea required rows={3} value={formData.issue} onChange={e => setFormData({...formData, issue: e.target.value})} placeholder="Pilih cepat di bawah atau ketik kendala..." className="w-full bg-transparent border-b border-black/15 pb-3 text-sm font-medium outline-none focus:border-[#0F4C33] text-black transition resize-none"></textarea>
+                          <div className="flex flex-wrap gap-1.5 mt-2">
+                            {DEFAULT_ISSUE_PRESETS_BREVILLE.slice(0, 7).map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() => setFormData({ ...formData, issue: preset })}
+                                className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition ${
+                                  formData.issue === preset ? 'bg-[#0F4C33] text-white border-[#0F4C33]' : 'bg-neutral-50 text-neutral-700 border-black/10 hover:border-black'
+                                }`}
+                              >
+                                {preset}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
 
-                    <div>
-                      <label className="text-[10px] font-bold text-[#0F4C33] uppercase tracking-[0.15em] block mb-2.5">Kelengkapan yang Disertakan (Opsional)</label>
-                      <input type="text" value={formData.kelengkapan} onChange={e => setFormData({...formData, kelengkapan: e.target.value})} placeholder="Cth: Unit Only, Portafilter, Tamper" className="w-full bg-transparent border-b border-black/15 pb-3 text-sm font-medium outline-none focus:border-[#0F4C33] text-black transition" />
-                      <div className="flex flex-wrap gap-1.5 mt-2">
-                        {DEFAULT_ACCESSORY_PRESETS.slice(0, 5).map((acc) => (
-                          <button
-                            key={acc}
-                            type="button"
-                            onClick={() => setFormData({ ...formData, kelengkapan: acc })}
-                            className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition ${
-                              formData.kelengkapan === acc ? 'bg-[#0F4C33] text-white border-[#0F4C33]' : 'bg-neutral-50 text-neutral-700 border-black/10 hover:border-black'
-                            }`}
-                          >
-                            {acc}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+                        <div>
+                          <label className="text-[10px] font-bold text-[#0F4C33] uppercase tracking-[0.15em] block mb-2.5">Kelengkapan yang Disertakan (Opsional)</label>
+                          <input type="text" value={formData.kelengkapan} onChange={e => setFormData({...formData, kelengkapan: e.target.value})} placeholder="Cth: Unit Only, Portafilter, Tamper" className="w-full bg-transparent border-b border-black/15 pb-3 text-sm font-medium outline-none focus:border-[#0F4C33] text-black transition" />
+                          <div className="flex flex-wrap gap-1.5 mt-2">
+                            {DEFAULT_ACCESSORY_PRESETS.slice(0, 5).map((acc) => (
+                              <button
+                                key={acc}
+                                type="button"
+                                onClick={() => setFormData({ ...formData, kelengkapan: acc })}
+                                className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition ${
+                                  formData.kelengkapan === acc ? 'bg-[#0F4C33] text-white border-[#0F4C33]' : 'bg-neutral-50 text-neutral-700 border-black/10 hover:border-black'
+                                }`}
+                              >
+                                {acc}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </>
+                    )}
 
                     {!isCounterCheckIn && (
                       <>
@@ -706,12 +709,14 @@ function BrevilleServiceContent() {
                       <span className="text-[10px] text-neutral-500 font-medium leading-relaxed"><b className="text-black">Saya menyetujui ketentuan pengambilan unit:</b> {unclaimedPolicyText('Breville')}</span>
                     </label>
 
-                    <button type="button" onClick={handleAddAnotherUnit} disabled={isSubmitting} className="w-full border-2 border-dashed border-black/15 text-neutral-500 rounded-full py-3.5 text-[11px] font-bold uppercase tracking-[0.15em] hover:border-black hover:text-black transition disabled:opacity-50">
-                      + Tambah Unit Servis Lain
-                    </button>
+                    {!isCounterCheckIn && (
+                      <button type="button" onClick={handleAddAnotherUnit} disabled={isSubmitting} className="w-full border-2 border-dashed border-black/15 text-neutral-500 rounded-full py-3.5 text-[11px] font-bold uppercase tracking-[0.15em] hover:border-black hover:text-black transition disabled:opacity-50">
+                        + Tambah Unit Servis Lain
+                      </button>
+                    )}
 
                     <button type="submit" disabled={isSubmitting} className="w-full bg-black text-white py-5 rounded-full font-bold text-[11px] uppercase tracking-[0.25em] mt-2 hover:bg-[#0F4C33] transition shadow-lg flex items-center justify-center gap-2.5">
-                      {isSubmitting ? 'Memproses...' : <><ShieldCheck size={15}/> {units.length > 0 ? `Ajukan Semua (${units.length + 1} Unit)` : 'Ajukan Perbaikan'}</>}
+                      {isSubmitting ? 'Memproses...' : <><ShieldCheck size={15}/> {isCounterCheckIn ? 'Daftar Antrean' : units.length > 0 ? `Ajukan Semua (${units.length + 1} Unit)` : 'Ajukan Perbaikan'}</>}
                     </button>
                   </form>
                 ) : (

@@ -47,8 +47,15 @@ export function buildTransitionFields(ticket: any, action: string, agent: any, a
     fields.deviceShippedAt = serverTimestamp();
     fields.inTransitAt = serverTimestamp();
   }
+  if (action === 'Shipped to Store') {
+    fields.shippedToStoreAt = serverTimestamp();
+    if (!ticket?.destinationStoreId && ticket?.location) {
+      fields.destinationStoreId = ticket.location;
+    }
+  }
   // Waktu masuk area teknis & serah terima Front Desk — dipakai SLA timer teknisi.
   if (action === 'In Queue') {
+    if (!ticket?.firstQueuedAt) fields.firstQueuedAt = serverTimestamp();
     fields.techQueuedAt = serverTimestamp();
     fields.deviceArrivedAt = serverTimestamp();
     fields.deviceReceivedBy = agent?.name || agent?.email || 'Front Desk';

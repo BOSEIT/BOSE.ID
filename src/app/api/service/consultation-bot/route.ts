@@ -4,13 +4,24 @@ import { dbAdmin } from '@/lib/firebaseAdmin';
 import { authorizeTicketRequest } from '@/lib/serviceTicketAuth';
 import { sameCustomer, sameUnit } from '@/lib/ticketMerge';
 import { notifyAfterSalesStaff } from '@/lib/afterSalesAlert';
+import { sendPushToRoles } from '@/lib/pushNotify';
+import { buildHandoffSignal } from '@/lib/ticketHandoff';
+import { analyzeTicketSlaForAi } from '@/lib/serviceSlaAnalysis';
+import { tryAutoMergeTicket } from '@/lib/ticketAutoMerge';
 import { getServiceOperatingHours, HUMAN_WAIT_TIMEOUT_MS } from '@/lib/serviceOperatingHours';
 import { billedTotal } from '@/lib/serviceBilling';
 import {
   buildConsultationFollowUpReply,
   buildInitialConsultationReply,
+  isExplicitStaffRequest,
 } from '@/lib/bot/consultationEngine';
 import { runServiceAiReply, type AiChatHistoryItem, type SanitizedCostItem } from '@/lib/bot/serviceAiAgent';
+
+const STAFF_COORDINATION_RE =
+  /\b(berkoordinasi dengan admin|hubungi (tim )?after\s*sales|admin\/?frontdesk|meneruskan permintaan ini ke tim|atur proses serah terima|ditindaklanjuti langsung oleh tim|tim after sales kami sudah menerima)\b/i;
+
+const botSuggestsStaffCoordination = (replyText: string, intent: string): boolean =>
+  intent === 'request_human' || STAFF_COORDINATION_RE.test(replyText || '');
 
 const FACTUAL_SELF_SERVICE_INTENTS = new Set([
   'status_check',
@@ -27,6 +38,9 @@ const FACTUAL_SELF_SERVICE_INTENTS = new Set([
   'accessories_to_send',
   'thanks',
 ]);
+
+const AI_MANAGER_PUSH_COOLDOWN_MS = 4 * 60 * 60 * 1000;
+const TECH_MANAGER_ROLES = ['SUPERADMIN', 'TECH', 'TECH_CE', 'TECH_PRO', 'TECH_BREVILLE'];
 
 const HANDOVER_STAGE_STATUSES = new Set([
   'Completed',
@@ -64,18 +78,18 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Body tidak valid' }, { status: 400 });
   }
 
-  const ticketId = String(body.ticketId || '').trim();
+  let ticketId = String(body.ticketId || '').trim();
   if (!ticketId) {
     return NextResponse.json({ error: 'ticketId wajib diisi' }, { status: 400 });
   }
 
   try {
-    const ticketRef = dbAdmin.collection('tickets').doc(ticketId);
-    const snap = await ticketRef.get();
+    let ticketRef = dbAdmin.collection('tickets').doc(ticketId);
+    let snap = await ticketRef.get();
     if (!snap.exists) {
       return NextResponse.json({ error: 'Tiket tidak ditemukan' }, { status: 404 });
     }
-    const ticket = snap.data()!;
+    let ticket = snap.data()!;
 
     if (!(await authorizeTicketRequest(request, ticket, body.pin))) {
       return NextResponse.json({ error: 'Tidak diizinkan' }, { status: 401 });
@@ -83,6 +97,25 @@ export async function POST(request: Request) {
 
     if (['Closed', 'Cancelled', 'Void'].includes(ticket.status)) {
       return NextResponse.json({ ok: true, skipped: 'ticket_finished' });
+    }
+
+    const mode: 'initial' | 'reply' | 'human_timeout' =
+      body.mode === 'reply' ? 'reply' : body.mode === 'human_timeout' ? 'human_timeout' : 'initial';
+
+    // Jika customer chat di tiket online pra-fisik (Consultation / Awaiting Device) padahal sudah ada
+    // 1 tiket walk-in / unit diterima yang 100% pasti sama (customer + unit/SN sama, tidak ambigu),
+    // AI otomatis menggabungkan tiket ini ke tiket aktif lalu langsung menjawab di tiket tujuan.
+    if (mode === 'reply' && ['Consultation', 'Awaiting Device'].includes(String(ticket.status || '')) && !ticket.mergedIntoTicketId) {
+      const autoMerge = await tryAutoMergeTicket(ticketId, ticket).catch(() => ({ merged: false as const }));
+      if (autoMerge.merged && autoMerge.role === 'source' && autoMerge.targetId) {
+        const targetSnap = await dbAdmin.collection('tickets').doc(autoMerge.targetId).get();
+        if (targetSnap.exists) {
+          ticketId = targetSnap.id;
+          ticketRef = targetSnap.ref;
+          snap = targetSnap;
+          ticket = targetSnap.data()!;
+        }
+      }
     }
 
     const msgSnap = await ticketRef.collection('messages').orderBy('createdAt', 'asc').get();
@@ -95,9 +128,7 @@ export async function POST(request: Request) {
       ? toMs(humanAdminMsgs[humanAdminMsgs.length - 1].data().createdAt)
       : 0;
     const opHours = getServiceOperatingHours();
-
-    const mode: 'initial' | 'reply' | 'human_timeout' =
-      body.mode === 'reply' ? 'reply' : body.mode === 'human_timeout' ? 'human_timeout' : 'initial';
+    const slaAnalysis = analyzeTicketSlaForAi(ticket);
 
     const reqMs = toMs(ticket.humanRequestedAt) || toMs(ticket.updatedAt);
     const staleWait = reqMs > 0 && Date.now() - reqMs >= HUMAN_WAIT_TIMEOUT_MS;
@@ -163,6 +194,7 @@ export async function POST(request: Request) {
         history,
         customPlaybookNote,
         learnedRules,
+        slaAnalysis,
       });
 
       return aiReply
@@ -267,19 +299,43 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true, intent: 'human_timeout_resume', resumedAi: true });
     }
 
-    // Jika customer menekan "Minta Staf Balas", tahan bot selama 10 menit agar tim manusia sempat merespons.
-    // Setelah >= 10 menit tanpa balasan atau bila staf sudah update tiket, AI aktif kembali otomatis.
+    // Jika customer menekan "Minta Staf Balas" atau mode Staf aktif, tahan bot 10 menit agar tim manusia sempat merespons.
+    // Jika customer kembali bertanya lagi saat menunggu staf ("kapan saya bisa serah terima?"), naikkan/push ke paling atas After Sales.
     let autoResumedFromHumanRequest = false;
     let autoResumedByTimeout = false;
+    const customerMsgSnippet = String(body.message || '').trim().slice(0, 120);
+    const custNameLabel = String(ticket.userName || ticket.guestName || 'Pelanggan');
     if (ticket.humanRequested === true) {
       if (!staleWait && !updatedAfterReq) {
+        const nowReq = admin.firestore.FieldValue.serverTimestamp();
+        const upNote = customerMsgSnippet
+          ? `Up · Tanya lagi (Mode Staf): "${customerMsgSnippet}"`
+          : 'Up · Pelanggan menunggu balasan After Sales';
+        await ticketRef.update({
+          needsHumanReply: true,
+          unreadAdmin: true,
+          waitingReply: true,
+          aiManagerEscalated: true,
+          aiManagerEscalatedAt: nowReq,
+          aiManagerDivision: 'AFTER_SALES',
+          aiManagerReason: upNote,
+          ...buildHandoffSignal({
+            target: 'ADMIN',
+            byRole: 'CUSTOMER',
+            byName: custNameLabel,
+            note: upNote.slice(0, 140),
+            timestampValue: nowReq,
+          }),
+          updatedAt: nowReq,
+        });
         await notifyAfterSalesStaff({
           ticketId,
           ticket,
-          trigger: 'waiting_reply',
-          customerMessage: String(body.message || 'Menunggu balasan After Sales'),
+          trigger: 'human_request',
+          customerMessage: customerMsgSnippet || 'Menunggu balasan After Sales',
+          forceWa: Boolean(customerMsgSnippet),
         }).catch(() => {});
-        return NextResponse.json({ ok: true, skipped: 'human_requested' });
+        return NextResponse.json({ ok: true, skipped: 'human_requested', escalatedUp: true });
       }
       autoResumedFromHumanRequest = true;
       autoResumedByTimeout = staleWait && lastHumanMs < reqMs && toMs(ticket.humanTimeoutHandledAt) < reqMs;
@@ -289,12 +345,28 @@ export async function POST(request: Request) {
 
     // Jika staf manusia baru saja membalas (< 10 menit lalu), biarkan staf melanjutkan langsung tanpa disela AI
     if (humanActiveRecently) {
-      await ticketRef.update({ needsHumanReply: true, unreadAdmin: true, waitingReply: true, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+      const nowActive = admin.firestore.FieldValue.serverTimestamp();
+      const followNote = customerMsgSnippet
+        ? `Balasan customer: "${customerMsgSnippet}"`
+        : 'Pesan baru pelanggan';
+      await ticketRef.update({
+        needsHumanReply: true,
+        unreadAdmin: true,
+        waitingReply: true,
+        ...buildHandoffSignal({
+          target: 'ADMIN',
+          byRole: 'CUSTOMER',
+          byName: custNameLabel,
+          note: followNote.slice(0, 140),
+          timestampValue: nowActive,
+        }),
+        updatedAt: nowActive,
+      });
       await notifyAfterSalesStaff({
         ticketId,
         ticket,
         trigger: 'waiting_reply',
-        customerMessage: String(body.message || 'Pesan baru'),
+        customerMessage: customerMsgSnippet || 'Pesan baru',
       }).catch(() => {});
       return NextResponse.json({ ok: true, skipped: 'human_active_recently' });
     }
@@ -354,6 +426,7 @@ export async function POST(request: Request) {
       hasPendingPart: Boolean(ticket.partApprovalPending || ticket.manualPendingPart),
       dropOffStoreName: ticket.dropOffStoreName || ticket.pickupStore || '',
       siblingActiveTicket,
+      slaAnalysis,
     };
 
     const userMessage = String(body.message || '').trim();
@@ -384,22 +457,44 @@ export async function POST(request: Request) {
     // - Bila AI/bot menilai butuh After Sales (escalateToHuman=true) atau fallback di luar intent faktual, tahan agar tidak spam & kirim Push Notif.
     const isFreshConsultation = ticket.status === 'Consultation' && !hasHumanAdminReply && !ticket.isExchange;
     const isHandoverOrExchange = HANDOVER_STAGE_STATUSES.has(String(ticket.status || '')) || Boolean(ticket.isExchange);
+    const isFactualUpdateIntent = FACTUAL_SELF_SERVICE_INTENTS.has(botReply.intent);
     const shouldSkipChatWall =
       mode === 'reply' &&
       (answeredByAi
-        ? !isFreshConsultation && botReply.escalateToHuman
-        : (!isFreshConsultation && !FACTUAL_SELF_SERVICE_INTENTS.has(botReply.intent)) ||
+        ? !isFreshConsultation && botReply.escalateToHuman && (isHandoverOrExchange || !isFactualUpdateIntent)
+        : (!isFreshConsultation && !isFactualUpdateIntent) ||
           (isHandoverOrExchange && botReply.escalateToHuman));
+
+    const explicitStaffAsk = mode === 'reply' && isExplicitStaffRequest(userMessage);
+    const suggestsStaffCoord = mode === 'reply' && botSuggestsStaffCoordination(botReply.text, botReply.intent);
+    const shouldFlipToStaffMode =
+      mode === 'reply' &&
+      (explicitStaffAsk ||
+        Boolean(botReply.requestStaffMode) ||
+        suggestsStaffCoord ||
+        (isHandoverOrExchange && botReply.escalateToHuman));
+
+    const chatEscalationNote = (
+      botReply.escalationSummary ||
+      (explicitStaffAsk
+        ? `Customer minta dijawab staf: "${userMessage.slice(0, 95)}"`
+        : userMessage
+        ? `Chat perlu tindak lanjut: "${userMessage.slice(0, 95)}"`
+        : 'Perlu tindak lanjut After Sales')
+    ).slice(0, 140);
 
     if (shouldSkipChatWall) {
       // Kalau di fase serah-terima customer belum pernah dapat konfirmasi eskalasi dari bot tepat sebelum pesan ini,
-      // boleh kirim sekali saja konfirmasi singkat jika belum ada bot eskalasi beruntun; kalau sudah, langsung hening + notif.
+      // boleh kirim sekali saja konfirmasi singkat jika belum ada bot eskalasi beruntun; kalau sudah, langsung hening + notif + up ke After Sales.
       const lastBotDoc = [...msgSnap.docs].reverse().find(d => d.data().isBot === true)?.data();
       const alreadyEscalatedRecently = lastBotDoc?.intent === 'escalate_human';
+      const nowSkip = admin.firestore.FieldValue.serverTimestamp();
+      const upNote = alreadyEscalatedRecently && userMessage
+        ? `Up · Tanya lagi: "${userMessage.slice(0, 110)}"`
+        : chatEscalationNote;
 
       if (isHandoverOrExchange && !alreadyEscalatedRecently && botReply.text) {
         const botName = ticket.brand === 'Breville' ? 'Asisten Breville Care' : 'Asisten Bose Service';
-        const now = admin.firestore.FieldValue.serverTimestamp();
         await ticketRef.collection('messages').add({
           text: botReply.text,
           senderId: 'bot',
@@ -408,7 +503,7 @@ export async function POST(request: Request) {
           isBot: true,
           isSystem: false,
           intent: 'escalate_human',
-          createdAt: now,
+          createdAt: nowSkip,
         });
         await ticketRef.update({
           lastMessage: botReply.text.slice(0, 300),
@@ -417,25 +512,63 @@ export async function POST(request: Request) {
           needsHumanReply: true,
           unreadAdmin: true,
           waitingReply: true,
-          ...(autoResumedFromHumanRequest ? { humanRequested: false, humanRequestReason: null, humanRequestedAt: null } : {}),
-          ...(autoResumedByTimeout ? { humanTimeoutHandledAt: now } : {}),
-          updatedAt: now,
+          humanRequested: true,
+          humanRequestedAt: nowSkip,
+          humanRequestReason: upNote,
+          aiManagerEscalated: true,
+          aiManagerEscalatedAt: nowSkip,
+          aiManagerDivision: 'AFTER_SALES',
+          aiManagerReason: upNote,
+          ...buildHandoffSignal({
+            target: 'ADMIN',
+            byRole: 'CUSTOMER',
+            byName: custNameLabel,
+            note: upNote,
+            timestampValue: nowSkip,
+          }),
+          ...(autoResumedByTimeout ? { humanTimeoutHandledAt: nowSkip } : {}),
+          updatedAt: nowSkip,
         });
-        await notifyAfterSales();
-        return NextResponse.json({ ok: true, intent: 'escalate_human', escalateToHuman: true, ai: true });
+        await notifyAfterSalesStaff({
+          ticketId,
+          ticket,
+          trigger: 'human_request',
+          customerMessage: upNote,
+          forceWa: true,
+        }).catch(() => {});
+        return NextResponse.json({ ok: true, intent: 'escalate_human', escalateToHuman: true, staffMode: true, ai: true });
       }
 
       await ticketRef.update({
         needsHumanReply: true,
         unreadAdmin: true,
         waitingReply: true,
-        ...(autoResumedFromHumanRequest ? { humanRequested: false, humanRequestReason: null, humanRequestedAt: null } : {}),
-        ...(autoResumedByTimeout ? { humanTimeoutHandledAt: admin.firestore.FieldValue.serverTimestamp() } : {}),
+        humanRequested: true,
+        humanRequestedAt: nowSkip,
+        humanRequestReason: upNote,
+        aiManagerEscalated: true,
+        aiManagerEscalatedAt: nowSkip,
+        aiManagerDivision: 'AFTER_SALES',
+        aiManagerReason: upNote,
+        ...buildHandoffSignal({
+          target: 'ADMIN',
+          byRole: 'CUSTOMER',
+          byName: custNameLabel,
+          note: upNote,
+          timestampValue: nowSkip,
+        }),
+        ...(autoResumedByTimeout ? { humanTimeoutHandledAt: nowSkip } : {}),
         botLastIntent: botReply.intent,
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: nowSkip,
       });
-      await notifyAfterSales();
-      return NextResponse.json({ ok: true, skipped: 'needs_human_only', intent: botReply.intent });
+      await notifyAfterSalesStaff({
+        ticketId,
+        ticket,
+        trigger: 'human_request',
+        customerMessage: upNote,
+        forceWa: Boolean(explicitStaffAsk || alreadyEscalatedRecently),
+      }).catch(() => {});
+      return NextResponse.json({ ok: true, skipped: 'needs_human_only', staffMode: true, intent: botReply.intent });
     }
 
     const botName = ticket.brand === 'Breville' ? 'Asisten Breville Care' : 'Asisten Bose Service';
@@ -452,9 +585,29 @@ export async function POST(request: Request) {
       createdAt: now,
     });
 
-    // PENTING: unreadAdmin TETAP true saat ada balasan baru agar penanda di sidebar Admin
-    // tidak hilang diam-diam sampai admin benar-benar membuka tiket ini; sementara needsHumanReply &
-    // waitingReply membedakan apakah tiket wajib dibalas manual atau sudah dijawab bot.
+    // AI Manager Push berjalan baik karena SLA lewat batas MAUPUN eskalasi chat (misal tolak trade-in,
+    // minta ambil di toko cabang, koordinasi frontdesk, atau minta dijawab staf).
+    const lastAiPushMs = toMs(ticket.aiManagerLastPushAt);
+    const pushToTech = slaAnalysis.targetTeamToPush === 'TECH' || slaAnalysis.targetTeamToPush === 'BOTH';
+    const isChatTriggeredEscalation = mode === 'reply' && (botReply.escalateToHuman || shouldFlipToStaffMode);
+    const shouldRunSlaPush =
+      mode === 'reply' &&
+      slaAnalysis.isOverdue &&
+      Boolean(slaAnalysis.managerAlertSummaryId) &&
+      (botReply.escalateToHuman || ['status_check', 'sla_eta'].includes(botReply.intent)) &&
+      (!lastAiPushMs || Date.now() - lastAiPushMs >= AI_MANAGER_PUSH_COOLDOWN_MS);
+
+    const managerPushNote =
+      (shouldRunSlaPush && slaAnalysis.managerAlertSummaryId) ||
+      (isChatTriggeredEscalation ? chatEscalationNote : null);
+    const shouldEscalateManager = Boolean(shouldRunSlaPush || isChatTriggeredEscalation);
+    const shouldSendHandoffNow =
+      Boolean(managerPushNote) &&
+      (shouldRunSlaPush ||
+        shouldFlipToStaffMode ||
+        !lastAiPushMs ||
+        Date.now() - lastAiPushMs >= AI_MANAGER_PUSH_COOLDOWN_MS);
+
     const metaPatch: Record<string, unknown> = {
       lastMessage: botReply.text.slice(0, 300),
       lastMessageSender: 'bot',
@@ -463,16 +616,83 @@ export async function POST(request: Request) {
       updatedAt: now,
       unreadCustomer: true,
       unreadAdmin: true,
-      botNeedsReview: mode === 'reply' && !botReply.escalateToHuman,
-      waitingReply: botReply.escalateToHuman,
-      needsHumanReply: botReply.escalateToHuman,
-      ...(autoResumedFromHumanRequest ? { humanRequested: false, humanRequestReason: null, humanRequestedAt: null } : {}),
+      botNeedsReview: mode === 'reply' && !botReply.escalateToHuman && !shouldFlipToStaffMode,
+      waitingReply: botReply.escalateToHuman || shouldFlipToStaffMode,
+      needsHumanReply: botReply.escalateToHuman || shouldFlipToStaffMode,
+      ...(shouldFlipToStaffMode
+        ? {
+            humanRequested: true,
+            humanRequestedAt: now,
+            humanRequestReason: chatEscalationNote,
+            humanTimeoutHandledAt: null,
+          }
+        : autoResumedFromHumanRequest
+        ? { humanRequested: false, humanRequestReason: null, humanRequestedAt: null }
+        : {}),
       ...(autoResumedByTimeout ? { humanTimeoutHandledAt: now } : {}),
       ...(siblingActiveTicket ? { duplicateHintTicketId: siblingActiveTicket.id } : {}),
+      ...(shouldEscalateManager && managerPushNote
+        ? {
+            aiManagerEscalated: true,
+            aiManagerEscalatedAt: now,
+            aiManagerDivision: pushToTech ? 'TECH' : 'AFTER_SALES',
+            aiManagerReason: managerPushNote,
+            ...(slaAnalysis.isOverdue ? { aiManagerOverdueFlag: true } : {}),
+          }
+        : {}),
+      ...(shouldSendHandoffNow && managerPushNote
+        ? {
+            ...buildHandoffSignal({
+              target: pushToTech ? 'TECH' : 'ADMIN',
+              byRole: shouldFlipToStaffMode ? 'CUSTOMER' : 'ADMIN',
+              byName: shouldFlipToStaffMode ? custNameLabel : 'AI Manager',
+              note: managerPushNote.slice(0, 140),
+              timestampValue: now,
+            }),
+            handoffUnreadForAdmin: true,
+            handoffUnreadForTech: pushToTech,
+            aiManagerLastPushAt: now,
+          }
+        : {}),
     };
 
     await ticketRef.update(metaPatch);
-    if (botReply.escalateToHuman) {
+
+    if (shouldSendHandoffNow && managerPushNote) {
+      const internalText = [
+        `🤖 [AI Service Manager · ${shouldRunSlaPush ? 'Push SLA' : 'Eskalasi Chat'}]`,
+        `Customer (${custNameLabel}) mengirim pesan: "${userMessage.slice(0, 180)}"`,
+        managerPushNote,
+      ].join('\n');
+
+      await ticketRef.collection('internalMessages').add({
+        text: internalText,
+        senderId: 'ai-manager',
+        senderName: 'AI Service Manager',
+        senderRole: 'MANAGER',
+        isAdmin: true,
+        isAiManager: true,
+        createdAt: now,
+      });
+
+      if (pushToTech) {
+        const prodName = String(ticket.productName || ticketId);
+        await sendPushToRoles(TECH_MANAGER_ROLES, {
+          title: `AI Manager · ${ticketId} (${slaAnalysis.stageBusinessDays} hr kerja)`,
+          body: `${prodName} (${ticket.status}) ditanya customer — mohon segera ditindaklanjuti.`,
+          url: `/admin9726/service?ticket=${encodeURIComponent(ticketId)}`,
+          tag: `ai-manager-${ticketId}`,
+        });
+      }
+
+      await notifyAfterSalesStaff({
+        ticketId,
+        ticket,
+        trigger: shouldFlipToStaffMode ? 'human_request' : shouldRunSlaPush ? 'sla_overdue' : 'escalate',
+        customerMessage: managerPushNote,
+        forceWa: explicitStaffAsk,
+      }).catch(() => {});
+    } else if (botReply.escalateToHuman) {
       await notifyAfterSales();
     }
 
@@ -480,6 +700,7 @@ export async function POST(request: Request) {
       ok: true,
       intent: botReply.intent,
       escalateToHuman: botReply.escalateToHuman,
+      staffMode: shouldFlipToStaffMode,
     });
   } catch (err: unknown) {
     console.error('[/api/service/consultation-bot]', err);

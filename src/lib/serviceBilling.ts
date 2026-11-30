@@ -14,16 +14,47 @@ const toDate = (raw: any): Date | null => {
 export const isCancelledTicket = (t: any): boolean =>
   !!t?.isCancelled || String(t?.status || '').includes('Cancel');
 
-// Tanggal yang berlaku buat invoice & laporan keuangan: kapan unit SELESAI dikerjain
-// (completedAt), atau kapan DIBATALKAN — bukan tanggal barang masuk.
+// Tanggal yang berlaku buat metrik penyelesaian bengkel/laporan: kapan unit SELESAI
+// dikerjain (completedAt), atau kapan DIBATALKAN — bukan tanggal barang masuk.
 export function invoiceDateOf(t: any): Date | null {
   if (isCancelledTicket(t)) return toDate(t.cancelledAt) || toDate(t.closedAt);
   return toDate(t.completedAt) || toDate(t.closedAt);
 }
 
+// Tanggal terbit No. Invoice & tanggal tercetak di Invoice resmi: mengikuti
+// tanggal BAYAR (paymentConfirmedAt / DOKU paidAt / cancelFeePaid) atau tanggal
+// AMBIL / SERAH TERIMA (closedAt), BUKAN tanggal tiket dibuat atau saat baru selesai
+// diperiksa teknisi. Fallback ke completedAt/cancelledAt hanya untuk tiket legacy
+// sebelum cutoff Oktober 2026 agar re-export lama ke XERO tetap konsisten.
+export function invoiceIssuedDateOf(t: any): Date | null {
+  const paidAt =
+    (t?.paymentConfirmed ? toDate(t.paymentConfirmedAt) : null) ||
+    ((t?.paymentConfirmed || t?.dokuPayment?.status === 'PAID')
+      ? toDate(t?.dokuPayment?.paidAtIso || t?.dokuPayment?.paidAt)
+      : null) ||
+    (isCancelledTicket(t) && t?.cancelFeePaid
+      ? toDate(t.cancelFeePaidAt || t.paymentConfirmedAt)
+      : null);
+  if (paidAt) return paidAt;
+
+  const pickedUpAt = toDate(t?.closedAt);
+  if (pickedUpAt) return pickedUpAt;
+
+  const legacyDate = invoiceDateOf(t);
+  if (legacyDate && legacyDate.getTime() < INVOICE_NUMBER_CUTOFF.getTime()) {
+    return legacyDate;
+  }
+  return null;
+}
+
 // "YYYY-MM" dari tanggal invoice (zona waktu browser), cocok sama <input type="month">.
 export function invoiceMonthKey(t: any): string | null {
   const d = invoiceDateOf(t);
+  return d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` : null;
+}
+
+export function invoiceIssuedMonthKey(t: any): string | null {
+  const d = invoiceIssuedDateOf(t);
   return d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` : null;
 }
 

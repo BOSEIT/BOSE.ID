@@ -1,19 +1,24 @@
 import { dbAdmin } from '@/lib/firebaseAdmin';
 import { FieldValue } from 'firebase-admin/firestore';
-import { invoiceDateOf, isBillable, isLegacyInvoice } from '@/lib/serviceBilling';
+import { invoiceIssuedDateOf, isBillable, isLegacyInvoice } from '@/lib/serviceBilling';
 
 // Nomor invoice servis TERPISAH dari ID tiket. ID tiket (BS0826001) pakai bulan
-// barang MASUK — dulu dipakai langsung sebagai No. Invoice, jadi unit yang masuk
-// Agustus tapi kelar September tetap ke-invoice sebagai "08". Nomor invoice ngikutin
-// bulan tiket SELESAI (completedAt) / BATAL (cancelledAt), format SL{YYMM}-{urut} buat Bose
-// dan SL{YYMM}-{urut}brv buat Breville (mis. SL2610-001 / SL2610-001brv).
+// barang MASUK. Nomor invoice mengikuti bulan BAYAR (paymentConfirmedAt / DOKU paidAt)
+// atau tanggal AMBIL / SERAH TERIMA (closedAt), format SL{YYMM}-{urut} buat Bose
+// dan SL{YYMM}-{urut}BRV buat Breville (mis. SL2610-113 / SL2610-113BRV).
 // Counter per brand+bulan di collection "counters" (invoice_{BS|BV}_{MMYY}).
 //
-// Diberikan sekali (lazy) pas invoice pertama kali dicetak / dikirim / diexport ke XERO,
+// Diberikan sekali (lazy) setelah tiket memiliki tanggal bayar/ambil,
 // lalu disimpan permanen di ticket.invoiceNumber — cetak ulang selalu dapat nomor yang sama.
 
-const BRAND_CODE: Record<string, string> = { Bose: 'BS', Breville: 'BV' };
-const BRAND_SUFFIX: Record<string, string> = { BS: '', BV: 'brv' };
+const BRAND_SUFFIX: Record<string, string> = { BS: '', BV: 'BRV' };
+
+function resolveBrandCode(t: Record<string, unknown>): 'BS' | 'BV' {
+  const brand = String(t.brand || '').trim().toLowerCase();
+  const cat = String(t.productCategory || '').trim().toUpperCase();
+  if (brand === 'breville' || cat.includes('BREVILLE') || cat === 'BRV') return 'BV';
+  return 'BS';
+}
 
 // Server Vercel jalan di UTC — bulan harus dihitung di WIB, kalau nggak tiket yang
 // kelar tgl 1 jam 00:00–06:59 WIB kebaca bulan sebelumnya.
@@ -42,15 +47,14 @@ export async function ensureInvoiceNumbers(ticketIds: string[]): Promise<Record<
     if (!snap.exists) { result[snap.id] = null; return; }
     const t = snap.data()!;
     if (t.invoiceNumber) { result[snap.id] = t.invoiceNumber; return; }
-    const date = invoiceDateOf(t);
-    // Semua tiket yang udah selesai/batal dapat nomor — termasuk yang Rp 0 (garansi, void,
-    // batal gratis), biar tiap invoice yang dicetak ada No. Invoice-nya. Export XERO
-    // tetap nyaring yang berbayar aja (TicketArchive), jadi yang gratis nggak ikut masuk.
+    const date = invoiceIssuedDateOf(t);
+    // Tiket yang belum memiliki tanggal bayar maupun tanggal ambil/tutup (closedAt)
+    // belum diterbitkan No. Invoice resmi agar nomor tidak terbuang sebelum transaksi terjadi.
     if (!date) { result[snap.id] = null; return; }
     // Invoice berbayar lama (sebelum cutoff) udah masuk XERO pakai ID tiket — jangan dikasih
     // nomor baru. Yang gratis nggak pernah masuk XERO, jadi aman dapat nomor SL….
     if (isBillable(t) && isLegacyInvoice(t)) { result[snap.id] = snap.id; return; }
-    const brandCode = BRAND_CODE[t.brand] || 'BS';
+    const brandCode = resolveBrandCode(t);
     const mmYY = jakartaMMYY(date);
     const key = `${brandCode}_${mmYY}`;
     if (!groups.has(key)) groups.set(key, { brandCode, mmYY, items: [] });

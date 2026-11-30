@@ -62,6 +62,7 @@ export function getServiceTabs(agent: AdminAgent): ServiceTab[] {
     { id: 'dashboard', label: 'Dashboard', group: 'Operasional', show: a.isAfterSales || a.canAccessReports, primary: true },
     { id: 'kanban', label: a.canAccessFrontliner ? 'Ticket Manager (Lihat)' : 'Ticket Manager', group: 'Operasional', show: a.isAfterSales && !a.useDedicatedReception, primary: true },
     { id: 'admin_chat', label: 'Chat Room', group: 'Operasional', show: a.isAfterSales && !a.canAccessFrontliner && !a.useDedicatedReception, primary: true },
+    { id: 'area_manager', label: 'Area Manager', group: 'Operasional', show: (a.isAfterSales && !a.canAccessFrontliner) || a.canAccessTeamPerformance || a.techAccess, primary: (a.isAfterSales && !a.canAccessFrontliner) || a.canAccessTeamPerformance },
     { id: 'tech_kanban', label: 'Workspace', group: 'Teknisi', show: a.techAccess, primary: true },
     // Gabungkan Arsip Master + Arsip Saya dalam 1 menu saat punya akses After Sales (sub-filter ada di dalam halaman)
     { id: 'master_archive', label: 'Arsip', group: 'Operasional', show: a.isAfterSales },
@@ -180,6 +181,7 @@ export function getAdminGroups(role: string, permissions: Record<string, boolean
         page('resepsionis', 'Meja Resepsionis & Toko', 'Terima unit, QR self check-in, & verifikasi keluar', '/admin9726/resepsionis', a.canAccessReception || a.isAfterSales),
         tab('kanban', readOnlyTickets ? 'Lihat status tiket dan terima unit walk-in' : 'Daftar tiket, terima unit, ubah status', undefined, counts.serviceChats),
         tab('admin_chat', 'Balas chat pelanggan servis'),
+        tab('area_manager', 'Audit bottleneck & pertanyakan tiket mandek (Teknisi & After Sales)', 'Area Manager'),
         tab('warranty', 'Pengajuan dan verifikasi garansi', undefined, counts.warranty),
         tab('dashboard', 'Ringkasan tiket dan pembayaran servis', 'Dashboard Service'),
         tab('master_archive', 'Tiket yang sudah selesai', 'Arsip'),

@@ -8,8 +8,10 @@ import { confirmTicketHandover } from '@/lib/ticketHandover';
 import { isOnTechBench, isUnitWithUs } from '@/lib/ticketCancel';
 import { promptRestoreCancelledTicket } from '@/lib/ticketRestore';
 import { isFrontlinerAgent, isTechnicianAgent } from '@/lib/serviceRoles';
+import { billedTotal } from '@/lib/serviceBilling';
 import { needsPolicyConfirmation, policyConfirmationFields } from '@/lib/ticketTransitionFields';
 import { unclaimedPolicyShort } from '@/lib/unclaimedPolicy';
+import { PremiumConfirm } from '@/lib/premiumAlert';
 import type { TicketAction, TicketActionEffect, TicketActionIconName } from '@/lib/ticketActions';
 import {
   cancelTicket, confirmScheduledShipment, finishExchange, markExchange, markTicketVoid, resolveUnclaimedUnit,
@@ -56,8 +58,20 @@ export function useTicketActions({ agent, stores, onOpenChat, onBatchArrival }: 
     switch (effect.kind) {
       case 'status': setPolicyAck(false); setConfirm({ ticket, effect }); break;
       case 'handover': setPaymentTicket(ticket); break;
-      case 'shipping': setShipping({ ...EMPTY_SHIPPING, ticket, storeName: ticket.scheduledShipStore || '', scheduledDate: ticket.scheduledShipDate || '' }); break;
-      case 'confirmShipment': confirmScheduledShipment(ticket); break;
+      case 'shipping': {
+        const defaultType = ['Ready to Pickup', 'Arrived at Store'].includes(String(ticket?.status || ''))
+          ? ('customer' as const)
+          : ('store' as const);
+        setShipping({
+          ...EMPTY_SHIPPING,
+          type: defaultType,
+          ticket,
+          storeName: ticket.scheduledShipStore || stores.find(s => s.id === ticket.location)?.name || '',
+          scheduledDate: ticket.scheduledShipDate || '',
+        });
+        break;
+      }
+      case 'confirmShipment': confirmScheduledShipment(ticket, stores); break;
       case 'cost': setCostTicket(ticket); break;
       case 'retractCost': retractCostProposal(ticket); break;
       case 'cancel': setCancel({ ticket, fee: effect.fee }); break;
@@ -95,6 +109,23 @@ export function useTicketActions({ agent, stores, onOpenChat, onBatchArrival }: 
   };
 
   const executeShipping = async () => {
+    if (shipping.type === 'customer' && shipping.ticket) {
+      const t = shipping.ticket;
+      const totalBill = Math.max(0, billedTotal(t));
+      const dokuPaid = t.dokuPayment?.status === 'PAID';
+      const isPaid = Boolean(t.paymentConfirmed || t.paymentStatus === 'PAID' || t.cancelFeePaid || dokuPaid);
+      if (totalBill > 0 && !isPaid) {
+        const res = await PremiumConfirm.fire({
+          title: 'Tagihan Belum Lunas',
+          text: `Tiket ini memiliki tagihan Rp ${totalBill.toLocaleString('id-ID')} yang belum tercatat lunas. Tetap kirim ke ekspedisi?`,
+          icon: 'warning',
+          showCancelButton: true,
+          confirmButtonText: 'Tetap Kirim',
+          cancelButtonText: 'Batal',
+        });
+        if (!res.isConfirmed) return;
+      }
+    }
     const done = shipping.type === 'store'
       ? await scheduleStoreShipment(shipping.ticket, shipping.storeName, shipping.scheduledDate)
       : await shipToCustomer(shipping.ticket, shipping.courier, shipping.trackingNumber);

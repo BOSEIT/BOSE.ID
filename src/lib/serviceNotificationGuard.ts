@@ -8,6 +8,13 @@ export interface SnapshotAlertItem {
   message: string;
   icon: string;
   duration?: number;
+  onClick?: () => void;
+}
+
+export interface SnapshotToastNotifyOptions {
+  icon: string;
+  duration?: number;
+  onClick?: () => void;
 }
 
 export interface SnapshotToastGate {
@@ -22,7 +29,7 @@ export interface SnapshotToastGate {
   /** Menampilkan maksimal 2 toast per batch (atau 1 ringkasan bila >2) & 1 bunyi saja. */
   emitBatch: (
     alerts: SnapshotAlertItem[],
-    notifyFn: (msg: string, opts: { icon: string; duration?: number }) => void,
+    notifyFn: (msg: string, opts: SnapshotToastNotifyOptions) => void,
     playSound?: () => void
   ) => void;
 }
@@ -51,12 +58,18 @@ export function createSnapshotToastGate(): SnapshotToastGate {
       if (alerts.length === 0) return;
       playSound?.();
       if (alerts.length <= 2) {
-        alerts.forEach(a => notifyFn(a.message, { icon: a.icon, duration: a.duration ?? 5000 }));
+        alerts.forEach(a =>
+          notifyFn(a.message, {
+            icon: a.icon,
+            duration: a.duration ?? 5000,
+            onClick: a.onClick,
+          })
+        );
         return;
       }
       notifyFn(
         `${alerts.length} notifikasi tiket baru (${alerts[0].message})`,
-        { icon: '🔔', duration: 5000 }
+        { icon: '🔔', duration: 5000, onClick: alerts[0].onClick }
       );
     },
   };

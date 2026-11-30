@@ -6,7 +6,7 @@ import { db, auth, storage } from '@/lib/firebase';
 import { doc, collection, addDoc, query, orderBy, onSnapshot, serverTimestamp, updateDoc, getDoc } from 'firebase/firestore';
 import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 import { onAuthStateChanged } from 'firebase/auth';
-import { Send, CheckCircle2, ArrowLeft, ShieldCheck, Ban, Paperclip, X, Info, CheckCheck, Headphones, Coffee, Upload, Clock, ChevronDown, Map, Star, Wrench, CreditCard, RefreshCw, Store } from 'lucide-react';
+import { Send, CheckCircle2, ArrowLeft, ShieldCheck, Ban, Paperclip, X, Info, CheckCheck, Headphones, Coffee, Upload, Clock, ChevronDown, Map, Star, Wrench, CreditCard, RefreshCw, Store, Bookmark, Copy, Check } from 'lucide-react';
 import { PremiumAlert, PremiumConfirm } from '@/lib/premiumAlert';
 import CostApprovalPopup from '@/components/CostApprovalPopup';
 import { FormattedChatText } from '@/components/FormattedChatText';
@@ -89,6 +89,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
   const [pushHumanOpen, setPushHumanOpen] = useState(false);
   const [pushHumanBusy, setPushHumanBusy] = useState(false);
   const [reconsulting, setReconsulting] = useState(false);
+  const [copiedBookmark, setCopiedBookmark] = useState(false);
 
   // Ruang chat ini full-screen — Header situs sengaja nggak ditampilkan biar
   // lega, muncul lagi otomatis begitu customer pindah ke halaman lain.
@@ -687,6 +688,20 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
   
   const currentStepIndex = steps.indexOf(currentMappedStatus);
   const customerNameDisplay = ticket.userName !== 'Pelanggan' ? ticket.userName : (ticket.userEmail ? ticket.userEmail.split('@')[0] : 'Tamu');
+  const isSelfCheckInWaiting = ticket.origin === 'self_checkin' && ticket.status === 'Awaiting Device';
+  const bookmarkUrl = typeof window !== 'undefined'
+    ? `${window.location.origin}${ticketPath(ticket.brand, ticket.id)}${ticket.trackingPin ? `?pin=${ticket.trackingPin}` : ''}`
+    : '';
+  const handleCopyBookmarkLink = async () => {
+    if (!bookmarkUrl) return;
+    try {
+      await navigator.clipboard?.writeText(bookmarkUrl);
+      setCopiedBookmark(true);
+      setTimeout(() => setCopiedBookmark(false), 2500);
+    } catch {
+      // Abaikan jika clipboard ditolak
+    }
+  };
   const isAwaitingCostApproval =
     !['Approved', 'Offer Rejected', 'Rejected'].includes(ticket.costStatus) &&
     !['Waiting Cancel', 'Cancelled', 'Cancel Perbaikan'].includes(ticket.status) &&
@@ -715,7 +730,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
         
         <div className="flex justify-between items-start cursor-pointer group relative z-10" onClick={() => setIsDetailsExpanded(!isDetailsExpanded)}>
           <div>
-            <h2 className="text-lg font-black text-white mb-1 leading-tight line-clamp-1">{ticket.productName}</h2>
+            <h2 className="text-lg font-black text-white mb-1 leading-tight line-clamp-1">{ticket.productName || 'Menunggu Input Resepsionis'}</h2>
             <p className="text-[11px] font-bold uppercase tracking-widest text-gray-400">{customerNameDisplay}</p>
           </div>
           <div className={`w-8 h-8 rounded-full flex items-center justify-center transition-all shrink-0 ${isDetailsExpanded ? 'bg-white text-black shadow-[0_0_15px_rgba(255,255,255,0.3)]' : 'bg-white/10 text-white/50 group-hover:bg-white/20'}`}>
@@ -779,9 +794,27 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
               <div>
                 <p className="text-[10px] font-bold text-white/50 uppercase tracking-widest mb-2 flex items-center gap-1.5"><Info size={12}/> KELUHAN AWAL</p>
                 <div className="bg-white/5 p-4 rounded-2xl border border-white/10 max-h-32 overflow-y-auto custom-scrollbar">
-                  <p className="text-xs font-medium text-white/80 leading-relaxed">{ticket.issueSummary}</p>
+                  <p className="text-xs font-medium text-white/80 leading-relaxed">{ticket.issueSummary || 'Sedang dilengkapi Resepsionis di meja.'}</p>
                 </div>
               </div>
+
+              {ticket.kelengkapan && (
+                <div>
+                  <p className="text-[10px] font-bold text-white/50 uppercase tracking-widest mb-2 flex items-center gap-1.5"><Info size={12}/> KELENGKAPAN &amp; KONDISI FISIK</p>
+                  <div className="bg-white/5 p-4 rounded-2xl border border-white/10 max-h-32 overflow-y-auto custom-scrollbar">
+                    <p className="text-xs font-medium text-white/80 leading-relaxed">{ticket.kelengkapan}</p>
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={handleCopyBookmarkLink}
+                className="w-full py-2.5 px-3.5 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-bold text-white flex items-center justify-center gap-2 transition"
+              >
+                {copiedBookmark ? <Check size={14} className="text-emerald-400" /> : <Bookmark size={14} />}
+                <span>{copiedBookmark ? 'Link Status & Koordinasi Disalin!' : 'Salin Link untuk Bookmark'}</span>
+              </button>
 
               {ticket.techNotes && (
                 <div>
@@ -1270,13 +1303,13 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
               </div>
             </div>
             <div className="text-right flex items-center gap-3">
-               {/* [+] TOMBOL KIRIM UNIT / UPLOAD RESI (SAAT KONSULTASI ATAU AWAITING DEVICE TANPA RESI) */}
-               {(ticket.status === 'Consultation' || (ticket.status === 'Awaiting Device' && !ticket.shippingProofUrl)) && (
+               {/* [+] TOMBOL KIRIM UNIT / UPLOAD RESI (SAAT KONSULTASI ATAU AWAITING DEVICE ONLINE TANPA RESI) */}
+               {!isSelfCheckInWaiting && (ticket.status === 'Consultation' || (ticket.status === 'Awaiting Device' && !ticket.shippingProofUrl)) && (
                  <button onClick={() => setSendDeviceModal(true)} className="hidden md:flex items-center gap-2 bg-black text-white px-4 py-2.5 rounded-xl text-[10px] font-bold uppercase tracking-widest hover:bg-gray-800 transition shadow-md active:scale-95">
                    <Upload size={14} /> {ticket.status === 'Awaiting Device' ? 'Upload Resi' : 'Kirim Unit'}
                  </button>
                )}
-               {(ticket.status === 'Consultation' || (ticket.status === 'Awaiting Device' && !ticket.shippingProofUrl)) && (
+               {!isSelfCheckInWaiting && (ticket.status === 'Consultation' || (ticket.status === 'Awaiting Device' && !ticket.shippingProofUrl)) && (
                  <button onClick={() => setSendDeviceModal(true)} className="md:hidden flex items-center justify-center w-10 h-10 bg-black shadow-sm rounded-full text-white active:scale-95 transition-transform">
                    <Upload size={16} />
                  </button>
@@ -1404,7 +1437,67 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                 </div>
               )}
 
-              {ticket.status === 'Awaiting Device' && (
+              {ticket.status === 'Awaiting Device' && isSelfCheckInWaiting && (
+                <div className="mb-8 bg-[#131317] text-white p-6 sm:p-8 rounded-[2rem] rounded-bl-sm shadow-[0_20px_50px_rgba(0,0,0,0.15)] w-full lg:w-[82%] relative overflow-hidden">
+                  <div className="absolute top-0 right-0 w-48 h-48 bg-amber-400/10 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none"></div>
+                  <div className="space-y-5 relative z-10">
+                    <div className="flex items-start gap-4">
+                      <div className="w-12 h-12 bg-amber-400/15 rounded-full flex items-center justify-center shrink-0 border border-amber-300/30">
+                        <Clock size={22} className="text-amber-300 animate-pulse" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-400/20 text-amber-200 text-[10px] font-black uppercase tracking-widest mb-2">
+                          Waiting Proses
+                        </span>
+                        <h4 className="text-base sm:text-lg font-black text-white leading-snug">
+                          Menunggu Resepsionis Melengkapi Data Unit
+                        </h4>
+                        <p className="text-xs sm:text-[13px] text-gray-300 leading-relaxed font-medium mt-1.5">
+                          Data diri Anda sudah masuk antrean Meja Resepsionis ({ticket.counterStoreName || 'Service Center'}). Silakan serahkan unit Anda ke petugas untuk pengecekan nama produk, keluhan, SN, garansi, dan kondisi fisik.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3 bg-white/10 backdrop-blur-xl p-4 rounded-2xl border border-white/15">
+                      <div>
+                        <p className="text-[9px] font-bold uppercase tracking-widest text-white/55">Nomor Tiket</p>
+                        <p className="font-mono text-sm sm:text-base font-black text-white mt-0.5 select-all">{ticket.id}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-[9px] font-bold uppercase tracking-widest text-white/55">PIN Lacak</p>
+                        <p className="font-mono text-sm sm:text-base font-black tracking-[0.22em] text-white mt-0.5 select-all">{ticket.trackingPin || '-'}</p>
+                      </div>
+                    </div>
+
+                    <div className="bg-white/8 border border-white/15 rounded-2xl p-4 space-y-3">
+                      <div className="flex items-start gap-2.5">
+                        <Bookmark size={16} className="text-emerald-300 shrink-0 mt-0.5" />
+                        <div className="text-xs text-white/85 leading-relaxed">
+                          <p className="font-bold text-white">Mohon bookmark halaman ini</p>
+                          <p className="text-white/70 mt-0.5">
+                            Setelah proses input di meja resepsionis selesai, halaman ini otomatis diperbarui. Anda dapat cek status perbaikan dan koordinasi seterusnya di sini.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleCopyBookmarkLink}
+                          className="h-10 px-4 rounded-xl bg-white text-black hover:bg-gray-100 text-xs font-bold inline-flex items-center gap-1.5 transition active:scale-95"
+                        >
+                          {copiedBookmark ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+                          <span>{copiedBookmark ? 'Link Disalin!' : 'Salin Link Halaman Ini'}</span>
+                        </button>
+                        <span className="text-[11px] text-white/60">
+                          Atau ketuk menu browser (Bagikan / ⋮) → Tambah ke Bookmark.
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {ticket.status === 'Awaiting Device' && !isSelfCheckInWaiting && (
                 <div className="mb-8 bg-[#131317] text-white p-8 rounded-[2rem] rounded-bl-sm shadow-[0_20px_50px_rgba(0,0,0,0.15)] w-[90%] lg:w-[75%] relative overflow-hidden">
                   <div className="absolute top-0 right-0 w-48 h-48 bg-white/10 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none"></div>
                   <div className="flex items-start gap-5 relative z-10">
@@ -1426,7 +1519,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                 </div>
               )}
 
-              {messages.length === 0 && (
+              {messages.length === 0 && !isSelfCheckInWaiting && (
                 <div className="flex justify-center mb-10 mt-20">
                   <div className="bg-white/80 backdrop-blur-[60px] border border-white px-10 py-12 rounded-[3rem] text-center max-w-md shadow-[0_30px_100px_rgba(0,0,0,0.08)]">
                     <div className="w-24 h-24 rounded-full flex items-center justify-center mx-auto mb-8 bg-[#131317] border border-gray-800 text-white shadow-[0_15px_40px_rgba(0,0,0,0.2)] relative">

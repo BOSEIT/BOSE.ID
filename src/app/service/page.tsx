@@ -11,7 +11,7 @@ import { useRouter } from 'next/navigation';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { SupportHero, SupportTabs, useSupportSettings } from '@/components/SupportChrome';
-import { Headphones, ShieldCheck, ChevronRight, Lock, KeyRound, Wrench, ArrowRight, ArrowLeft, Package, Clock, CheckCircle2, Upload } from 'lucide-react';
+import { Headphones, ShieldCheck, ChevronRight, Lock, KeyRound, Wrench, ArrowRight, ArrowLeft, Package, Clock, Upload } from 'lucide-react';
 import { PremiumAlert } from '@/lib/premiumAlert';
 import { normalizePhone } from '@/lib/phone';
 import { createClient } from 'next-sanity';
@@ -41,12 +41,6 @@ export default function ServiceCenter() {
   const [deliveryMethod, setDeliveryMethod] = useState<'courier_pik' | 'dropoff_pik' | 'dropoff_store'>('courier_pik');
   const [counterCheckIn, setCounterCheckIn] = useState<{ active: boolean; storeId: string; storeName: string }>({ active: false, storeId: '', storeName: '' });
   const [shippingProofFile, setShippingProofFile] = useState<File | null>(null);
-  const [counterReceipt, setCounterReceipt] = useState<{
-    tickets: Array<{ id: string; productName: string }>;
-    pin: string;
-    customerName: string;
-    storeName: string;
-  } | null>(null);
   
   // Data Form
   const [guestEmail, setGuestEmail] = useState('');
@@ -213,16 +207,31 @@ export default function ServiceCenter() {
 
   const handleCreateTicket = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (formStep < 3) {
-      if (formStep === 1 && (!guestName.trim() || !guestPhone.trim() || (!counterCheckIn.active && !guestEmail.trim()))) {
+    if (counterCheckIn.active) {
+      if (!guestName.trim() || !guestPhone.trim()) {
+        return PremiumAlert.fire({
+          title: 'Data Belum Lengkap',
+          text: 'Nama lengkap dan no. telepon / WhatsApp wajib diisi.',
+          icon: 'warning',
+        });
+      }
+      if (!policyAccepted) {
+        return PremiumAlert.fire({
+          title: 'Persetujuan Diperlukan',
+          text: 'Mohon centang persetujuan ketentuan pengambilan unit terlebih dahulu.',
+          icon: 'warning',
+        });
+      }
+    } else if (formStep < 3) {
+      if (formStep === 1 && (!guestName.trim() || !guestPhone.trim() || !guestEmail.trim())) {
         return PremiumAlert.fire({
           title: 'Invalid',
-          text: counterCheckIn.active ? 'Nama dan nomor telepon/WA wajib diisi' : 'Nama, email, dan nomor telepon wajib diisi',
+          text: 'Nama, email, dan nomor telepon wajib diisi',
           icon: 'warning',
         });
       }
 
-      if (formStep === 1 && !counterCheckIn.active && guestEmail) {
+      if (formStep === 1 && guestEmail) {
         setIsSubmitting(true);
         try {
           const res = await fetch('/api/service/lookup', {
@@ -291,12 +300,71 @@ export default function ServiceCenter() {
         setUser(currentUser);
       }
 
+      const pin = generatePin();
+      const batchId = `BATCH-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+
+      if (counterCheckIn.active) {
+        // Self Check-In via QR Meja Resepsionis: tamu hanya isi data diri;
+        // nama produk, keluhan, SN, garansi, & kondisi fisik diisi oleh Resepsionis.
+        const [customId] = await reserveTicketIds(1);
+        const cleanEmail = guestEmail.trim().toLowerCase() || 'selfcheckin@store.local';
+        const cleanName = guestName.trim() || currentUser.displayName || 'Pelanggan';
+
+        await setDoc(doc(db, "tickets", customId), {
+          userId: currentUser.uid,
+          userName: cleanName,
+          userEmail: cleanEmail,
+          phone: guestPhone ? normalizePhone(guestPhone) : '',
+          productName: '',
+          serialNumber: '',
+          issueSummary: '',
+          kelengkapan: '',
+          brand: 'Bose',
+          unclaimedPolicyAccepted: true,
+          unclaimedPolicyVersion: UNCLAIMED_POLICY_VERSION,
+          unclaimedPolicyAcceptedVia: 'self_checkin',
+          trackingPin: pin,
+          batchId,
+          status: 'Awaiting Device',
+          deliveryMethod,
+          origin: 'self_checkin',
+          selfCheckInPendingIntake: true,
+          counterStoreId: counterCheckIn.storeId || 'Pusat',
+          counterStoreName: counterCheckIn.storeName || 'Service Center',
+          selfCheckInAt: serverTimestamp(),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+          totalCost: 0,
+          unreadAdmin: true,
+          unreadCustomer: false,
+          lastMessage: 'Self Check-In Counter — Menunggu Resepsionis melengkapi data unit',
+        });
+
+        await addDoc(collection(db, `tickets/${customId}/messages`), {
+          text: `✨ Halo ${cleanName}! Data diri Anda sudah masuk antrean Meja Resepsionis (${counterCheckIn.storeName || 'Service Center'}).\n\nID Tiket: ${customId}\nPIN Lacak: ${pin}\n\nSilakan serahkan unit Anda ke petugas Resepsionis untuk melengkapi data produk, keluhan, SN, garansi, dan kondisi fisik.\n\nKetentuan: ${unclaimedPolicyShort()}`,
+          senderId: 'system',
+          senderName: `Bose Concierge`,
+          isSystem: true,
+          createdAt: serverTimestamp()
+        });
+
+        if (currentUser && guestPhone) {
+          try {
+            await updateDoc(doc(db, "users", currentUser.uid), { mobile: guestPhone });
+          } catch (err) {
+            console.warn("Gagal update profil HP", err);
+          }
+        }
+
+        localStorage.setItem('saved_pin_bose', pin);
+        router.replace(`/service/${customId}?pin=${pin}`);
+        return;
+      }
+
       // Semua unit yang udah di-antre + unit yang lagi diisi sekarang (formData) — pengajuan
       // banyak barang sekaligus jadi tiket TERPISAH per unit, tapi berbagi 1 PIN & batchId
       // yang sama biar pelanggan cukup lacak sekali buat lihat semuanya.
       const allUnits = [...units, formData];
-      const pin = generatePin();
-      const batchId = `BATCH-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
       const createdTickets: { id: string; productName: string }[] = [];
       const ticketIds = await reserveTicketIds(allUnits.length);
       const isDirectSend = submissionMode === 'direct_send';
@@ -441,14 +509,7 @@ export default function ServiceCenter() {
       setUnits([]);
       setShippingProofFile(null);
 
-      if (counterCheckIn.active) {
-        setCounterReceipt({
-          tickets: createdTickets,
-          pin,
-          customerName: guestName || currentUser.displayName || 'Tamu',
-          storeName: counterCheckIn.storeName || 'Service Center',
-        });
-      } else if (createdTickets.length === 1) {
+      if (createdTickets.length === 1) {
         await PremiumAlert.fire({ title: 'Tiket Berhasil Dibuat!', html: `ID Tiket: <b>${createdTickets[0].id}</b><br>PIN Tracking: <b style="font-size:24px; letter-spacing:4px;">${pin}</b><br><br><small>${isDirectSend ? 'Tulis ID Tiket ini di luar kemasan paket saat mengirim/menitipkan unit Anda.' : 'Simpan PIN ini untuk konsultasi & melacak status unit Anda.'}</small>`, icon: 'success' });
         router.push(`/service/${createdTickets[0].id}`);
       } else {
@@ -595,60 +656,12 @@ export default function ServiceCenter() {
               </h2>
               <p className="mt-1.5 text-[13px] md:text-[14px] text-[rgba(24,24,24,0.6)]">
                 {counterCheckIn.active
-                  ? 'Isi data unit Anda untuk mendapatkan PIN antrean.'
+                  ? 'Isi data diri Anda. Data produk, keluhan, SN, garansi & kondisi fisik akan dilengkapi oleh Resepsionis kami di meja.'
                   : 'Isi data di bawah. Setelah dikirim, Anda mendapat nomor tiket dan PIN untuk memantau status unit.'}
               </p>
             </div>
 
-            {counterReceipt ? (
-              <div className="text-center space-y-6 py-2 animate-in fade-in zoom-in-95">
-                <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
-                  <CheckCircle2 size={28} />
-                </div>
-                <div>
-                  <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-emerald-600">Check-In Tercatat</p>
-                  <h3 className="text-xl font-bold text-[#111113] mt-1">{counterReceipt.customerName}</h3>
-                  <p className="text-xs text-gray-500 mt-1">Tunjukkan layar ini ke Resepsionis kami di {counterReceipt.storeName}</p>
-                </div>
-
-                <div className="bg-[#111113] text-white rounded-2xl p-6 space-y-4">
-                  <div>
-                    <p className="text-[11px] uppercase tracking-[0.2em] text-white/55">PIN Antrean</p>
-                    <p className="font-mono text-3xl font-bold tracking-[0.22em] mt-1">{counterReceipt.pin}</p>
-                  </div>
-                  <div className="pt-3 border-t border-white/10 space-y-1.5 text-xs">
-                    {counterReceipt.tickets.map((tk) => (
-                      <div key={tk.id} className="flex items-center justify-between gap-2">
-                        <span className="font-mono font-bold text-white/85">{tk.id}</span>
-                        <span className="truncate text-white/70">{tk.productName}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="flex flex-col sm:flex-row gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => router.push(`/service/${counterReceipt.tickets[0].id}`)}
-                    className="flex-1 h-12 rounded-2xl bg-[#111113] text-white text-xs font-bold"
-                  >
-                    Pantau Status Tiket →
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCounterReceipt(null);
-                      setFormStep(1);
-                      setFormData({ productName: '', sn: '', issue: '', kelengkapan: '', unitOrigin: 'DN' });
-                      setPolicyAccepted(false);
-                    }}
-                    className="h-12 px-4 rounded-2xl border border-gray-200 text-xs font-bold text-gray-700"
-                  >
-                    Daftar Unit Lagi
-                  </button>
-                </div>
-              </div>
-            ) : batchTickets ? (
+            {batchTickets ? (
               // DASHBOARD BATCH — 1 PIN nunjuk ke banyak tiket (pengajuan banyak barang
               // sekaligus). Guest nggak perlu daftar akun buat lihat semuanya.
               <div className="animate-in fade-in zoom-in-95">
@@ -706,12 +719,14 @@ export default function ServiceCenter() {
             {activeTab === 'NEW' ? (
               <form onSubmit={handleCreateTicket} className="space-y-6">
                 
-                {/* PROGRESS BAR */}
-                <div className="flex gap-2 mb-8">
-                  {[1,2,3].map(step => (
-                    <div key={step} className={`h-1.5 rounded-full flex-1 transition-all duration-500 ${formStep >= step ? 'bg-black' : 'bg-gray-200'}`}></div>
-                  ))}
-                </div>
+                {/* PROGRESS BAR (disembunyikan saat Self Check-In 1 langkah) */}
+                {!counterCheckIn.active && (
+                  <div className="flex gap-2 mb-8">
+                    {[1,2,3].map(step => (
+                      <div key={step} className={`h-1.5 rounded-full flex-1 transition-all duration-500 ${formStep >= step ? 'bg-black' : 'bg-gray-200'}`}></div>
+                    ))}
+                  </div>
+                )}
 
                 {/* UNIT YANG UDAH DI-ANTRE — servis lebih dari 1 barang dalam satu pengajuan */}
                 {units.length > 0 && formStep > 1 && (
@@ -941,28 +956,36 @@ export default function ServiceCenter() {
                   </div>
                 )}
 
-                {formStep === 3 && (
+                {(formStep === 3 || counterCheckIn.active) && (
                   <label className="flex items-start gap-3 bg-gray-50 border border-gray-200 rounded-none p-4 cursor-pointer select-none">
                     <input type="checkbox" checked={policyAccepted} onChange={e => setPolicyAccepted(e.target.checked)} className="accent-black w-4 h-4 mt-0.5 shrink-0" />
                     <span className="text-[12px] text-gray-500 font-medium leading-relaxed"><b className="text-black">Saya menyetujui ketentuan pengambilan unit:</b> {unclaimedPolicyText('Bose')}</span>
                   </label>
                 )}
 
-                {formStep === 3 && (
+                {formStep === 3 && !counterCheckIn.active && (
                   <button type="button" onClick={handleAddAnotherUnit} disabled={isSubmitting} className="w-full border-2 border-dashed border-gray-300 text-gray-500 rounded-none py-3 text-[13px] font-bold hover:border-black hover:text-black transition disabled:opacity-50">
                     + Tambah unit servis lain
                   </button>
                 )}
 
                 <div className="flex gap-3 pt-2">
-                  {formStep > 1 && (
+                  {formStep > 1 && !counterCheckIn.active && (
                     <button type="button" onClick={() => setFormStep(prev => prev - 1)} className="w-14 h-[52px] bg-white border border-gray-200 rounded-none flex items-center justify-center text-gray-500 hover:text-black hover:border-black transition-colors shrink-0">
                       <ArrowLeft size={20}/>
                     </button>
                   )}
                   <button type="submit" disabled={isSubmitting} className="flex-1 bg-black text-white h-[52px] font-bold text-xs rounded-none hover:bg-gray-800 transition-all active:scale-95 flex items-center justify-center gap-3 disabled:opacity-50">
-                    {isSubmitting ? 'Memproses...' : formStep < 3 ? 'Lanjut' : units.length > 0 ? `Kirim Semua (${units.length + 1} Unit)` : 'Kirim pengajuan'}
-                    {!isSubmitting && formStep < 3 && <ArrowRight size={16} />}
+                    {isSubmitting
+                      ? 'Memproses...'
+                      : counterCheckIn.active
+                      ? 'Daftar Antrean'
+                      : formStep < 3
+                      ? 'Lanjut'
+                      : units.length > 0
+                      ? `Kirim Semua (${units.length + 1} Unit)`
+                      : 'Kirim pengajuan'}
+                    {!isSubmitting && !counterCheckIn.active && formStep < 3 && <ArrowRight size={16} />}
                   </button>
                 </div>
               </form>

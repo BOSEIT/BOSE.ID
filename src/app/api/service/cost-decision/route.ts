@@ -10,6 +10,7 @@ import { isDokuServerEnabled } from '@/lib/dokuConfig';
 import { computeServiceBillingState, markTicketDokuPaid } from '@/lib/serviceDokuPayment';
 import { notifyAfterSalesStaff } from '@/lib/afterSalesAlert';
 import { getServiceOperatingHours } from '@/lib/serviceOperatingHours';
+import { buildHandoffSignal } from '@/lib/ticketHandoff';
 
 const adminFieldValues = {
   serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
@@ -108,6 +109,13 @@ export async function POST(request: Request) {
         waitingReply: true,
         lastMessageSender: 'customer',
         lastMessage: `[Minta Dijawab Staf] ${cleanReason}`,
+        ...buildHandoffSignal({
+          target: 'ADMIN',
+          byRole: 'CUSTOMER',
+          byName: String(t.userName || t.guestName || 'Pelanggan'),
+          note: `Minta Dijawab Staf: ${cleanReason}`.slice(0, 140),
+          timestampValue: now,
+        }),
         updatedAt: now,
       });
       await ticketRef.collection('messages').add({

@@ -19,6 +19,9 @@ function briefText(raw?: string, max = 160): string {
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
 
+const AFTER_SALES_WA_BOSE_DISPLAY = '0851-5686-4781';
+const AFTER_SALES_WA_BOSE_LINK = 'https://wa.me/6285156864781';
+
 export function buildWaCreatedText({
   customerName,
   brand,
@@ -39,6 +42,7 @@ export function buildWaCreatedText({
   const name = customerName || 'Kak';
   const serviceName = brandTitle(brand);
   const trackUrl = buildTrackUrl(brand, trackingPin);
+  const isBreville = (brand || '').toLowerCase() === 'breville';
 
   const unitLines = units.length > 0
     ? units.map((u, i) => `${i + 1}. *${u.productName || 'Perangkat'}* (${u.id})`).join('\n')
@@ -50,6 +54,10 @@ export function buildWaCreatedText({
         : `Unit sudah kami terima di ${storeName || 'cabang toko'} dan dijadwalkan dikirim ke Service Center Pusat untuk pengecekan.`)
     : `Tiket Anda sudah terdaftar. Silakan koordinasi pengiriman / drop-off unit melalui link tracking berikut.`;
 
+  const afterSalesLine = !isBreville
+    ? `📞 *WA After Sales (Yosef):* ${AFTER_SALES_WA_BOSE_DISPLAY} (${AFTER_SALES_WA_BOSE_LINK})`
+    : '';
+
   return [
     `Halo *${name}*, terima kasih telah menggunakan layanan *${serviceName}*.`,
     ``,
@@ -59,10 +67,11 @@ export function buildWaCreatedText({
     stageNote,
     trackingPin ? `\n🔑 *PIN Pelacakan:* ${trackingPin}` : '',
     `🔗 *Cek Status & Chat Teknisi/Admin:*\n${trackUrl}`,
+    afterSalesLine,
     ``,
     `📌 *Ketentuan Pengambilan (3 Bulan / ${UNCLAIMED_DAYS} Hari):*`,
     `Unit yang sudah selesai diperiksa/diperbaiki wajib diambil maksimal *3 bulan (${UNCLAIMED_DAYS} hari)* sejak dinyatakan siap diambil/dikirim. Unit yang tidak diambil melewati batas *3 bulan (${UNCLAIMED_DAYS} hari)* dianggap ditinggalkan dan akan kami *daur ulang / musnahkan*.`,
-  ].filter(v => v !== undefined && v !== null).join('\n').replace(/\n{3,}/g, '\n\n');
+  ].filter(v => v !== undefined && v !== null && v !== '').join('\n').replace(/\n{3,}/g, '\n\n');
 }
 
 export function buildWaFinishedText({
@@ -122,6 +131,10 @@ export function buildWaFinishedText({
     statusLine = `*Status:* Unit sudah tiba di cabang *${storeName || 'Toko'}* dan siap diambil.`;
   } else if (targetStatus === 'Ready to Ship') {
     statusLine = `*Status:* Selesai diproses — unit siap dikirimkan${storeName ? ` ke cabang ${storeName} / alamat Anda` : ''}.`;
+  } else if (targetStatus === 'Shipped to Customer') {
+    const courier = String(ticket?.shippingCourier || '').trim();
+    const resi = String(ticket?.shippingResi || '').trim();
+    statusLine = `*Status:* Unit telah dikirim ke alamat Anda${courier ? ` via *${courier.toUpperCase()}*` : ''}${resi ? ` (Resi: *${resi}*)` : ''}.`;
   }
 
   const noteRaw = isVoid

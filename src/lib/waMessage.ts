@@ -63,7 +63,10 @@ export function getWAWalkInCreatedMessage(name: string, brand: string, pin: stri
   const unitsList = units.length > 0
     ? `\n\nUnit yang diterima:\n${units.map((u, i) => `${i + 1}. ${u.productName || 'Perangkat'}`).join('\n')}`
     : '';
-  const idBody = `Halo ${name}, terima kasih telah mempercayakan perangkat Anda ke ${brand === 'Breville' ? 'Breville' : 'Bose'} Service Center.${unitsList}\n\nPIN Tracking: *${pin}*\nCek status dan konfirmasi biaya perbaikan di:\n${trackUrl}${pickupPolicyId()}`;
+  const afterSalesInfo = brand === 'Breville'
+    ? ''
+    : `\nWA After Sales (Yosef): 0851-5686-4781 (https://wa.me/6285156864781)`;
+  const idBody = `Halo ${name}, terima kasih telah mempercayakan perangkat Anda ke ${brand === 'Breville' ? 'Breville' : 'Bose'} Service Center.${unitsList}\n\nPIN Tracking: *${pin}*\nCek status dan konfirmasi biaya perbaikan di:\n${trackUrl}${afterSalesInfo}${pickupPolicyId()}`;
   const enSummary = `Your tracking PIN is ${pin}. Track status and confirm any repair cost at the link above.${pickupPolicyEn()}`;
   return `${idBody}\n\n*English*\n${enSummary}`;
 }

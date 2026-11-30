@@ -19,8 +19,12 @@ import { auth, db, storage } from '@/lib/firebase';
 import { normalizePhone } from '@/lib/phone';
 import { buildHandoffSignal } from '@/lib/ticketHandoff';
 import { buildWaitingTimeFields } from '@/lib/ticketTiming';
+import { transitionTicketStatus } from '@/lib/ticketOps';
+import { policyConfirmationFields } from '@/lib/ticketTransitionFields';
+import { findActiveTicketsForCustomer } from '@/lib/ticketMerge';
 import { billedTotal, isCancelledTicket } from '@/lib/serviceBilling';
-import { handoverOutUrl, handoverUrl, labelUrl } from '@/lib/serviceHandover';
+import { handoverOutUrl, handoverUrl, labelUrl, markHandoverPrinted } from '@/lib/serviceHandover';
+import { getSavedPrinter, type PrintKind } from '@/lib/qzPrint';
 import { UNCLAIMED_DAYS, UNCLAIMED_POLICY_VERSION, unclaimedPolicyShort } from '@/lib/unclaimedPolicy';
 import {
   DEFAULT_ACCESSORY_PRESETS,
@@ -34,6 +38,7 @@ import { isDokuClientEnabled } from '@/lib/dokuConfig';
 import ServiceProductAutocomplete from '@/components/ServiceProductAutocomplete';
 import SmartPresetInput from './SmartPresetInput';
 import BatchArrivalModal from './BatchArrivalModal';
+import ServiceAutoPrint, { type AutoPrintStatus } from './ServiceAutoPrint';
 
 const sanityClient = createClient({
   projectId: process.env.NEXT_PUBLIC_SANITY_PROJECT_ID || '',
@@ -55,16 +60,6 @@ const BLOCKED_EXIT_STATUSES = new Set([
   'Waiting Sparepart',
   'Waiting Cancel',
   'Cancel Perbaikan',
-]);
-
-const READY_EXIT_STATUSES = new Set([
-  'Completed',
-  'Void',
-  'Ready to Pickup',
-  'Ready to Ship',
-  'Arrived at Store',
-  'Shipped to Store',
-  'Shipped to Customer',
 ]);
 
 export interface ReceptionTicket {
@@ -260,8 +255,7 @@ export default function ReceptionDesk({
     storeName: string;
   } | null>(null);
 
-  // Verifikasi Keluar Barang & Filter Beranda
-  const [homeListFilter, setHomeListFilter] = useState<'ready' | 'otw_store'>('ready');
+  // Verifikasi Keluar Barang
   const [selectedExitTicket, setSelectedExitTicket] = useState<ReceptionTicket | null>(null);
   const [exitResult, setExitResult] = useState<{
     ticket: ReceptionTicket;
@@ -282,8 +276,19 @@ export default function ReceptionDesk({
   const [courierInput, setCourierInput] = useState('');
   const [resiInput, setResiInput] = useState('');
   const [submittingExit, setSubmittingExit] = useState(false);
-  const [receivingCheckInId, setReceivingCheckInId] = useState<string | null>(null);
+  const [editingSelfCheckInTicket, setEditingSelfCheckInTicket] = useState<ReceptionTicket | null>(null);
   const [cancellingCheckInId, setCancellingCheckInId] = useState<string | null>(null);
+  const [incomingTicket, setIncomingTicket] = useState<ReceptionTicket | null>(null);
+  const [incomingKelengkapan, setIncomingKelengkapan] = useState('Unit Only');
+  const [incomingPhysicalNotes, setIncomingPhysicalNotes] = useState('');
+  const [incomingSn, setIncomingSn] = useState('');
+  const [incomingSubmitting, setIncomingSubmitting] = useState(false);
+  const [autoPrint, setAutoPrint] = useState<Partial<Record<PrintKind, AutoPrintStatus>>>({});
+  const [confirmingHandover, setConfirmingHandover] = useState(false);
+
+  const handleAutoPrintStatus = useCallback((kind: PrintKind, status: AutoPrintStatus) => {
+    setAutoPrint((prev) => ({ ...prev, [kind]: status }));
+  }, []);
 
   const proofInputRef = useRef<HTMLInputElement>(null);
   const paymentProofInputRef = useRef<HTMLInputElement>(null);
@@ -593,31 +598,53 @@ export default function ReceptionDesk({
     ];
 
     setSubmittingIntake(true);
-    const toastId = toast.loading(`Mendaftarkan ${allUnits.length} tiket...`);
+    const toastId = toast.loading(
+      editingSelfCheckInTicket
+        ? `Menyimpan & menerima ${allUnits.length} unit...`
+        : `Mendaftarkan ${allUnits.length} tiket...`
+    );
     try {
-      const reserveRes = await fetch('/api/service/reserve-ticket-id', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${await auth.currentUser?.getIdToken()}`,
-        },
-        body: JSON.stringify({ brand, count: allUnits.length }),
-      });
-      const reserveJson = await reserveRes.json();
-      if (!reserveRes.ok || !Array.isArray(reserveJson.ids) || reserveJson.ids.length < allUnits.length) {
-        throw new Error(reserveJson.error || 'Gagal membuat nomor tiket');
+      const needReserveCount = editingSelfCheckInTicket
+        ? Math.max(0, allUnits.length - 1)
+        : allUnits.length;
+
+      let reservedIds: string[] = [];
+      if (needReserveCount > 0) {
+        const reserveRes = await fetch('/api/service/reserve-ticket-id', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${await auth.currentUser?.getIdToken()}`,
+          },
+          body: JSON.stringify({ brand, count: needReserveCount }),
+        });
+        const reserveJson = await reserveRes.json();
+        if (!reserveRes.ok || !Array.isArray(reserveJson.ids) || reserveJson.ids.length < needReserveCount) {
+          throw new Error(reserveJson.error || 'Gagal membuat nomor tiket');
+        }
+        reservedIds = reserveJson.ids;
       }
-      const ticketIds: string[] = reserveJson.ids;
-      const pin = String(Math.floor(100000 + Math.random() * 900000));
-      const batchId = `BATCH-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+
+      const ticketIds: string[] = editingSelfCheckInTicket
+        ? [editingSelfCheckInTicket.id, ...reservedIds]
+        : reservedIds;
+      const pin = editingSelfCheckInTicket?.trackingPin
+        ? String(editingSelfCheckInTicket.trackingPin)
+        : String(Math.floor(100000 + Math.random() * 900000));
+      const batchId = editingSelfCheckInTicket?.batchId
+        ? String(editingSelfCheckInTicket.batchId)
+        : `BATCH-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
       const selectedStoreId = originStoreId || agent?.storeId || 'Pusat';
       const storeObj = stores.find((s) => s.id === selectedStoreId);
-      const isSC = Boolean(storeObj?.isServiceCenter);
+      const isSC = Boolean(storeObj?.isServiceCenter) || selectedStoreId === 'Pusat';
       const initialStatus = isSC ? 'In Queue' : 'In Transit to Center';
       const cleanName = customerName.trim().toUpperCase();
       const cleanPhone = phone ? normalizePhone(phone) : '';
-      const cleanEmail = customerEmail.trim().toLowerCase() || 'walkin@store.local';
-      const finalUserId = matchedMemberId || `GUEST-${Date.now()}`;
+      const cleanEmail = customerEmail.trim().toLowerCase() || (editingSelfCheckInTicket ? 'selfcheckin@store.local' : 'walkin@store.local');
+      const existingUid = typeof editingSelfCheckInTicket?.userId === 'string' && editingSelfCheckInTicket.userId
+        ? editingSelfCheckInTicket.userId
+        : null;
+      const finalUserId = existingUid || matchedMemberId || `GUEST-${Date.now()}`;
       const concierge = brand === 'Breville' ? 'Breville Care' : 'Bose Concierge';
 
       const batch = writeBatch(db);
@@ -625,6 +652,7 @@ export default function ReceptionDesk({
 
       allUnits.forEach((u, idx) => {
         const ticketId = ticketIds[idx];
+        const isExistingSelfCheckIn = Boolean(editingSelfCheckInTicket && idx === 0);
         const prodUpper = u.productName.toUpperCase();
         const combinedKelengkapan = [
           u.kelengkapanText.toUpperCase() || 'UNIT ONLY',
@@ -633,7 +661,7 @@ export default function ReceptionDesk({
           .filter(Boolean)
           .join(' · ');
 
-        batch.set(doc(db, 'tickets', ticketId), {
+        const ticketPayload = {
           userId: finalUserId,
           userName: cleanName,
           userEmail: cleanEmail,
@@ -649,6 +677,7 @@ export default function ReceptionDesk({
           batchId,
           status: initialStatus,
           origin: 'walk_in',
+          ...(editingSelfCheckInTicket ? { checkedInVia: 'self_checkin', selfCheckInPendingIntake: false, selfCheckInCompletedAt: serverTimestamp() } : {}),
           location: selectedStoreId,
           createdByEmail: actorEmail,
           createdByName: actorName,
@@ -657,6 +686,7 @@ export default function ReceptionDesk({
           checkInBy: actorEmail,
           checkInName: actorName,
           checkInAt: serverTimestamp(),
+          ...(isExistingSelfCheckIn ? { walkInCheckInAt: serverTimestamp() } : {}),
           unitOrigin: u.unitOrigin,
           unclaimedPolicyAccepted: true,
           unclaimedPolicyVersion: UNCLAIMED_POLICY_VERSION,
@@ -676,7 +706,7 @@ export default function ReceptionDesk({
                   target: 'TECH',
                   byRole: 'ADMIN',
                   byName: actorName,
-                  note: 'Diterima Resepsionis masuk antrean',
+                  note: isExistingSelfCheckIn ? 'Self Check-In dilengkapi & diterima Resepsionis' : 'Diterima Resepsionis masuk antrean',
                   timestampValue: serverTimestamp(),
                 }),
               }
@@ -693,9 +723,19 @@ export default function ReceptionDesk({
               }),
           totalCost: 0,
           unreadAdmin: false,
-          createdAt: serverTimestamp(),
+          unreadCustomer: isExistingSelfCheckIn,
+          lastMessage: `Unit ${prodUpper} diterima Resepsionis (${initialStatus})`,
           updatedAt: serverTimestamp(),
-        });
+        };
+
+        if (isExistingSelfCheckIn) {
+          batch.update(doc(db, 'tickets', ticketId), ticketPayload);
+        } else {
+          batch.set(doc(db, 'tickets', ticketId), {
+            ...ticketPayload,
+            createdAt: serverTimestamp(),
+          });
+        }
 
         batch.set(doc(collection(db, `tickets/${ticketId}/messages`)), {
           text: `✨ Halo ${cleanName}!\nUnit ${prodUpper} telah diterima di ${storeObj?.name || selectedStoreId} oleh ${actorName}.\n\nID Tiket: ${ticketId}\nPIN Lacak: ${pin}\nKelengkapan: ${combinedKelengkapan}\n\nKetentuan: ${unclaimedPolicyShort()}`,
@@ -706,7 +746,7 @@ export default function ReceptionDesk({
         });
 
         batch.set(doc(collection(db, `tickets/${ticketId}/logs`)), {
-          text: `Check-In Resepsionis oleh ${actorName} (${storeObj?.name || selectedStoreId}) → ${initialStatus}. Kelengkapan: ${combinedKelengkapan}.`,
+          text: `${isExistingSelfCheckIn ? 'Self Check-In dilengkapi & diterima' : 'Check-In Resepsionis'} oleh ${actorName} (${storeObj?.name || selectedStoreId}) → ${initialStatus}. Kelengkapan: ${combinedKelengkapan}.`,
           createdAt: serverTimestamp(),
         });
 
@@ -723,7 +763,30 @@ export default function ReceptionDesk({
         }).catch(() => {});
       }
 
+      if (ticketIds.length > 0) {
+        auth.currentUser
+          ?.getIdToken()
+          .then((token) => {
+            if (!token) return;
+            fetch('/api/service/auto-merge', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+              body: JSON.stringify({ ticketIds }),
+            })
+              .then((r) => (r.ok ? r.json() : null))
+              .then((res) => {
+                if (res?.mergedCount > 0) {
+                  toast.success(`${res.mergedCount} tiket konsultasi lama otomatis digabung ke tiket ini!`);
+                }
+              })
+              .catch(() => {});
+          })
+          .catch(() => {});
+      }
+
+      setEditingSelfCheckInTicket(null);
       setQueuedUnits([]);
+      setAutoPrint({});
       setCreatedResult({
         tickets: createdTickets,
         pin,
@@ -731,7 +794,12 @@ export default function ReceptionDesk({
         customerName: cleanName,
         storeName: storeObj?.name || selectedStoreId,
       });
-      toast.success(`${createdTickets.length} tiket berhasil dibuat!`, { id: toastId });
+      toast.success(
+        editingSelfCheckInTicket
+          ? `${createdTickets.length} unit check-in diterima → ${initialStatus}!`
+          : `${createdTickets.length} tiket berhasil dibuat!`,
+        { id: toastId }
+      );
     } catch (err: unknown) {
       console.error(err);
       toast.error(err instanceof Error ? err.message : 'Gagal membuat tiket.', { id: toastId });
@@ -742,6 +810,8 @@ export default function ReceptionDesk({
 
   const resetIntakeForm = () => {
     setCreatedResult(null);
+    setAutoPrint({});
+    setEditingSelfCheckInTicket(null);
     setIntakeStep(1);
     setPhone('');
     setCustomerName('');
@@ -751,58 +821,118 @@ export default function ReceptionDesk({
     setMatchedMemberId(null);
   };
 
-  const handleConfirmSelfCheckIn = async (t: ReceptionTicket) => {
-    setReceivingCheckInId(t.id);
+  const createdHandoverPrinted = Boolean(
+    createdResult?.tickets?.[0]?.id &&
+      tickets.find((t) => t.id === createdResult.tickets[0].id)?.handoverPrintedAt
+  );
+
+  const confirmCreatedHandover = async () => {
+    if (!createdResult) return;
+    setConfirmingHandover(true);
     try {
-      const targetStoreId = t.counterStoreId || originStoreId || agent?.storeId || 'Pusat';
+      await markHandoverPrinted(
+        createdResult.tickets.map((t) => t.id),
+        actorName
+      );
+      toast.success('Surat serah terima ditandai tercetak.');
+    } catch {
+      toast.error('Gagal menyimpan status cetak surat.');
+    } finally {
+      setConfirmingHandover(false);
+    }
+  };
+
+  const openSelfCheckInIntake = (t: ReceptionTicket) => {
+    resetIntakeForm();
+    const ticketBrand: 'Bose' | 'Breville' = t.brand === 'Breville' ? 'Breville' : 'Bose';
+    const rawEmail = String(t.userEmail || '');
+    const rawSn = String(t.serialNumber || '');
+    setEditingSelfCheckInTicket(t);
+    setBrand(ticketBrand);
+    setOriginStoreId(t.counterStoreId || agent?.storeId || originStoreId || '');
+    setPhone(String(t.phone || ''));
+    setCustomerName(String(t.userName || t.guestName || ''));
+    setCustomerEmail(rawEmail && !rawEmail.endsWith('.local') ? rawEmail : '');
+    setMatchedMemberId(typeof t.userId === 'string' ? t.userId : null);
+    setProductName(String(t.productName || ''));
+    setProductCategory(ticketBrand === 'Breville' ? 'Breville' : ((t.productCategory as ProductCategory) || ''));
+    setSerialNumber(rawSn && rawSn !== '-' && rawSn !== 'NO-SN' ? rawSn : '');
+    setUnitOrigin(t.unitOrigin === 'LN' ? 'LN' : 'DN');
+    setIssueText(String(t.issueSummary || ''));
+    setKelengkapanText(String(t.kelengkapan || 'Unit Only'));
+    setPhysicalNotes(String(t.physicalNotes || ''));
+    setPolicyAck(true);
+    setIntakeStep(2);
+    setMode('intake');
+  };
+
+  const isIncomingReceiveTicket = (t: ReceptionTicket) =>
+    ['Consultation', 'Awaiting Device', 'In Transit to Center'].includes(t.status) &&
+    !(t.status === 'Awaiting Device' && t.origin === 'self_checkin');
+
+  const openIncomingReceive = (t: ReceptionTicket) => {
+    setIncomingTicket(t);
+    setIncomingKelengkapan(String(t.kelengkapan || '').trim() || 'Unit Only');
+    setIncomingPhysicalNotes(String(t.physicalNotes || '').trim());
+    const sn = String(t.serialNumber || '').trim();
+    setIncomingSn(sn && sn !== '-' && sn !== 'NO-SN' ? sn : '');
+  };
+
+  const confirmIncomingReceive = async () => {
+    if (!incomingTicket) return;
+    setIncomingSubmitting(true);
+    try {
+      const targetStoreId = originStoreId || agent?.storeId || 'Pusat';
       const storeObj = stores.find((s) => s.id === targetStoreId);
       const isSC = Boolean(storeObj?.isServiceCenter) || targetStoreId === 'Pusat';
-      const nextStatus = isSC ? 'In Queue' : 'In Transit to Center';
-      await updateDoc(doc(db, 'tickets', t.id), {
-        status: nextStatus,
-        location: targetStoreId,
-        deviceReceivedBy: actorName,
-        checkInBy: actorEmail,
-        checkInName: actorName,
-        checkInAt: serverTimestamp(),
-        walkInCheckInAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-        unreadAdmin: false,
-        ...(isSC
-          ? {
-              firstQueuedAt: serverTimestamp(),
-              techQueuedAt: serverTimestamp(),
-              deviceArrivedAt: serverTimestamp(),
-              ...buildHandoffSignal({
-                target: 'TECH',
-                byRole: 'ADMIN',
-                byName: actorName,
-                note: 'Self Check-In diterima Resepsionis',
-                timestampValue: serverTimestamp(),
-              }),
-            }
-          : {
-              inTransitAt: serverTimestamp(),
-              deviceShippedAt: serverTimestamp(),
-            }),
+      const nextAction = isSC ? 'In Queue' : 'In Transit to Center';
+      const combinedKelengkapan = [
+        incomingKelengkapan.trim().toUpperCase() || 'UNIT ONLY',
+        incomingPhysicalNotes.trim() ? `KONDISI: ${incomingPhysicalNotes.trim().toUpperCase()}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      const ensuredBatchId = incomingTicket.batchId || `BATCH-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      const prodName = String(incomingTicket.productName || incomingTicket.id);
+      const custName = String(incomingTicket.userName || incomingTicket.guestName || 'Pelanggan');
+      const autoMsg = isSC
+        ? `📦 Halo ${custName}! Perangkat Anda (${prodName}) telah tiba di ${storeObj?.name || targetStoreId} dan masuk antrean pengecekan teknisi (In Queue).`
+        : `📦 Halo ${custName}! Perangkat Anda (${prodName}) telah dititipkan di ${storeObj?.name || targetStoreId} dan dijadwalkan dikirim ke Service Center Pusat.`;
+
+      const ok = await transitionTicketStatus({
+        ticket: incomingTicket,
+        action: nextAction,
+        agent,
+        autoMessage: autoMsg,
+        extraFields: {
+          kelengkapan: combinedKelengkapan,
+          physicalNotes: incomingPhysicalNotes.trim().toUpperCase(),
+          ...(incomingSn.trim() ? { serialNumber: incomingSn.trim().toUpperCase() } : {}),
+          location: targetStoreId,
+          batchId: ensuredBatchId,
+          unreadAdmin: false,
+          ...(isSC ? { arrivedAtCenterAt: serverTimestamp() } : {}),
+          ...(!incomingTicket.unclaimedPolicyAccepted ? policyConfirmationFields(agent) : {}),
+        },
+        stores,
       });
-      await addDoc(collection(db, `tickets/${t.id}/logs`), {
-        text: `Unit Self Check-In diterima fisik di meja Resepsionis oleh ${actorName} → ${nextStatus}.`,
-        createdAt: serverTimestamp(),
-      });
-      toast.success(`${t.productName || t.id} diterima → ${nextStatus}`);
-      setCreatedResult({
-        tickets: [{ id: t.id, productName: String(t.productName || t.id) }],
-        pin: String(t.trackingPin || '-'),
-        batchId: String(t.batchId || t.id),
-        customerName: String(t.userName || t.guestName || 'Pelanggan'),
-        storeName: storeObj?.name || targetStoreId,
-      });
-      setMode('intake');
-    } catch {
-      toast.error('Gagal mengonfirmasi unit Self Check-In.');
+
+      if (ok) {
+        const doneTicket = incomingTicket;
+        setIncomingTicket(null);
+        setSelectedExitTicket(null);
+        setAutoPrint({});
+        setCreatedResult({
+          tickets: [{ id: doneTicket.id, productName: prodName }],
+          pin: String(doneTicket.trackingPin || '-'),
+          batchId: ensuredBatchId,
+          customerName: custName,
+          storeName: storeObj?.name || targetStoreId,
+        });
+        setMode('intake');
+      }
     } finally {
-      setReceivingCheckInId(null);
+      setIncomingSubmitting(false);
     }
   };
 
@@ -900,7 +1030,7 @@ export default function ReceptionDesk({
     () =>
       tickets
         .filter((t) => t.status === 'Awaiting Device' && t.origin === 'self_checkin' && !t.mergedIntoTicketId)
-        .sort((a, b) => toMs(a.createdAt) - toMs(b.createdAt)),
+        .sort((a, b) => toMs(a.createdAt || a.selfCheckInAt) - toMs(b.createdAt || b.selfCheckInAt)),
     [tickets]
   );
 
@@ -908,30 +1038,6 @@ export default function ReceptionDesk({
     () => tickets.filter((t) => t.status === 'In Transit to Center' && !t.mergedIntoTicketId).length,
     [tickets]
   );
-
-  const readyToExitList = useMemo(
-    () =>
-      tickets
-        .filter((t) => READY_EXIT_STATUSES.has(t.status) && !t.mergedIntoTicketId)
-        .sort((a, b) => toMs(b.updatedAt || b.createdAt) - toMs(a.updatedAt || a.createdAt)),
-    [tickets]
-  );
-
-  const readyNonShippedList = useMemo(
-    () => readyToExitList.filter((t) => t.status !== 'Shipped to Store'),
-    [readyToExitList]
-  );
-
-  const otwToMyStoreList = useMemo(() => {
-    const allOtw = readyToExitList.filter((t) => t.status === 'Shipped to Store');
-    const activeStoreId = currentStoreObj?.id || agent?.storeId || '';
-    if (activeStoreId && !currentStoreObj?.isServiceCenter) {
-      return allOtw.filter(
-        (t) => t.destinationStoreId === activeStoreId || t.location === activeStoreId
-      );
-    }
-    return allOtw;
-  }, [readyToExitList, currentStoreObj, agent?.storeId]);
 
   // Selalu sinkron dengan snapshot Firestore terbaru agar status DOKU/Lunas real-time
   // langsung mengunci layar kasir tanpa risiko double-charge.
@@ -1334,6 +1440,13 @@ export default function ReceptionDesk({
     return `${base}${path}?${qs.toString()}`;
   }, [currentStoreObj, originStoreId, agent?.storeId, qrBrand]);
 
+  const activeCustomerTickets = useMemo(() => {
+    if (editingSelfCheckInTicket) return [];
+    const cleanPhone = phone ? normalizePhone(phone) : '';
+    const cleanEmail = customerEmail.trim().toLowerCase();
+    return findActiveTicketsForCustomer(tickets, cleanPhone, cleanEmail);
+  }, [tickets, phone, customerEmail, editingSelfCheckInTicket]);
+
   const activeIssuePresets = brand === 'Breville' ? issuesBreville : issuesBose;
   const displayLookupTickets =
     deepSearchResults !== null && globalQuery.trim()
@@ -1506,14 +1619,33 @@ export default function ReceptionDesk({
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0">
-                          {t.status !== 'Closed' && t.status !== 'Cancelled' && (
+                          {t.status === 'Awaiting Device' && t.origin === 'self_checkin' ? (
                             <button
                               type="button"
-                              onClick={() => openExitVerification(t)}
+                              onClick={() => openSelfCheckInIntake(t)}
                               className="h-9 px-3.5 rounded-xl bg-[#111113] text-white text-xs font-bold"
                             >
-                              Serahkan / Cek
+                              Lengkapi &amp; Terima
                             </button>
+                          ) : isIncomingReceiveTicket(t) ? (
+                            <button
+                              type="button"
+                              onClick={() => openIncomingReceive(t)}
+                              className="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                            >
+                              Terima Unit → In Queue
+                            </button>
+                          ) : (
+                            t.status !== 'Closed' &&
+                            t.status !== 'Cancelled' && (
+                              <button
+                                type="button"
+                                onClick={() => openExitVerification(t)}
+                                className="h-9 px-3.5 rounded-xl bg-[#111113] text-white text-xs font-bold"
+                              >
+                                Serahkan / Cek
+                              </button>
+                            )
                           )}
                           {onOpenTicketDetail && (
                             <button
@@ -1532,70 +1664,7 @@ export default function ReceptionDesk({
               </section>
             ) : (
               <>
-                {/* ANTREAN TAMU SELF CHECK-IN (HANYA MUNCUL JIKA ADA) */}
-                {selfCheckInQueue.length > 0 && (
-                  <section className="bg-white rounded-3xl border border-black/10 p-5 sm:p-6 shadow-2xs space-y-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <p className="text-xs font-bold text-emerald-700">
-                          {selfCheckInQueue.length} Tamu Siap di Meja (Self Check-In)
-                        </p>
-                        <h2 className="text-base font-bold text-[#111113]">
-                          Tamu sudah isi data dari HP mereka
-                        </h2>
-                      </div>
-                    </div>
-
-                    <div className="space-y-2.5">
-                      {selfCheckInQueue.map((t) => (
-                        <div
-                          key={t.id}
-                          className="rounded-2xl bg-[#F8F8FA] border border-black/6 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                        >
-                          <div className="min-w-0 space-y-0.5">
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono text-xs font-bold text-[#111113]">{t.id}</span>
-                              <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-full bg-black text-white">
-                                PIN {t.trackingPin || '-'}
-                              </span>
-                            </div>
-                            <p className="text-[15px] font-bold text-[#111113] truncate">
-                              {t.userName || '-'} · {t.productName || '-'}
-                            </p>
-                            <p className="text-xs text-gray-500 truncate">
-                              {t.issueSummary || '-'} · {t.kelengkapan || '-'}
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <button
-                              type="button"
-                              disabled={cancellingCheckInId === t.id || receivingCheckInId === t.id}
-                              onClick={() => void handleCancelSelfCheckIn(t)}
-                              className="h-10 px-3 rounded-xl border border-black/12 bg-white hover:border-rose-400 hover:text-rose-600 text-xs font-bold text-gray-600 transition disabled:opacity-40"
-                            >
-                              {cancellingCheckInId === t.id ? '...' : 'Batalkan'}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={receivingCheckInId === t.id || cancellingCheckInId === t.id}
-                              onClick={() => void handleConfirmSelfCheckIn(t)}
-                              className="h-10 px-4 rounded-xl bg-[#111113] hover:bg-black text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition disabled:opacity-50"
-                            >
-                              {receivingCheckInId === t.id ? (
-                                <Loader2 size={14} className="animate-spin" />
-                              ) : (
-                                <CheckCircle2 size={14} />
-                              )}
-                              <span>Terima Unit</span>
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                )}
-
-                {/* 3 KARTU AKSI DESKTOP (SERAHKAN KELUAR LANGSUNG DARI SEARCH / DAFTAR DI BAWAH) */}
+                {/* 3 KARTU AKSI DESKTOP */}
                 <div className="hidden md:grid md:grid-cols-3 gap-4">
                   <button
                     type="button"
@@ -1688,95 +1757,111 @@ export default function ReceptionDesk({
                   )}
                 </button>
 
-                {/* UNIT SIAP KELUAR & KIRIM KE TOKO (DENGAN FILTER) */}
-                {(readyNonShippedList.length > 0 || otwToMyStoreList.length > 0) && (() => {
-                  const activeHomeList = homeListFilter === 'otw_store' ? otwToMyStoreList : readyNonShippedList;
-                  return (
-                    <section className="space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                        <div className="inline-flex rounded-xl bg-white border border-black/8 p-1 gap-1">
-                          <button
-                            type="button"
-                            onClick={() => setHomeListFilter('ready')}
-                            className={`h-8 px-3 rounded-lg text-xs font-bold transition ${
-                              homeListFilter === 'ready'
-                                ? 'bg-[#111113] text-white'
-                                : 'text-gray-600 hover:text-black'
-                            }`}
+                {/* ANTREAN TIKET MASUK SELF CHECK-IN (SCAN QR TAMU) — URUT DARI TERLAMA DI ATAS */}
+                <section className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                    <div>
+                      <h2 className="text-sm sm:text-base font-bold text-[#111113]">
+                        Antrean Check-In Tamu (Scan QR)
+                      </h2>
+                      <p className="text-[11px] text-gray-500">
+                        Urutan terlama di atas · klik Lengkapi &amp; Terima untuk isi produk, keluhan, SN, garansi &amp; kondisi fisik
+                      </p>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-full bg-white border border-black/8 text-[11px] font-bold text-[#111113]">
+                      {selfCheckInQueue.length} menunggu
+                    </span>
+                  </div>
+
+                  {selfCheckInQueue.length === 0 ? (
+                    <div className="bg-white rounded-2xl border border-black/8 p-6 text-center space-y-2.5">
+                      <p className="text-xs text-gray-500">
+                        Belum ada tamu yang masuk dari scan QR Self Check-In.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setQrModalOpen(true)}
+                        className="h-9 px-3.5 rounded-xl bg-[#111113] hover:bg-black text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
+                      >
+                        <QrCode size={14} />
+                        <span>Tampilkan QR Self Check-In</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {selfCheckInQueue.map((t, idx) => {
+                        const createdMs = toMs(t.createdAt || t.selfCheckInAt);
+                        const timeLabel = createdMs
+                          ? new Date(createdMs).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+                          : '';
+                        const hasLegacyProduct = Boolean(String(t.productName || '').trim());
+                        return (
+                          <div
+                            key={t.id}
+                            className="bg-white rounded-2xl border border-black/8 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs"
                           >
-                            Siap Keluar ({readyNonShippedList.length})
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setHomeListFilter('otw_store')}
-                            className={`h-8 px-3 rounded-lg text-xs font-bold transition inline-flex items-center gap-1.5 ${
-                              homeListFilter === 'otw_store'
-                                ? 'bg-[#111113] text-white'
-                                : 'text-gray-600 hover:text-black'
-                            }`}
-                          >
-                            <span>OTW {!currentStoreObj?.isServiceCenter ? 'ke Toko Saya' : 'ke Toko'}</span>
-                            {otwToMyStoreList.length > 0 && (
-                              <span
-                                className={`px-1.5 rounded-full text-[10px] font-black ${
-                                  homeListFilter === 'otw_store'
-                                    ? 'bg-white text-black'
-                                    : 'bg-amber-100 text-amber-800'
+                            <div className="flex items-start gap-3 min-w-0">
+                              <div
+                                className={`w-9 h-9 rounded-xl flex items-center justify-center font-mono text-xs font-black shrink-0 ${
+                                  idx === 0
+                                    ? 'bg-[#111113] text-white'
+                                    : 'bg-[#F4F4F6] text-gray-700 border border-black/8'
                                 }`}
+                                title={`Urutan antrean #${idx + 1}`}
                               >
-                                {otwToMyStoreList.length}
-                              </span>
-                            )}
-                          </button>
-                        </div>
-
-                        <span className="text-[11px] text-gray-400">
-                          {activeHomeList.length > 5 ? '5 teratas · ketik/scan untuk lainnya' : `${activeHomeList.length} unit`}
-                        </span>
-                      </div>
-
-                      {activeHomeList.length === 0 ? (
-                        <div className="bg-white rounded-2xl border border-black/8 p-6 text-center text-xs text-gray-400">
-                          {homeListFilter === 'otw_store'
-                            ? 'Tidak ada unit yang sedang OTW ke toko.'
-                            : 'Belum ada unit siap keluar.'}
-                        </div>
-                      ) : (
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                          {activeHomeList.slice(0, 5).map((t) => (
-                            <button
-                              key={t.id}
-                              type="button"
-                              onClick={() => openExitVerification(t)}
-                              className="text-left bg-white rounded-2xl border border-black/8 hover:border-black p-4 transition flex items-center justify-between gap-3"
-                            >
+                                #{idx + 1}
+                              </div>
                               <div className="min-w-0 space-y-0.5">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <span className="font-mono text-xs font-bold text-gray-500">{t.id}</span>
-                                  <span
-                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                      t.status === 'Shipped to Store'
-                                        ? 'bg-amber-50 text-amber-800'
-                                        : 'bg-emerald-50 text-emerald-700'
-                                    }`}
-                                  >
-                                    {t.status}
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-mono text-xs font-bold text-[#111113]">{t.id}</span>
+                                  <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-black text-white">
+                                    PIN {t.trackingPin || '-'}
                                   </span>
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-700">
+                                    {t.brand === 'Breville' ? 'Breville' : 'Bose'}
+                                  </span>
+                                  {timeLabel && (
+                                    <span className="text-[11px] font-medium text-gray-400">
+                                      · Masuk {timeLabel}
+                                    </span>
+                                  )}
                                 </div>
-                                <p className="text-sm font-bold text-[#111113] truncate">{t.productName || '-'}</p>
-                                <p className="text-xs text-gray-500 truncate">
+                                <p className="text-[15px] font-bold text-[#111113] truncate">
                                   {t.userName || t.guestName || 'Tamu'}
-                                  {t.destinationStoreName ? ` · ${t.destinationStoreName}` : ''}
+                                  {t.phone ? <span className="font-medium text-gray-500"> · {t.phone}</span> : null}
+                                </p>
+                                <p className="text-xs text-gray-500 truncate">
+                                  {hasLegacyProduct
+                                    ? `${t.productName}${t.issueSummary ? ` · ${t.issueSummary}` : ''}`
+                                    : 'Menunggu resepsionis melengkapi data produk, keluhan, SN, garansi & kondisi fisik'}
                                 </p>
                               </div>
-                              <ArrowRight size={16} className="text-gray-300 shrink-0" />
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </section>
-                  );
-                })()}
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0 sm:pl-2">
+                              <button
+                                type="button"
+                                disabled={cancellingCheckInId === t.id}
+                                onClick={() => void handleCancelSelfCheckIn(t)}
+                                className="h-10 px-3 rounded-xl border border-black/12 bg-white hover:border-rose-400 hover:text-rose-600 text-xs font-bold text-gray-600 transition disabled:opacity-40"
+                              >
+                                {cancellingCheckInId === t.id ? '...' : 'Batalkan'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={cancellingCheckInId === t.id}
+                                onClick={() => openSelfCheckInIntake(t)}
+                                className="h-10 px-4 rounded-xl bg-[#111113] hover:bg-black text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition disabled:opacity-50"
+                              >
+                                <ClipboardCheck size={14} />
+                                <span>Lengkapi &amp; Terima</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
               </>
             )}
           </div>
@@ -1787,6 +1872,12 @@ export default function ReceptionDesk({
           <div className="max-w-xl mx-auto">
             {createdResult ? (
               <section className="bg-white rounded-3xl border border-black/8 p-7 sm:p-10 shadow-xs text-center space-y-6">
+                <ServiceAutoPrint
+                  key={createdResult.batchId}
+                  batchId={createdResult.batchId}
+                  storeName={createdResult.storeName}
+                  onStatus={handleAutoPrintStatus}
+                />
                 <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
                   <CheckCircle2 size={28} />
                 </div>
@@ -1816,6 +1907,52 @@ export default function ReceptionDesk({
                     </div>
                   )}
                 </div>
+
+                {(autoPrint.label || autoPrint.a4) ? (
+                  <div className="rounded-2xl border border-black/8 bg-[#F8F8FA] p-4 text-left space-y-2">
+                    {(['label', 'a4'] as PrintKind[])
+                      .filter((kind) => autoPrint[kind])
+                      .map((kind) => (
+                        <p
+                          key={kind}
+                          className={`text-xs font-semibold ${
+                            autoPrint[kind] === 'failed' ? 'text-rose-600' : 'text-gray-700'
+                          }`}
+                        >
+                          {kind === 'label' ? 'Stiker QR' : 'Surat A4'}:{' '}
+                          {autoPrint[kind] === 'sending'
+                            ? 'mengirim ke printer...'
+                            : autoPrint[kind] === 'sent'
+                            ? `terkirim ke ${getSavedPrinter(kind)}`
+                            : 'gagal terkirim, gunakan tombol cetak manual di bawah'}
+                        </p>
+                      ))}
+                    {autoPrint.a4 === 'sent' && !createdHandoverPrinted && (
+                      <button
+                        type="button"
+                        onClick={() => void confirmCreatedHandover()}
+                        disabled={confirmingHandover}
+                        className="mt-1 w-full h-10 rounded-xl bg-[#111113] hover:bg-black text-white text-xs font-bold transition disabled:opacity-50"
+                      >
+                        {confirmingHandover ? 'Menyimpan...' : 'Sudah Keluar, Tandai Surat Tercetak'}
+                      </button>
+                    )}
+                    {createdHandoverPrinted && (
+                      <p className="text-xs font-bold text-emerald-700">✓ Surat Serah Terima Tercetak</p>
+                    )}
+                  </div>
+                ) : (
+                  !getSavedPrinter('label') &&
+                  !getSavedPrinter('a4') && (
+                    <p className="text-[11px] text-gray-500">
+                      Cetak otomatis belum aktif di komputer ini — atur printer QZ Tray di menu{' '}
+                      <a href="/admin9726/printer" target="_blank" rel="noreferrer" className="font-bold text-[#111113] underline">
+                        Pengaturan Printer
+                      </a>
+                      , atau cetak manual lewat tombol di bawah.
+                    </p>
+                  )
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <button
@@ -1856,6 +1993,19 @@ export default function ReceptionDesk({
               </section>
             ) : (
               <form onSubmit={handleCreateWalkIn} className="bg-white rounded-3xl border border-black/8 shadow-xs overflow-hidden">
+                {editingSelfCheckInTicket && (
+                  <div className="px-6 sm:px-8 py-3 bg-[#111113] text-white flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold uppercase tracking-wider">
+                        Antrean QR
+                      </span>
+                      <span className="font-mono font-bold">{editingSelfCheckInTicket.id}</span>
+                      <span className="text-white/60">·</span>
+                      <span className="font-semibold truncate">{customerName || editingSelfCheckInTicket.userName || 'Tamu'}</span>
+                    </div>
+                    <span className="font-mono text-white/70">PIN {editingSelfCheckInTicket.trackingPin || '-'}</span>
+                  </div>
+                )}
                 {/* Stepper & Brand Clean Header */}
                 <div className="px-6 sm:px-8 pt-6 pb-5 border-b border-black/6 space-y-4">
                   <div className="flex items-center justify-between gap-3">
@@ -1875,12 +2025,15 @@ export default function ReceptionDesk({
                         <button
                           key={b}
                           type="button"
+                          disabled={Boolean(editingSelfCheckInTicket && brand !== b)}
+                          title={editingSelfCheckInTicket && brand !== b ? 'Brand mengikuti tiket antrean QR' : undefined}
                           onClick={() => {
+                            if (editingSelfCheckInTicket) return;
                             setBrand(b);
                             setProductName('');
                             setProductCategory(b === 'Breville' ? 'Breville' : '');
                           }}
-                          className={`h-8 px-3 rounded-lg text-xs font-bold transition ${
+                          className={`h-8 px-3 rounded-lg text-xs font-bold transition disabled:opacity-35 disabled:cursor-not-allowed ${
                             brand === b ? 'bg-white text-[#111113] shadow-2xs' : 'text-gray-500 hover:text-black'
                           }`}
                         >
@@ -1991,6 +2144,37 @@ export default function ReceptionDesk({
                           <ArrowRight size={16} />
                         </button>
                       </div>
+
+                      {activeCustomerTickets.length > 0 && (
+                        <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 space-y-2">
+                          <p className="text-xs font-bold text-amber-900">
+                            Tamu ini sudah punya {activeCustomerTickets.length} tiket aktif:
+                          </p>
+                          <div className="space-y-1.5">
+                            {activeCustomerTickets.slice(0, 3).map((at) => (
+                              <div key={at.id} className="flex items-center justify-between gap-2 bg-white rounded-xl px-3 py-2 border border-amber-200/70 text-xs">
+                                <div className="min-w-0">
+                                  <span className="font-mono font-bold text-[#111113]">{at.id}</span>
+                                  <span className="text-gray-500 ml-1.5">({at.status})</span>
+                                  <p className="text-[11px] font-semibold text-gray-700 truncate">{at.productName || '-'}</p>
+                                </div>
+                                {isIncomingReceiveTicket(at) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openIncomingReceive(at)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shrink-0"
+                                  >
+                                    Pakai Tiket Ini
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                          <p className="text-[11px] text-amber-800/90 leading-snug">
+                            Jika ini unit yang sama dari pengajuan online, klik &ldquo;Pakai Tiket Ini&rdquo;. Jika tetap dibuat tiket baru dan produknya persis sama, AI akan menggabungkannya otomatis.
+                          </p>
+                        </div>
+                      )}
                     </>
                   )}
 
@@ -2283,7 +2467,15 @@ export default function ReceptionDesk({
                           className="flex-1 h-12 rounded-2xl bg-[#111113] hover:bg-black text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition disabled:opacity-50"
                         >
                           {submittingIntake ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
-                          <span>{queuedUnits.length > 0 ? `Buat ${queuedUnits.length + 1} Tiket & Cetak Label` : 'Buat Tiket & Cetak Label'}</span>
+                          <span>
+                            {editingSelfCheckInTicket
+                              ? queuedUnits.length > 0
+                                ? `Simpan ${queuedUnits.length + 1} Unit & Cetak Label`
+                                : 'Simpan & Terima Unit'
+                              : queuedUnits.length > 0
+                              ? `Buat ${queuedUnits.length + 1} Tiket & Cetak Label`
+                              : 'Buat Tiket & Cetak Label'}
+                          </span>
                         </button>
                       </div>
                     </>
@@ -2403,19 +2595,31 @@ export default function ReceptionDesk({
                         {activeExitTicket.agentName ? ` (${activeExitTicket.agentName})` : ''}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      disabled={sendingFollowUpId === activeExitTicket.id}
-                      onClick={() => void handleSendFollowUp(activeExitTicket)}
-                      className="h-10 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition disabled:opacity-50"
-                    >
-                      {sendingFollowUpId === activeExitTicket.id ? (
-                        <Loader2 size={14} className="animate-spin" />
-                      ) : (
-                        <BellRing size={14} />
+                    <div className="flex flex-wrap gap-2">
+                      {isIncomingReceiveTicket(activeExitTicket) && (
+                        <button
+                          type="button"
+                          onClick={() => openIncomingReceive(activeExitTicket)}
+                          className="h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
+                        >
+                          <CheckCircle2 size={14} />
+                          <span>Terima Unit Fisik → Antrean Teknisi (In Queue)</span>
+                        </button>
                       )}
-                      <span>Follow-Up Teknisi &amp; After Sales</span>
-                    </button>
+                      <button
+                        type="button"
+                        disabled={sendingFollowUpId === activeExitTicket.id}
+                        onClick={() => void handleSendFollowUp(activeExitTicket)}
+                        className="h-10 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition disabled:opacity-50"
+                      >
+                        {sendingFollowUpId === activeExitTicket.id ? (
+                          <Loader2 size={14} className="animate-spin" />
+                        ) : (
+                          <BellRing size={14} />
+                        )}
+                        <span>Follow-Up Teknisi &amp; After Sales</span>
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-4 py-3 flex items-center gap-2.5">
@@ -2798,14 +3002,33 @@ export default function ReceptionDesk({
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                        {t.status !== 'Closed' && t.status !== 'Cancelled' && (
+                        {t.status === 'Awaiting Device' && t.origin === 'self_checkin' ? (
                           <button
                             type="button"
-                            onClick={() => openExitVerification(t)}
+                            onClick={() => openSelfCheckInIntake(t)}
                             className="h-9 px-3.5 rounded-xl bg-[#111113] text-white text-xs font-bold"
                           >
-                            Serahkan / Cek
+                            Lengkapi &amp; Terima
                           </button>
+                        ) : isIncomingReceiveTicket(t) ? (
+                          <button
+                            type="button"
+                            onClick={() => openIncomingReceive(t)}
+                            className="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                          >
+                            Terima Unit → In Queue
+                          </button>
+                        ) : (
+                          t.status !== 'Closed' &&
+                          t.status !== 'Cancelled' && (
+                            <button
+                              type="button"
+                              onClick={() => openExitVerification(t)}
+                              className="h-9 px-3.5 rounded-xl bg-[#111113] text-white text-xs font-bold"
+                            >
+                              Serahkan / Cek
+                            </button>
+                          )
                         )}
                         <button
                           type="button"
@@ -2913,6 +3136,101 @@ export default function ReceptionDesk({
             >
               <Copy size={12} /> Salin link
             </button>
+          </div>
+        </div>
+      )}
+
+      {incomingTicket && (
+        <div
+          onClick={() => !incomingSubmitting && setIncomingTicket(null)}
+          className="fixed inset-0 z-[155] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl max-w-md w-full p-6 sm:p-7 space-y-5 shadow-2xl border border-black/10 relative"
+          >
+            <button
+              type="button"
+              aria-label="Tutup"
+              disabled={incomingSubmitting}
+              onClick={() => setIncomingTicket(null)}
+              className="absolute top-4 right-4 w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-500 hover:text-black"
+            >
+              <X size={15} />
+            </button>
+
+            <div className="space-y-1 pr-8">
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-700">
+                Terima Paket / Unit Masuk
+              </p>
+              <h3 className="text-lg font-bold text-[#111113] truncate">
+                {incomingTicket.productName || incomingTicket.id}
+              </h3>
+              <p className="text-xs text-gray-500">
+                <span className="font-mono font-bold text-[#111113]">{incomingTicket.id}</span> ·{' '}
+                {incomingTicket.userName || incomingTicket.guestName || 'Pelanggan'} · Status saat ini:{' '}
+                <b>{incomingTicket.status}</b>
+              </p>
+            </div>
+
+            <div className="space-y-3.5">
+              <div>
+                <label className="text-xs font-bold text-gray-700 mb-1 block">Serial Number (Opsional)</label>
+                <input
+                  type="text"
+                  value={incomingSn}
+                  onChange={(e) => setIncomingSn(e.target.value.toUpperCase())}
+                  placeholder="Isi / cek SN di unit"
+                  className="w-full h-11 px-3.5 rounded-xl bg-[#FAFAFB] border border-black/12 text-xs font-mono font-bold uppercase focus:bg-white focus:outline-none focus:border-black"
+                />
+              </div>
+
+              <SmartPresetInput
+                label="Kelengkapan yang Diterima"
+                value={incomingKelengkapan}
+                onChange={setIncomingKelengkapan}
+                presets={accessoryPresets}
+                allowAppend
+                onSaveNewPreset={(label) => savePresetToServer('accessory', label)}
+                placeholder="Pilih atau ketik kelengkapan..."
+                quickChipsCount={4}
+              />
+
+              <div>
+                <label className="text-xs font-bold text-gray-700 mb-1 block">Catatan Kondisi Fisik (Opsional)</label>
+                <input
+                  type="text"
+                  value={incomingPhysicalNotes}
+                  onChange={(e) => setIncomingPhysicalNotes(e.target.value)}
+                  placeholder="Cth: Mulus, lecet halus di bodi..."
+                  className="w-full h-11 px-3.5 rounded-xl bg-[#FAFAFB] border border-black/12 text-sm font-medium focus:bg-white focus:outline-none focus:border-black"
+                />
+              </div>
+            </div>
+
+            <div className="flex gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={incomingSubmitting}
+                onClick={() => setIncomingTicket(null)}
+                className="h-11 px-4 rounded-xl border border-black/12 text-xs font-bold text-gray-600 hover:border-black"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={incomingSubmitting}
+                onClick={() => void confirmIncomingReceive()}
+                className="flex-1 h-11 px-4 rounded-xl bg-[#111113] hover:bg-black text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                {incomingSubmitting ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
+                <span>
+                  {Boolean(currentStoreObj?.isServiceCenter) || (originStoreId || agent?.storeId || 'Pusat') === 'Pusat'
+                    ? 'Terima di Pusat → In Queue'
+                    : 'Terima di Cabang → In Transit'}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -298,6 +298,8 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
           humanRequested: false,
           humanRequestReason: null,
           humanRequestedAt: null,
+          aiManagerEscalated: false,
+          aiManagerResolvedAt: serverTimestamp(),
           lastStaffWaAlertAt: null,
           lastMessageSender: 'admin',
           answeredAt: serverTimestamp()
@@ -1544,26 +1546,50 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
                                 ? 'bg-rose-50 border-rose-300 text-rose-950'
                                 : 'bg-amber-50 border-amber-300 text-amber-950'
                             }`}>
-                              <div className="min-w-0">
+                              <div className="min-w-0 flex-1">
                                 <p className="text-xs font-black uppercase tracking-wider">
                                   {replyPriority.level === 'customer_pushed' ? '🙋 Customer Minta Dijawab Staf' : '🟠 Wajib Dijawab Tim'}
                                 </p>
                                 {replyPriority.reason && (
                                   <p className="text-[11px] font-semibold mt-0.5 leading-snug">Topik: {replyPriority.reason}</p>
                                 )}
-                                <p className="text-[10px] opacity-80 mt-0.5">Penanda ini otomatis hilang setelah Anda mengirim balasan ke pelanggan.</p>
+                                {selectedTicket.aiManagerReason && (
+                                  <p className="text-[11px] font-semibold mt-0.5 leading-snug">Eskalasi AI Manager: {selectedTicket.aiManagerReason}</p>
+                                )}
+                                <p className="text-[10px] opacity-80 mt-0.5">Penanda ini otomatis hilang setelah Anda membalas atau menekan Selesai.</p>
                               </div>
-                              {replyPriority.hoursWaiting >= 1 && (
-                                <span className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                                  replyPriority.overdue24h
-                                    ? 'bg-rose-600 text-white'
-                                    : replyPriority.overdue4h
-                                      ? 'bg-amber-500 text-white'
-                                      : 'bg-white/80 text-gray-700 border border-black/10'
-                                }`}>
-                                  Menunggu {replyPriority.hoursWaiting}j
-                                </span>
-                              )}
+                              <div className="flex flex-col items-end gap-1.5 shrink-0">
+                                {replyPriority.hoursWaiting >= 1 && (
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                                    replyPriority.overdue24h
+                                      ? 'bg-rose-600 text-white'
+                                      : replyPriority.overdue4h
+                                        ? 'bg-amber-500 text-white'
+                                        : 'bg-white/80 text-gray-700 border border-black/10'
+                                  }`}>
+                                    Menunggu {replyPriority.hoursWaiting}j
+                                  </span>
+                                )}
+                                {!readOnly && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      updateDoc(doc(db, 'tickets', selectedTicket.id), {
+                                        humanRequested: false,
+                                        humanRequestReason: null,
+                                        humanRequestedAt: null,
+                                        needsHumanReply: false,
+                                        waitingReply: false,
+                                        aiManagerEscalated: false,
+                                        aiManagerResolvedAt: serverTimestamp(),
+                                      }).catch(() => {});
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-black hover:bg-neutral-800 text-white text-[10px] font-bold transition cursor-pointer"
+                                  >
+                                    <Check size={11} /> Tandai Selesai &amp; Aktifkan AI
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           )}
                           {selectedTicket.duplicateHintTicketId && !selectedTicket.mergedIntoTicketId && (
@@ -1761,6 +1787,28 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
                   <div className={`${layout === 'drawer' ? 'p-3' : 'p-5 max-md:p-3'} max-md:pb-[calc(0.75rem+env(safe-area-inset-bottom))] bg-white border-t border-gray-100 shrink-0`}>
                     {canEdit && chatTab === 'customer' && (
                       <div className="flex items-center gap-1.5 overflow-x-auto custom-scrollbar pb-2 mb-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextHuman = !selectedTicket?.humanRequested;
+                            updateDoc(doc(db, 'tickets', selectedTicket.id), {
+                              humanRequested: nextHuman,
+                              humanRequestedAt: nextHuman ? serverTimestamp() : null,
+                              humanRequestReason: nextHuman ? 'Dialihkan staf ke Mode Staf' : null,
+                              needsHumanReply: nextHuman,
+                              waitingReply: nextHuman,
+                              ...(!nextHuman ? { aiManagerEscalated: false } : {}),
+                            }).catch(() => {});
+                          }}
+                          title={selectedTicket?.humanRequested ? 'Saat ini Mode Staf aktif — klik untuk aktifkan Asisten AI kembali' : 'Pindahkan tiket ini ke Mode Staf (Minta Dijawab Staf)'}
+                          className={`shrink-0 flex items-center gap-1 text-[11px] font-bold rounded-full px-2.5 py-1 border transition cursor-pointer ${
+                            selectedTicket?.humanRequested
+                              ? 'bg-rose-600 text-white border-rose-600 hover:bg-rose-700'
+                              : 'bg-white text-gray-600 border-gray-200 hover:border-black hover:text-black'
+                          }`}
+                        >
+                          <span>{selectedTicket?.humanRequested ? 'Mode Staf ON (Klik -> AI)' : 'Tandai Minta Staf'}</span>
+                        </button>
                         {Boolean(selectedTicket?.userEmail && !String(selectedTicket.userEmail).toLowerCase().endsWith('.local')) && (() => {
                           const prevMs = selectedTicket?.lastCustomerReplyEmailAt?.toMillis?.()
                             ?? (selectedTicket?.lastCustomerReplyEmailAt?.seconds ? selectedTicket.lastCustomerReplyEmailAt.seconds * 1000 : 0);

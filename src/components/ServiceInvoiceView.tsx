@@ -3,7 +3,7 @@
 import { useEffect, useRef } from 'react';
 import Image from 'next/image';
 import { QRCodeSVG } from 'qrcode.react';
-import { buildServiceInvoice, invoiceDateOf } from '@/lib/serviceBilling';
+import { buildServiceInvoice, invoiceDateOf, invoiceIssuedDateOf } from '@/lib/serviceBilling';
 import { getWATrackUrl } from '@/lib/waMessage';
 import { SERVICE_PAYMENT_TERM, SERVICE_WARRANTY_TERMS } from '@/lib/serviceTerms';
 import { UNCLAIMED_DAYS } from '@/lib/unclaimedPolicy';
@@ -22,10 +22,10 @@ export default function ServiceInvoiceView({ ticket, storeName, invoiceNumber }:
   // Isi invoice (judul, baris, total, alasan gratis) dari kondisi tiket saat ini —
   // aturan yang sama dipakai email invoice & export XERO (lib/serviceBilling).
   const inv = buildServiceInvoice(ticket);
-  // Tanggal invoice = tanggal unit selesai dikerjain / dibatalkan (bukan updatedAt, yang
-  // geser tiap ada edit apa pun). Fallback updatedAt cuma buat tiket lama tanpa timestamp itu.
-  const updatedDate = ticket.updatedAt?.toDate ? ticket.updatedAt.toDate() : null;
-  const finishedDate = invoiceDateOf(ticket) || updatedDate;
+  // Tanggal invoice mengikuti tanggal BAYAR atau tanggal AMBIL / SERAH TERIMA.
+  // Jika belum ada keduanya dan nomor invoice resmi belum terbit, tampilkan status proforma.
+  const issuedDate = invoiceIssuedDateOf(ticket);
+  const finishedDate = issuedDate || (invoiceNumber ? invoiceDateOf(ticket) : null);
 
   // Tiket Breville — logo & teks "garansi Bose" di seluruh invoice ini harus
   // ngikutin merk tiketnya, bukan hardcode Bose terus (bisnis ini servis dua
@@ -38,7 +38,7 @@ export default function ServiceInvoiceView({ ticket, storeName, invoiceNumber }:
   const customerName = ticket.userName || ticket.guestName || 'Pelanggan';
 
   const meta: [string, string][] = [
-    ['Tanggal', finishedDate ? finishedDate.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'],
+    ['Tanggal', finishedDate ? finishedDate.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Menunggu Bayar / Ambil'],
     ...(invoiceNumber ? [['No. Invoice', invoiceNumber] as [string, string]] : []),
     ...(invoiceNumber !== ticket.id ? [['No. Tiket', ticket.id] as [string, string]] : []),
     ['Cabang', storeName || 'Service Center Pusat'],
@@ -91,8 +91,10 @@ export default function ServiceInvoiceView({ ticket, storeName, invoiceNumber }:
             </p>
           </div>
           <div className="text-right shrink-0">
-            <h1 className="text-[22px] font-medium tracking-tight">Invoice</h1>
-            <p className="text-[10px] text-[#86868b] mt-0.5">{inv.title}</p>
+            <h1 className="text-[22px] font-medium tracking-tight">{invoiceNumber || finishedDate ? 'Invoice' : 'Proforma Invoice'}</h1>
+            <p className="text-[10px] text-[#86868b] mt-0.5">
+              {inv.title}{!invoiceNumber && !finishedDate ? ' · No. terbit saat bayar/ambil' : ''}
+            </p>
             {inv.kind === 'cancelFee' && (
               <span className={`inline-block mt-2 px-2 py-0.5 rounded-full text-[10px] font-medium ${inv.cancelFeePaid ? 'bg-[#e8f7ee] text-[#1a7f37]' : 'bg-[#fff4e5] text-[#b25e00]'}`}>
                 {inv.cancelFeePaid ? 'Lunas' : 'Menunggu Pembayaran'}

@@ -12,6 +12,7 @@ import {
   formatCompactAge, getShortStatusLabel, isDeskTicketSlaRed, playDeskNotificationChime, ticketTimestampMs,
 } from '@/lib/serviceDeskHelpers';
 import { createSnapshotToastGate, type SnapshotAlertItem } from '@/lib/serviceNotificationGuard';
+import { showClickableSnapshotToast } from './snapshotAlertToast';
 import ServiceDeskShell, { DeskQueueStepper, type DeskFolderGroup } from './ServiceDeskShell';
 import TicketWorkspace from './TicketWorkspace';
 import { formatDateFilterLabel, PRE_PHYSICAL_STATUSES, toLocalDateKey, type DateFilterSelection } from './TicketByDateModal';
@@ -90,10 +91,11 @@ export default function TechWorkbench({
                 message: `Update ${String(t.lastHandoffNote || t.status || '')}: ${String(t.productName || t.id)}`,
                 icon: '🔔',
                 duration: 5000,
+                onClick: () => setSelectedTicketId(t.id),
               });
             }
           });
-          toastGate.emitBatch(alerts, toast, playDeskNotificationChime);
+          toastGate.emitBatch(alerts, showClickableSnapshotToast, playDeskNotificationChime);
         }
 
         techHandoffIdsRef.current = new Set(

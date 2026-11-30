@@ -20,6 +20,7 @@ import { getTicketFlowActions, type TicketAction } from '@/lib/ticketActions';
 import { sendRepairInvoiceEmail, togglePriorityWarranty } from '@/lib/ticketOps';
 import { canOpenChatRoom } from '@/lib/serviceRoles';
 import { createSnapshotToastGate, type SnapshotAlertItem } from '@/lib/serviceNotificationGuard';
+import { showClickableSnapshotToast } from './snapshotAlertToast';
 import ColumnFilterChips from './ColumnFilterChips';
 import { Dropdown, MenuItem, MenuLabel, MenuDivider, Chevron } from './ui';
 import { useBoardSwipe, MobileStageTabs, MobileSearchBar, MobileChip, MobileSheet, SheetField, SheetSegmented, SheetToggle } from './MobileBoard';
@@ -152,7 +153,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
   const setQuickChatTicket = (ticket: any) => setPanelTicket({ ticket, tab: 'customer' });
   const openTicketEdit = (ticket: any, edit: TicketWorkspaceEdit) => setPanelTicket({ ticket, tab: 'info', edit });
   const [onlyUnreadFilter, setOnlyUnreadFilter] = useState(false); // [+] Filter tiket dengan pesan pelanggan baru
-  const [focusFilter, setFocusFilter] = useState<'ALL' | 'NEEDS_ADMIN' | 'NEEDS_REPLY' | 'AI_UNREAD' | 'FROM_TECH' | 'COST_APPROVED' | 'COST_PENDING' | 'SLA_BREACH' | 'STALE_30D'>('ALL');
+  const [focusFilter, setFocusFilter] = useState<'ALL' | 'HUMAN_REQUESTED' | 'NEEDS_ADMIN' | 'NEEDS_REPLY' | 'AI_UNREAD' | 'FROM_TECH' | 'COST_APPROVED' | 'COST_PENDING' | 'SLA_BREACH' | 'STALE_30D'>('ALL');
   const [colQuickFilter, setColQuickFilter] = useState<Record<string, string>>({}); // Filter cepat per kolom (Konfirmasi Biaya / Selesai Service)
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10; 
@@ -450,15 +451,17 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
                 message: `Tiket baru: ${t.userName || 'Pelanggan'} — ${t.productName || ''}`,
                 icon: '🔔',
                 duration: 5000,
+                onClick: () => setProcessTicket(t),
               });
             }
           } else if (change.type === 'modified') {
             if (t.unreadAdmin && !unreadIdsRef.current.has(t.id) && toastGate.isFreshTimestamp(t.lastCustomerMessageAt || t.updatedAt)) {
               alerts.push({
                 id: `chat:${t.id}`,
-                message: `💬 Chat Baru: ${t.userName || 'Pelanggan'} (${t.productName || ''})`,
+                message: `Chat Baru: ${t.userName || 'Pelanggan'} (${t.productName || ''})`,
                 icon: '💬',
                 duration: 5000,
+                onClick: () => setQuickChatTicket(t),
               });
             } else if (isUnreadHandoffFor(t, 'ADMIN') && !adminHandoffIdsRef.current.has(t.id) && toastGate.isFreshTimestamp(t.lastHandoffAt)) {
               alerts.push({
@@ -466,11 +469,12 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
                 message: `Update ${t.lastHandoffNote || t.status}: ${t.productName || t.userName || t.id}`,
                 icon: '🔔',
                 duration: 6000,
+                onClick: () => setProcessTicket(t),
               });
             }
           }
         });
-        toastGate.emitBatch(alerts, toast, playNewTicketSound);
+        toastGate.emitBatch(alerts, showClickableSnapshotToast, playNewTicketSound);
       }
 
       snapshot.docs.forEach(d => knownTicketIdsRef.current.add(d.id));
@@ -1177,6 +1181,24 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
         }).catch(err => console.warn('Gagal kirim auto WA Walk-In:', err));
       }
 
+      if (createdTickets.length > 0) {
+        auth.currentUser?.getIdToken().then(token => {
+          if (!token) return;
+          fetch('/api/service/auto-merge', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ ticketIds: createdTickets.map(t => t.id) }),
+          })
+            .then(r => (r.ok ? r.json() : null))
+            .then(res => {
+              if (res?.mergedCount > 0) {
+                toast.success(`${res.mergedCount} tiket konsultasi lama otomatis digabung ke tiket ini!`);
+              }
+            })
+            .catch(() => {});
+        }).catch(() => {});
+      }
+
       resetWalkInForm();
 
       // Modal ini tetap ada sebagai jalur cetak ulang & pengingat surat belum tercetak.
@@ -1331,8 +1353,8 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
     { id: 'Cost Approval', title: 'Konfirmasi Biaya', statuses: ['Waiting Pricing', 'Waiting Approval', 'Waiting Cancel'], icon: DollarSign, badge: 'bg-purple-100 text-purple-700', border: 'border-purple-200' },
     { id: 'Completed', title: 'Selesai · Set Ready', statuses: ['Completed'], icon: CheckCircle2, badge: 'bg-emerald-100 text-emerald-700', border: 'border-emerald-200' },
     { id: 'Void', title: 'Void', statuses: ['Void'], icon: Ban, badge: 'bg-slate-200 text-slate-800', border: 'border-slate-300' },
-    { id: 'Ready', title: 'Siap di Pusat', statuses: ['Ready to Pickup', 'Ready to Ship', 'Cancelled - Pending Payment'], icon: CheckCircle2, badge: 'bg-teal-100 text-teal-700', border: 'border-teal-200' },
-    { id: 'Delivery', title: 'Cabang & Ekspedisi', statuses: ['Shipped to Store', 'Arrived at Store', 'Shipped to Customer'], icon: Send, badge: 'bg-indigo-100 text-indigo-700', border: 'border-indigo-200' },
+    { id: 'Ready', title: 'Langsung Customer (PIK)', statuses: ['Ready to Pickup', 'Shipped to Customer', 'Cancelled - Pending Payment'], icon: CheckCircle2, badge: 'bg-teal-100 text-teal-700', border: 'border-teal-200' },
+    { id: 'Delivery', title: 'Kirim ke Cabang', statuses: ['Ready to Ship', 'Shipped to Store', 'Arrived at Store'], icon: Send, badge: 'bg-indigo-100 text-indigo-700', border: 'border-indigo-200' },
   ];
 
   const ADMIN_COLUMN_GUIDES: Record<string, ColumnGuide> = {
@@ -1408,26 +1430,26 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
     },
     Ready: {
       id: 'Ready',
-      title: 'Siap di Pusat',
+      title: 'Langsung Customer (PIK)',
       owner: 'Front Desk / Kasir Pusat',
-      statuses: ['Ready to Pickup', 'Ready to Ship', 'Cancelled - Pending Payment'],
-      summary: 'Unit siap diserahkan ke pelanggan di Pusat atau dikemas untuk pengiriman. Timer batas pengambilan 90 hari aktif di tahap ini.',
+      statuses: ['Ready to Pickup', 'Shipped to Customer', 'Cancelled - Pending Payment'],
+      summary: 'Unit dari PIK atau yang diserahkan langsung ke customer (diambil di PIK maupun dikirim via ekspedisi). Timer batas pengambilan 90 hari aktif di sini.',
       items: [
-        { title: 'Diambil Pelanggan (Ready to Pickup)', description: 'Tunggu pelanggan datang ke Pusat. Klik Proses → Serah Terima / Ambil & Bayar untuk foto bukti & konfirmasi pembayaran.' },
-        { title: 'Siap Dikirim (Ready to Ship)', description: 'Klik Kirim ke Toko untuk unit cabang, atau Jadwalkan Kurir Toko / input resi pengiriman ke pelanggan.' },
+        { title: 'Diambil di PIK (Ready to Pickup)', description: 'Customer datang mengambil unit di Service Center PIK. Klik Proses → Ambil & Bayar / Serah Terima (atau Kirim Kurir ke alamat customer).' },
+        { title: 'Dikirim Kurir ke Customer (Shipped to Customer)', description: 'Paket dalam perjalanan via ekspedisi dari PIK ke alamat customer; klik Tutup Tiket setelah diterima atau catat pelunasan bila belum lunas.' },
         { title: 'Pengembalian Unit Batal (Cancelled - Pending Payment)', description: 'Unit batal servis yang menunggu diambil atau diselesaikan cancel fee-nya sebelum masuk arsip Cancelled.' },
       ],
     },
     Delivery: {
       id: 'Delivery',
-      title: 'Cabang & Ekspedisi',
-      owner: 'Tim Cabang Toko & Kurir',
-      statuses: ['Shipped to Store', 'Arrived at Store', 'Shipped to Customer'],
-      summary: 'Memantau unit yang sedang dikirim balik ke toko cabang atau langsung melalui ekspedisi ke alamat pelanggan.',
+      title: 'Kirim ke Cabang',
+      owner: 'Logistik Pusat & Tim Cabang Toko',
+      statuses: ['Ready to Ship', 'Shipped to Store', 'Arrived at Store'],
+      summary: 'Khusus unit asal cabang toko yang dikirim balik ke store asal, tanpa perlu masuk kolom pengambilan PIK.',
       items: [
+        { title: 'Siap Dikirim ke Cabang (Ready to Ship)', description: 'Unit selesai dan siap dikirim balik ke cabang asal. Klik Kirim ke Toko saat paket berangkat atau jadwalkan tanggal kirim.' },
         { title: 'Dalam Pengiriman ke Toko (Shipped to Store)', description: 'Unit dikirim dari Pusat ke cabang asal. Staf cabang wajib klik Sampai Toko begitu paket diterima (otomatis kirim Auto WA).' },
-        { title: 'Tiba di Toko Cabang (Arrived at Store)', description: 'Unit berada di toko cabang menunggu diambil pelanggan. Lakukan Serah Terima / Ambil & Bayar di kasir cabang.' },
-        { title: 'Dikirim Kurir ke Pelanggan (Shipped to Customer)', description: 'Paket dalam perjalanan via ekspedisi; klik Tutup Tiket setelah konfirmasi diterima pelanggan.' },
+        { title: 'Tiba di Toko Cabang (Arrived at Store)', description: 'Unit berada di toko cabang menunggu diambil customer. Lakukan Serah Terima / Ambil & Bayar di kasir cabang.' },
       ],
     },
   };
@@ -1456,8 +1478,8 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
     if (columnId === 'Tech Check') return ['In Queue', 'On Check', 'Waiting Sparepart', 'Cancel Perbaikan', 'Approved - Ready to Repair', 'In Repair'].includes(ticket.status);
     if (columnId === 'Completed') return isAdminCompletedReadyTicket(ticket);
     if (columnId === 'Void') return ticket.status === 'Void' || (ticket.status === 'Completed' && !!ticket.voidCheck);
-    if (columnId === 'Ready') return ['Ready to Pickup', 'Ready to Ship', 'Cancelled - Pending Payment'].includes(ticket.status);
-    if (columnId === 'Delivery') return ['Shipped to Store', 'Arrived at Store', 'Shipped to Customer'].includes(ticket.status);
+    if (columnId === 'Ready') return ['Ready to Pickup', 'Shipped to Customer', 'Cancelled - Pending Payment'].includes(ticket.status);
+    if (columnId === 'Delivery') return ['Ready to Ship', 'Shipped to Store', 'Arrived at Store'].includes(ticket.status);
 
     return false;
   };
@@ -1485,13 +1507,14 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
       { id: 'exchange', label: 'Tukar Baru', match: t => !!t.isExchange },
     ],
     'Ready': [
-      { id: 'pickup', label: 'Siap Ambil', match: t => t.status === 'Ready to Pickup' && !t.scheduledShipDate },
-      { id: 'ship', label: 'Siap Kirim / Jadwal', match: t => t.status === 'Ready to Ship' || !!t.scheduledShipDate },
+      { id: 'pickup', label: 'Siap Ambil (PIK)', match: t => t.status === 'Ready to Pickup' && !t.scheduledShipDate },
+      { id: 'custShip', label: 'Kirim Ekspedisi', match: t => t.status === 'Shipped to Customer' || (t.status === 'Ready to Pickup' && !!t.scheduledShipDate) },
+      { id: 'cancelFee', label: 'Unit Batal', match: t => t.status === 'Cancelled - Pending Payment' || !!t.isCancelled },
     ],
     'Delivery': [
+      { id: 'readyShip', label: 'Siap Kirim', match: t => t.status === 'Ready to Ship' },
+      { id: 'storeShip', label: 'Dalam Kiriman', match: t => t.status === 'Shipped to Store' },
       { id: 'arrived', label: 'Tiba di Toko', match: t => t.status === 'Arrived at Store' },
-      { id: 'storeShip', label: 'Kirim Toko', match: t => t.status === 'Shipped to Store' },
-      { id: 'custShip', label: 'Kurir Customer', match: t => t.status === 'Shipped to Customer' },
     ],
   };
 
@@ -1596,6 +1619,9 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
 
   const matchesFocusFilter = (t: any): boolean => {
     if (focusFilter === 'ALL') return true;
+    if (focusFilter === 'HUMAN_REQUESTED') {
+      return Boolean(t.humanRequested || t.aiManagerEscalated);
+    }
     if (focusFilter === 'NEEDS_ADMIN') {
       const h = getAdminHandoff(t);
       return (h.owner === 'ADMIN' || h.owner === 'BRANCH') && h.actionNeeded;
@@ -1840,6 +1866,8 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
     if (ticket.isWarranty) chips.push({ text: 'Garansi', tone: 'warn' });
     else if (ticket.isPriority) chips.push({ text: 'Prioritas', tone: 'danger' });
     if (ticket.customerPolicyResponse?.accepted === false) chips.push({ text: 'Tolak 90 hari', tone: 'danger' });
+    if (ticket.humanRequested) chips.push({ text: 'Minta Staf', tone: 'danger', onClick: openChat });
+    else if (ticket.aiManagerEscalated) chips.push({ text: 'Eskalasi AI', tone: 'warn', onClick: openChat });
     if (isInternal) chips.push({ text: 'Stok internal', tone: 'neutral' });
 
     const col = columns.find(c => isTicketInAdminColumn(ticket, c.id));
@@ -1852,7 +1880,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
       isPartDiscontinued,
       isCancelled,
       customMark,
-      chat: (isUnread || isWaitingReply) ? { fresh: isUnread, botCheck: isBotCheck, text: String(ticket.lastMessage || '').trim(), onClick: openChat } : null,
+      chat: (isUnread || isWaitingReply) ? { fresh: isUnread, botCheck: isBotCheck, humanReq: Boolean(ticket.humanRequested), text: String(ticket.lastMessage || '').trim(), onClick: openChat } : null,
       needsAttention: isUnread || isWaitingReply || transitOverdue || rejected || handoff.actionNeeded,
       dot: DOT_BY_COLUMN[col?.id || ''] || 'bg-gray-300',
     };
@@ -2709,6 +2737,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
 
         {/* Saved Views Segmented Strip (Ringkas, rapi, anti berantakan) */}
         {(() => {
+          const humanRequestedCount = baseScopedTickets.filter(t => t.humanRequested || t.aiManagerEscalated).length;
           const needsAdminCount = baseScopedTickets.filter(t => { const h = getAdminHandoff(t); return (h.owner === 'ADMIN' || h.owner === 'BRANCH') && h.actionNeeded; }).length;
           const needsHumanReplyCount = baseScopedTickets.filter(isTicketWaitingHumanReply).length;
           const aiUnreadCount = baseScopedTickets.filter(isBotRepliedUnread).length;
@@ -2720,6 +2749,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
 
           const focusTabs: Array<{ id: typeof focusFilter; label: string; count: number; alertDot?: boolean; show?: boolean }> = [
             { id: 'ALL', label: 'Semua', count: baseScopedTickets.length, show: true },
+            { id: 'HUMAN_REQUESTED', label: 'Minta Staf', count: humanRequestedCount, alertDot: humanRequestedCount > 0, show: true },
             { id: 'NEEDS_REPLY', label: 'Wajib Balas', count: needsHumanReplyCount, alertDot: needsHumanReplyCount > 0, show: true },
             { id: 'AI_UNREAD', label: 'Cek AI', count: aiUnreadCount, alertDot: true, show: aiUnreadCount > 0 || focusFilter === 'AI_UNREAD' },
             { id: 'NEEDS_ADMIN', label: 'Aksi Admin', count: needsAdminCount, show: true },
@@ -2965,7 +2995,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                               <span className="flex items-center gap-1.5 min-w-0 text-xs font-semibold">
                                 <MessageSquare size={13} className="shrink-0" />
                                 <span className="truncate">
-                                  {m.chat.botCheck ? 'Dijawab AI · Cek:' : m.chat.fresh ? 'Chat baru:' : 'Belum dibalas:'} {m.chat.text || 'Pesan pelanggan'}
+                                  {m.chat.botCheck ? 'Dijawab AI · Cek:' : m.chat.humanReq ? 'Minta Staf:' : m.chat.fresh ? 'Chat baru:' : 'Belum dibalas:'} {m.chat.text || 'Pesan pelanggan'}
                                 </span>
                               </span>
                               <span className="text-[11px] font-bold shrink-0">{m.chat.botCheck ? 'Cek' : 'Balas'}</span>

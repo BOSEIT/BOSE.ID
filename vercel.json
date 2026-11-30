@@ -39,6 +39,10 @@
     {
       "path": "/api/cron/waiting-approval-reminder",
       "schedule": "30 2 * * *"
+    },
+    {
+      "path": "/api/cron/ai-manager-scan",
+      "schedule": "0 4 * * 1-5"
     }
   ]
 }

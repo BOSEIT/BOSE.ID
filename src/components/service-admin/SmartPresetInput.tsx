@@ -31,26 +31,66 @@ export default function SmartPresetInput({
   const [savingNew, setSavingNew] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const filtered = useMemo(() => matchPresets(value, presets), [value, presets]);
+  const { prefixParts, activeSegment } = useMemo(() => {
+    if (!allowAppend) {
+      return { prefixParts: [] as string[], activeSegment: value.trim() };
+    }
+    const parts = value.split(',');
+    return {
+      prefixParts: parts.slice(0, -1).map((s) => s.trim()).filter(Boolean),
+      activeSegment: (parts[parts.length - 1] ?? '').trim(),
+    };
+  }, [value, allowAppend]);
+
+  const filtered = useMemo(
+    () => matchPresets(allowAppend ? activeSegment : value, presets),
+    [allowAppend, activeSegment, value, presets]
+  );
   const topChips = useMemo(() => presets.slice(0, quickChipsCount), [presets, quickChipsCount]);
 
-  const trimmed = value.trim();
+  const trimmed = (allowAppend ? activeSegment : value).trim();
   const hasExactMatch = presets.some((p) => p.toLowerCase() === trimmed.toLowerCase());
   const canSaveNew = Boolean(trimmed.length >= 3 && !hasExactMatch && onSaveNewPreset);
 
-  const applyValue = (preset: string) => {
+  const isExclusivePreset = (labelText: string) => {
+    const low = labelText.toLowerCase();
+    return low.startsWith('unit only') || low.startsWith('fullset');
+  };
+
+  const applyValue = (preset: string, source: 'dropdown' | 'chip' = 'dropdown') => {
     if (!allowAppend) {
       onChange(preset);
       setOpen(false);
       return;
     }
-    const cur = value.trim();
-    if (!cur || preset.toLowerCase().startsWith('unit only') || preset.toLowerCase().startsWith('fullset')) {
+
+    if (isExclusivePreset(preset)) {
       onChange(preset);
-    } else if (cur.toLowerCase().includes(preset.toLowerCase())) {
-      onChange(cur);
+      setOpen(false);
+      return;
+    }
+
+    if (source === 'dropdown') {
+      // Ganti segmen yang sedang diketik (mis. "adap" → "Adaptor"), bukan menempel di belakangnya.
+      const base = prefixParts.filter((p) => !isExclusivePreset(p));
+      const alreadyExists = base.some((p) => p.toLowerCase() === preset.toLowerCase());
+      const nextList = alreadyExists ? base : [...base, preset];
+      onChange(nextList.join(', '));
+      setOpen(false);
+      return;
+    }
+
+    // Klik chip cepat: buang "Unit Only"/"Fullset" bila ada, toggle jika sudah dipilih.
+    const existingParts = value
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => Boolean(s) && !isExclusivePreset(s));
+    const idx = existingParts.findIndex((p) => p.toLowerCase() === preset.toLowerCase());
+    if (idx >= 0) {
+      const remaining = existingParts.filter((_, i) => i !== idx);
+      onChange(remaining.join(', '));
     } else {
-      onChange(`${cur}, ${preset}`);
+      onChange([...existingParts, preset].join(', '));
     }
     setOpen(false);
   };
@@ -60,6 +100,11 @@ export default function SmartPresetInput({
     setSavingNew(true);
     try {
       await onSaveNewPreset(trimmed);
+      if (allowAppend) {
+        const base = prefixParts.filter((p) => !isExclusivePreset(p));
+        const alreadyExists = base.some((p) => p.toLowerCase() === trimmed.toLowerCase());
+        onChange((alreadyExists ? base : [...base, trimmed]).join(', '));
+      }
       setOpen(false);
     } finally {
       setSavingNew(false);
@@ -106,14 +151,18 @@ export default function SmartPresetInput({
         {open && (filtered.length > 0 || canSaveNew) && (
           <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-black/10 rounded-2xl shadow-xl z-30 max-h-60 overflow-y-auto divide-y divide-gray-50">
             {filtered.slice(0, 10).map((item) => {
-              const selected = value.trim().toLowerCase() === item.toLowerCase();
+              const selected = allowAppend
+                ? value
+                    .split(',')
+                    .some((p) => p.trim().toLowerCase() === item.toLowerCase())
+                : value.trim().toLowerCase() === item.toLowerCase();
               return (
                 <button
                   key={item}
                   type="button"
                   onMouseDown={(e) => {
                     e.preventDefault();
-                    applyValue(item);
+                    applyValue(item, 'dropdown');
                   }}
                   className="w-full text-left px-4 py-3 text-sm font-medium text-gray-800 hover:bg-gray-50 flex items-center justify-between gap-2 transition"
                 >
@@ -143,12 +192,16 @@ export default function SmartPresetInput({
       {/* Pilihan cepat */}
       <div className="flex flex-wrap gap-2 pt-0.5">
         {topChips.map((chip) => {
-          const active = value.toLowerCase().includes(chip.toLowerCase());
+          const active = allowAppend
+            ? value
+                .split(',')
+                .some((p) => p.trim().toLowerCase() === chip.toLowerCase())
+            : value.toLowerCase().includes(chip.toLowerCase());
           return (
             <button
               key={chip}
               type="button"
-              onClick={() => applyValue(chip)}
+              onClick={() => applyValue(chip, 'chip')}
               className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition ${
                 active
                   ? 'bg-[#111113] text-white border-[#111113]'

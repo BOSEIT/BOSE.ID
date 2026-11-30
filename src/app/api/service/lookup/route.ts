@@ -47,7 +47,8 @@ export async function POST(request: Request) {
         return NextResponse.json({ tickets: [] });
       }
       const phone: string | null = base.phone || null;
-      const email: string | null = base.userEmail || null;
+      const rawEmail: string | null = base.userEmail || null;
+      const email: string | null = rawEmail && !rawEmail.toLowerCase().endsWith('.local') ? rawEmail : null;
       if (!phone && !email) {
         return NextResponse.json({ tickets: [] });
       }

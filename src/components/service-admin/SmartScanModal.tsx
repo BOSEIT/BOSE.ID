@@ -17,6 +17,8 @@ import { executeTechQuickFinish } from '@/lib/techQuickFinish';
 import { buildHandoffSignal } from '@/lib/ticketHandoff';
 import { resolveReadyTargetForTicket } from '@/lib/techOutcome';
 import { labelUrl } from '@/lib/serviceHandover';
+import { transitionTicketStatus } from '@/lib/ticketOps';
+import { policyConfirmationFields } from '@/lib/ticketTransitionFields';
 
 interface ScanTicketRecord {
   id: string;
@@ -464,21 +466,21 @@ export default function SmartScanModal({
   const handleReceiveAtCenter = async (ticket: ScanTicketRecord) => {
     setActionBusy(true);
     try {
-      await updateDoc(doc(db, 'tickets', ticket.id), {
-        status: 'In Queue',
-        arrivedAtCenterAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-        unreadAdmin: false,
-        ...buildHandoffSignal({ target: 'TECH', byRole: 'ADMIN', byName: actorName, note: 'Diterima di Pusat via Smart Scan', timestampValue: serverTimestamp() }),
+      const ok = await transitionTicketStatus({
+        ticket,
+        action: 'In Queue',
+        agent,
+        autoMessage: `📦 Halo ${ticket.userName || ticket.guestName || 'Pelanggan'}! Perangkat Anda (${ticket.productName || ticket.id}) telah tiba di Service Center dan masuk antrean pengecekan teknisi.`,
+        extraFields: {
+          arrivedAtCenterAt: serverTimestamp(),
+          unreadAdmin: false,
+          ...(!ticket.unclaimedPolicyAccepted ? policyConfirmationFields(agent) : {}),
+        },
+        stores,
       });
-      await addDoc(collection(db, `tickets/${ticket.id}/logs`), {
-        text: `Unit diterima fisik di Service Center via Smart Scan oleh ${actorName} → In Queue.`,
-        createdAt: serverTimestamp(),
-      });
-      toast.success('Unit diterima → Antrean Teknisi (In Queue)');
-      await refreshTicketDoc(ticket.id);
-    } catch {
-      toast.error('Gagal menerima unit.');
+      if (ok) {
+        await refreshTicketDoc(ticket.id);
+      }
     } finally {
       setActionBusy(false);
     }
@@ -788,7 +790,7 @@ export default function SmartScanModal({
                 {/* 3. AKSI AFTER SALES / FRONT DESK */}
                 {access.frontDesk && (
                   <div className="space-y-2">
-                    {['In Transit to Center', 'Awaiting Device'].includes(ticket.status) && (
+                    {['Consultation', 'In Transit to Center', 'Awaiting Device'].includes(ticket.status) && (
                       <button
                         type="button"
                         disabled={actionBusy}

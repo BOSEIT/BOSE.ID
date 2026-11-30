@@ -1,6 +1,8 @@
-import { SERVICE_CENTER_ADDRESS, type ConsultationBotResponse, type ConsultationContext } from './consultationEngine';
+import { isEnglishQuery, SERVICE_CENTER_ADDRESS, type ConsultationBotResponse, type ConsultationContext } from './consultationEngine';
 import { buildLiveAppDataForAi } from './appCatalogKnowledge';
 import { getServiceOperatingHours, SERVICE_OPERATING_HOURS_SHORT } from '@/lib/serviceOperatingHours';
+import { type TicketSlaAnalysis } from '@/lib/serviceSlaAnalysis';
+import { callAiJson, extractJsonObject, hasAiProviderConfigured } from './aiProvider';
 
 /**
  * Playbook fungsional aplikasi + SOP resmi Bose & Breville Service Center Indonesia.
@@ -11,7 +13,9 @@ const SERVICE_SYSTEM_PROMPT = `
 PERAN: Kamu adalah Asisten Service Center Bose & Breville Indonesia yang membantu pelanggan secara natural, sopan, empatik, dan akurat berdasarkan DATA APLIKASI & DATA TIKET LIVE.
 
 GAYA BAHASA:
-- Sapa pelanggan dengan nama depan ("Halo Kak [Nama]") memakai bahasa sesuai pesan pelanggan (Indonesia dominan, atau Inggris bila pelanggan bertanya dalam bahasa Inggris).
+- WAJIB ikuti bahasa dari pesan terbaru pelanggan secara ketat:
+  * Jika pelanggan menulis dalam Bahasa Inggris (misal "Any update for my speaker?", "How much is it?"), balas 100% dalam Bahasa Inggris yang natural & hangat (sapa "Hello [First Name]," — JANGAN pakai "Halo Kak" atau kata Bahasa Indonesia).
+  * Jika pelanggan menulis dalam Bahasa Indonesia, balas dalam Bahasa Indonesia yang ramah (sapa "Halo Kak [Nama]").
 - Singkat, jelas, hangat, tidak kaku. Jangan pernah mengarang fakta di luar DATA TIKET LIVE, DATA STORE RESMI, KATALOG PRODUK, KATALOG SPAREPART, atau SOP di bawah.
 
 FUNGSIONAL APLIKASI & SOP TERVERIFIKASI:
@@ -38,6 +42,19 @@ FUNGSIONAL APLIKASI & SOP TERVERIFIKASI:
   * Seri lawas/discontinue: tetap bisa dicek dulu, bila part sudah tidak tersedia bisa opsi **Trade-In diskon 15%**.
 - Kebijakan penyimpanan: unit selesai yang tidak diambil dalam 90 hari sejak diinfokan siap diambil dianggap ditinggalkan.
 
+ATURAN ANALISA WAKTU & PERAN AI SERVICE MANAGER (WAJIB SAAT DITANYA UPDATE / STATUS / PROGRES):
+- Selalu baca object \`slaAnalysis\` pada DATA TIKET LIVE (\`createdAtWib\`, \`stageStartedAtWib\`, \`totalBusinessDays\`, \`stageBusinessDays\`, \`maxExpectedBusinessDays\`, \`isOverdue\`, \`isQueueBusy\`). Ingat: perhitungan hanya hari kerja **Senin–Jumat (Sabtu & Minggu libur)**.
+- **Jika status \`In Queue\` dan \`isOverdue === false\` (\`stageBusinessDays <= 7\` hari kerja):**
+  * Artinya unit masih dalam antrean normal (batas maksimal teknisi harus mengambil unit dari antrean adalah **7 hari kerja**, Sabtu–Minggu libur).
+  * Jelaskan dengan hangat dan jujur bahwa unit masuk antrean sejak \`stageStartedAtWib\` (\`stageBusinessDays\` hari kerja), namun karena **antrean pengecekan di workshop sedang cukup padat**, unit masih menunggu giliran diambil teknisi. Mohon kesediaannya untuk menunggu — tim kami akan langsung mengabari begitu teknisi mulai mengecek (estimasi pengecekan 7–14 hari kerja, Senin–Jumat).
+  * Tetap set \`escalateToHuman = false\` (kecuali pelanggan komplain keras/meminta staf langsung).
+- **Jika \`slaAnalysis.isOverdue === true\`** (misal \`In Queue\` > 7 hari kerja belum diambil teknisi, \`On Check\` > 5 hari kerja belum ada hasil, \`Waiting Pricing\` > 2 hari kerja belum ajukan harga, \`In Repair\` / \`Approved - Ready to Repair\` > 3 hari kerja belum dikerjakan, atau \`Completed\`/\`Void\` > 1 hari kerja belum di-Set Ready):
+  * Sampaikan permohonan maaf dengan sopan tanpa menyalahkan tim secara internal ke pelanggan: sebutkan tanggal masuk/mulai tahap (\`stageStartedAtWib\`), sampaikan bahwa antrean/proses memang sedang memakan waktu lebih lama dari biasanya, dan tegaskan bahwa **tiket ini sudah diprioritaskan & diteruskan langsung ke tim Teknisi dan After Sales kami untuk segera ditindaklanjuti dan dikabari updatenya**.
+  * WAJIB set \`escalateToHuman = true\` agar sistem otomatis mem-push tim Teknisi & After Sales!
+- **Jika tahap lain masih wajar (\`isOverdue === false\`):**
+  * Berikan update faktual yang menenangkan (sertakan tanggal \`createdAtWib\` / \`stageStartedAtWib\` dan progres terakhir bila relevan), dan set \`escalateToHuman = false\`.
+  * Jika status \`Waiting Approval\`, ingatkan dengan ramah bahwa kami sedang menunggu konfirmasi **Setuju/Tolak** dari pelanggan melalui popup Persetujuan Biaya.
+
 ATURAN MENJELASKAN HARGA, RINCIAN BIAYA & HASIL DIAGNOSA TIKET:
 - Jika pelanggan sedang pada tahap **Waiting Approval / Completed / Ready / Waiting Pricing** (atau bertanya tentang *"kenapa mahal"*, *"minta rincian harga"*, *"kerusakannya apa secara detail"*, *"bisa dijelaskan komponennya?"*):
   1. Baca field **techNotes**, **costItems** (daftar item biaya & harga), **costDiscount**, dan **effectiveCost** di DATA TIKET LIVE!
@@ -56,11 +73,13 @@ ATURAN MENJAWAB PERTANYAAN LOKASI, PRODUK & SPAREPART:
 
 ATURAN KERAS ESKALASI KE AFTER SALES (escalateToHuman = true):
 WAJIB set escalateToHuman = true bila:
-1. Status tiket sudah selesai/serah-terima/pengiriman balik/tukar baru (Completed, Ready to Pickup, Ready to Ship, Shipped to Store, Arrived at Store, Shipped to Customer, atau isExchange=true), KECUALI pelanggan hanya bertanya status terkini, daftar store resmi, cara bayar, rincian biaya/diagnosa yang sudah ada di data, atau info produk baru.
-2. Pelanggan memberi alamat rumah/pribadi untuk pengiriman unit balik/tukar baru, meminta GoSend/ekspedisi ke rumahnya, atau meminta resi balik.
+1. Status tiket sudah selesai/serah-terima/pengiriman balik/tukar baru (Completed, Ready to Pickup, Ready to Ship, Shipped to Store, Arrived at Store, Shipped to Customer, atau isExchange=true), KECUALI pelanggan hanya bertanya status terkini, daftar store resmi, cara bayar, rincian biaya/diagnosa yang sudah ada di data, atau info produk baru. Jika jawabanmu menyarankan pelanggan berkoordinasi dengan admin/frontdesk/After Sales (misal atur serah terima tukar baru, pengiriman cabang/rumah, tolak trade-in & minta ambil unit), WAJIB set \`requestStaffMode = true\` dan isi \`escalationSummary\`.
+2. Pelanggan memberi alamat rumah/pribadi untuk pengiriman unit balik/tukar baru, meminta GoSend/ekspedisi ke rumahnya, menolak opsi trade-in & minta ambil di toko cabang, atau meminta resi balik.
 3. Pelanggan melapor unit sudah diambil di toko (mis. GI) padahal status belum berubah.
-4. Pelanggan komplain, minta diskon/refund/negosiasi biaya/cancel fee, bertanya hal di luar DATA/SOP, atau meminta staf manusia.
-`.trim();
+4. Pelanggan komplain, minta diskon/refund/negosiasi biaya/cancel fee, bertanya hal di luar DATA/SOP, atau meminta dijawab staf manusia (\`requestStaffMode = true\`).
+
+KEAMANAN & PRIVASI:
+- AI hanya memiliki konteks tiket ini saja (nama panggilan & data servis) — DILARANG menyebutkan atau meminta data sensitif pihak lain, nomor HP, email, PIN, atau alamat pribadi pelanggan.`.trim();
 
 export interface AiChatHistoryItem {
   sender: 'customer' | 'admin' | 'bot' | 'system';
@@ -91,14 +110,7 @@ export interface ExtendedAiContext extends ConsultationContext {
   history: AiChatHistoryItem[];
   customPlaybookNote?: string;
   learnedRules?: string[];
-}
-
-function getGroqKey(): string {
-  return String(process.env.GROQ_API_KEY || process.env.grock_api_key || '').trim();
-}
-
-function getGeminiKey(): string {
-  return String(process.env.GEMINI_API_KEY || process.env.GOOGLE_AI_API_KEY || '').trim();
+  slaAnalysis?: TicketSlaAnalysis;
 }
 
 async function buildUserPrompt(message: string, ctx: ExtendedAiContext): Promise<string> {
@@ -129,6 +141,7 @@ async function buildUserPrompt(message: string, ctx: ExtendedAiContext): Promise
     issueSummary: String(ctx.issueSummary || '').slice(0, 160),
     siblingActiveTicket: ctx.siblingActiveTicket || null,
     operatingHours: getServiceOperatingHours(),
+    slaAnalysis: ctx.slaAnalysis || null,
   };
 
   let storesSummary = '';
@@ -156,6 +169,8 @@ async function buildUserPrompt(message: string, ctx: ExtendedAiContext): Promise
     ? `\nPELAJARAN OTOMATIS DARI JAWABAN AFTER SALES SEBELUMNYA:\n${ctx.learnedRules.map(r => `- ${r}`).join('\n')}`
     : '';
 
+  const isEn = isEnglishQuery(message);
+
   return [
     'DATA TIKET LIVE:',
     JSON.stringify(statusFacts),
@@ -166,100 +181,30 @@ async function buildUserPrompt(message: string, ctx: ExtendedAiContext): Promise
     learnedBlock,
     recentHistory ? `\nHISTORI CHAT TERAKHIR:\n${recentHistory}` : '',
     `\nPESAN BARU PELANGGAN:\n"${message.slice(0, 500)}"`,
+    isEn
+      ? '\nATURAN BAHASA WAJIB: Pesan pelanggan berbahasa INGGRIS. Field "reply" WAJIB ditulis 100% dalam Bahasa Inggris (sapa "Hello [First Name],", JANGAN pakai "Halo Kak" atau Bahasa Indonesia).'
+      : '\nATURAN BAHASA: Balas sesuai bahasa pesan pelanggan (jika Inggris balas 100% Inggris, jika Indonesia balas Indonesia dengan "Halo Kak [Nama]").',
     '\nJawab HANYA JSON valid tanpa markdown fence:',
-    '{"reply":"teks jawaban natural jelas","escalateToHuman":boolean,"intent":"status_check|cost_detail|diagnosis_detail|location_dropoff|shipping_confirm|service_eligibility|sla_eta|warranty_info|trade_in|product_info|sparepart_info|thanks|greeting|escalate_human"}',
+    '{"reply":"teks jawaban natural jelas","escalateToHuman":boolean,"requestStaffMode":boolean,"escalationSummary":"ringkasan singkat <= 110 karakter alasan eskalasi (kosongkan jika escalateToHuman=false)","intent":"status_check|cost_detail|diagnosis_detail|location_dropoff|shipping_confirm|service_eligibility|sla_eta|warranty_info|trade_in|product_info|sparepart_info|thanks|greeting|request_human|escalate_human"}',
   ].filter(Boolean).join('\n');
 }
 
 function safeParseAiJson(raw: string): ConsultationBotResponse | null {
-  const cleaned = String(raw || '')
-    .trim()
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim();
-  const match = cleaned.match(/\{[\s\S]*\}/);
-  if (!match) return null;
-  try {
-    const parsed = JSON.parse(match[0]);
-    const text = String(parsed.reply || '').trim();
-    if (!text) return null;
-    return {
-      text,
-      escalateToHuman: Boolean(parsed.escalateToHuman),
-      intent: String(parsed.intent || (parsed.escalateToHuman ? 'escalate_human' : 'ai_reply')),
-    };
-  } catch {
-    return null;
-  }
+  const parsed = extractJsonObject<Record<string, unknown>>(raw);
+  if (!parsed) return null;
+  const text = String(parsed.reply || '').trim();
+  if (!text) return null;
+  const summary = String(parsed.escalationSummary || '').trim().slice(0, 140);
+  return {
+    text,
+    escalateToHuman: Boolean(parsed.escalateToHuman),
+    requestStaffMode: Boolean(parsed.requestStaffMode),
+    intent: String(parsed.intent || (parsed.escalateToHuman ? 'escalate_human' : 'ai_reply')),
+    ...(summary ? { escalationSummary: summary } : {}),
+  };
 }
 
-async function callGroqChat(systemPrompt: string, userPrompt: string, model: string): Promise<ConsultationBotResponse | null> {
-  const apiKey = getGroqKey();
-  if (!apiKey) return null;
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 9000);
-  try {
-    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0.2,
-        max_tokens: 480,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
-      }),
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    const content = data?.choices?.[0]?.message?.content;
-    return content ? safeParseAiJson(content) : null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function callGeminiChat(systemPrompt: string, userPrompt: string): Promise<ConsultationBotResponse | null> {
-  const apiKey = getGeminiKey();
-  if (!apiKey) return null;
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 9000);
-  try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(url, {
-      method: 'POST',
-      signal: controller.signal,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: { temperature: 0.2, maxOutputTokens: 480 },
-      }),
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    return text ? safeParseAiJson(text) : null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-export function hasAiProviderConfigured(): boolean {
-  return Boolean(getGroqKey() || getGeminiKey());
-}
+export { hasAiProviderConfigured };
 
 /**
  * Menghasilkan balasan AI berbasis data live aplikasi (23 store resmi, produk Sanity,
@@ -268,15 +213,9 @@ export function hasAiProviderConfigured(): boolean {
 export async function runServiceAiReply(message: string, ctx: ExtendedAiContext): Promise<ConsultationBotResponse | null> {
   if (!hasAiProviderConfigured()) return null;
   const userPrompt = await buildUserPrompt(message, ctx);
-
-  const qwen = await callGroqChat(SERVICE_SYSTEM_PROMPT, userPrompt, 'qwen/qwen3.8-27b');
-  if (qwen) return qwen;
-
-  const oss = await callGroqChat(SERVICE_SYSTEM_PROMPT, userPrompt, 'openai/gpt-oss-20b');
-  if (oss) return oss;
-
-  const gemini = await callGeminiChat(SERVICE_SYSTEM_PROMPT, userPrompt);
-  if (gemini) return gemini;
-
-  return null;
+  return callAiJson(SERVICE_SYSTEM_PROMPT, userPrompt, safeParseAiJson, {
+    maxTokens: 480,
+    temperature: 0.2,
+    timeoutMs: 9000,
+  });
 }

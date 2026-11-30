@@ -70,7 +70,7 @@ async function resolveContactsForTicket(ticket: Record<string, unknown>): Promis
 export interface NotifyAfterSalesParams {
   ticketId: string;
   ticket: Record<string, unknown>;
-  trigger: 'human_request' | 'escalate' | 'waiting_reply' | 'human_timeout';
+  trigger: 'human_request' | 'escalate' | 'waiting_reply' | 'human_timeout' | 'sla_overdue';
   customerMessage?: string;
   forceWa?: boolean;
 }
@@ -101,6 +101,7 @@ export async function notifyAfterSalesStaff({
     escalate: `Perlu Balasan After Sales · #${ticketId.slice(0, 10)}`,
     waiting_reply: `Chat Lanjutan · #${ticketId.slice(0, 10)}`,
     human_timeout: `Belum Dijawab (>10m) · #${ticketId.slice(0, 10)}`,
+    sla_overdue: `SLA Lewat Batas · #${ticketId.slice(0, 10)}`,
   };
 
   const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || 'https://bose.id').replace(/\/$/, '');
@@ -131,6 +132,8 @@ export async function notifyAfterSalesStaff({
         ? 'Belum terjawab After Sales (>10 menit, AI lanjut sementara)'
         : trigger === 'waiting_reply'
         ? 'Customer mengirim pesan lanjutan menunggu staf'
+        : trigger === 'sla_overdue'
+        ? 'AI Manager: Tiket melewati batas waktu wajar — customer menanyakan update'
         : 'AI mengeskalasi kendala/pertanyaan ke After Sales';
 
     const waText = [

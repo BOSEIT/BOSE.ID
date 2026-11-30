@@ -15,6 +15,7 @@ import { canOverrideTechOwnership } from '@/lib/serviceRoles';
 import TicketByDateModal, { formatDateFilterLabel, matchesDateFilterSelection, type DateFilterSelection } from './TicketByDateModal';
 import { createViewModeStore, ticketTimestampMs, type ServiceViewMode } from '@/lib/serviceDeskHelpers';
 import { createSnapshotToastGate, type SnapshotAlertItem } from '@/lib/serviceNotificationGuard';
+import { showClickableSnapshotToast } from './snapshotAlertToast';
 
 const techViewModeStore = createViewModeStore('tech_ticket_view_mode_v1', 'tech-ticket-view-change', 'kanban');
 import { SparepartTagPicker } from './SparepartTagPicker';
@@ -204,20 +205,22 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
           if (t.unreadAdmin && (!prev || !prev.unreadAdmin) && toastGate.isFreshTimestamp(t.lastCustomerMessageAt || t.updatedAt)) {
             alerts.push({
               id: `chat:${t.id}`,
-              message: `💬 Chat Baru: ${t.userName || 'Pelanggan'} (${t.productName || ''})`,
+              message: `Chat Baru: ${t.userName || 'Pelanggan'} (${t.productName || ''})`,
               icon: '💬',
               duration: 5000,
+              onClick: () => setQuickChatTicket(t),
             });
           } else if (isUnreadHandoffFor(t, 'TECH') && (!prev || !prev.handoffUnreadForTech) && toastGate.isFreshTimestamp(t.lastHandoffAt)) {
             alerts.push({
               id: `handoff:${t.id}`,
-              message: `🔔 Update After Sales: ${t.productName || t.id} — ${t.lastHandoffNote || t.status}`,
+              message: `Update After Sales: ${t.productName || t.id} — ${t.lastHandoffNote || t.status}`,
               icon: '🔔',
               duration: 5500,
+              onClick: () => setProcessTicket(t),
             });
           }
         });
-        toastGate.emitBatch(alerts, toast, playChatChime);
+        toastGate.emitBatch(alerts, showClickableSnapshotToast, playChatChime);
       }
       prevTicketsRef.current = newDocs;
       setTickets(newDocs);

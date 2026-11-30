@@ -1,4 +1,5 @@
 import { matchBoseSymptomCode } from '@/lib/boseSymptomCodes';
+import { type TicketSlaAnalysis } from '@/lib/serviceSlaAnalysis';
 
 export interface ConsultationContext {
   brand?: string;
@@ -17,6 +18,7 @@ export interface ConsultationContext {
   hasShippingProof?: boolean;
   hasPendingPart?: boolean;
   dropOffStoreName?: string;
+  slaAnalysis?: TicketSlaAnalysis;
   siblingActiveTicket?: {
     id: string;
     status: string;
@@ -27,7 +29,26 @@ export interface ConsultationContext {
 export interface ConsultationBotResponse {
   text: string;
   escalateToHuman: boolean;
+  requestStaffMode?: boolean;
   intent: string;
+  escalationSummary?: string;
+}
+
+/**
+ * Mendeteksi pesan ketikan customer yang secara eksplisit meminta dijawab oleh staf manusia
+ * (bukan AI/bot), sehingga sistem langsung mengalihkan toggle ke Mode Staf & menotifikasi After Sales.
+ */
+export function isExplicitStaffRequest(message: string): boolean {
+  const t = norm(message);
+  if (!t) return false;
+  return hasAny(t, [
+    /\b(minta|tolong|ingin|mau|butuh|mohon|pengen|perlu)\b.*\b(staf|staff|admin|cs|manusia|after\s*sales|petugas|orang\s*(asli|beneran))\b/,
+    /\b(dijawab|balas|dibalas|hubungi|sambungkan|teruskan|alihkan)\b.*\b(staf|staff|admin|cs|manusia|after\s*sales)\b/,
+    /\b(staf|staff|admin|cs)\b.*\b(yang|yg)?\s*(jawab|balas|handle|bantu|pegang)\b/,
+    /\b(bukan|jangan|gamau|ga\s*mau|gak\s*mau|stop|matikan)\b.*\b(bot|ai)\b/,
+    /\b(chat|bicara|ngomong|komunikasi)\s*(langsung|sama|dengan)?\s*(staf|staff|admin|after\s*sales|cs)\b/,
+    /\b(speak|talk|connect|transfer|reply|answer|human|real\s*person|live\s*agent|staff)\b.*\b(human|staff|agent|admin|team|please)\b/,
+  ]);
 }
 
 export const SERVICE_CENTER_ADDRESS = [
@@ -247,13 +268,14 @@ export function buildInitialConsultationReply(ctx: ConsultationContext): Consult
   return { text: parts.join('\n\n'), escalateToHuman: false, intent: 'initial_general' };
 }
 
-function isEnglishQuery(t: string): boolean {
-  const hasEnSignal = hasAny(t, [
-    /\b(hello|hi|when|will|where is|how much|how long|can i|get my|unit back|be ready|after service|warranty|battery|issue|status|update|please|thank you)\b/,
-    /\bmy\s+(unit|speaker|earbud|earbuds|headphone|headphones|bose|breville)\b/,
+export function isEnglishQuery(t: string): boolean {
+  const lower = norm(t);
+  const hasEnSignal = hasAny(lower, [
+    /\b(hello|hi|hey|when|will|where is|how much|how long|can i|could you|get my|unit back|be ready|after service|warranty|battery|issue|status|update|updates|please|thank you|thanks|any update)\b/,
+    /\b(my|the)\s+(unit|speaker|speakers|earbud|earbuds|headphone|headphones|machine|bose|breville)\b/,
   ]);
-  const hasIdSignal = hasAny(t, [
-    /\b(saya|kak|min|yang|sudah|tidak|bisa|berapa|dimana|gimana|tolong|kapan|jadi|aja|mau|unitnya|servisnya|keluhan|ambil|kirim|garansi|biaya)\b/,
+  const hasIdSignal = hasAny(lower, [
+    /\b(saya|aku|kak|min|yang|sudah|belum|tidak|ga|gak|nggak|bisa|berapa|dimana|gimana|tolong|kapan|jadi|aja|mau|unitnya|servisnya|keluhan|ambil|kirim|garansi|biaya|halo|pagi|siang|sore|malam)\b/,
   ]);
   return hasEnSignal && !hasIdSignal;
 }
@@ -286,24 +308,35 @@ function buildLiveStatusText(ctx: ConsultationContext, product: string, name: st
     };
   }
 
+  const sla = ctx.slaAnalysis;
+  const inQueueEn = sla?.isOverdue
+    ? `Hello ${name}, your *${product}* has been waiting in the technician queue (*In Queue*) since ${sla.stageStartedAtWib || 'arrival'} (${sla.stageBusinessDays} working days, Mon–Fri). Because our workshop queue has been quite busy, we have flagged and prioritized your ticket directly to our Technician & After Sales team for an immediate inspection update.`
+    : `Hello ${name}, your *${product}* has arrived${ctx.dropOffStoreName ? ` via *${ctx.dropOffStoreName}*` : ''} and is currently *In Queue*${sla?.stageStartedAtWib ? ` (since ${sla.stageStartedAtWib})` : ''}.\n• Our workshop inspection queue is currently busy, so your unit is waiting in line for a technician (Mon–Fri working days, closed on Sat & Sun; standard initial check takes 7–14 working days).\n• Thank you for your patience — we will update you right here as soon as our technician picks up your unit.`;
+
   if (en) {
     const enMap: Record<string, string> = {
       Consultation: `Hello ${name}, your ticket for *${product}* is currently in *Consultation* (no physical unit shipment recorded yet). If you have already sent/dropped off the unit or want to ship it, click the *"Kirim Unit"* button at the top to upload your receipt; otherwise please wait while our team checks.`,
       'Awaiting Device': `Hello ${name}, your ticket for *${product}* is in *Awaiting Device*. We are waiting for the unit to arrive at our PIK Service Center${ctx.hasShippingProof ? ' (your receipt has been recorded)' : ' — please upload your receipt via "Upload Resi" once shipped'}.`,
       'In Transit to Center': `Hello ${name}, your *${product}* is currently *In Transit* to our PIK Service Center.`,
-      'In Queue': `Hello ${name}, your *${product}* has arrived${ctx.dropOffStoreName ? ` via *${ctx.dropOffStoreName}*` : ''} and is currently *In Queue* for technician diagnosis.\n• Estimated inspection time: *7–14 working days* (repair takes *1–2 working days* once cost/claim is confirmed).\n• You will be notified directly in this ticket once inspection is finished.`,
-      'On Check': `Hello ${name}, your *${product}* is currently being inspected (*On Check*) by our technician. You will receive a cost/claim update here once inspection finishes.`,
-      'Waiting Pricing': `Hello ${name}, technician inspection for *${product}* is complete and our team is finalizing the repair cost quote.`,
+      'In Queue': inQueueEn,
+      'On Check': sla?.isOverdue
+        ? `Hello ${name}, your *${product}* is currently *On Check* (since ${sla.stageStartedAtWib || 'inspection start'}). As it has taken longer than usual, we have escalated this ticket to our Technician & After Sales team to send you an update shortly.`
+        : `Hello ${name}, your *${product}* is currently being inspected (*On Check*) by our technician. You will receive a cost/claim update here once inspection finishes.`,
+      'Waiting Pricing': sla?.isOverdue
+        ? `Hello ${name}, technician inspection for *${product}* is complete and we have alerted our After Sales team to finalize and send your cost quote as soon as possible.`
+        : `Hello ${name}, technician inspection for *${product}* is complete and our team is finalizing the repair cost quote.`,
       'Waiting Approval': `Hello ${name}, technician inspection for *${product}* is done${costText ? ` with an estimated cost of *${costText}*` : ''}. Please review and approve/decline via the *Persetujuan Biaya* popup on this page so we can proceed.`,
       'Waiting Sparepart': `Hello ${name}, your *${product}* repair is currently waiting for sparepart readiness (*Waiting Sparepart*). We will proceed immediately once the part arrives.`,
-      'In Repair': `Hello ${name}, your *${product}* is actively being repaired (*In Repair*, estimated 1–2 working days).`,
+      'In Repair': sla?.isOverdue
+        ? `Hello ${name}, your *${product}* is currently *In Repair* and we have followed up internally with our Technician & After Sales team to confirm the latest progress for you.`
+        : `Hello ${name}, your *${product}* is actively being repaired (*In Repair*, estimated 1–2 working days).`,
       'Ready to Pickup': `Hello ${name}, great news! Your *${product}* is *Ready to Pickup*${storeLoc || ' at Service Center PIK'}${totalCost > 0 && !isPaid ? `. Please complete payment (${costText}) via DOKU or BCA before pickup` : ''}.`,
       'Shipped to Store': `Hello ${name}, your *${product}* has been sent to the store${storeLoc} and is currently in transit.`,
       'Arrived at Store': `Hello ${name}, your *${product}* has arrived at the store${storeLoc} and is ready to be picked up.`,
     };
     return {
       text: enMap[status] || `Hello ${name}, the current status of *${product}* is *${status}*. You can monitor live progress directly on this ticket page.`,
-      escalateToHuman: ['Consultation', 'Waiting Pricing', 'On Check'].includes(status),
+      escalateToHuman: Boolean(sla?.isOverdue) || ['Consultation', 'Waiting Pricing'].includes(status),
       intent: 'status_check',
     };
   }
@@ -336,10 +369,18 @@ function buildLiveStatusText(ctx: ConsultationContext, product: string, name: st
     Consultation: `Halo ${name}, tiket *${product}* masih berada di tahap *Konsultasi (Consultation)* karena unit belum tercatat dikirim ke Service Center.\n\n• Jika masih ada pertanyaan teknis/garansi, silakan lanjut chat di sini atau lampirkan foto/video.\n• Jika Anda sudah/akan mengirim unit ke Service Center, klik tombol *"Kirim Unit"* di kanan atas dan unggah resi agar status langsung berpindah ke *Menunggu Unit*.`,
     'Awaiting Device': `Halo ${name}, status *${product}* saat ini *Menunggu Unit (Awaiting Device)* — ${ctx.hasShippingProof ? 'resi Anda sudah tercatat dan tim PIK menunggu paket tiba.' : 'jika unit sudah dikirim, silakan klik *"Upload Resi"* di kanan atas agar pengiriman tercatat.'}\n\nAlamat tujuan:\n${SERVICE_CENTER_ADDRESS}`,
     'In Transit to Center': `Halo ${name}, unit *${product}* sedang dalam pengiriman menuju Service Center Pusat PIK (*In Transit to Center*).`,
-    'In Queue': `Halo ${name}, unit *${product}* sudah kami terima dan masuk *Antrean Pengecekan (In Queue)*.\n• Estimasi pengecekan teknisi: *7–14 hari kerja* sesuai antrean.\n• Begitu selesai dicek, Anda akan menerima update rincian/diagnosa langsung di tiket ini.`,
-    'On Check': `Halo ${name}, unit *${product}* saat ini sedang diperiksa langsung oleh teknisi (*On Check*). Hasil diagnosa dan estimasi biaya (jika di luar garansi) akan dikirimkan ke halaman tiket ini setelah pengecekan selesai.`,
-    'Waiting Pricing': `Halo ${name}, pengecekan teknisi untuk *${product}* sudah selesai dan tim kami sedang menyiapkan rincian biaya perbaikannya.`,
-    'In Repair': `Halo ${name}, unit *${product}* sedang dalam proses pengerjaan teknisi (*In Repair*, estimasi 1–2 hari kerja). Kami akan mengabari begitu unit selesai & siap diambil.`,
+    'In Queue': sla?.isOverdue
+      ? `Halo ${name}, unit *${product}* masuk antrean pengecekan (*In Queue*) sejak ${sla.stageStartedAtWib || 'diterima'} (${sla.stageBusinessDays} hari kerja, Senin–Jumat). Mohon maaf atas waktu tunggunya — tiket ini sudah kami prioritaskan dan teruskan langsung ke tim Teknisi & After Sales agar segera diambil untuk pengecekan dan dikabari updatenya.`
+      : `Halo ${name}, unit *${product}* sudah kami terima dan saat ini berada di antrean pengecekan (*In Queue*${sla?.stageStartedAtWib ? ` sejak ${sla.stageStartedAtWib}` : ''}).\n• Karena antrean di workshop sedang cukup padat, unit masih menunggu giliran diambil teknisi (hari kerja Senin–Jumat, Sabtu & Minggu libur; estimasi pengecekan awal 7–14 hari kerja).\n• Mohon kesediaannya menunggu ya, kami akan langsung kabari begitu teknisi mulai mengecek.`,
+    'On Check': sla?.isOverdue
+      ? `Halo ${name}, unit *${product}* sedang dalam pengecekan (*On Check*${sla.stageStartedAtWib ? ` sejak ${sla.stageStartedAtWib}` : ''}). Karena sudah melebihi estimasi waktu wajar, pesan ini sudah kami teruskan ke tim Teknisi & After Sales agar segera menyampaikan hasil pengecekannya di sini.`
+      : `Halo ${name}, unit *${product}* saat ini sedang diperiksa langsung oleh teknisi (*On Check*). Hasil diagnosa dan estimasi biaya (jika di luar garansi) akan dikirimkan ke halaman tiket ini setelah pengecekan selesai.`,
+    'Waiting Pricing': sla?.isOverdue
+      ? `Halo ${name}, pengecekan teknisi untuk *${product}* sudah selesai dan tim After Sales sudah kami ingatkan untuk segera mengirimkan rincian biaya perbaikannya.`
+      : `Halo ${name}, pengecekan teknisi untuk *${product}* sudah selesai dan tim kami sedang menyiapkan rincian biaya perbaikannya.`,
+    'In Repair': sla?.isOverdue
+      ? `Halo ${name}, unit *${product}* berstatus *In Repair* dan tim Teknisi & After Sales sudah kami follow-up langsung agar segera memberi update penyelesaian pengerjaannya.`
+      : `Halo ${name}, unit *${product}* sedang dalam proses pengerjaan teknisi (*In Repair*, estimasi 1–2 hari kerja). Kami akan mengabari begitu unit selesai & siap diambil.`,
     Completed: `Halo ${name}, pengerjaan teknis *${product}* sudah selesai (*Completed*)${totalCost > 0 && !isPaid ? ` dan menunggu pelunasan (*${costText}*) sebelum penyerahan/pengiriman` : ', tim kami sedang menyiapkan serah terima unit Anda'}.`,
     'Ready to Pickup': `Halo ${name}, unit *${product}* sudah *Siap Diambil (Ready to Pickup)*${storeLoc ? ` di ${storeLoc}` : ' di Service Center PIK'}${totalCost > 0 && !isPaid ? `.\nMohon selesaikan pembayaran (*${costText}*) via tombol *Bayar / DOKU* di halaman tiket atau transfer *BCA 528-5979-797 a/n PT Prima Prestasi Indonesia* sebelum pengambilan` : ''}.\n\nAlamat PIK:\n${SERVICE_CENTER_ADDRESS}`,
     'Shipped to Store': `Halo ${name}, unit *${product}* sedang dalam perjalanan dikirim ke store tujuan${storeLoc} (*Shipped to Store*). Tim store akan mengabari begitu unit tiba.`,
@@ -350,7 +391,7 @@ function buildLiveStatusText(ctx: ConsultationContext, product: string, name: st
 
   return {
     text: idMap[status] || `Halo ${name}, status *${product}* saat ini tercatat sebagai *${status}*. Progress terbaru selalu tampil real-time di bagian atas halaman tiket ini.`,
-    escalateToHuman: ['In Queue', 'On Check', 'Waiting Pricing'].includes(status),
+    escalateToHuman: Boolean(sla?.isOverdue) || ['Waiting Pricing'].includes(status),
     intent: 'status_check',
   };
 }
@@ -365,7 +406,7 @@ export function buildConsultationFollowUpReply(
   const t = norm(message);
   const name = firstNameOf(ctx.userName);
   const product = String(ctx.productName || 'unit Anda').trim();
-  const { isBreville, isProflight, isUnrepairableEarbuds, isDiscontinued } = classifyProduct(product, ctx.brand);
+  const { isBreville, isUnrepairableEarbuds, isDiscontinued } = classifyProduct(product, ctx.brand);
   const en = isEnglishQuery(t);
 
   // Sapaan singkat saja
@@ -384,9 +425,22 @@ export function buildConsultationFollowUpReply(
     'Completed', 'Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store', 'Shipped to Customer', 'Cancelled - Pending Payment',
   ].includes(statusStr);
 
-  // Pelanggan melapor unit sudah diambil di toko/cabang atau memberi alamat pengiriman balik → langsung eskalasi ke After Sales
+  if (isExplicitStaffRequest(message)) {
+    return {
+      text: en
+        ? `Understood, ${name}. I have switched this chat to Staff Mode and notified our After Sales team directly.`
+        : `Baik ${name}, permintaan Anda sudah kami alihkan langsung ke mode **Chat Staf (After Sales)**. Tim kami sudah mendapat notifikasi untuk segera membalas di sini ya.`,
+      escalateToHuman: true,
+      intent: 'request_human',
+      escalationSummary: `Customer meminta dijawab langsung oleh staf: "${message.slice(0, 90)}"`,
+    };
+  }
+
+  // Pelanggan menolak trade-in / minta ambil unit di toko cabang / melapor unit diambil / memberi alamat pengiriman → eskalasi wajib ke After Sales
   if (
     hasAny(t, [
+      /\b(tidak|nggak|gak|ga|tolak|batal)\s*(ingin|mau)?\s*trade\s*in\b/,
+      /\b(ambil|kirim|titip)\b.*\b(toko|store|cabang|pi|pim|gi|gading\s*serpong|senayan|pondok\s*indah|grand\s*indonesia|pik|kemang|kota\s*kasablanka|pacific\s*place)\b/,
       /\b(sudah|sdh)\s*(di\s*)?ambil\b/,
       /\b(tidak ada|belum ada|ga ada|gak ada)\s*(info|update|konfirmasi)\b/,
       /\b(dikirim|kirim)\s*ke\s*alamat\b/,
@@ -400,6 +454,7 @@ export function buildConsultationFollowUpReply(
         : `Baik ${name}, terima kasih konfirmasinya. Pesan ini sudah kami catat dan diteruskan ke tim After Sales untuk ditindaklanjuti langsung di ruang chat ini ya.`,
       escalateToHuman: true,
       intent: 'escalate_human',
+      escalationSummary: message.slice(0, 120),
     };
   }
 
@@ -439,8 +494,11 @@ export function buildConsultationFollowUpReply(
       'progres',
       'progress',
       'ada update',
+      'any update',
+      'any updates',
       'minta update',
       'update status',
+      'update for',
       'tahap konsultasi',
       'masih di tahap',
       'kelanjutannya',

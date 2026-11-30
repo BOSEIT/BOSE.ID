@@ -150,11 +150,22 @@ export default function ServiceChatModeBar({
           }`}
         >
           <Headphones size={12} />
-          <span>{busyMode === 'human' ? 'Menghubungkan…' : 'Chat After Sales'}</span>
+          <span>{busyMode === 'human' ? 'Menghubungkan…' : 'Minta Dijawab Staf'}</span>
         </button>
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+        {!isAfterSalesActive && (
+          <button
+            type="button"
+            disabled={Boolean(busyMode)}
+            onClick={() => switchMode('human')}
+            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white border border-black/15 hover:border-black text-[#131317] font-semibold transition cursor-pointer disabled:opacity-60"
+          >
+            <Headphones size={11} />
+            <span>Minta Dijawab Staf →</span>
+          </button>
+        )}
         {isAfterSalesActive ? (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-900 font-semibold">
             <Clock size={11} />

@@ -274,13 +274,27 @@ function buildActions(t: any, ctx: TicketActionContext): TicketFlowActions {
 
   if (t?.status === 'Ready to Ship') {
     if (t?.isExchange) return { primary: finishExchange, secondary };
+    if (t?.scheduledShipDate) {
+      return {
+        primary: { id: 'confirm-shipment', label: 'Kirim Sekarang', sublabel: `Ke ${t.scheduledShipStore || storeName || 'cabang tujuan'}`, icon: 'send', effect: { kind: 'confirmShipment' } },
+        secondary: [
+          { ...shipping('Ubah Jadwal Kirim', 'Pilih tanggal atau kurir lain'), icon: 'calendar' },
+          {
+            id: 'ship-to-store', label: 'Kirim Langsung ke Toko', icon: 'send',
+            effect: { kind: 'status', action: 'Shipped to Store', title: 'Kirim ke Toko Asal', message: 'Konfirmasi kirim unit ini ke toko asal?', autoMessage: '🚚 Perangkat Anda sudah dikirimkan ke toko asal. Silakan ambil sesuai konfirmasi dari toko.' },
+          },
+          ...(canExchangeTicket(t) ? [exchange] : []),
+          ...(!t?.isCancelled ? [backToCompleted('Ready to Ship', Boolean(t?.voidCheck || t?.status === 'Void'))] : []),
+        ],
+      };
+    }
     return {
       primary: {
         id: 'ship-to-store', label: 'Kirim ke Toko', icon: 'send',
         effect: { kind: 'status', action: 'Shipped to Store', title: 'Kirim ke Toko Asal', message: 'Konfirmasi kirim unit ini ke toko asal?', autoMessage: '🚚 Perangkat Anda sudah dikirimkan ke toko asal. Silakan ambil sesuai konfirmasi dari toko.' },
       },
       secondary: [
-        shipping('Jadwalkan Kurir Toko', 'Isi detail ekspedisi / resi'),
+        shipping('Jadwalkan Kirim / Kurir', 'Jadwal kirim cabang atau resi ekspedisi'),
         ...(canExchangeTicket(t) ? [exchange] : []),
         ...(!t?.isCancelled ? [backToCompleted('Ready to Ship', Boolean(t?.voidCheck || t?.status === 'Void'))] : []),
       ],
@@ -305,14 +319,14 @@ function buildActions(t: any, ctx: TicketActionContext): TicketFlowActions {
     return {
       primary: handover(t),
       secondary: [
+        shipping('Kirim Kurir / Jadwalkan', 'Kirim ekspedisi ke alamat customer atau jadwal ke toko'),
         {
-          id: 'ready-ship', label: 'Kirim ke Toko Asal', sublabel: `Kirim unit balik ke cabang ${storeName || 'asal'}`, icon: 'send',
+          id: 'ready-ship', label: 'Kirim ke Toko Asal', sublabel: `Pindah ke kolom Kirim ke Cabang (${storeName || 'asal'})`, icon: 'send',
           effect: {
             kind: 'status', action: 'Ready to Ship', title: 'Kirim ke Toko Asal', message: `Tandai barang siap dikirim ke toko asal${storeName ? ` (${storeName})` : ''}?`,
             autoMessage: t?.isCancelled ? `🚚 Unit Anda sedang dikemas untuk dikirim kembali ke ${storeName || 'toko asal Anda'}.` : readyAutoMessage(t, true, storeName),
           },
         },
-        ...(ctx.readOnly ? [shipping('Jadwalkan Kirim (Toko/Kurir)', 'Kirim lewat kurir ekspedisi atau toko')] : []),
         ...(canExchangeTicket(t) ? [exchange] : []),
         ...(!t?.isCancelled ? [backToCompleted('Ready to Pickup', Boolean(t?.voidCheck || t?.status === 'Void'))] : []),
         ...secondary,
@@ -338,12 +352,16 @@ function buildActions(t: any, ctx: TicketActionContext): TicketFlowActions {
   }
 
   if (t?.status === 'Shipped to Customer') {
+    const needsPayConfirm = !isZeroCostTicket(t) && !t?.paymentConfirmed && t?.paymentStatus !== 'PAID';
     return {
       primary: {
         id: 'close-shipped', label: 'Tutup Tiket', icon: 'archive',
         effect: { kind: 'status', action: 'Closed', title: 'Tutup Tiket', message: 'Tutup tiket pengiriman ini?', autoMessage: '✅ Perbaikan selesai dan tiket pengiriman telah ditutup. Terima kasih!' },
       },
-      secondary,
+      secondary: [
+        ...(needsPayConfirm ? [{ ...handover(t), label: 'Catat Pelunasan & Tutup', sublabel: 'Verifikasi bayar + bukti sebelum arsip' }] : []),
+        ...secondary,
+      ],
     };
   }
 

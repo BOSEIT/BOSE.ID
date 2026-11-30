@@ -195,6 +195,10 @@ export async function shipToCustomer(ticket: any, courier: string, trackingNumbe
     if (hasRealEmail(ticket.userEmail)) {
       postServiceEmail({ email: ticket.userEmail, ticketId: ticket.id, status: 'Shipped to Customer', brand: ticket.brand, message: msgText }).catch(err => console.warn('Email error:', err));
     }
+    if (ticket?.phone) {
+      triggerTicketWa({ event: 'TICKET_FINISHED', ticketId: ticket.id, targetStatus: 'Shipped to Customer', force: true })
+        .catch(err => console.warn('Gagal kirim auto WA pengiriman kurir:', err));
+    }
     toast.success('Pengiriman berhasil diproses!', { id: toastId });
     return true;
   } catch (e: any) {
@@ -203,18 +207,28 @@ export async function shipToCustomer(ticket: any, courier: string, trackingNumbe
   }
 }
 
-export async function confirmScheduledShipment(ticket: any) {
+export async function confirmScheduledShipment(ticket: any, stores: any[] = []) {
   const toastId = toast.loading('Memproses pengiriman...');
   try {
-    const storeName = ticket.scheduledShipStore;
-    const msgText = `🚚 [STATUS PENGIRIMAN]\nPerangkat Anda sedang dalam perjalanan pengiriman internal ke cabang **${storeName}**. \n\nKami akan menginformasikan kembali jika perangkat sudah tiba di toko dan siap diambil.`;
+    const storeName = ticket.scheduledShipStore || '';
+    const destStore = stores.find(
+      s => s.id === storeName || s.name === storeName || (ticket.location && s.id === ticket.location)
+    );
+    const resolvedName = destStore?.name || storeName || ticket.location || 'Cabang Tujuan';
+    const msgText = `🚚 [STATUS PENGIRIMAN]\nPerangkat Anda sedang dalam perjalanan pengiriman internal ke cabang **${resolvedName}**. \n\nKami akan menginformasikan kembali jika perangkat sudah tiba di toko dan siap diambil.`;
     await updateDoc(doc(db, 'tickets', ticket.id), {
-      status: 'Shipped to Store', shippingType: 'store', shippingStore: storeName,
+      status: 'Shipped to Store',
+      shippingType: 'store',
+      shippingStore: resolvedName,
+      shippedToStoreAt: serverTimestamp(),
+      ...(destStore?.id ? { destinationStoreId: destStore.id, destinationStoreName: resolvedName, location: destStore.id } : {}),
       ...buildWaitingTimeFields(ticket, 'Shipped to Store'),
-      updatedAt: serverTimestamp(), unreadCustomer: true, lastMessage: 'Informasi Pengiriman Unit',
+      updatedAt: serverTimestamp(),
+      unreadCustomer: true,
+      lastMessage: 'Informasi Pengiriman Unit',
     });
     await systemMessage(ticket.id, msgText, 'Bagian Pengiriman');
-    await logToTicket(ticket.id, `Perangkat dikirim ke cabang: ${storeName}`);
+    await logToTicket(ticket.id, `Perangkat dikirim ke cabang: ${resolvedName}`);
     if (hasRealEmail(ticket.userEmail)) {
       postServiceEmail({ email: ticket.userEmail, ticketId: ticket.id, status: 'Shipped to Store', brand: ticket.brand, message: msgText }).catch(err => console.warn('Email error:', err));
     }

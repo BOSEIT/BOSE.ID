@@ -3,6 +3,8 @@ import {
   buildServiceInvoice,
   createdMonthKey,
   invoiceDateOf,
+  invoiceIssuedDateOf,
+  invoiceIssuedMonthKey,
   invoiceMonthKey,
   isBillable,
   isCancelledTicket,
@@ -431,19 +433,19 @@ export function buildXeroInvoiceReport(
 
   const source = tickets
     .filter(t => !t.mergedIntoTicketId)
-    .filter(t => isBillable(t) && !!invoiceDateOf(t))
+    .filter(t => isBillable(t) && !!invoiceIssuedDateOf(t))
     .filter(t => brandFilter === 'All' || t.brand === brandFilter)
     .filter(t => {
       if (!monthKey) return true;
-      return dateBasis === 'selesai' ? invoiceMonthKey(t) === monthKey : createdMonthKey(t) === monthKey;
+      return dateBasis === 'selesai' ? invoiceIssuedMonthKey(t) === monthKey : createdMonthKey(t) === monthKey;
     })
-    .sort((a, b) => (invoiceDateOf(a)?.getTime() || 0) - (invoiceDateOf(b)?.getTime() || 0));
+    .sort((a, b) => (invoiceIssuedDateOf(a)?.getTime() || 0) - (invoiceIssuedDateOf(b)?.getTime() || 0));
 
   const rows: Array<Record<string, string | number>> = [];
   let totalAmount = 0;
 
   source.forEach(t => {
-    const finishedDate = invoiceDateOf(t)!;
+    const finishedDate = invoiceIssuedDateOf(t)!;
     const dateStr = formatXeroDate(finishedDate);
     const invoiceNumber = assignedNumbers?.[t.id] || String(t.invoiceNumber || t.id);
     const contactName = String(t.userName || t.guestName || t.userEmail || 'Pelanggan');
