@@ -167,13 +167,16 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
         {(replyBadge.active || botUnread || criticalFlags.length > 0) && (
           <div className="flex flex-wrap items-center gap-1 mt-1.5">
             {replyBadge.active && (
-              <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wide border ${
-                replyBadge.level === 'customer_pushed'
-                  ? 'bg-rose-600 text-white border-rose-600'
-                  : 'bg-amber-50 text-amber-800 border-amber-300'
-              }`}>
+              <span
+                title={replyBadge.requestedAtLabel ? `Diminta sejak ${replyBadge.requestedAtLabel}` : undefined}
+                className={`px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wide border ${
+                  replyBadge.level === 'customer_pushed'
+                    ? 'bg-rose-600 text-white border-rose-600'
+                    : 'bg-amber-50 text-amber-800 border-amber-300'
+                }`}
+              >
                 {replyBadge.level === 'customer_pushed' ? 'Minta Staf' : 'Wajib Jawab'}
-                {replyBadge.overdue24h ? ' >24J' : replyBadge.overdue4h ? ` ${replyBadge.hoursWaiting}J` : ''}
+                {replyBadge.elapsedShort ? ` · ${replyBadge.elapsedShort}` : ''}
               </span>
             )}
             {!replyBadge.active && botUnread && (

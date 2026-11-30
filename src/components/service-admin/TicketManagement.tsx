@@ -28,7 +28,7 @@ import BatchArrivalModal from './BatchArrivalModal';
 import BatchDispatchModal from './BatchDispatchModal';
 import toast from 'react-hot-toast';
 import { isPartApprovalPending } from '@/lib/partApproval';
-import { hasAnyChatNotification, isBotRepliedUnread, isTicketWaitingHumanReply } from '@/lib/ticketReplyPriority';
+import { getHumanReplyBadge, hasAnyChatNotification, isBotRepliedUnread, isTicketWaitingHumanReply } from '@/lib/ticketReplyPriority';
 import { PremiumAlert, PremiumConfirm } from '@/lib/premiumAlert';
 import { createClient } from 'next-sanity';
 import ServiceProductAutocomplete from '@/components/ServiceProductAutocomplete';
@@ -1866,8 +1866,16 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
     if (ticket.isWarranty) chips.push({ text: 'Garansi', tone: 'warn' });
     else if (ticket.isPriority) chips.push({ text: 'Prioritas', tone: 'danger' });
     if (ticket.customerPolicyResponse?.accepted === false) chips.push({ text: 'Tolak 90 hari', tone: 'danger' });
-    if (ticket.humanRequested) chips.push({ text: 'Minta Staf', tone: 'danger', onClick: openChat });
-    else if (ticket.aiManagerEscalated) chips.push({ text: 'Eskalasi AI', tone: 'warn', onClick: openChat });
+    const replyMeta = getHumanReplyBadge(ticket);
+    if (ticket.humanRequested) {
+      chips.push({
+        text: replyMeta.elapsedShort ? `Minta Staf · ${replyMeta.elapsedShort}` : 'Minta Staf',
+        tone: 'danger',
+        onClick: openChat,
+      });
+    } else if (ticket.aiManagerEscalated) {
+      chips.push({ text: 'Eskalasi AI', tone: 'warn', onClick: openChat });
+    }
     if (isInternal) chips.push({ text: 'Stok internal', tone: 'neutral' });
 
     const col = columns.find(c => isTicketInAdminColumn(ticket, c.id));
@@ -1880,7 +1888,15 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
       isPartDiscontinued,
       isCancelled,
       customMark,
-      chat: (isUnread || isWaitingReply) ? { fresh: isUnread, botCheck: isBotCheck, humanReq: Boolean(ticket.humanRequested), text: String(ticket.lastMessage || '').trim(), onClick: openChat } : null,
+      chat: (isUnread || isWaitingReply) ? {
+        fresh: isUnread,
+        botCheck: isBotCheck,
+        humanReq: Boolean(ticket.humanRequested),
+        waitElapsed: replyMeta.elapsedShort,
+        waitAt: replyMeta.requestedAtLabel,
+        text: String(ticket.lastMessage || '').trim(),
+        onClick: openChat,
+      } : null,
       needsAttention: isUnread || isWaitingReply || transitOverdue || rejected || handoff.actionNeeded,
       dot: DOT_BY_COLUMN[col?.id || ''] || 'bg-gray-300',
     };
@@ -2995,10 +3011,10 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                               <span className="flex items-center gap-1.5 min-w-0 text-xs font-semibold">
                                 <MessageSquare size={13} className="shrink-0" />
                                 <span className="truncate">
-                                  {m.chat.botCheck ? 'Dijawab AI · Cek:' : m.chat.humanReq ? 'Minta Staf:' : m.chat.fresh ? 'Chat baru:' : 'Belum dibalas:'} {m.chat.text || 'Pesan pelanggan'}
+                                  {m.chat.botCheck ? 'Dijawab AI · Cek:' : m.chat.humanReq ? `Minta Staf${m.chat.waitElapsed ? ` (${m.chat.waitElapsed})` : ''}:` : m.chat.fresh ? `Chat baru${m.chat.waitElapsed ? ` (${m.chat.waitElapsed})` : ''}:` : `Belum dibalas${m.chat.waitElapsed ? ` (${m.chat.waitElapsed})` : ''}:`} {m.chat.text || 'Pesan pelanggan'}
                                 </span>
                               </span>
-                              <span className="text-[11px] font-bold shrink-0">{m.chat.botCheck ? 'Cek' : 'Balas'}</span>
+                              <span className="text-[11px] font-bold shrink-0" title={m.chat.waitAt ? `Sejak ${m.chat.waitAt}` : undefined}>{m.chat.botCheck ? 'Cek' : 'Balas'}</span>
                             </button>
                           )}
 

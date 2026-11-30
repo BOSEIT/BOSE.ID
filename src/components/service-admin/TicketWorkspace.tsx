@@ -1556,18 +1556,26 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
                                 {selectedTicket.aiManagerReason && (
                                   <p className="text-[11px] font-semibold mt-0.5 leading-snug">Eskalasi AI Manager: {selectedTicket.aiManagerReason}</p>
                                 )}
+                                {replyPriority.requestedAtLabel && (
+                                  <p className="text-[11px] font-semibold mt-0.5 leading-snug">
+                                    Diminta sejak {replyPriority.requestedAtLabel} ({replyPriority.elapsedShort} lalu)
+                                  </p>
+                                )}
                                 <p className="text-[10px] opacity-80 mt-0.5">Penanda ini otomatis hilang setelah Anda membalas atau menekan Selesai.</p>
                               </div>
                               <div className="flex flex-col items-end gap-1.5 shrink-0">
-                                {replyPriority.hoursWaiting >= 1 && (
-                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                                    replyPriority.overdue24h
-                                      ? 'bg-rose-600 text-white'
-                                      : replyPriority.overdue4h
-                                        ? 'bg-amber-500 text-white'
-                                        : 'bg-white/80 text-gray-700 border border-black/10'
-                                  }`}>
-                                    Menunggu {replyPriority.hoursWaiting}j
+                                {replyPriority.elapsedShort && (
+                                  <span
+                                    title={replyPriority.requestedAtLabel ? `Sejak ${replyPriority.requestedAtLabel}` : undefined}
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                                      replyPriority.overdue24h
+                                        ? 'bg-rose-600 text-white'
+                                        : replyPriority.overdue4h
+                                          ? 'bg-amber-500 text-white'
+                                          : 'bg-white/80 text-gray-700 border border-black/10'
+                                    }`}
+                                  >
+                                    Menunggu {replyPriority.elapsedShort}
                                   </span>
                                 )}
                                 {!readOnly && (

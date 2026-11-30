@@ -28,8 +28,38 @@ export interface HumanReplyStatus {
   label: string;
   reason: string;
   hoursWaiting: number;
+  sinceMs: number;
+  elapsedShort: string;
+  requestedAtLabel: string;
   overdue4h: boolean;
   overdue24h: boolean;
+}
+
+function formatWaitElapsed(sinceMs: number, nowMs = Date.now()): string {
+  if (!sinceMs || sinceMs <= 0) return '';
+  const diffMins = Math.max(0, Math.floor((nowMs - sinceMs) / 60000));
+  if (diffMins < 1) return 'baru saja';
+  if (diffMins < 60) return `${diffMins}m`;
+  const diffHrs = Math.floor(diffMins / 60);
+  if (diffHrs < 24) return `${diffHrs}j`;
+  const days = Math.floor(diffHrs / 24);
+  const remHrs = diffHrs % 24;
+  return remHrs > 0 ? `${days}h ${remHrs}j` : `${days}h`;
+}
+
+function formatWibDateTime(ms: number): string {
+  if (!ms || ms <= 0) return '';
+  return (
+    new Intl.DateTimeFormat('id-ID', {
+      timeZone: 'Asia/Jakarta',
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+      .format(new Date(ms))
+      .replace('.', ':') + ' WIB'
+  );
 }
 
 function tsToMillis(ts: unknown): number {
@@ -88,6 +118,9 @@ export function getHumanReplyBadge(ticket: TicketReplyLike | null | undefined): 
       label: '',
       reason: '',
       hoursWaiting: 0,
+      sinceMs: 0,
+      elapsedShort: '',
+      requestedAtLabel: '',
       overdue4h: false,
       overdue24h: false,
     };
@@ -99,7 +132,10 @@ export function getHumanReplyBadge(ticket: TicketReplyLike | null | undefined): 
     tsToMillis(ticket.updatedAt) ||
     tsToMillis(ticket.createdAt);
 
-  const hoursWaiting = sinceMs > 0 ? Math.max(0, Math.floor((Date.now() - sinceMs) / 3600000)) : 0;
+  const nowMs = Date.now();
+  const hoursWaiting = sinceMs > 0 ? Math.max(0, Math.floor((nowMs - sinceMs) / 3600000)) : 0;
+  const elapsedShort = formatWaitElapsed(sinceMs, nowMs);
+  const requestedAtLabel = formatWibDateTime(sinceMs);
   const overdue24h = hoursWaiting >= 24;
   const overdue4h = hoursWaiting >= 4;
 
@@ -110,6 +146,9 @@ export function getHumanReplyBadge(ticket: TicketReplyLike | null | undefined): 
       label: 'Minta Dijawab Staf',
       reason: String(ticket.humanRequestReason || '').trim(),
       hoursWaiting,
+      sinceMs,
+      elapsedShort,
+      requestedAtLabel,
       overdue4h,
       overdue24h,
     };
@@ -121,6 +160,9 @@ export function getHumanReplyBadge(ticket: TicketReplyLike | null | undefined): 
     label: 'Wajib Dijawab',
     reason: String(ticket.botLastIntent ? `Eskalasi otomatis (${ticket.botLastIntent})` : '').trim(),
     hoursWaiting,
+    sinceMs,
+    elapsedShort,
+    requestedAtLabel,
     overdue4h,
     overdue24h,
   };

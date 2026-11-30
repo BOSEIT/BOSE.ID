@@ -1,7 +1,7 @@
 import { analyzeTicketSlaForAi } from '@/lib/serviceSlaAnalysis';
 import { getStageIdleDays, getTicketAgeDays } from '@/lib/slaCheck';
 import { isPartApprovalPending } from '@/lib/partApproval';
-import { hasAnyChatNotification, isBotRepliedUnread, isTicketWaitingHumanReply } from '@/lib/ticketReplyPriority';
+import { getHumanReplyBadge, hasAnyChatNotification, isBotRepliedUnread, isTicketWaitingHumanReply } from '@/lib/ticketReplyPriority';
 import { isNoRepairOutcome } from '@/lib/ticketHandoff';
 
 export type ManagerDivision = 'TECH' | 'AFTER_SALES';
@@ -369,15 +369,19 @@ function evaluateAfterSalesIssues(
       ? 'attention'
       : 'watch';
 
+    const replyBadge = getHumanReplyBadge(t);
+    const waitInfo = replyBadge.requestedAtLabel
+      ? ` (sejak ${replyBadge.requestedAtLabel} · ${replyBadge.elapsedShort} lalu)`
+      : '';
     const questionText = aiReason
-      ? `Eskalasi Chat AI Manager: ${aiReason} — apakah permintaan ini sudah dikerjakan & dikabari ke customer?`
+      ? `Eskalasi Chat AI Manager: ${aiReason}${waitInfo} — apakah permintaan ini sudah dikerjakan & dikabari ke customer?`
       : t.humanRequested
-      ? `Customer meminta dijawab langsung oleh staf ("${String(t.humanRequestReason || lastMsg || 'Minta Staf')}") — kenapa belum dibalas After Sales?`
+      ? `Customer meminta dijawab langsung oleh staf ("${String(t.humanRequestReason || lastMsg || 'Minta Staf')}")${waitInfo} — kenapa belum dibalas After Sales?`
       : hasEscalatedChat
-      ? `Percakapan terakhir butuh koordinasi/tindakan After Sales ("${lastMsg || '-'}") — sudah diproses di status tiket atau masih mengendap?`
+      ? `Percakapan terakhir butuh koordinasi/tindakan After Sales ("${lastMsg || '-'}")${waitInfo} — sudah diproses di status tiket atau masih mengendap?`
       : botWaitingReview
-      ? `Bot sudah membalas sementara ("${lastMsg || 'pesan customer'}") — After Sales belum cek & konfirmasi tindak lanjut?`
-      : `Pesan customer belum dibalas ("${lastMsg || 'menunggu respon'}") — kenapa belum direspon oleh After Sales?`;
+      ? `Bot sudah membalas sementara ("${lastMsg || 'pesan customer'}")${waitInfo} — After Sales belum cek & konfirmasi tindak lanjut?`
+      : `Pesan customer belum dibalas ("${lastMsg || 'menunggu respon'}")${waitInfo} — kenapa belum direspon oleh After Sales?`;
 
     issues.push(
       makeIssue({
