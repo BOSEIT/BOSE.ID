@@ -148,9 +148,72 @@ function normalizePhoneSimple(raw: string): string {
   return digits;
 }
 
+function parseCostTerm(termRaw: string): number {
+  let s = termRaw.toLowerCase().trim();
+  if (/^\d{1,2}[-\/](\d{1,2}|[a-z]{3,})[-\/]\d{2,4}/.test(s)) return 0;
+  if (s.includes('=')) s = s.split('=').pop()!.trim();
+
+  let discPct = 0;
+  const dm = s.match(/(?:disc(?:ount)?\s*)?(\d{1,2})\s*%/i);
+  if (dm) {
+    discPct = Number(dm[1]) || 0;
+    s = s.replace(dm[0], ' ');
+  }
+
+  let mult = 1;
+  const mm = s.match(/(?:\(\s*)?[x*×]\s*(\d+)\s*\)?/i);
+  if (mm && Number(mm[1]) >= 2 && Number(mm[1]) <= 20) {
+    mult = Number(mm[1]);
+    s = s.replace(mm[0], ' ');
+  }
+
+  const numMatch = s.match(/(\d+(?:[.,]\d+)?)/g);
+  if (!numMatch) return 0;
+
+  let termSum = 0;
+  for (const rawNum of numMatch) {
+    const normalizedBig = rawNum.replace(/[.,]/g, '');
+    let val = 0;
+    const tail = s.slice(s.indexOf(rawNum));
+    const hasJt = /\b\d+(?:[.,]\d+)?\s*j(?:t|uta)?\b/i.test(s) || /^\d+(?:[.,]\d+)?\s*j/i.test(tail);
+    const hasRb = /\b\d+(?:[.,]\d+)?\s*(?:rb|ribu|k)\b/i.test(s) || /^\d+(?:[.,]\d+)?\s*(?:rb|k)/i.test(tail);
+
+    if (/^\d{1,3}(?:[.,]\d{3})+$/.test(rawNum)) {
+      const digits = Number(normalizedBig);
+      val = digits < 10000 ? digits * 1000 : digits;
+    } else if (/^\d+[.,]\d{1,2}$/.test(rawNum)) {
+      const f = Number(rawNum.replace(',', '.'));
+      val = f * (hasRb ? 1000 : 1_000_000);
+    } else {
+      const n = Number(normalizedBig);
+      if (n === 0) val = 0;
+      else if (hasJt && n < 100) val = n * 1_000_000;
+      else if (n < 10 && !hasRb) val = n * 1_000_000;
+      else if (n < 10000) val = n * 1000;
+      else val = n;
+    }
+    termSum += val;
+  }
+
+  let total = termSum * mult;
+  if (discPct > 0 && discPct < 100) {
+    total = Math.round(total * (1 - discPct / 100));
+  }
+  return total;
+}
+
 function parseCostNumber(raw: string): number {
-  const digits = raw.replace(/[^\d]/g, '');
-  return digits ? Number(digits) : 0;
+  const s = String(raw || '').trim();
+  if (!s) return 0;
+  if (/^\d{1,2}[-\/](?:[a-z]{3,}|\d{1,2})[-\/]\d{2,4}/i.test(s)) return 0;
+  if (/^\d{1,3}(?:[.,]\d{3})+$/.test(s) || /^\d+$/.test(s)) {
+    const n = Number(s.replace(/[^\d]/g, '')) || 0;
+    if (n > 0 && n < 10000) return n * 1000;
+    return n;
+  }
+  const expr = s.replace(/\r?\n/g, ' + ');
+  const parts = expr.split(/\s*\+\s*|\s*,\s+(?=[a-z0-9])/i);
+  return parts.reduce((sum, p) => sum + parseCostTerm(p), 0);
 }
 
 interface TabSpec {
