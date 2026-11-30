@@ -85,7 +85,9 @@ export default function ServiceChatModeBar({
   if (!ticket || isFinished) return null;
 
   const expired10m = rawHumanRequested && reqMs > 0 && nowMs - reqMs >= HUMAN_WAIT_TIMEOUT_MS;
-  const isAfterSalesActive = rawHumanRequested && !expired10m;
+  const handledMs = toTimestampMs(ticket?.humanTimeoutHandledAt);
+  const aiTookOver = rawHumanRequested && handledMs > 0 && handledMs >= reqMs;
+  const isAfterSalesActive = rawHumanRequested && !expired10m && !aiTookOver;
   const remainingMins = reqMs > 0
     ? Math.max(1, Math.ceil((reqMs + HUMAN_WAIT_TIMEOUT_MS - nowMs) / 60_000))
     : 10;
@@ -178,7 +180,7 @@ export default function ServiceChatModeBar({
           </span>
         ) : (
           <span className="text-gray-500 font-medium">
-            {expired10m ? 'Otomatis kembali ke Asisten AI' : 'Respon cepat Asisten AI aktif'}
+            {rawHumanRequested ? 'Asisten AI aktif · permintaan ke staf tetap menunggu dibalas' : 'Respon cepat Asisten AI aktif'}
           </span>
         )}
 

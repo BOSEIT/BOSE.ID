@@ -2,7 +2,8 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { db, auth, storage } from '@/lib/firebase';
-import { collection, query, onSnapshot, doc, updateDoc, serverTimestamp, orderBy, addDoc, where, getDocs } from 'firebase/firestore';
+import { arrayUnion, collection, query, onSnapshot, doc, updateDoc, serverTimestamp, orderBy, addDoc, where, getDocs } from 'firebase/firestore';
+import { buildStaffResponse } from '@/lib/staffResponseKpi';
 import { listenWarm, spareparts as sparepartsRef } from '@/lib/firestoreSaver';
 import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 import {
@@ -286,7 +287,11 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
       if (chatTab === 'customer') {
         const sentText = newMessage.trim();
         await addDoc(collection(db, `tickets/${selectedTicket.id}/messages`), messageData);
+        // KPI After Sales: catat waktu respons bila pelanggan sedang menunggu staf.
+        const kpiEntry = buildStaffResponse(selectedTicket, agent.email || agent.uid || '', agent.name || agent.email || 'Staf');
         await updateDoc(doc(db, "tickets", selectedTicket.id), {
+          ...(kpiEntry ? { staffResponses: arrayUnion(kpiEntry) } : {}),
+          staffWaitSince: null,
           lastMessage: fileUrl ? `[File] ${fileName}` : sentText,
           updatedAt: serverTimestamp(),
           unreadCustomer: true,
@@ -1586,6 +1591,7 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
                                         humanRequested: false,
                                         humanRequestReason: null,
                                         humanRequestedAt: null,
+                                        staffWaitSince: null,
                                         needsHumanReply: false,
                                         waitingReply: false,
                                         aiManagerEscalated: false,
@@ -1802,6 +1808,8 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
                             updateDoc(doc(db, 'tickets', selectedTicket.id), {
                               humanRequested: nextHuman,
                               humanRequestedAt: nextHuman ? serverTimestamp() : null,
+                              // Ditandai staf sendiri: tidak masuk hitungan KPI.
+                              staffWaitSince: null,
                               humanTimeoutHandledAt: nextHuman ? null : selectedTicket?.humanTimeoutHandledAt || null,
                               humanRequestReason: nextHuman ? 'Dialihkan staf ke Mode Staf' : null,
                               needsHumanReply: nextHuman,

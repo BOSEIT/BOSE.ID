@@ -105,6 +105,7 @@ export async function POST(request: Request) {
         humanRequestedAt: now,
         humanRequestReason: cleanReason,
         humanTimeoutHandledAt: null,
+        staffWaitSince: t.humanRequested ? t.staffWaitSince || t.humanRequestedAt || now : now,
         unreadAdmin: true,
         waitingReply: true,
         lastMessageSender: 'customer',
@@ -145,14 +146,15 @@ export async function POST(request: Request) {
       if (isCancelledTicket(t) || t.status === 'Closed') {
         return NextResponse.json({ error: 'Tiket sudah ditutup atau dibatalkan' }, { status: 409 });
       }
+      // AI aktif lagi, tapi permintaan ke staf tetap tercatat sampai staf membalas.
       await ticketRef.update({
-        humanRequested: false,
-        humanRequestedAt: null,
-        humanRequestReason: null,
+        ...(t.humanRequested ? { humanTimeoutHandledAt: now } : {}),
         updatedAt: now,
       });
       await ticketRef.collection('messages').add({
-        text: '🤖 Anda kembali beralih ke mode Asisten AI.',
+        text: t.humanRequested
+          ? '🤖 Asisten AI aktif kembali. Permintaan Anda ke tim After Sales tetap tercatat dan akan dibalas staf.'
+          : '🤖 Anda kembali beralih ke mode Asisten AI.',
         senderId: 'system',
         senderName: 'Sistem',
         isSystem: true,

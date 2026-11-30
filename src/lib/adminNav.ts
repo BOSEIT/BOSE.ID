@@ -44,11 +44,14 @@ export function getServiceAccess(agent: AdminAgent) {
   const frontDesk = isAfterSales || isRetailAdmin || canAccessFrontliner;
   const techAccess = canAccessTechWorkspace || role === 'SUPERADMIN';
   const warehouseAccess = canAccessSpareparts || canAccessSparepartApproval;
+  // Paket Cabang (Transit) = penerimaan di Service Center, bukan kerjaan toko.
+  // Akun lama belum punya kunci `branchTransit`: After Sales tetap boleh sampai diatur manual.
+  const canAccessBranchTransit = role === 'SUPERADMIN' || (p?.branchTransit ?? role === 'AFTER_SALES');
   const canAccessReports = isAfterSales || isRetailAdmin || canAccessTeamPerformance || warehouseAccess;
   return {
     isTechnician, isAfterSales, isRetailAdmin, canAccessSpareparts, canAccessTechWorkspace, canAccessTeamPerformance,
     canAccessTechAreaManager, canAccessRequestApprovals, canAccessSparepartApproval, canAccessFrontliner, canAccessReception, useDedicatedReception,
-    frontDesk, techAccess, warehouseAccess, canAccessReports,
+    frontDesk, techAccess, warehouseAccess, canAccessReports, canAccessBranchTransit,
   };
 }
 

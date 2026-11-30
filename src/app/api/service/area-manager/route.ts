@@ -312,6 +312,8 @@ async function handlePushPic(
   const staffName = staffData?.fullName || staffData?.firstName || staffData?.email || 'Area Manager';
   const batch = dbAdmin.batch();
   batch.update(ticketRef, {
+    // Jejak push manusia untuk memantau hasilnya (field handoff bisa tertimpa aktivitas lain).
+    managerPush: { atMs: Date.now(), target, by: staffName, statusAtPush: String(snap.data()?.status || '') },
     ...buildHandoffSignal({
       target,
       byRole: 'ADMIN',
@@ -416,10 +418,12 @@ export async function POST(request: Request) {
     if (!canManageAllTechArea({ role: staffData?.role || staff.role, permissions: staffData?.permissions })) {
       return NextResponse.json({ error: 'Hanya Admin / Supervisor Area Manager yang dapat mengubah mode beban.' }, { status: 403 });
     }
+    const changedBy = staffData?.fullName || staffData?.email || 'Admin';
     await dbAdmin.collection('settings').doc('area_manager').set(
       {
         loadMode: mode,
-        updatedBy: staffData?.fullName || staffData?.email || 'Admin',
+        history: FieldValue.arrayUnion({ mode, by: changedBy, atMs: Date.now() }),
+        updatedBy: changedBy,
         updatedAt: FieldValue.serverTimestamp(),
       },
       { merge: true }

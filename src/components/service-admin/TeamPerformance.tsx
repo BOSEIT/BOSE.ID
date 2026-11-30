@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { getFrontDeskHandlingHours, getTechActiveHours } from '@/lib/teamPerformanceExport';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
+import { RESPONSE_SCORE_RULE, SLA_RESPONSE_MINUTES, collectResponses, summarizePendingChats, formatMinutes, summarizeResponses } from '@/lib/staffResponseKpi';
 import TechDashboard from './TechDashboard';
 import CSDashboard from './CSDashboard';
 import { isSLABreached, getTicketAgeDays } from '@/lib/slaCheck';
@@ -306,7 +307,15 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
       const closedPrev = closedPrevTickets.length;
       const hoursStats = calcHoursStats(closedPeriodTickets);
 
+      // KPI utama After Sales: kecepatan membalas permintaan "Minta Dijawab Staf" (semua tiket, bukan hanya yang ditutup).
+      const resp = summarizeResponses(collectResponses(storeFilteredTickets, { email: s.email, month: selectedMonth }));
+      const respPrev = summarizeResponses(isAllTime ? [] : collectResponses(storeFilteredTickets, { email: s.email, month: prevMonthKey }));
+
       return {
+        resp,
+        respPrev,
+        respShare: 0,
+        respGrowthPct: 0,
         email: s.email,
         name: (s.fullName || s.firstName || s.email.split('@')[0]).trim(),
         storeId: s.storeId || '',
@@ -322,8 +331,13 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
     });
 
     const teamTotalClosedPeriod = summaries.reduce((sum, s) => sum + s.closedPeriod, 0);
+    const teamPoints = summaries.reduce((sum, s) => sum + s.resp.points, 0);
 
     summaries.forEach(s => {
+      s.respShare = teamPoints > 0 ? Math.round((s.resp.points / teamPoints) * 100) : 0;
+      s.respGrowthPct = s.respPrev.points > 0
+        ? Math.round(((s.resp.points - s.respPrev.points) / s.respPrev.points) * 100)
+        : s.resp.points > 0 ? 100 : 0;
       s.closedShare = teamTotalClosedPeriod > 0 ? Math.round((s.closedPeriod / teamTotalClosedPeriod) * 100) : 0;
       if (s.closedPrev > 0) {
         s.closedGrowthPct = Math.round(((s.closedPeriod - s.closedPrev) / s.closedPrev) * 100);
@@ -334,7 +348,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
       }
     });
 
-    return summaries.sort((a, b) => b.closedPeriod - a.closedPeriod);
+    return summaries.sort((a, b) => b.resp.points - a.resp.points || (b.resp.score ?? 0) - (a.resp.score ?? 0) || b.closedPeriod - a.closedPeriod);
   }, [storeFilteredStaff, storeFilteredTickets, selectedMonth, prevMonthKey]);
 
   const activeList = roleTab === 'TECH' ? techSummaries : csSummaries;
@@ -350,8 +364,8 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
     }
     return csSummaries.map(s => ({
       name: s.name,
-      current: s.closedPeriod,
-      prev: s.closedPrev,
+      current: s.resp.points,
+      prev: s.respPrev.points,
     }));
   }, [roleTab, techSummaries, csSummaries]);
 
@@ -404,7 +418,13 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
     const handlingCnt = csSummaries.reduce((sum, s) => sum + (s.handlingHoursCount || 0), 0);
     const teamAvgHours = handlingCnt > 0 ? handlingSum / handlingCnt : null;
 
+    const teamResp = summarizeResponses(
+      csSummaries.flatMap(s => collectResponses(storeFilteredTickets, { email: s.email, month: selectedMonth }))
+    );
+
     return {
+      teamResp,
+      pendingStaff: summarizePendingChats(storeFilteredTickets),
       totalStaff,
       totalClosed,
       totalClosedPeriod,
@@ -412,7 +432,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
       closedGrowth,
       teamAvgHours,
     };
-  }, [roleTab, techSummaries, csSummaries]);
+  }, [roleTab, techSummaries, csSummaries, storeFilteredTickets, selectedMonth]);
 
   const podium = activeList.slice(0, 3);
   const medalColors = ['bg-amber-400 text-amber-950', 'bg-gray-300 text-gray-800', 'bg-orange-300 text-orange-900'];
@@ -580,7 +600,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
         </div>
 
         {/* STAT CARDS HAIRLINE STRIP */}
-        <div className={`grid grid-cols-2 lg:grid-cols-4 ${roleTab === 'TECH' ? 'xl:grid-cols-5' : ''} bg-white border border-black/10 rounded-xl overflow-hidden divide-y md:divide-y-0 md:divide-x divide-black/10`}>
+        <div className={`grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-5 bg-white border border-black/10 rounded-xl overflow-hidden divide-y md:divide-y-0 md:divide-x divide-black/10`}>
           {roleTab === 'TECH' ? (
             <>
               <StatCard
@@ -647,30 +667,29 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                 subtext="Staff front desk"
               />
               <StatCard
+                label="Rata-rata Respons"
+                value={formatMinutes(teamStats.teamResp?.avgMinutes ?? null)}
+                icon={Clock}
+                subtext={`${teamStats.teamResp?.count ?? 0} permintaan staf dijawab`}
+              />
+              <StatCard
+                label={`Tepat ≤${SLA_RESPONSE_MINUTES} Menit`}
+                value={teamStats.teamResp?.onTimePct != null ? `${teamStats.teamResp.onTimePct}%` : '—'}
+                icon={Zap}
+                subtext={`${teamStats.teamResp?.onTime ?? 0} dari ${teamStats.teamResp?.count ?? 0} balasan`}
+              />
+              <StatCard
+                label="Menunggu Dibalas"
+                value={teamStats.pendingStaff?.waiting ?? 0}
+                icon={AlertTriangle}
+                valueClass={(teamStats.pendingStaff?.overdue ?? 0) > 0 ? 'text-rose-600' : 'text-black'}
+                subtext={`${teamStats.pendingStaff?.overdue ?? 0} sudah lewat ${SLA_RESPONSE_MINUTES} menit`}
+              />
+              <StatCard
                 label={`Ditutup (${selectedMonth === 'ALL' ? 'Total' : formatMonthLabel(selectedMonth)})`}
                 value={`${teamStats.totalClosedPeriod} Tiket`}
                 icon={CheckCircle}
-                badge={
-                  compareMode && selectedMonth !== 'ALL' ? (
-                    <span className={`text-[10px] font-mono font-semibold flex items-center gap-0.5 ${teamStats.closedGrowth >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
-                      {teamStats.closedGrowth >= 0 ? <TrendingUp size={10} /> : <TrendingDown size={10} />}
-                      {teamStats.closedGrowth >= 0 ? `+${teamStats.closedGrowth}%` : `${teamStats.closedGrowth}%`} MoM
-                    </span>
-                  ) : undefined
-                }
-                subtext={compareMode && selectedMonth !== 'ALL' ? `vs ${teamStats.totalClosedPrev} tiket bln lalu` : `Total histori: ${teamStats.totalClosed}`}
-              />
-              <StatCard
-                label="Total Ditutup (Semua Waktu)"
-                value={teamStats.totalClosed}
-                icon={Ticket}
-                subtext="Tiket closed permanen"
-              />
-              <StatCard
-                label="Rata-rata Waktu Tim"
-                value={teamStats.teamAvgHours != null ? `${teamStats.teamAvgHours.toFixed(1)} jam` : '—'}
-                icon={Clock}
-                subtext="Penanganan di luar perbaikan"
+                subtext="Info tambahan, tidak masuk skor"
               />
             </>
           )}
@@ -698,7 +717,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                   <div className="min-w-0">
                     <p className="font-semibold text-black text-sm truncate">{s.name}</p>
                     <p className="text-[11px] text-black/50 tabular-nums">
-                      Kontribusi: <strong className="font-semibold text-black">{roleTab === 'TECH' ? `${s.scoreShare}%` : `${s.closedShare}%`}</strong>
+                      Kontribusi: <strong className="font-semibold text-black">{roleTab === 'TECH' ? `${s.scoreShare}%` : `${s.respShare}%`}</strong>
                     </p>
                   </div>
                 </div>
@@ -720,14 +739,14 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                 ) : (
                   <div className="flex items-center justify-between pt-3 border-t border-black/5 w-full">
                     <span className="text-[11px] font-medium text-black/50">
-                      Ditutup {selectedMonth === 'ALL' ? 'Total' : 'Periode'}
+                      Poin Respons · skor {s.resp?.score ?? '—'}
                     </span>
                     <div className="text-right">
-                      <span className="text-lg font-bold text-black tabular-nums block">{s.closedPeriod}</span>
+                      <span className="text-lg font-bold text-black tabular-nums block">{s.resp.points}</span>
                       {compareMode && selectedMonth !== 'ALL' && (
-                        <span className={`text-[10px] font-mono font-semibold flex items-center justify-end gap-0.5 ${s.closedGrowthPct >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
-                          {s.closedGrowthPct >= 0 ? <TrendingUp size={9} /> : <TrendingDown size={9} />}
-                          {s.closedGrowthPct >= 0 ? `+${s.closedGrowthPct}%` : `${s.closedGrowthPct}%`} MoM
+                        <span className={`text-[10px] font-mono font-semibold flex items-center justify-end gap-0.5 ${s.respGrowthPct >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
+                          {s.respGrowthPct >= 0 ? <TrendingUp size={9} /> : <TrendingDown size={9} />}
+                          {s.respGrowthPct >= 0 ? `+${s.respGrowthPct}%` : `${s.respGrowthPct}%`} MoM
                         </span>
                       )}
                     </div>
@@ -743,12 +762,12 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-black">
-                Perbandingan {roleTab === 'TECH' ? 'Skor Kinerja Teknisi' : 'Tiket Ditutup After Sales'}
+                Perbandingan {roleTab === 'TECH' ? 'Skor Kinerja Teknisi' : 'Poin Respons After Sales'}
               </p>
               <p className="text-xs text-black/50 mt-0.5">
                 {roleTab === 'TECH'
                   ? `Skor berbobot kategori kesulitan repair (Void/Part Disc. dikecualikan). ${compareMode && selectedMonth !== 'ALL' ? 'Menampilkan ' + formatMonthLabel(selectedMonth) + ' vs ' + formatMonthLabel(prevMonthKey) : ''}`
-                  : `Tiket yang berhasil ditutup CS. ${compareMode && selectedMonth !== 'ALL' ? 'Menampilkan ' + formatMonthLabel(selectedMonth) + ' vs ' + formatMonthLabel(prevMonthKey) : ''}`
+                  : `Poin dari tiap balasan "Minta Dijawab Staf": ${RESPONSE_SCORE_RULE}. ${compareMode && selectedMonth !== 'ALL' ? 'Menampilkan ' + formatMonthLabel(selectedMonth) + ' vs ' + formatMonthLabel(prevMonthKey) : ''}`
                 }
               </p>
             </div>
@@ -775,7 +794,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                 <YAxis type="category" dataKey="name" width={140} tick={{ fontSize: 11, fontWeight: 600, fill: '#111111' }} axisLine={false} tickLine={false} />
                 <Tooltip
                   formatter={(value: any, name: any) => [
-                    `${value} ${roleTab === 'TECH' ? 'Poin' : 'Tiket'}`,
+                    `${value} ${roleTab === 'TECH' ? 'Poin' : 'Poin Respons'}`,
                     name
                   ]}
                   contentStyle={{ background: '#fff', border: '1px solid #E5E5E7', borderRadius: 8, fontSize: 11, fontWeight: 600, boxShadow: 'none' }}
@@ -820,10 +839,12 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                   </>
                 ) : (
                   <>
-                    <th className="px-5 py-3"><CheckCircle size={11} className="inline mr-1" />Ditutup Periode</th>
-                    <th className="px-5 py-3"><Percent size={11} className="inline mr-1" />Share Tim</th>
-                    <th className="px-5 py-3">Total Ditutup</th>
-                    <th className="px-5 py-3"><Clock size={11} className="inline mr-1" />Rata-rata Waktu</th>
+                    <th className="px-5 py-3"><Star size={11} className="inline mr-1" />Poin Respons</th>
+                    <th className="px-5 py-3">Skor (0–100)</th>
+                    <th className="px-5 py-3"><CheckCircle size={11} className="inline mr-1" />Dijawab</th>
+                    <th className="px-5 py-3"><Clock size={11} className="inline mr-1" />Rata-rata / Median</th>
+                    <th className="px-5 py-3"><Zap size={11} className="inline mr-1" />Tepat ≤10 mnt</th>
+                    <th className="px-5 py-3">Tiket Ditutup</th>
                   </>
                 )}
                 <th className="px-5 py-3 text-right">Aksi</th>
@@ -895,27 +916,12 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                     </>
                   ) : (
                     <>
-                      <td className="px-5 py-3.5 tabular-nums">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-black text-sm">{s.closedPeriod}</span>
-                          {compareMode && selectedMonth !== 'ALL' && (
-                            <span className={`text-[10px] font-mono font-semibold px-1 py-0.5 rounded-sm flex items-center gap-0.5 ${s.closedGrowthPct >= 0 ? 'text-emerald-700 bg-emerald-50' : 'text-rose-700 bg-rose-50'}`}>
-                              {s.closedGrowthPct >= 0 ? <TrendingUp size={10} /> : <TrendingDown size={10} />}
-                              {s.closedGrowthPct >= 0 ? `+${s.closedGrowthPct}%` : `${s.closedGrowthPct}%`}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-5 py-3.5 tabular-nums">
-                        <div className="flex items-center gap-2">
-                          <div className="w-16 bg-neutral-100 rounded-full h-1.5 overflow-hidden">
-                            <div className="bg-black h-1.5 rounded-full" style={{ width: `${Math.min(100, s.closedShare)}%` }} />
-                          </div>
-                          <span className="text-xs font-medium text-black/70">{s.closedShare}%</span>
-                        </div>
-                      </td>
-                      <td className="px-5 py-3.5 text-black/65 tabular-nums">{s.totalClosed}</td>
-                      <td className="px-5 py-3.5 text-black/65 tabular-nums">{s.avgHours != null ? `${s.avgHours.toFixed(1)} jam` : '—'}</td>
+                      <td className="px-5 py-3.5 tabular-nums"><span className="font-bold text-black text-sm">{s.resp.points}</span></td>
+                      <td className="px-5 py-3.5 text-black/65 tabular-nums">{s.resp.score ?? '—'}</td>
+                      <td className="px-5 py-3.5 text-black/65 tabular-nums">{s.resp.count}</td>
+                      <td className="px-5 py-3.5 text-black/65 tabular-nums">{formatMinutes(s.resp.avgMinutes)} / {formatMinutes(s.resp.medianMinutes)}</td>
+                      <td className="px-5 py-3.5 text-black/65 tabular-nums">{s.resp.onTimePct != null ? `${s.resp.onTimePct}%` : '—'}</td>
+                      <td className="px-5 py-3.5 text-black/65 tabular-nums">{s.closedPeriod}</td>
                     </>
                   )}
                   <td className="px-5 py-3.5 text-right">
@@ -929,7 +935,7 @@ export default function TeamPerformance({ agent, activeBrandFilter }: TeamPerfor
                 </tr>
               ))}
               {activeList.length === 0 && (
-                <tr><td colSpan={roleTab === 'TECH' ? 9 : 6} className="text-center py-10 text-xs font-medium text-black/35">Belum ada staff di role ini</td></tr>
+                <tr><td colSpan={roleTab === 'TECH' ? 9 : 8} className="text-center py-10 text-xs font-medium text-black/35">Belum ada staff di role ini</td></tr>
               )}
             </tbody>
           </table>

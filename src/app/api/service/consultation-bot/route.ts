@@ -60,6 +60,22 @@ function toMs(ts: unknown): number {
   return 0;
 }
 
+function staffRequestFields(
+  ticket: FirebaseFirestore.DocumentData,
+  alreadyPending: boolean,
+  now: FirebaseFirestore.FieldValue,
+  reason: string
+) {
+  return {
+    humanRequested: true,
+    humanRequestedAt: now,
+    humanRequestReason: reason,
+    humanTimeoutHandledAt: null,
+    // Awal hitungan KPI: hanya diisi sekali per sesi tunggu.
+    staffWaitSince: alreadyPending ? ticket.staffWaitSince || ticket.humanRequestedAt || now : now,
+  };
+}
+
 /**
  * POST /api/service/consultation-bot
  * Bot gratis (tanpa AI API) untuk menjawab cepat konsultasi & pertanyaan faktual status tiket
@@ -131,6 +147,11 @@ export async function POST(request: Request) {
     const slaAnalysis = analyzeTicketSlaForAi(ticket);
 
     const reqMs = toMs(ticket.humanRequestedAt) || toMs(ticket.updatedAt);
+    // Status "Minta Staf" bertahan sampai staf membalas. Setelah 10 menit AI boleh menjawab lagi
+    // (humanTimeoutHandledAt >= humanRequestedAt) tanpa menghapus status itu.
+    const staffPending = ticket.humanRequested === true;
+    const aiTookOver = staffPending && toMs(ticket.humanTimeoutHandledAt) >= reqMs;
+    const waitStartMs = toMs(ticket.staffWaitSince) || reqMs;
     const staleWait = reqMs > 0 && Date.now() - reqMs >= HUMAN_WAIT_TIMEOUT_MS;
     const updatedAfterReq =
       reqMs > 0 && (toMs(ticket.costSubmittedAt) > reqMs || toMs(ticket.answeredAt) > reqMs || lastHumanMs >= reqMs);
@@ -207,7 +228,7 @@ export async function POST(request: Request) {
         return NextResponse.json({ ok: true, skipped: 'timeout_not_reached' });
       }
       if (lastHumanMs >= reqMs) {
-        await ticketRef.update({ humanRequested: false, humanRequestedAt: null, humanRequestReason: null });
+        await ticketRef.update({ humanRequested: false, humanRequestedAt: null, humanRequestReason: null, staffWaitSince: null });
         return NextResponse.json({ ok: true, skipped: 'human_already_replied' });
       }
 
@@ -221,9 +242,6 @@ export async function POST(request: Request) {
           return false;
         }
         tx.update(ticketRef, {
-          humanRequested: false,
-          humanRequestedAt: null,
-          humanRequestReason: null,
           humanTimeoutHandledAt: admin.firestore.FieldValue.serverTimestamp(),
         });
         return true;
@@ -326,11 +344,13 @@ export async function POST(request: Request) {
 
     // Jika customer menekan "Minta Staf Balas" atau mode Staf aktif, tahan bot 10 menit agar tim manusia sempat merespons.
     // Jika customer kembali bertanya lagi saat menunggu staf ("kapan saya bisa serah terima?"), naikkan/push ke paling atas After Sales.
-    let autoResumedFromHumanRequest = false;
+    let staffAlreadyReplied = false;
     let autoResumedByTimeout = false;
     const customerMsgSnippet = String(body.message || '').trim().slice(0, 120);
     const custNameLabel = String(ticket.userName || ticket.guestName || 'Pelanggan');
-    if (ticket.humanRequested === true) {
+    if (staffPending && lastHumanMs >= waitStartMs) {
+      staffAlreadyReplied = true;
+    } else if (staffPending && !aiTookOver) {
       if (!staleWait && !updatedAfterReq) {
         const nowReq = admin.firestore.FieldValue.serverTimestamp();
         const upNote = customerMsgSnippet
@@ -362,9 +382,9 @@ export async function POST(request: Request) {
         }).catch(() => {});
         return NextResponse.json({ ok: true, skipped: 'human_requested', escalatedUp: true });
       }
-      autoResumedFromHumanRequest = true;
-      autoResumedByTimeout = staleWait && lastHumanMs < reqMs && toMs(ticket.humanTimeoutHandledAt) < reqMs;
+      autoResumedByTimeout = staleWait;
     }
+    const keepStaffPending = staffPending && !staffAlreadyReplied;
 
     const humanActiveRecently = lastHumanMs > 0 && Date.now() - lastHumanMs < HUMAN_WAIT_TIMEOUT_MS;
 
@@ -483,9 +503,11 @@ export async function POST(request: Request) {
     const isFreshConsultation = ticket.status === 'Consultation' && !hasHumanAdminReply && !ticket.isExchange;
     const isHandoverOrExchange = HANDOVER_STAGE_STATUSES.has(String(ticket.status || '')) || Boolean(ticket.isExchange);
     const isFactualUpdateIntent = FACTUAL_SELF_SERVICE_INTENTS.has(botReply.intent);
+    // Selama AI mengambil alih (staf belum balas), AI tetap menjawab pelanggan.
     const shouldSkipChatWall =
       mode === 'reply' &&
       !autoResumedByTimeout &&
+      !keepStaffPending &&
       (answeredByAi
         ? !isFreshConsultation && botReply.escalateToHuman && (isHandoverOrExchange || !isFactualUpdateIntent)
         : (!isFreshConsultation && !isFactualUpdateIntent) ||
@@ -493,13 +515,12 @@ export async function POST(request: Request) {
 
     const explicitStaffAsk = mode === 'reply' && isExplicitStaffRequest(userMessage);
     const suggestsStaffCoord = mode === 'reply' && botSuggestsStaffCoordination(botReply.text, botReply.intent);
-    const shouldFlipToStaffMode =
-      mode === 'reply' &&
-      !autoResumedByTimeout &&
-      (explicitStaffAsk ||
-        Boolean(botReply.requestStaffMode) ||
-        suggestsStaffCoord ||
-        (isHandoverOrExchange && botReply.escalateToHuman));
+    // AI tidak bisa menjawab sendiri / perlu konfirmasi staf → otomatis masuk "Minta Staf",
+    // tanpa menunggu pelanggan menekan tombol.
+    const aiNeedsStaff =
+      explicitStaffAsk || Boolean(botReply.requestStaffMode) || suggestsStaffCoord || Boolean(botReply.escalateToHuman);
+    // Kalau sudah menunggu staf, jangan bungkam AI lagi kecuali pelanggan sendiri meminta staf.
+    const shouldFlipToStaffMode = !autoResumedByTimeout && aiNeedsStaff && (!keepStaffPending || explicitStaffAsk);
 
     const chatEscalationNote = (
       autoResumedByTimeout
@@ -541,9 +562,7 @@ export async function POST(request: Request) {
           needsHumanReply: true,
           unreadAdmin: true,
           waitingReply: true,
-          humanRequested: true,
-          humanRequestedAt: nowSkip,
-          humanRequestReason: upNote,
+          ...staffRequestFields(ticket, keepStaffPending, nowSkip, upNote),
           aiManagerEscalated: true,
           aiManagerEscalatedAt: nowSkip,
           aiManagerDivision: 'AFTER_SALES',
@@ -572,9 +591,7 @@ export async function POST(request: Request) {
         needsHumanReply: true,
         unreadAdmin: true,
         waitingReply: true,
-        humanRequested: true,
-        humanRequestedAt: nowSkip,
-        humanRequestReason: upNote,
+        ...staffRequestFields(ticket, keepStaffPending, nowSkip, upNote),
         aiManagerEscalated: true,
         aiManagerEscalatedAt: nowSkip,
         aiManagerDivision: 'AFTER_SALES',
@@ -618,7 +635,7 @@ export async function POST(request: Request) {
     // minta ambil di toko cabang, koordinasi frontdesk, atau minta dijawab staf).
     const lastAiPushMs = toMs(ticket.aiManagerLastPushAt);
     const pushToTech = slaAnalysis.targetTeamToPush === 'TECH' || slaAnalysis.targetTeamToPush === 'BOTH';
-    const isChatTriggeredEscalation = mode === 'reply' && (botReply.escalateToHuman || shouldFlipToStaffMode || autoResumedByTimeout);
+    const isChatTriggeredEscalation = shouldFlipToStaffMode || mode === 'reply' && (botReply.escalateToHuman || shouldFlipToStaffMode || autoResumedByTimeout);
     const shouldRunSlaPush =
       mode === 'reply' &&
       slaAnalysis.isOverdue &&
@@ -647,17 +664,12 @@ export async function POST(request: Request) {
       unreadCustomer: true,
       unreadAdmin: true,
       botNeedsReview: mode === 'reply' && !botReply.escalateToHuman && !shouldFlipToStaffMode,
-      waitingReply: botReply.escalateToHuman || shouldFlipToStaffMode || autoResumedByTimeout,
-      needsHumanReply: botReply.escalateToHuman || shouldFlipToStaffMode || autoResumedByTimeout,
+      waitingReply: botReply.escalateToHuman || shouldFlipToStaffMode || autoResumedByTimeout || keepStaffPending,
+      needsHumanReply: botReply.escalateToHuman || shouldFlipToStaffMode || autoResumedByTimeout || keepStaffPending,
       ...(shouldFlipToStaffMode
-        ? {
-            humanRequested: true,
-            humanRequestedAt: now,
-            humanRequestReason: chatEscalationNote,
-            humanTimeoutHandledAt: null,
-          }
-        : autoResumedFromHumanRequest
-        ? { humanRequested: false, humanRequestReason: null, humanRequestedAt: null }
+        ? staffRequestFields(ticket, keepStaffPending, now, chatEscalationNote)
+        : staffAlreadyReplied
+        ? { humanRequested: false, humanRequestReason: null, humanRequestedAt: null, staffWaitSince: null }
         : {}),
       ...(autoResumedByTimeout ? { humanTimeoutHandledAt: now } : {}),
       ...(siblingActiveTicket ? { duplicateHintTicketId: siblingActiveTicket.id } : {}),

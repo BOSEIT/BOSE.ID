@@ -1,5 +1,6 @@
 "use client";
 
+import { getServiceAccess } from '@/lib/adminNav';
 import EnterSearchInput from '@/components/admin/EnterSearchInput';
 import { useState, useEffect, useRef, useMemo, useDeferredValue, useCallback } from 'react';
 import { createPortal } from 'react-dom';
@@ -38,6 +39,8 @@ import { handoverUrl, labelUrl, markHandoverPrinted, needsHandoverPrint } from '
 import { getSavedPrinter, type PrintKind } from '@/lib/qzPrint';
 import ServiceAutoPrint, { type AutoPrintStatus } from '@/components/service-admin/ServiceAutoPrint';
 import DuplicateTicketsModal from '@/components/service-admin/DuplicateTicketsModal';
+import QuickCloseModal from '@/components/service-admin/QuickCloseModal';
+import { QUICK_CLOSE_STATUSES } from '@/lib/quickClose';
 import { AWAITING_UNIT_STATUSES, findActiveTicketsForCustomer, findDuplicatePairs, sharedPinFor } from '@/lib/ticketMerge';
 import { getWAWalkInCreatedMessage } from '@/lib/waMessage';
 import { buildStageTimeFields } from '@/lib/ticketTiming';
@@ -140,6 +143,8 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
   const [dateFilter, setDateFilter] = useState<DateFilterSelection | null>(null);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [duplicateModalOpen, setDuplicateModalOpen] = useState(false);
+  // null = tertutup; array = status yang ditampilkan (kosong = semua yang bisa ditutup).
+  const [quickCloseScope, setQuickCloseScope] = useState<string[] | null>(null);
   const [dispatchModalState, setDispatchModalState] = useState<{ open: boolean; tab: 'dispatch' | 'audit' }>({ open: false, tab: 'dispatch' });
   const [checkInIds, setCheckInIds] = useState<string[]>([]);
   const [legacyInvoiceNumber, setLegacyInvoiceNumber] = useState('');
@@ -206,6 +211,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
   const [mounted, setMounted] = useState(false);
   useEffect(() => { setMounted(true); }, []);
   const [batchArrivalModalOpen, setBatchArrivalModalOpen] = useState(false);
+  const canBranchTransit = getServiceAccess(agent).canAccessBranchTransit;
   const ticketActions = useTicketActions({ agent, stores, onOpenChat: setQuickChatTicket, onBatchArrival: () => setBatchArrivalModalOpen(true) });
 
   // Tutup dropdown menu kartu jika user klik di luar
@@ -2489,7 +2495,8 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
         {readOnly && <span className="shrink-0 h-9 px-3 rounded-full bg-gray-100 text-gray-600 text-[13px] font-semibold flex items-center gap-1.5"><Eye size={14}/> Lihat Saja</span>}
         {(replyCount > 0 || onlyUnreadFilter) && <MobileChip label="Chat menunggu" count={replyCount} tone={onlyUnreadFilter ? 'active' : 'alert'} onClick={() => setOnlyUnreadFilter(v => !v)} />}
         <MobileChip icon={<Calendar size={15}/>} label="By Date" count={baseScopedTickets.length} onClick={() => setByDateModalOpen(true)} />
-        <MobileChip icon={<Package size={15}/>} label="Paket Cabang" count={inTransitCount} onClick={() => setBatchArrivalModalOpen(true)} />
+        {canBranchTransit && <MobileChip icon={<Package size={15}/>} label="Paket Cabang" count={inTransitCount} onClick={() => setBatchArrivalModalOpen(true)} />}
+        {!readOnly && <MobileChip icon={<CheckCircle2 size={15}/>} label="Tutup Tiket" onClick={() => setQuickCloseScope([])} />}
         <MobileChip icon={<Copy size={15}/>} label="Cek Dobel" count={duplicateCount} onClick={() => setDuplicateModalOpen(true)} />
       </MobileSearchBar>
 
@@ -2723,16 +2730,17 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
               trigger={(open) => (
                 <>
                   <span>Aksi</span><Chevron open={open} />
-                  {(inTransitCount > 0 || duplicateCount > 0) && <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white" />}
+                  {((canBranchTransit && inTransitCount > 0) || duplicateCount > 0) && <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white" />}
                 </>
               )}
             >
               {(close) => (
                 <>
                   <MenuLabel>Penerimaan & pengiriman</MenuLabel>
-                  <MenuItem icon={Package} label="Paket cabang" hint="Terima unit kiriman cabang / kurir" badge={inTransitCount} onClick={() => { setBatchArrivalModalOpen(true); close(); }} />
+                  {canBranchTransit && <MenuItem icon={Package} label="Paket cabang" hint="Terima unit kiriman cabang / kurir" badge={inTransitCount} onClick={() => { setBatchArrivalModalOpen(true); close(); }} />}
                   <MenuItem icon={Truck} label="Kirim / serah massal" hint="Cek status teknisi sebelum barang keluar" onClick={() => { setDispatchModalState({ open: true, tab: 'dispatch' }); close(); }} />
                   <MenuItem icon={ClipboardCheck} label="Audit rak teknisi" hint="Cek unit mandek ≥3 hari & Completed" onClick={() => { setDispatchModalState({ open: true, tab: 'audit' }); close(); }} />
+                  <MenuItem icon={CheckCircle2} label="Tutup tiket" hint="Unit sudah diterima customer, bisa sekaligus banyak" onClick={() => { setQuickCloseScope([]); close(); }} />
                   <MenuItem icon={Copy} label="Cek tiket dobel" hint="Tiket aktif dari pelanggan yang sama" badge={duplicateCount} onClick={() => { setDuplicateModalOpen(true); close(); }} />
                   <MenuDivider />
                   <MenuLabel>Kepadatan tampilan</MenuLabel>
@@ -2901,6 +2909,17 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                     </span>
                   </div>
                 </div>
+                {!readOnly && ['Ready', 'Delivery'].includes(col.id) && allColTickets.some(t => QUICK_CLOSE_STATUSES.includes(t.status)) && (
+                  <div className="shrink-0 px-3 pt-2.5">
+                    <button
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); setQuickCloseScope(col.statuses.filter(s => QUICK_CLOSE_STATUSES.includes(s))); }}
+                      className="w-full h-9 rounded-lg bg-black hover:bg-neutral-800 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    >
+                      <CheckCircle2 size={14} /> Tutup yang sudah diterima customer
+                    </button>
+                  </div>
+                )}
                 <div className="md:hidden px-3 pt-2.5 flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-black/65 truncate">{col.title}</span>
                   <button
@@ -3183,6 +3202,16 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
           agent={agent}
           onClose={() => setDuplicateModalOpen(false)}
           onOpenTicket={(ticket) => { setDuplicateModalOpen(false); setProcessTicket(ticket); }}
+        />
+      )}
+
+      {quickCloseScope && !readOnly && (
+        <QuickCloseModal
+          tickets={baseScopedTickets}
+          stores={stores}
+          agent={agent}
+          initialStatuses={quickCloseScope}
+          onClose={() => setQuickCloseScope(null)}
         />
       )}
 

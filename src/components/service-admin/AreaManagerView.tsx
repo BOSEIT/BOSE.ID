@@ -27,6 +27,8 @@ import type {
   BoardAuditAiResult,
   TicketInvestigationResult,
 } from '@/app/api/service/area-manager/route';
+import AreaManagerInsights from './AreaManagerInsights';
+import { pickupCountdown, pickupLabel, pushOutcome } from '@/lib/areaManagerInsights';
 import ProcessTicketModal from './ProcessTicketModal';
 import TicketDrawer from './TicketDrawer';
 import type { TicketWorkspaceTab } from './TicketWorkspace';
@@ -37,7 +39,7 @@ interface AreaManagerViewProps {
   agent: any;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   tickets: Array<Record<string, any> & { id: string }>;
-  stores?: Array<{ id: string; name?: string }>;
+  stores?: Array<{ id: string; name?: string; isServiceCenter?: boolean }>;
   activeBrandFilter: string;
   setActiveTab?: (tab: string) => void;
   setSelectedChatTicketId?: (id: string | null) => void;
@@ -52,11 +54,15 @@ interface StaffTechOption {
 type WorkTableTab = 'CONCERNS' | 'ALL' | 'PUSHED' | 'SNOOZED';
 type WorkSortKey = 'priority' | 'stage_desc' | 'age_desc' | 'newest';
 
+/** Siapa yang harus ditagih untuk baris ini. Di tab After Sales tidak pernah nama teknisi. */
+const ownerOf = (row: ActiveManagerTicketRow, division: ManagerDivision) =>
+  division === 'TECH' ? row.picName : row.asConcern?.picName || 'After Sales';
+
 const AGING_LABELS: Record<AgingBucket, { short: string; full: string; color: string }> = {
-  d0_3: { short: '0–3h', full: '0–3 hr kerja', color: '#171717' },
-  d4_7: { short: '4–7h', full: '4–7 hr kerja', color: '#737373' },
-  d8_14: { short: '8–14h', full: '8–14 hr kerja', color: '#D97706' },
-  d15plus: { short: '>14h', full: '>14 hr kerja', color: '#E11D48' },
+  d0_3: { short: '0–3 hari', full: '0–3 hari kerja', color: '#171717' },
+  d4_7: { short: '4–7 hari', full: '4–7 hari kerja', color: '#737373' },
+  d8_14: { short: '8–14 hari', full: '8–14 hari kerja', color: '#D97706' },
+  d15plus: { short: '>14 hari', full: '>14 hari kerja', color: '#E11D48' },
 };
 
 const QUICK_TICKET_QUESTIONS = [
@@ -111,12 +117,12 @@ function rowToIssue(row: ActiveManagerTicketRow, division: ManagerDivision): Are
     maxExpectedBusinessDays: null,
     idleDays: row.idleDays,
     ageDays: row.ageDays,
-    picName: row.picName,
+    picName: ownerOf(row, division),
     picEmail: row.picEmail,
     storeLabel: row.storeLabel,
-    headline: `Status ${row.ticket.status || '-'} (${row.stageBusinessDays} hr kerja di tahap ini)`,
-    contextNote: `Dipegang ${row.picName} · ${row.storeLabel} · Umur total ${row.ageDays} hr`,
-    question: `Cek status ${row.ticket.status || '-'} (${row.stageBusinessDays} hr kerja) di ${row.storeLabel}`,
+    headline: `Status ${row.ticket.status || '-'} (${row.stageBusinessDays} hari kerja di tahap ini)`,
+    contextNote: `Penanggung jawab ${ownerOf(row, division)} · ${row.storeLabel} · Umur total ${row.ageDays} hr`,
+    question: `Cek status ${row.ticket.status || '-'} (${row.stageBusinessDays} hari kerja) di ${row.storeLabel}`,
     nextStep: 'Tinjau progres atau kirim arahan ke PIC.',
     suggestedPushNote: `[Manager] Mohon update progres #${row.ticketId} (${row.ticket.productName || 'unit'}).`,
     isSnoozed: row.isSnoozed,
@@ -142,6 +148,7 @@ export default function AreaManagerView({
   const initialDiv: ManagerDivision = canSeeAfterSales ? defaultDivision : 'TECH';
   const [division, setDivision] = useState<ManagerDivision>(initialDiv);
   const [loadMode, setLoadMode] = useState<WorkshopLoadMode>('busy');
+  const [loadModeLog, setLoadModeLog] = useState('');
   const [savingLoadMode, setSavingLoadMode] = useState(false);
 
   const [fetchedStores, setFetchedStores] = useState<Array<{ id: string; name?: string }>>([]);
@@ -151,7 +158,7 @@ export default function AreaManagerView({
     if (storesProp && storesProp.length > 0) return;
     const unsub = onSnapshot(
       collection(db, 'stores'),
-      snap => setFetchedStores(snap.docs.map(d => ({ id: d.id, name: String(d.data()?.name || d.id) }))),
+      snap => setFetchedStores(snap.docs.map(d => ({ id: d.id, name: String(d.data()?.name || d.id), isServiceCenter: Boolean(d.data()?.isServiceCenter) }))),
       () => {}
     );
     return () => unsub();
@@ -162,6 +169,9 @@ export default function AreaManagerView({
       doc(db, 'settings', 'area_manager'),
       snap => {
         const raw = String(snap.data()?.loadMode || '');
+        const by = String(snap.data()?.updatedBy || '');
+        const at = snap.data()?.updatedAt?.toMillis?.() || 0;
+        setLoadModeLog(by && at ? `Toleransi diubah ${by} · ${formatShortDate(at)}` : '');
         if (raw === 'normal' || raw === 'busy' || raw === 'peak') setLoadMode(raw);
       },
       () => {}
@@ -354,7 +364,7 @@ export default function AreaManagerView({
         String(row.ticket.productName || '').toLowerCase().includes(q) ||
         String(row.ticket.userName || '').toLowerCase().includes(q) ||
         row.storeLabel.toLowerCase().includes(q) ||
-        row.picName.toLowerCase().includes(q) ||
+        ownerOf(row, division).toLowerCase().includes(q) ||
         String(row.ticket.status || '').toLowerCase().includes(q) ||
         (c?.headline || '').toLowerCase().includes(q)
       );
@@ -392,6 +402,7 @@ export default function AreaManagerView({
     techFilterEmail,
     searchQuery,
     sortBy,
+    division,
   ]);
 
   const totalPages = Math.max(1, Math.ceil(filteredSortedRows.length / pageSize));
@@ -513,7 +524,7 @@ export default function AreaManagerView({
   const handleQuickPushRow = async (row: ActiveManagerTicketRow, target: 'TECH' | 'ADMIN') => {
     if (readOnly || busyTicketId) return;
     const c = concernByTicketId.get(row.ticketId);
-    const note = c?.suggestedPushNote || `[Manager] Mohon tindak lanjut #${row.ticketId} (${row.stageLabel}, ${row.stageBusinessDays} hr kerja).`;
+    const note = c?.suggestedPushNote || `[Manager] Mohon tindak lanjut #${row.ticketId} (${row.stageLabel}, ${row.stageBusinessDays} hari kerja).`;
     setBusyTicketId(row.ticketId);
     setOpenMenuKey(null);
     try {
@@ -695,7 +706,6 @@ export default function AreaManagerView({
 
   const currentBoardAudit = boardAuditCache[division];
   const maxTechActive = Math.max(1, ...audit.techWorkloads.map(t => t.totalActive));
-  const netFlow14d = audit.overviewTotals.completed14d - audit.overviewTotals.inbound14d;
   const visibleStores = showAllStores ? audit.storeSummaries : audit.storeSummaries.slice(0, 6);
 
   return (
@@ -773,6 +783,7 @@ export default function AreaManagerView({
                 </button>
               ))}
             </div>
+            {loadModeLog && <p className="text-[11px] text-black/45">{loadModeLog}</p>}
 
             {canSeeAfterSales && !readOnly && (
               <button
@@ -817,7 +828,7 @@ export default function AreaManagerView({
               </span>
             </div>
             <p className="text-xs text-black/50 truncate tabular-nums">
-              <strong className="text-black">{audit.overviewTotals.readyMengendapCount}</strong> siap ambil mengendap ≥2h
+              <strong className="text-black">{audit.overviewTotals.readyMengendapCount}</strong> siap ambil mengendap ≥2 hari
             </p>
           </button>
 
@@ -859,7 +870,7 @@ export default function AreaManagerView({
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-[10px] font-semibold text-black/45 uppercase tracking-[0.14em]">
-                {division === 'TECH' ? `Antrean Lewat ${audit.loadSpec.inQueueMaxDays}h` : 'Chat & Minta Staf'}
+                {division === 'TECH' ? `Antrean Lewat ${audit.loadSpec.inQueueMaxDays} hari` : 'Chat & Minta Staf'}
               </span>
               <Headset size={14} className="text-black/35" />
             </div>
@@ -902,6 +913,8 @@ export default function AreaManagerView({
             </p>
           </button>
         </div>
+
+        <AreaManagerInsights tickets={scopedTickets} brand={activeBrandFilter} />
 
         {/* 3. GRAFIK EKSEKUTIF: BOTTLENECK PIPELINE × UMUR + ARUS 14 HARI */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -978,21 +991,11 @@ export default function AreaManagerView({
           <div className="lg:col-span-5 bg-white border border-black/10 rounded-xl p-5 flex flex-col justify-between gap-4">
             <div className="flex items-start justify-between gap-2 flex-wrap">
               <div>
-                <h3 className="text-sm font-semibold text-black">Arus Masuk vs Selesai (14 Hari)</h3>
+                <h3 className="text-sm font-semibold text-black">Aktivitas Tiket Terbuka (14 Hari)</h3>
                 <p className="text-xs text-black/50 mt-0.5">
-                  Masuk <strong className="text-black">{audit.overviewTotals.inbound14d}</strong> · Selesai{' '}
-                  <strong className="text-black">{audit.overviewTotals.completed14d}</strong>
+                  Tiket yang sudah ditutup tidak ikut. Angka lengkap ada di Rekap Mingguan.
                 </p>
               </div>
-              <span
-                className={`text-[11px] font-mono font-semibold px-2 py-0.5 rounded-sm border ${
-                  netFlow14d >= 0
-                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                    : 'bg-amber-50 text-amber-800 border-amber-200'
-                }`}
-              >
-                {netFlow14d >= 0 ? `+${netFlow14d} terkejar` : `${netFlow14d} backlog`}
-              </span>
             </div>
 
             <div className="h-[235px] w-full">
@@ -1132,7 +1135,7 @@ export default function AreaManagerView({
                     <span className="text-[11px] font-normal text-black/50">dipegang</span>
                   </p>
                   <p className="text-[11px] text-black/50 tabular-nums">
-                    {b.inQueueOverdue} lewat {audit.loadSpec.inQueueMaxDays} hr kerja
+                    {b.inQueueOverdue} lewat {audit.loadSpec.inQueueMaxDays} hari kerja
                   </p>
                 </div>
               ))}
@@ -1381,15 +1384,26 @@ export default function AreaManagerView({
                           )}
                         </div>
                         <p className="text-xs text-black/80 mt-0.5 line-clamp-1">
-                          {concern ? concern.headline : `Berjalan normal di tahap ${row.stageLabel} (${row.stageBusinessDays} hr kerja)`}
+                          {concern ? concern.headline : `Berjalan normal di tahap ${row.stageLabel} (${row.stageBusinessDays} hari kerja)`}
                         </p>
                         <p className="text-[11px] text-black/45 mt-0.5 line-clamp-1">
                           {concern
                             ? concern.contextNote
-                            : `Umur total ${row.ageDays} hr · Idle ${row.idleDays} hr`}
-                          {row.isPushed && row.pushedNote ? ` · Push: "${row.pushedNote}"` : ''}
+                            : `Umur total ${row.ageDays} hari · Diam ${row.idleDays} hari`}
+                          {row.pushedByName?.startsWith('Manager') && row.pushedNote ? ` · Push: "${row.pushedNote}"` : ''}
                           {row.isSnoozed && row.snoozedUntilMs ? ` · Ditunda s/d ${formatShortDate(row.snoozedUntilMs)}` : ''}
                         </p>
+                        {(() => {
+                          const pickup = pickupCountdown(row.ticket);
+                          const push = pushOutcome(row.ticket);
+                          if (!pickup && !push) return null;
+                          return (
+                            <p className="text-[11px] font-semibold mt-0.5 flex flex-wrap gap-x-3">
+                              {pickup && <span className={pickup.daysLeft <= 14 ? 'text-rose-700' : 'text-black/60'}>{pickupLabel(pickup)}</span>}
+                              {push && <span className={push.acted ? 'text-emerald-700' : 'text-amber-700'}>{push.label}</span>}
+                            </p>
+                          );
+                        })()}
                       </div>
                     </div>
 
@@ -1398,10 +1412,10 @@ export default function AreaManagerView({
                       onClick={(e) => e.stopPropagation()}
                     >
                       <div className="hidden md:block text-right">
-                        <p className="text-xs font-semibold text-black">{row.picName}</p>
+                        <p className="text-xs font-semibold text-black">{ownerOf(row, division)}</p>
                         <p className="text-[11px] text-black/45 tabular-nums flex items-center justify-end gap-1">
                           <Clock size={10} />
-                          {row.stageBusinessDays} hr kerja · #{row.ageDays}h total
+                          {row.stageBusinessDays} hari kerja · total {row.ageDays} hari
                         </p>
                       </div>
 

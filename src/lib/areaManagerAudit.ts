@@ -7,6 +7,7 @@ import {
   isBotRepliedUnread,
   isTicketWaitingHumanReply,
 } from '@/lib/ticketReplyPriority';
+import { SLA_RESPONSE_MINUTES, formatMinutes, workMinutesBetween } from '@/lib/staffResponseKpi';
 import { isNoRepairOutcome } from '@/lib/ticketHandoff';
 
 export type ManagerDivision = 'TECH' | 'AFTER_SALES';
@@ -26,8 +27,8 @@ export interface LoadModeSpec {
 export const WORKSHOP_LOAD_MODES: Record<WorkshopLoadMode, LoadModeSpec> = {
   normal: {
     id: 'normal',
-    label: 'Normal (7 hr kerja)',
-    shortLabel: 'Normal · 7h',
+    label: 'Normal (7 hari kerja)',
+    shortLabel: 'Normal · 7 hari',
     inQueueMaxDays: 7,
     onCheckMaxDays: 5,
     repairMaxDays: 3,
@@ -35,8 +36,8 @@ export const WORKSHOP_LOAD_MODES: Record<WorkshopLoadMode, LoadModeSpec> = {
   },
   busy: {
     id: 'busy',
-    label: 'Padat ~400/bln (10 hr kerja)',
-    shortLabel: 'Padat · 10h',
+    label: 'Padat ~400/bln (10 hari kerja)',
+    shortLabel: 'Padat · 10 hari',
     inQueueMaxDays: 10,
     onCheckMaxDays: 7,
     repairMaxDays: 4,
@@ -44,8 +45,8 @@ export const WORKSHOP_LOAD_MODES: Record<WorkshopLoadMode, LoadModeSpec> = {
   },
   peak: {
     id: 'peak',
-    label: 'Peak Overload (14 hr kerja)',
-    shortLabel: 'Peak · 14h',
+    label: 'Peak Overload (14 hari kerja)',
+    shortLabel: 'Peak · 14 hari',
     inQueueMaxDays: 14,
     onCheckMaxDays: 9,
     repairMaxDays: 6,
@@ -59,7 +60,8 @@ export type ManagerCategoryId =
   | 'TECH_PART_ANOMALY'
   | 'AS_CHAT_ACTION'
   | 'AS_WORKSHOP_READY'
-  | 'AS_STALE_HANDOVER';
+  | 'AS_STALE_HANDOVER'
+  | 'AS_PART_UPDATE';
 
 export interface ManagerCategoryMeta {
   id: ManagerCategoryId;
@@ -71,10 +73,11 @@ export interface ManagerCategoryMeta {
 export const MANAGER_CATEGORIES: ManagerCategoryMeta[] = [
   { id: 'TECH_QUEUE_UNCLAIMED', division: 'TECH', label: 'Antrean Lama Belum Diambil', shortLabel: 'Antrean Lama' },
   { id: 'TECH_BENCH_STALLED', division: 'TECH', label: 'Sedang Dipegang Tapi Mandek', shortLabel: 'Mandek di Meja' },
-  { id: 'TECH_PART_ANOMALY', division: 'TECH', label: 'Part Ready Diam / Inden >10h', shortLabel: 'Anomali Part' },
+  { id: 'TECH_PART_ANOMALY', division: 'TECH', label: 'Part Ready Diam / Inden >10 hari', shortLabel: 'Anomali Part' },
   { id: 'AS_CHAT_ACTION', division: 'AFTER_SALES', label: 'Chat, Minta Staf & Eskalasi', shortLabel: 'Chat & Staf' },
   { id: 'AS_WORKSHOP_READY', division: 'AFTER_SALES', label: 'Selesai / Butuh Harga Mengendap', shortLabel: 'Siap / Harga' },
   { id: 'AS_STALE_HANDOVER', division: 'AFTER_SALES', label: 'ACC / Ambil / Kirim Macet Lama', shortLabel: 'ACC / Ambil Lama' },
+  { id: 'AS_PART_UPDATE', division: 'AFTER_SALES', label: 'Part Telat · Kabari Customer', shortLabel: 'Part Telat' },
 ];
 
 export interface AreaManagerIssue {
@@ -270,7 +273,8 @@ function makeIssue(params: {
   const isPriority = Boolean(params.ticket.isPriority || params.ticket.isWarranty);
   const unreadChat = isTicketWaitingHumanReply(params.ticket);
   const score =
-    (params.severity === 'critical' ? 300 : 140) +
+    // Tingkat keparahan menentukan urutan dulu; lama hari hanya mengurutkan di dalam tingkat yang sama.
+    (params.severity === 'critical' ? 100_000 : 10_000) +
     params.stageBusinessDays * 8 +
     params.idleDays * 3 +
     (isPriority ? 30 : 0) +
@@ -342,15 +346,15 @@ function evaluateTechConcerns(
       picEmail: techEmail,
       storeLabel,
       headline: reason,
-      contextNote: `Dieskalasi AI Manager dari chat · Status ${status} (${days} hr kerja sejak ${startStr})`,
+      contextNote: `Dieskalasi AI Manager dari chat · Status ${status} (${days} hari kerja sejak ${startStr})`,
       nextStep: status === 'In Queue' ? 'Segera ambil tiket atau beri estimasi realistis ke After Sales.' : 'Update progres diagnosa/perbaikan hari ini.',
-      suggestedPushNote: `[Manager] Eskalasi customer (${days} hr kerja): mohon update progres segera.`,
+      suggestedPushNote: `[Manager] Eskalasi customer (${days} hari kerja): mohon update progres segera.`,
       snoozedUntilMs,
       nowMs,
     });
   }
 
-  // 2. Anomali Part (biaya ACC & part TIDAK pending gudang tapi masih diem, atau inden > 10 hr)
+  // 2. Anomali Part (biaya ACC & part TIDAK pending gudang tapi masih diem, atau inden > 10 hari)
   if (
     status === 'Waiting Sparepart' ||
     (['On Check', 'Approved - Ready to Repair', 'In Repair'].includes(status) && hasPendingPart)
@@ -372,15 +376,15 @@ function evaluateTechConcerns(
       picEmail: techEmail,
       storeLabel,
       headline: readyButDiem
-        ? `Biaya ACC & part aman tapi masih di Waiting Sparepart (${idleDays} hr)`
-        : `Tertahan sparepart ${days} hr kerja (${String(t.manualPendingPartNote || 'menunggu gudang')})`,
+        ? `Biaya ACC & part aman tapi masih di Waiting Sparepart (${idleDays} hari)`
+        : `Tertahan sparepart ${days} hari kerja (${String(t.manualPendingPartNote || 'menunggu gudang')})`,
       contextNote: readyButDiem
         ? 'Harusnya bisa langsung lanjut dikerjakan teknisi.'
         : `Sejak ${startStr} · perlu kepastian ETA PO/stok dari gudang.`,
       nextStep: readyButDiem ? 'Pindahkan ke In Repair & kerjakan.' : 'Konfirmasi ETA stok sparepart dengan Gudang.',
       suggestedPushNote: readyButDiem
         ? `[Manager] Biaya ACC & part aman — mohon lanjutkan perbaikan.`
-        : `[Manager] Part tertahan ${days} hr kerja — mohon info ETA ke After Sales.`,
+        : `[Manager] Part tertahan ${days} hari kerja — mohon info ETA ke After Sales.`,
       snoozedUntilMs,
       nowMs,
     });
@@ -400,8 +404,8 @@ function evaluateTechConcerns(
       .join(', ');
 
     const contextReason = priorityTriggered
-      ? `Prioritas/Garansi masuk ${days} hr kerja lalu — berisiko kesalip antrean reguler (${queueCount} unit antre di ${brand}).`
-      : `Antrean ${brand} total ${queueCount} unit (${brandInfo?.inQueueOverdue || 0} unit >${spec.inQueueMaxDays} hr). Beban aktif meja teknisi: ${activeTechList || 'penuh'}.`;
+      ? `Prioritas/Garansi masuk ${days} hari kerja lalu — berisiko kesalip antrean reguler (${queueCount} unit antre di ${brand}).`
+      : `Antrean ${brand} total ${queueCount} unit (${brandInfo?.inQueueOverdue || 0} unit >${spec.inQueueMaxDays} hari). Beban aktif meja teknisi: ${activeTechList || 'penuh'}.`;
 
     return makeIssue({
       ticket: t,
@@ -416,11 +420,11 @@ function evaluateTechConcerns(
       picEmail: undefined,
       storeLabel,
       headline: priorityTriggered
-        ? `Prioritas / Garansi belum diambil (${days} hr kerja)`
-        : `Antrean ${days} hr kerja belum diambil (batas ${spec.inQueueMaxDays} hr)`,
+        ? `Prioritas / Garansi belum diambil (${days} hari kerja)`
+        : `Antrean ${days} hari kerja belum diambil (batas ${spec.inQueueMaxDays} hari)`,
       contextNote: contextReason,
       nextStep: priorityTriggered ? 'Tarik duluan oleh teknisi yang slotnya paling longgar.' : 'Bagi tugas ke teknisi yang unit aktifnya lebih sedikit atau Tunda jika memang antrean wajar.',
-      suggestedPushNote: `[Manager] Tiket #${t.id} (${days} hr di antrean) perlu segera diambil.`,
+      suggestedPushNote: `[Manager] Tiket #${t.id} (${days} hari di antrean) perlu segera diambil.`,
       snoozedUntilMs,
       nowMs,
     });
@@ -440,10 +444,10 @@ function evaluateTechConcerns(
       picName: techName,
       picEmail: techEmail,
       storeLabel,
-      headline: `On Check ${days} hr kerja oleh ${techName} (batas ${spec.onCheckMaxDays} hr)`,
-      contextNote: `Masuk pengecekan sejak ${startStr} (${idleDays} hr tanpa update).`,
+      headline: `On Check ${days} hari kerja oleh ${techName} (batas ${spec.onCheckMaxDays} hari)`,
+      contextNote: `Masuk pengecekan sejak ${startStr} (${idleDays} hari tanpa update).`,
       nextStep: 'Selesaikan diagnosa lalu laporkan hasil atau kendala.',
-      suggestedPushNote: `[Manager] On Check ${days} hr kerja — apa kendala diagnosanya?`,
+      suggestedPushNote: `[Manager] On Check ${days} hari kerja — apa kendala diagnosanya?`,
       snoozedUntilMs,
       nowMs,
     });
@@ -462,10 +466,10 @@ function evaluateTechConcerns(
       picName: techName,
       picEmail: techEmail,
       storeLabel,
-      headline: `${status} ${days} hr kerja setelah ACC (batas ${spec.repairMaxDays} hr)`,
+      headline: `${status} ${days} hari kerja setelah ACC (batas ${spec.repairMaxDays} hari)`,
       contextNote: `Customer sudah setuju biaya sejak ${startStr}; dipegang ${techName}.`,
       nextStep: 'Selesaikan perbaikan & set Completed atau infokan jika ada kendala.',
-      suggestedPushNote: `[Manager] Perbaikan pasca-ACC sudah ${days} hr kerja — mohon update progres.`,
+      suggestedPushNote: `[Manager] Perbaikan pasca-ACC sudah ${days} hari kerja — mohon update progres.`,
       snoozedUntilMs,
       nowMs,
     });
@@ -484,10 +488,10 @@ function evaluateTechConcerns(
       picName: techName,
       picEmail: techEmail,
       storeLabel,
-      headline: `Cancel Perbaikan ${days} hr kerja belum dirakit ulang`,
+      headline: `Cancel Perbaikan ${days} hari kerja belum dirakit ulang`,
       contextNote: `Masuk sejak ${startStr} — customer menunggu unit dikembalikan.`,
       nextStep: 'Selesaikan rakit ulang unit lalu serahkan ke After Sales.',
-      suggestedPushNote: `[Manager] Cancel Perbaikan ${days} hr — mohon selesaikan rakit ulang.`,
+      suggestedPushNote: `[Manager] Cancel Perbaikan ${days} hari — mohon selesaikan rakit ulang.`,
       snoozedUntilMs,
       nowMs,
     });
@@ -504,7 +508,8 @@ function evaluateAfterSalesConcerns(
   ageDays: number,
   storeLabel: string,
   snoozedUntilMs: number,
-  nowMs: number
+  nowMs: number,
+  atServiceCenter: boolean
 ): AreaManagerIssue[] {
   const issues: AreaManagerIssue[] = [];
   const status = String(t.status || '');
@@ -528,15 +533,24 @@ function evaluateAfterSalesConcerns(
     const aiReason = String(t.aiManagerReason || '').trim();
     const waitInfo = replyBadge.requestedAtLabel
       ? `Sejak ${replyBadge.requestedAtLabel} (${replyBadge.elapsedShort} lalu)`
-      : `Aktivitas terakhir ${idleDays} hr lalu`;
+      : `Aktivitas terakhir ${idleDays} hari lalu`;
 
-    const headline = aiReason
+    // Cukup inti pertanyaan pelanggan; awalan otomatis dibuang supaya tidak berulang.
+    const question = String(t.humanRequestReason || aiReason || lastMsgClean || 'Butuh balasan')
+      .replace(/^(Customer (me)?minta (dijawab|jawab)[^:]*:|Up · Tanya lagi( \(Mode Staf\))?:|Chat perlu tindak lanjut:|Minta Dijawab Staf:)\s*/i, '')
+      .replace(/^"+|"+$/g, '')
+      .slice(0, 95);
+    const waitStartMs = toMs(t.staffWaitSince);
+    const workWait = t.humanRequested && waitStartMs ? workMinutesBetween(waitStartMs, nowMs) : null;
+    const aiCovering = Boolean(t.humanRequested) && toMs(t.humanTimeoutHandledAt) >= toMs(t.humanRequestedAt) && toMs(t.humanTimeoutHandledAt) > 0;
+
+    const headline = t.humanRequested
+      ? `Menunggu balasan staf: "${question}"`
+      : aiReason
       ? aiReason
-      : t.humanRequested
-      ? `Customer minta dijawab staf: "${String(t.humanRequestReason || lastMsgClean || 'Butuh balasan').slice(0, 95)}"`
       : hasEscalatedChat
       ? `Chat butuh tindakan/koordinasi staf: "${lastMsgClean.slice(0, 95) || '-'}"`
-      : `Chat belum dibalas (${replyBadge.elapsedShort || `${idleDays} hr`})`;
+      : `Chat belum dibalas (${replyBadge.elapsedShort || `${idleDays} hari`})`;
 
     issues.push(
       makeIssue({
@@ -548,10 +562,16 @@ function evaluateAfterSalesConcerns(
         maxExpectedBusinessDays: null,
         idleDays,
         ageDays,
-        picName: t.humanRequested ? 'After Sales · Minta Staf' : 'After Sales',
+        picName: 'After Sales',
         storeLabel,
         headline,
-        contextNote: `${waitInfo} · Status tiket: ${status}`,
+        contextNote: [
+          workWait === null
+            ? waitInfo
+            : `Menunggu ${formatMinutes(workWait)} (dihitung jam kerja)${workWait > SLA_RESPONSE_MINUTES ? ` (lewat SLA ${SLA_RESPONSE_MINUTES} mnt)` : ''}`,
+          aiCovering ? 'AI sedang menjawab sementara' : '',
+          `Status tiket: ${status}`,
+        ].filter(Boolean).join(' · '),
         nextStep: 'Buka Chat / Tiket, eksekusi permintaan di status jika perlu, lalu balas customer.',
         suggestedPushNote: `[Manager] ${headline}`.slice(0, 140),
         snoozedUntilMs,
@@ -560,7 +580,7 @@ function evaluateAfterSalesConcerns(
     );
   }
 
-  // 2. Hasil Teknisi Mengendap (Waiting Pricing / Completed / Void / Ready to Ship belum lanjut >= 1 hr kerja)
+  // 2. Hasil Teknisi Mengendap (Waiting Pricing / Completed / Void / Ready to Ship belum lanjut >= 1 hari kerja)
   if (status === 'Waiting Pricing' || (status === 'Completed' && t.costStatus === 'Needs Pricing')) {
     if (days >= 1 || idleDays >= 1) {
       issues.push(
@@ -575,10 +595,10 @@ function evaluateAfterSalesConcerns(
           ageDays,
           picName: 'After Sales',
           storeLabel,
-          headline: `Diagnosa selesai (${techName}) · ${days} hr kerja belum input harga`,
+          headline: `Diagnosa selesai (${techName}) · ${days} hari kerja belum input harga`,
           contextNote: `Selesai diagnosa sejak ${startStr} — customer menunggu penawaran biaya.`,
           nextStep: 'Input rincian biaya lalu kirim penawaran ke customer.',
-          suggestedPushNote: `[Manager] Diagnosa ${techName} selesai ${days} hr kerja lalu — mohon ajukan harga.`,
+          suggestedPushNote: `[Manager] Diagnosa ${techName} selesai ${days} hari kerja lalu — mohon ajukan harga.`,
           snoozedUntilMs,
           nowMs,
         })
@@ -590,7 +610,7 @@ function evaluateAfterSalesConcerns(
     t.costStatus !== 'Awaiting Approval' &&
     (days >= 1 || idleDays >= 1)
   ) {
-    const isBranch = t.unitOrigin === 'CABANG' || (Boolean(t.location) && t.location !== 'PUSAT' && t.location !== 'SC_PIK');
+    const isBranch = t.unitOrigin === 'CABANG' || !atServiceCenter;
     const voidLabel = isNoRepairOutcome(t) ? 'Void/Tanpa Repair' : 'Selesai Perbaikan';
     issues.push(
       makeIssue({
@@ -602,16 +622,16 @@ function evaluateAfterSalesConcerns(
         maxExpectedBusinessDays: 1,
         idleDays,
         ageDays,
-        picName: isBranch ? `After Sales · ${storeLabel}` : 'After Sales',
+        picName: 'After Sales',
         storeLabel,
         headline: isBranch
-          ? `${voidLabel} mengendap ${idleDays} hr — belum dikirim ke ${storeLabel}`
-          : `${voidLabel} di ${status} (${idleDays} hr) — belum Set Ready/Kirim`,
+          ? `${voidLabel} mengendap ${idleDays} hari — belum dikirim ke ${storeLabel}`
+          : `${voidLabel} di ${status} (${idleDays} hari) — belum Set Ready/Kirim`,
         contextNote: `Teknisi selesai sejak ${startStr} · bola di After Sales.`,
         nextStep: isBranch ? `Jadwalkan & kirim unit ke ${storeLabel}.` : 'Pindahkan ke Siap Ambil / jadwalkan kurir.',
         suggestedPushNote: isBranch
-          ? `[Manager] Unit selesai ${idleDays} hr — mohon proses kirim ke ${storeLabel}.`
-          : `[Manager] Unit selesai ${idleDays} hr di ${status} — mohon Set Ready.`,
+          ? `[Manager] Unit selesai ${idleDays} hari — mohon proses kirim ke ${storeLabel}.`
+          : `[Manager] Unit selesai ${idleDays} hari di ${status} — mohon Set Ready.`,
         snoozedUntilMs,
         nowMs,
       })
@@ -632,10 +652,10 @@ function evaluateAfterSalesConcerns(
         ageDays,
         picName: 'After Sales',
         storeLabel,
-        headline: `Tunggu ACC customer ${idleDays} hr tanpa jawaban`,
+        headline: `Tunggu ACC customer ${idleDays} hari tanpa jawaban`,
         contextNote: `Penawaran dikirim sejak ${startStr} — perlu follow-up keputusan Setuju/Tolak.`,
         nextStep: 'Follow up customer via WA agar tiket bisa lanjut atau diputus.',
-        suggestedPushNote: `[Manager] Tunggu ACC ${idleDays} hr — mohon follow up ulang via WA.`,
+        suggestedPushNote: `[Manager] Tunggu ACC ${idleDays} hari — mohon follow up ulang via WA.`,
         snoozedUntilMs,
         nowMs,
       })
@@ -651,15 +671,15 @@ function evaluateAfterSalesConcerns(
         maxExpectedBusinessDays: 3,
         idleDays,
         ageDays,
-        picName: storeLabel,
+        picName: status === 'In Transit to Center' ? 'After Sales' : `Toko ${storeLabel}`,
         storeLabel,
         headline:
           status === 'In Transit to Center'
-            ? `Kiriman dari ${storeLabel} ke Pusat ${days} hr kerja belum diterima`
-            : `Kiriman ke ${storeLabel} ${days} hr kerja belum dikonfirmasi sampai`,
+            ? `Kiriman dari ${storeLabel} ke Pusat ${days} hari kerja belum diterima`
+            : `Kiriman ke ${storeLabel} ${days} hari kerja belum dikonfirmasi sampai`,
         contextNote: `Dikirim sejak ${startStr} — cek fisik paket & klik Terima.`,
         nextStep: 'Konfirmasi penerimaan fisik atau lacak ekspedisi internal.',
-        suggestedPushNote: `[Manager] Transit ${storeLabel} sudah ${days} hr kerja — mohon cek paket.`,
+        suggestedPushNote: `[Manager] Transit ${storeLabel} sudah ${days} hari kerja — mohon cek paket.`,
         snoozedUntilMs,
         nowMs,
       })
@@ -675,18 +695,46 @@ function evaluateAfterSalesConcerns(
         maxExpectedBusinessDays: null,
         idleDays,
         ageDays,
-        picName: status === 'Arrived at Store' ? `Cabang ${storeLabel}` : 'After Sales',
+        picName: status === 'Arrived at Store' ? `Toko ${storeLabel}` : 'After Sales',
         storeLabel,
         headline:
           status === 'Awaiting Device'
-            ? `Awaiting Device ${idleDays} hr — unit belum pernah datang`
-            : `Siap ambil mengendap ${idleDays} hr di ${storeLabel}`,
+            ? `Awaiting Device ${idleDays} hari — unit belum pernah datang`
+            : `Siap ambil mengendap ${idleDays} hari di ${storeLabel}`,
         contextNote:
           status === 'Awaiting Device'
             ? 'Konfirmasi jadi kirim/drop atau tutup jika batal.'
             : 'Kirim reminder pengambilan ke customer (ingat batas 90 hari).',
         nextStep: status === 'Awaiting Device' ? 'Tutup jika batal / follow up customer.' : 'Ingatkan customer ambil unit.',
-        suggestedPushNote: `[Manager] ${status} mengendap ${idleDays} hr — mohon reminder customer.`,
+        suggestedPushNote: `[Manager] ${status} mengendap ${idleDays} hari — mohon reminder customer.`,
+        snoozedUntilMs,
+        nowMs,
+      })
+    );
+  }
+
+  // 4. Part telat: dikerjakan teknisi/gudang, tapi After Sales yang harus mengabari pelanggan.
+  const waitingPart =
+    status === 'Waiting Sparepart' ||
+    (['On Check', 'Approved - Ready to Repair', 'In Repair'].includes(status) &&
+      (isPartApprovalPending(t) || Boolean(t.manualPendingPart)));
+  if (waitingPart && days > 10) {
+    issues.push(
+      makeIssue({
+        ticket: t,
+        division: 'AFTER_SALES',
+        category: 'AS_PART_UPDATE',
+        severity: days > 20 ? 'critical' : 'attention',
+        stageBusinessDays: days,
+        maxExpectedBusinessDays: 10,
+        idleDays,
+        ageDays,
+        picName: 'After Sales',
+        storeLabel,
+        headline: `Part tertahan ${days} hari kerja — pastikan customer dikabari`,
+        contextNote: `Menunggu sejak ${startStr} · penyediaan part dipantau di tab Teknisi.`,
+        nextStep: 'Minta ETA ke gudang, lalu kabari customer.',
+        suggestedPushNote: `[Manager] Part tertahan ${days} hari kerja — mohon kabari customer + ETA.`,
         snoozedUntilMs,
         nowMs,
       })
@@ -775,7 +823,7 @@ function jakartaShortDay(ms: number): string {
 export function auditConcernsForAreaManager(params: {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   tickets: Array<Record<string, any> & { id: string }>;
-  stores?: Array<{ id: string; name?: string }>;
+  stores?: Array<{ id: string; name?: string; isServiceCenter?: boolean }>;
   loadMode?: WorkshopLoadMode;
   nowMs?: number;
   canViewAllTech?: boolean;
@@ -786,6 +834,7 @@ export function auditConcernsForAreaManager(params: {
   const spec = WORKSHOP_LOAD_MODES[loadMode] || WORKSHOP_LOAD_MODES.busy;
 
   const storesMap = new Map<string, string>();
+  const serviceCenterIds = new Set(stores.filter(s => s.isServiceCenter).map(s => s.id));
   for (const s of stores) {
     if (s.id) storesMap.set(s.id, s.name || s.id);
   }
@@ -944,7 +993,9 @@ export function auditConcernsForAreaManager(params: {
       healthyTechSkipped += 1;
     }
 
-    const asList = evaluateAfterSalesConcerns(t, sla, idleDays, ageDays, storeLabel, snoozedUntilMs, nowMs);
+    const loc = String(t.location || '').trim();
+    const atServiceCenter = !loc || loc === 'PUSAT' || loc === 'SC_PIK' || serviceCenterIds.has(loc);
+    const asList = evaluateAfterSalesConcerns(t, sla, idleDays, ageDays, storeLabel, snoozedUntilMs, nowMs, atServiceCenter);
     if (asList.length > 0) {
       for (const item of asList) {
         if (item.isSnoozed) snoozedAfterSalesIssues.push(item);

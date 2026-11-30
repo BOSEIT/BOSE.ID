@@ -13,6 +13,8 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recha
 import { normalizePhone } from '@/lib/phone';
 import { getWAReminderMessage } from '@/lib/waMessage';
 import { canOpenChatRoom } from '@/lib/serviceRoles';
+import { RESPONSE_SCORE_RULE, collectResponses, formatMinutes, summarizeResponses } from '@/lib/staffResponseKpi';
+import { getAllTickets } from '@/lib/firestoreSaver';
 import TicketDrawer from './TicketDrawer';
 
 const formatDuration = (hours: number) => (hours >= 48 ? `${(hours / 24).toFixed(1)} hari` : `${hours.toFixed(1)} jam`);
@@ -80,6 +82,15 @@ export default function CSDashboard({
   const [selectedMonth, setSelectedMonth] = useState(initialMonth);
   const [queueTickets, setQueueTickets] = useState<any[]>([]);
   const [detailTicket, setDetailTicket] = useState<any | null>(null);
+  // Balasan bisa ada di tiket yang sudah ditutup orang lain, jadi dihitung dari semua tiket (cache bersama).
+  const [kpiTickets, setKpiTickets] = useState<any[]>([]);
+  useEffect(() => {
+    let active = true;
+    getAllTickets()
+      .then((all) => { if (active) setKpiTickets(all.docs.map((d) => ({ id: d.id, ...(d.data as any) }))); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   const [brandSelection, setBrandSelection] = useState<{ parent: string; value: string }>(() => ({
     parent: activeBrandFilter || 'All',
@@ -144,6 +155,16 @@ export default function CSDashboard({
   const avgHandlingHours = ticketsWithHandlingTime.length > 0
     ? ticketsWithHandlingTime.reduce((sum, t) => sum + getFrontDeskHandlingHours(t), 0) / ticketsWithHandlingTime.length
     : null;
+
+  // Gabungkan cache arsip dengan antrean aktif (realtime) supaya balasan terbaru langsung terhitung.
+  const myResponses = useMemo(() => {
+    const byId = new Map<string, any>(kpiTickets.map((t) => [t.id, t]));
+    queueTickets.forEach((t) => byId.set(t.id, t));
+    const scoped = [...byId.values()].filter(
+      (t) => !t.mergedIntoTicketId && (activeBrandFilterLocal === 'All' || t.brand === activeBrandFilterLocal)
+    );
+    return summarizeResponses(collectResponses(scoped, { email: viewAgent?.email, month: selectedMonth }));
+  }, [kpiTickets, queueTickets, activeBrandFilterLocal, viewAgent?.email, selectedMonth]);
 
   // Antrean aktif front desk bersama (lintas bulan)
   const viewStoreId = viewAgent?.storeId;
@@ -254,6 +275,28 @@ export default function CSDashboard({
               <p className={`text-2xl font-bold tracking-tight tabular-nums leading-tight ${highlight || 'text-black'}`}>{value}</p>
             </div>
           ))}
+        </div>
+
+        {/* KPI RESPONS CHAT */}
+        <div className="bg-white rounded-xl border border-black/10 p-5 space-y-3">
+          <div>
+            <p className="text-sm font-semibold text-black">KPI Balas &quot;Minta Dijawab Staf&quot;</p>
+            <p className="text-xs text-black/50 mt-0.5">{RESPONSE_SCORE_RULE}</p>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+            {[
+              ['Poin', myResponses.points],
+              ['Skor (0–100)', myResponses.score ?? '—'],
+              ['Dijawab', myResponses.count],
+              ['Rata-rata Respons', formatMinutes(myResponses.avgMinutes)],
+              ['Tepat ≤10 mnt', myResponses.onTimePct != null ? `${myResponses.onTimePct}%` : '—'],
+            ].map(([label, value]) => (
+              <div key={String(label)}>
+                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-black/45">{label}</p>
+                <p className="text-2xl font-bold text-black tabular-nums">{value}</p>
+              </div>
+            ))}
+          </div>
         </div>
 
         {/* MIDDLE ROW */}

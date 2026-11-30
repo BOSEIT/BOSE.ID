@@ -14,6 +14,7 @@ export interface TicketReplyLike {
   botNeedsReview?: boolean;
   unreadAdmin?: boolean;
   humanRequestedAt?: unknown;
+  staffWaitSince?: unknown;
   lastCustomerMessageAt?: unknown;
   updatedAt?: unknown;
   createdAt?: unknown;
@@ -39,12 +40,12 @@ function formatWaitElapsed(sinceMs: number, nowMs = Date.now()): string {
   if (!sinceMs || sinceMs <= 0) return '';
   const diffMins = Math.max(0, Math.floor((nowMs - sinceMs) / 60000));
   if (diffMins < 1) return 'baru saja';
-  if (diffMins < 60) return `${diffMins}m`;
+  if (diffMins < 60) return `${diffMins} mnt`;
   const diffHrs = Math.floor(diffMins / 60);
-  if (diffHrs < 24) return `${diffHrs}j`;
+  if (diffHrs < 24) return `${diffHrs} jam`;
   const days = Math.floor(diffHrs / 24);
   const remHrs = diffHrs % 24;
-  return remHrs > 0 ? `${days}h ${remHrs}j` : `${days}h`;
+  return remHrs > 0 ? `${days} hari ${remHrs} jam` : `${days} hari`;
 }
 
 function formatWibDateTime(ms: number): string {
@@ -127,6 +128,7 @@ export function getHumanReplyBadge(ticket: TicketReplyLike | null | undefined): 
   }
 
   const sinceMs =
+    (ticket.humanRequested ? tsToMillis(ticket.staffWaitSince) : 0) ||
     tsToMillis(ticket.humanRequestedAt) ||
     tsToMillis(ticket.lastCustomerMessageAt) ||
     tsToMillis(ticket.updatedAt) ||

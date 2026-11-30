@@ -100,6 +100,7 @@ export function csExportRow(t: any, index: number, staffName?: string): Record<s
     "Perangkat": t.productName || '-',
     "Toko/Cabang": t.location || 'Pusat',
     "Status Akhir": t.status,
+    "Respons Staf Pertama (mnt kerja)": Array.isArray(t.staffResponses) && t.staffResponses[0] ? t.staffResponses[0].workMinutes : '-',
     "Waktu Penanganan (jam)": t.createdAt && t.closedAt ? getFrontDeskHandlingHours(t).toFixed(1) : '-',
     "Klaim Garansi": t.isWarranty ? 'Ya' : 'Tidak',
     "Prioritas": t.isPriority ? 'Ya' : 'Tidak',

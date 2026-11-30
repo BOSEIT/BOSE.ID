@@ -155,6 +155,7 @@ export async function resolveAreaManagerEscalation(ticketId: string, actorName: 
     humanRequested: false,
     humanRequestedAt: null,
     humanRequestReason: null,
+    staffWaitSince: null,
     needsHumanReply: false,
     waitingReply: false,
     handoffUnreadForAdmin: false,
@@ -351,6 +352,7 @@ PRIVASI: Jangan tulis nomor HP/email/PIN di alasan.
       if (flipStaffMode) {
         patch.humanRequested = true;
         if (!c.ticket.humanRequestedAt) patch.humanRequestedAt = now;
+        if (!c.ticket.humanRequested) patch.staffWaitSince = now;
         patch.humanRequestReason = reason;
       }
 

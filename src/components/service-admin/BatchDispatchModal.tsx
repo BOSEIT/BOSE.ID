@@ -97,7 +97,7 @@ export default function BatchDispatchModal({
   const [tab, setTab] = useState<'dispatch' | 'audit'>(initialTab);
   const [searchQuery, setSearchQuery] = useState('');
   const [barcodeInput, setBarcodeInput] = useState('');
-  const [targetAction, setTargetAction] = useState<'AUTO_READY' | 'Ready to Pickup' | 'Shipped to Store' | 'Closed'>('AUTO_READY');
+  const [targetAction, setTargetAction] = useState<'AUTO_READY' | 'Ready to Pickup' | 'Shipped to Store'>('AUTO_READY');
   const [checkedIds, setCheckedIds] = useState<Record<string, boolean>>({});
   const [submitting, setSubmitting] = useState(false);
   const [quickFinishingId, setQuickFinishingId] = useState<string | null>(null);
@@ -284,9 +284,6 @@ export default function BatchDispatchModal({
         }
         if (nextStatus === 'Shipped to Store') {
           patch.shippedToStoreAt = serverTimestamp();
-        }
-        if (nextStatus === 'Closed') {
-          patch.closedAt = serverTimestamp();
         }
         await updateDoc(doc(db, 'tickets', t.id), patch);
         await addDoc(collection(db, `tickets/${t.id}/logs`), {
@@ -506,13 +503,12 @@ export default function BatchDispatchModal({
                 <span className="text-xs font-bold text-gray-500 shrink-0">Status tujuan:</span>
                 <select
                   value={targetAction}
-                  onChange={(e) => setTargetAction(e.target.value as 'AUTO_READY' | 'Ready to Pickup' | 'Shipped to Store' | 'Closed')}
+                  onChange={(e) => setTargetAction(e.target.value as 'AUTO_READY' | 'Ready to Pickup' | 'Shipped to Store')}
                   className="h-9 px-3 rounded-xl border border-gray-200 text-xs font-bold text-black bg-gray-50 outline-none focus:border-black"
                 >
                   <option value="AUTO_READY">Otomatis (Siap Ambil / Kirim Cabang)</option>
                   <option value="Ready to Pickup">Siap Diambil (Pusat)</option>
                   <option value="Shipped to Store">Dikirim ke Toko Cabang</option>
-                  <option value="Closed">Serahkan &amp; Tutup (Closed)</option>
                 </select>
               </div>
               <button

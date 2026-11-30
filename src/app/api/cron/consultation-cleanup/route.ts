@@ -62,6 +62,7 @@ async function runConsultationCleanup() {
           waitingReply: false,
           needsHumanReply: false,
           humanRequested: false,
+          staffWaitSince: null,
           lastMessage: 'Sesi konsultasi diarsipkan otomatis (idle 5×24 jam).',
         });
         await docSnap.ref.collection('messages').add({

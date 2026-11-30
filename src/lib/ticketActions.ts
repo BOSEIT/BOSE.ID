@@ -340,7 +340,7 @@ function buildActions(t: any, ctx: TicketActionContext): TicketFlowActions {
         id: 'arrived-at-store', label: 'Sampai Toko', icon: 'check',
         effect: {
           kind: 'status', action: 'Arrived at Store', title: 'Tiba di Toko', message: 'Konfirmasi perangkat sudah tiba secara fisik di toko?',
-          autoMessage: `${isZeroCostTicket(t) ? '📦 Perangkat Anda sudah tiba di toko. Silakan datang untuk mengambil unit Anda (tidak ada biaya).' : '📦 Perangkat Anda sudah tiba di toko. Silakan datang untuk mengambil & menyelesaikan pembayaran di kasir.'} Ketentuan: ${unclaimedPolicyShort()}`,
+          autoMessage: arrivedAtStoreMessage(t),
         },
       },
       secondary: [{ ...handover(t), label: 'Langsung Ambil & Bayar', sublabel: 'Proses pembayaran kasir di toko' }],
@@ -373,6 +373,10 @@ function buildActions(t: any, ctx: TicketActionContext): TicketFlowActions {
   if (canCancel && t?.status !== 'Cancel Perbaikan') secondary.push(cancelService());
   return { primary: null, secondary };
 }
+
+/** Pesan chat pelanggan saat unit tiba di toko — dipakai Ticket Manager & Meja Toko. */
+export const arrivedAtStoreMessage = (t: Parameters<typeof isZeroCostTicket>[0]) =>
+  `${isZeroCostTicket(t) ? '📦 Perangkat Anda sudah tiba di toko. Silakan datang untuk mengambil unit Anda (tidak ada biaya).' : '📦 Perangkat Anda sudah tiba di toko. Silakan datang untuk mengambil & menyelesaikan pembayaran di kasir.'} Ketentuan: ${unclaimedPolicyShort()}`;
 
 export function getTicketFlowActions(t: any, ctx: TicketActionContext = {}): TicketFlowActions {
   const built = buildActions(t, ctx);

@@ -32,12 +32,14 @@ import {
   DEFAULT_ISSUE_PRESETS_BOSE,
   DEFAULT_ISSUE_PRESETS_BREVILLE,
 } from '@/lib/servicePresets';
-import { resolveReadyTargetForTicket } from '@/lib/techOutcome';
 import { triggerTicketWa } from '@/lib/ticketWaClient';
 import { isDokuClientEnabled } from '@/lib/dokuConfig';
 import ServiceProductAutocomplete from '@/components/ServiceProductAutocomplete';
 import SmartPresetInput from './SmartPresetInput';
 import BatchArrivalModal from './BatchArrivalModal';
+import StoreDeliveries from './StoreDeliveries';
+import { arrivedAtStoreMessage } from '@/lib/ticketActions';
+import { getServiceAccess } from '@/lib/adminNav';
 import ServiceAutoPrint, { type AutoPrintStatus } from './ServiceAutoPrint';
 
 const sanityClient = createClient({
@@ -64,6 +66,7 @@ const BLOCKED_EXIT_STATUSES = new Set([
 
 export interface ReceptionTicket {
   id: string;
+  shippedToStoreAt?: unknown;
   status: string;
   brand?: string;
   productName?: string;
@@ -113,6 +116,13 @@ export interface ReceptionTicket {
   updatedAt?: unknown;
   [key: string]: unknown;
 }
+
+const deskActionLabel = (status: string) =>
+  ['Ready to Pickup', 'Arrived at Store'].includes(status)
+    ? 'Serahkan ke Customer'
+    : status === 'Shipped to Store'
+    ? 'Cek Kiriman'
+    : 'Serahkan / Cek';
 
 const computeExitBilling = (t: ReceptionTicket | null) => {
   if (!t) {
@@ -210,6 +220,10 @@ export default function ReceptionDesk({
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [qrBrand, setQrBrand] = useState<'Bose' | 'Breville'>('Bose');
   const [batchArrivalOpen, setBatchArrivalOpen] = useState(false);
+  const canBranchTransit = getServiceAccess(agent).canAccessBranchTransit;
+  const [deliveryTab, setDeliveryTab] = useState<'incoming' | 'ready'>('incoming');
+  const deliveriesRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   // Form Terima Barang 3 Langkah
   const [brand, setBrand] = useState<'Bose' | 'Breville'>('Bose');
@@ -264,8 +278,7 @@ export default function ReceptionDesk({
   } | null>(null);
   const [sendingFollowUpId, setSendingFollowUpId] = useState<string | null>(null);
   const [physicalChecked, setPhysicalChecked] = useState(false);
-  const [exitMethod, setExitMethod] = useState<'CUSTOMER' | 'SHIP_STORE' | 'SHIP_CUSTOMER' | 'ARRIVED_STORE'>('CUSTOMER');
-  const [destinationStoreId, setDestinationStoreId] = useState('');
+  const [exitMethod, setExitMethod] = useState<'CUSTOMER' | 'SHIP_CUSTOMER' | 'ARRIVED_STORE'>('CUSTOMER');
   const [handoverPaymentNote, setHandoverPaymentNote] = useState<'NONE' | 'CASH' | 'TRANSFER'>('NONE');
   const [paymentProofUrl, setPaymentProofUrl] = useState('');
   const [uploadingPaymentProof, setUploadingPaymentProof] = useState(false);
@@ -357,6 +370,8 @@ export default function ReceptionDesk({
     () => stores.find((s) => s.id === (originStoreId || agent?.storeId)),
     [stores, originStoreId, agent?.storeId]
   );
+  // Meja di Service Center (PIK) hanya menyerahkan langsung ke customer; terima kiriman = tugas meja toko.
+  const atServiceCenter = !currentStoreObj || Boolean(currentStoreObj.isServiceCenter);
 
   const handleSelectProduct = (val: string) => {
     setProductName(val);
@@ -908,7 +923,8 @@ export default function ReceptionDesk({
           kelengkapan: combinedKelengkapan,
           physicalNotes: incomingPhysicalNotes.trim().toUpperCase(),
           ...(incomingSn.trim() ? { serialNumber: incomingSn.trim().toUpperCase() } : {}),
-          location: targetStoreId,
+          // Kiriman cabang: lokasi tetap toko asal supaya Ticket Manager tahu unit harus dikirim balik ke mana.
+          ...(isSC && incomingTicket.status === 'In Transit to Center' ? {} : { location: targetStoreId }),
           batchId: ensuredBatchId,
           unreadAdmin: false,
           ...(isSC ? { arrivedAtCenterAt: serverTimestamp() } : {}),
@@ -1039,6 +1055,26 @@ export default function ReceptionDesk({
     [tickets]
   );
 
+  // Toko: kiriman dari Service Center untuk toko ini. Service Center: unit yang menunggu diambil customer.
+  const storeDeliveries = useMemo(() => {
+    const oldestFirst = tickets
+      .filter((t) => !t.mergedIntoTicketId)
+      .sort((a, b) => toMs(a.shippedToStoreAt || a.updatedAt) - toMs(b.shippedToStoreAt || b.updatedAt));
+    if (atServiceCenter) {
+      return { incoming: [], ready: oldestFirst.filter((t) => t.status === 'Ready to Pickup') };
+    }
+    const mine = oldestFirst.filter((t) => (t.destinationStoreId || t.location) === currentStoreObj?.id);
+    return {
+      incoming: mine.filter((t) => t.status === 'Shipped to Store'),
+      ready: mine.filter((t) => t.status === 'Arrived at Store'),
+    };
+  }, [tickets, atServiceCenter, currentStoreObj?.id]);
+
+  const showDeliveries = () => {
+    setDeliveryTab(storeDeliveries.incoming.length === 0 && storeDeliveries.ready.length > 0 ? 'ready' : 'incoming');
+    deliveriesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   // Selalu sinkron dengan snapshot Firestore terbaru agar status DOKU/Lunas real-time
   // langsung mengunci layar kasir tanpa risiko double-charge.
   const activeExitTicket = useMemo(
@@ -1063,28 +1099,13 @@ export default function ReceptionDesk({
       setDokuInvoiceNumber(
         pendingDoku && ticket.dokuPayment?.invoiceNumber ? String(ticket.dokuPayment.invoiceNumber) : ''
       );
-      const { fromBranch } = resolveReadyTargetForTicket(ticket, stores);
-      const branchStores = stores.filter((s) => !s.isServiceCenter);
-      const preferredStore =
-        stores.find((s) => s.id === ticket.destinationStoreId && !s.isServiceCenter)?.id ||
-        stores.find((s) => s.id === ticket.location && !s.isServiceCenter)?.id ||
-        stores.find((s) => s.id === ticket.originStoreId && !s.isServiceCenter)?.id ||
-        branchStores[0]?.id ||
-        '';
-      setDestinationStoreId(preferredStore);
-      setExitMethod(
-        ticket.status === 'Shipped to Store'
-          ? 'ARRIVED_STORE'
-          : fromBranch && ['Completed', 'Void', 'Ready to Ship'].includes(ticket.status)
-          ? 'SHIP_STORE'
-          : 'CUSTOMER'
-      );
+      setExitMethod(ticket.status === 'Shipped to Store' ? 'ARRIVED_STORE' : 'CUSTOMER');
       setHandoverPaymentNote('NONE');
       setCourierInput('');
       setResiInput('');
       setMode('dispatch');
     },
-    [stores]
+    []
   );
 
   const handleUploadPaymentProof = async (file: File) => {
@@ -1286,13 +1307,10 @@ export default function ReceptionDesk({
       const nextStatus =
         exitMethod === 'CUSTOMER'
           ? closeStatus
-          : exitMethod === 'SHIP_STORE'
-          ? 'Shipped to Store'
           : exitMethod === 'ARRIVED_STORE'
           ? 'Arrived at Store'
           : 'Shipped to Customer';
 
-      const destStoreObj = stores.find((s) => s.id === destinationStoreId);
       const patch: Record<string, unknown> = {
         status: nextStatus,
         exitVerifiedAt: serverTimestamp(),
@@ -1325,16 +1343,8 @@ export default function ReceptionDesk({
           if (paymentProofUrl) patch.paymentProofUrl = paymentProofUrl;
         }
       }
-      if (nextStatus === 'Shipped to Store') {
-        patch.shippedToStoreAt = serverTimestamp();
-        if (destinationStoreId) {
-          patch.destinationStoreId = destinationStoreId;
-          patch.destinationStoreName = destStoreObj?.name || destinationStoreId;
-          patch.location = destinationStoreId;
-        }
-      }
       if (nextStatus === 'Arrived at Store') {
-        const arrivedStoreId = originStoreId || String(targetTicket.location || '');
+        const arrivedStoreId = String(originStoreId || targetTicket.destinationStoreId || targetTicket.location || '');
         const arrivedStoreName = stores.find((s) => s.id === arrivedStoreId)?.name || arrivedStoreId;
         patch.arrivedAtStoreAt = serverTimestamp();
         patch.arrivedAtStoreBy = actorName;
@@ -1353,18 +1363,35 @@ export default function ReceptionDesk({
       const payText = recordManualPayment
         ? ` (Pelunasan ${handoverPaymentNote} Rp ${liveBilling.outstanding.toLocaleString('id-ID')} dicatat)`
         : '';
-      const destText =
-        nextStatus === 'Shipped to Store' && destinationStoreId
-          ? ` → Tujuan: ${destStoreObj?.name || destinationStoreId}`
-          : '';
       await addDoc(collection(db, `tickets/${targetTicket.id}/logs`), {
-        text: `Verifikasi Keluar Barang oleh ${actorName} → ${nextStatus}${destText}${resiInput ? ` (Resi: ${resiInput.trim()})` : ''}${payText}.`,
+        text: `Verifikasi Keluar Barang oleh ${actorName} → ${nextStatus}${resiInput ? ` (Resi: ${resiInput.trim()})` : ''}${payText}.`,
         createdAt: serverTimestamp(),
       });
 
+      const customerNote =
+        nextStatus === 'Arrived at Store'
+          ? arrivedAtStoreMessage(targetTicket)
+          : nextStatus === 'Closed'
+          ? '✅ Perangkat telah diserahkan kembali kepada pelanggan. Terima kasih!'
+          : nextStatus === 'Cancelled'
+          ? '✅ Perangkat telah diserahkan kembali kepada pelanggan. Pembatalan servis selesai.'
+          : '';
+      if (customerNote) {
+        // Status sudah tersimpan; kegagalan pesan chat tidak boleh dianggap gagal verifikasi.
+        await addDoc(collection(db, `tickets/${targetTicket.id}/messages`), {
+          text: customerNote,
+          senderId: 'system',
+          senderName: 'System Update',
+          isSystem: true,
+          createdAt: serverTimestamp(),
+        })
+          .then(() => updateDoc(doc(db, 'tickets', targetTicket.id), { unreadCustomer: true, lastMessage: customerNote }))
+          .catch(() => {});
+      }
+
       if (nextStatus === 'Arrived at Store') {
         const arrivedStoreName =
-          stores.find((s) => s.id === (originStoreId || targetTicket.location))?.name ||
+          stores.find((s) => s.id === patch.location)?.name ||
           String(targetTicket.destinationStoreName || targetTicket.location || 'Toko Cabang');
         const custEmail = String(targetTicket.userEmail || '').trim();
         if (custEmail.includes('@') && !custEmail.endsWith('.local')) {
@@ -1402,9 +1429,6 @@ export default function ReceptionDesk({
           ...targetTicket,
           status: nextStatus,
           exitVerifiedName: actorName,
-          ...(nextStatus === 'Shipped to Store' && destinationStoreId
-            ? { destinationStoreId, destinationStoreName: destStoreObj?.name || destinationStoreId }
-            : {}),
           ...(recordManualPayment
             ? {
                 paymentConfirmed: true,
@@ -1516,6 +1540,7 @@ export default function ReceptionDesk({
               >
                 <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
                 <input
+                  ref={searchInputRef}
                   type="text"
                   value={globalQuery}
                   onChange={(e) => {
@@ -1643,7 +1668,7 @@ export default function ReceptionDesk({
                                 onClick={() => openExitVerification(t)}
                                 className="h-9 px-3.5 rounded-xl bg-[#111113] text-white text-xs font-bold"
                               >
-                                Serahkan / Cek
+                                {deskActionLabel(t.status)}
                               </button>
                             )
                           )}
@@ -1665,7 +1690,7 @@ export default function ReceptionDesk({
             ) : (
               <>
                 {/* 3 KARTU AKSI DESKTOP */}
-                <div className="hidden md:grid md:grid-cols-3 gap-4">
+                <div className={`hidden md:grid gap-4 ${atServiceCenter ? 'md:grid-cols-2' : 'md:grid-cols-3'}`}>
                   <button
                     type="button"
                     onClick={() => {
@@ -1707,57 +1732,77 @@ export default function ReceptionDesk({
                     </div>
                   </button>
 
+                  {!atServiceCenter && (
                   <button
                     type="button"
-                    onClick={() => setBatchArrivalOpen(true)}
+                    onClick={showDeliveries}
                     className="group text-left bg-white hover:border-black/30 border border-black/8 rounded-3xl p-6 transition shadow-2xs flex flex-col justify-between min-h-[136px]"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="w-10 h-10 rounded-2xl bg-[#F4F4F6] text-[#111113] flex items-center justify-center">
-                        <Truck size={20} />
+                        <PackageCheck size={20} />
                       </div>
-                      {inTransitCount > 0 ? (
+                      {storeDeliveries.incoming.length > 0 ? (
                         <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 text-[11px] font-bold">
-                          {inTransitCount} transit
+                          {storeDeliveries.incoming.length} di jalan
                         </span>
                       ) : (
                         <ArrowRight size={18} className="text-gray-300 group-hover:translate-x-0.5 group-hover:text-black transition" />
                       )}
                     </div>
                     <div className="mt-4">
-                      <h2 className="text-base font-bold tracking-tight text-[#111113]">Paket Cabang (Transit)</h2>
+                      <h2 className="text-base font-bold tracking-tight text-[#111113]">Barang Datang di Toko</h2>
                       <p className="text-xs text-gray-500 mt-1">
-                        Terima kiriman antar toko
+                        Terima kiriman &amp; serahkan ke customer
                       </p>
                     </div>
                   </button>
+                  )}
                 </div>
 
-                {/* PAKET CABANG RINGKAS DI HP */}
-                <button
-                  type="button"
-                  onClick={() => setBatchArrivalOpen(true)}
-                  className="md:hidden w-full text-left bg-white hover:border-black/30 border border-black/8 rounded-2xl p-4 transition shadow-2xs flex items-center gap-3.5"
-                >
-                  <div className="w-10 h-10 rounded-xl bg-[#F4F4F6] text-[#111113] flex items-center justify-center shrink-0">
-                    <Truck size={19} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <h2 className="text-[15px] font-bold tracking-tight text-[#111113]">Paket Cabang (Transit)</h2>
-                    <p className="text-[11px] text-gray-500 mt-0.5 truncate">
-                      {inTransitCount > 0 ? `${inTransitCount} kiriman menunggu konfirmasi` : 'Terima kiriman unit antar cabang'}
-                    </p>
-                  </div>
-                  {inTransitCount > 0 ? (
-                    <span className="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[11px] font-bold shrink-0">
-                      {inTransitCount}
-                    </span>
-                  ) : (
-                    <ArrowRight size={16} className="text-gray-300 shrink-0" />
-                  )}
-                </button>
+                <div ref={deliveriesRef} className="scroll-mt-4">
+                  <StoreDeliveries
+                    pickupOnly={atServiceCenter}
+                    incoming={storeDeliveries.incoming}
+                    ready={storeDeliveries.ready}
+                    stores={stores}
+                    tab={deliveryTab}
+                    onTabChange={setDeliveryTab}
+                    onSelect={openExitVerification}
+                    onSearch={() => {
+                      searchInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                      searchInputRef.current?.focus({ preventScroll: true });
+                    }}
+                  />
+                </div>
+
+                {canBranchTransit && (
+                  <button
+                    type="button"
+                    onClick={() => setBatchArrivalOpen(true)}
+                    className="w-full text-left bg-white hover:border-black/30 border border-black/8 rounded-2xl p-4 transition shadow-2xs flex items-center gap-3.5"
+                  >
+                    <div className="w-10 h-10 rounded-xl bg-[#F4F4F6] text-[#111113] flex items-center justify-center shrink-0">
+                      <Truck size={19} />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <h2 className="text-[15px] font-bold tracking-tight text-[#111113]">Paket Cabang (Transit)</h2>
+                      <p className="text-[11px] text-gray-500 mt-0.5 truncate">
+                        {inTransitCount > 0 ? `${inTransitCount} kiriman menunggu konfirmasi` : 'Terima kiriman unit dari cabang'}
+                      </p>
+                    </div>
+                    {inTransitCount > 0 ? (
+                      <span className="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[11px] font-bold shrink-0">
+                        {inTransitCount}
+                      </span>
+                    ) : (
+                      <ArrowRight size={16} className="text-gray-300 shrink-0" />
+                    )}
+                  </button>
+                )}
 
                 {/* ANTREAN TIKET MASUK SELF CHECK-IN (SCAN QR TAMU) — URUT DARI TERLAMA DI ATAS */}
+                {selfCheckInQueue.length > 0 && (
                 <section className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                     <div>
@@ -1773,21 +1818,6 @@ export default function ReceptionDesk({
                     </span>
                   </div>
 
-                  {selfCheckInQueue.length === 0 ? (
-                    <div className="bg-white rounded-2xl border border-black/8 p-6 text-center space-y-2.5">
-                      <p className="text-xs text-gray-500">
-                        Belum ada tamu yang masuk dari scan QR Self Check-In.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setQrModalOpen(true)}
-                        className="h-9 px-3.5 rounded-xl bg-[#111113] hover:bg-black text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
-                      >
-                        <QrCode size={14} />
-                        <span>Tampilkan QR Self Check-In</span>
-                      </button>
-                    </div>
-                  ) : (
                     <div className="space-y-2.5">
                       {selfCheckInQueue.map((t, idx) => {
                         const createdMs = toMs(t.createdAt || t.selfCheckInAt);
@@ -1860,8 +1890,8 @@ export default function ReceptionDesk({
                         );
                       })}
                     </div>
-                  )}
                 </section>
+                )}
               </>
             )}
           </div>
@@ -2496,7 +2526,9 @@ export default function ReceptionDesk({
                 </div>
                 <div>
                   <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-emerald-600">
-                    Barang Keluar Disahkan · {exitResult.nextStatus}
+                    {exitResult.nextStatus === 'Arrived at Store'
+                      ? 'Barang Sudah Diterima di Toko · Tamu Dikabari'
+                      : `Barang Keluar Disahkan · ${exitResult.nextStatus}`}
                   </p>
                   <h2 className="text-2xl font-bold text-[#111113] mt-1">
                     {exitResult.ticket.productName || exitResult.ticket.id}
@@ -2506,7 +2538,17 @@ export default function ReceptionDesk({
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {exitResult.nextStatus === 'Arrived at Store' && (
+                  <button
+                    type="button"
+                    onClick={() => openExitVerification(exitResult.ticket)}
+                    className="w-full h-12 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-2"
+                  >
+                    <UserCheck size={15} /> Customer Sudah di Toko? Serahkan Sekarang
+                  </button>
+                )}
+
+                <div className={`grid grid-cols-1 sm:grid-cols-2 gap-3 ${exitResult.nextStatus === 'Arrived at Store' ? 'hidden' : ''}`}>
                   <button
                     type="button"
                     onClick={() => window.open(handoverOutUrl(exitResult.ticket), '_blank')}
@@ -2651,7 +2693,14 @@ export default function ReceptionDesk({
                   </label>
                 </div>
 
-                {!BLOCKED_EXIT_STATUSES.has(activeExitTicket.status) && (
+                {atServiceCenter && activeExitTicket.status === 'Shipped to Store' && (
+                  <p className="rounded-2xl bg-amber-50 border border-amber-200 p-4 text-sm font-semibold text-amber-900">
+                    Unit sedang dikirim ke toko. Penerimaan dilakukan staf toko; perubahan pengiriman lewat After Sales.
+                  </p>
+                )}
+
+                {!BLOCKED_EXIT_STATUSES.has(activeExitTicket.status) &&
+                  !(atServiceCenter && activeExitTicket.status === 'Shipped to Store') && (
                   <div className="space-y-4">
                     <div>
                       <p className="text-xs font-bold text-gray-700 mb-2">Tujuan</p>
@@ -2664,9 +2713,9 @@ export default function ReceptionDesk({
                           ...(activeExitTicket.status === 'Shipped to Store'
                             ? [{ id: 'ARRIVED_STORE' as const, label: 'Tiba di Toko · Kabari Tamu' }]
                             : []),
-                          { id: 'SHIP_STORE' as const, label: 'Kirim ke Toko (Driver)' },
                           { id: 'SHIP_CUSTOMER' as const, label: 'Kurir ke Tamu' },
-                        ].map((opt) => (
+                        ]
+                          .map((opt) => (
                           <button
                             key={opt.id}
                             type="button"
@@ -2845,25 +2894,6 @@ export default function ReceptionDesk({
                         );
                       })()}
 
-                    {exitMethod === 'SHIP_STORE' && (
-                      <div>
-                        <label className="text-xs font-bold text-gray-700 mb-1.5 block">Toko Cabang Tujuan</label>
-                        <select
-                          value={destinationStoreId}
-                          onChange={(e) => setDestinationStoreId(e.target.value)}
-                          className="w-full h-11 px-3.5 rounded-2xl border border-black/12 bg-white text-sm font-semibold outline-none focus:border-black"
-                        >
-                          {stores
-                            .filter((s) => !s.isServiceCenter)
-                            .map((s) => (
-                              <option key={s.id} value={s.id}>
-                                {s.name || s.id}
-                              </option>
-                            ))}
-                        </select>
-                      </div>
-                    )}
-
                     {exitMethod === 'SHIP_CUSTOMER' && (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <input
@@ -2897,7 +2927,11 @@ export default function ReceptionDesk({
                         >
                           {submittingExit ? <Loader2 size={16} className="animate-spin" /> : <UserCheck size={16} />}
                           <span>
-                            {dokuPendingBlock ? 'Selesaikan Pembayaran DOKU Dahulu' : 'Sahkan Barang Keluar'}
+                            {dokuPendingBlock
+                              ? 'Selesaikan Pembayaran DOKU Dahulu'
+                              : exitMethod === 'ARRIVED_STORE'
+                              ? 'Terima Barang di Toko'
+                              : 'Sahkan Barang Keluar'}
                           </span>
                         </button>
                       );
@@ -3026,7 +3060,7 @@ export default function ReceptionDesk({
                               onClick={() => openExitVerification(t)}
                               className="h-9 px-3.5 rounded-xl bg-[#111113] text-white text-xs font-bold"
                             >
-                              Serahkan / Cek
+                              {deskActionLabel(t.status)}
                             </button>
                           )
                         )}
@@ -3236,7 +3270,7 @@ export default function ReceptionDesk({
       )}
 
       <BatchArrivalModal
-        isOpen={batchArrivalOpen}
+        isOpen={canBranchTransit && batchArrivalOpen}
         onClose={() => setBatchArrivalOpen(false)}
         tickets={tickets}
         stores={stores}
