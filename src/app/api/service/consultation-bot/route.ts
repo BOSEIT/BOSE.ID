@@ -266,6 +266,8 @@ export async function POST(request: Request) {
 
       const botName = ticket.brand === 'Breville' ? 'Asisten Breville Care' : 'Asisten Bose Service';
       const now = admin.firestore.FieldValue.serverTimestamp();
+      const custNameTimeout = String(ticket.userName || ticket.guestName || 'Pelanggan').trim();
+      const timeoutPushNote = `Timeout >10m · AI balas sementara (${followQuery.slice(0, 75)}) — staf belum balas`;
       await ticketRef.collection('messages').add({
         text: fullText,
         senderId: 'bot',
@@ -274,6 +276,15 @@ export async function POST(request: Request) {
         isBot: true,
         isSystem: false,
         intent: 'human_timeout_resume',
+        createdAt: now,
+      });
+      await ticketRef.collection('internalMessages').add({
+        text: `⏱️ [Timeout Mode Staf >10 Menit]\nCustomer (${custNameTimeout}) memilih Minta Dijawab Staf, namun >10 menit belum ada balasan staf.\nAsisten AI sudah menjawab sementara: "${followQuery.slice(0, 140)}".\nMohon After Sales segera menindaklanjuti chat pelanggan.`,
+        senderId: 'ai-manager',
+        senderName: 'AI Service Manager',
+        senderRole: 'MANAGER',
+        isAdmin: true,
+        isAiManager: true,
         createdAt: now,
       });
       await ticketRef.update({
@@ -287,13 +298,27 @@ export async function POST(request: Request) {
         botNeedsReview: true,
         waitingReply: true,
         needsHumanReply: true,
+        aiManagerEscalated: true,
+        aiManagerEscalatedAt: now,
+        aiManagerDivision: 'AFTER_SALES',
+        aiManagerReason: timeoutPushNote.slice(0, 140),
+        aiManagerLastPushAt: now,
+        handoffUnreadForAdmin: true,
+        ...buildHandoffSignal({
+          target: 'ADMIN',
+          byRole: 'CUSTOMER',
+          byName: `${custNameTimeout} (Staf >10m)`,
+          note: timeoutPushNote.slice(0, 140),
+          timestampValue: now,
+        }),
       });
 
       await notifyAfterSalesStaff({
         ticketId,
         ticket,
         trigger: 'human_timeout',
-        customerMessage: followQuery,
+        customerMessage: `${followQuery.slice(0, 120)} — AI sudah balas sementara (>10m belum dibalas staf)`,
+        forceWa: true,
       }).catch(() => {});
 
       return NextResponse.json({ ok: true, intent: 'human_timeout_resume', resumedAi: true });
@@ -460,6 +485,7 @@ export async function POST(request: Request) {
     const isFactualUpdateIntent = FACTUAL_SELF_SERVICE_INTENTS.has(botReply.intent);
     const shouldSkipChatWall =
       mode === 'reply' &&
+      !autoResumedByTimeout &&
       (answeredByAi
         ? !isFreshConsultation && botReply.escalateToHuman && (isHandoverOrExchange || !isFactualUpdateIntent)
         : (!isFreshConsultation && !isFactualUpdateIntent) ||
@@ -469,18 +495,21 @@ export async function POST(request: Request) {
     const suggestsStaffCoord = mode === 'reply' && botSuggestsStaffCoordination(botReply.text, botReply.intent);
     const shouldFlipToStaffMode =
       mode === 'reply' &&
+      !autoResumedByTimeout &&
       (explicitStaffAsk ||
         Boolean(botReply.requestStaffMode) ||
         suggestsStaffCoord ||
         (isHandoverOrExchange && botReply.escalateToHuman));
 
     const chatEscalationNote = (
-      botReply.escalationSummary ||
-      (explicitStaffAsk
-        ? `Customer minta dijawab staf: "${userMessage.slice(0, 95)}"`
-        : userMessage
-        ? `Chat perlu tindak lanjut: "${userMessage.slice(0, 95)}"`
-        : 'Perlu tindak lanjut After Sales')
+      autoResumedByTimeout
+        ? `Timeout >10m · AI balas sementara (${userMessage.slice(0, 75)}) — staf belum balas`
+        : botReply.escalationSummary ||
+          (explicitStaffAsk
+            ? `Customer minta dijawab staf: "${userMessage.slice(0, 95)}"`
+            : userMessage
+            ? `Chat perlu tindak lanjut: "${userMessage.slice(0, 95)}"`
+            : 'Perlu tindak lanjut After Sales')
     ).slice(0, 140);
 
     if (shouldSkipChatWall) {
@@ -589,7 +618,7 @@ export async function POST(request: Request) {
     // minta ambil di toko cabang, koordinasi frontdesk, atau minta dijawab staf).
     const lastAiPushMs = toMs(ticket.aiManagerLastPushAt);
     const pushToTech = slaAnalysis.targetTeamToPush === 'TECH' || slaAnalysis.targetTeamToPush === 'BOTH';
-    const isChatTriggeredEscalation = mode === 'reply' && (botReply.escalateToHuman || shouldFlipToStaffMode);
+    const isChatTriggeredEscalation = mode === 'reply' && (botReply.escalateToHuman || shouldFlipToStaffMode || autoResumedByTimeout);
     const shouldRunSlaPush =
       mode === 'reply' &&
       slaAnalysis.isOverdue &&
@@ -605,6 +634,7 @@ export async function POST(request: Request) {
       Boolean(managerPushNote) &&
       (shouldRunSlaPush ||
         shouldFlipToStaffMode ||
+        autoResumedByTimeout ||
         !lastAiPushMs ||
         Date.now() - lastAiPushMs >= AI_MANAGER_PUSH_COOLDOWN_MS);
 
@@ -617,8 +647,8 @@ export async function POST(request: Request) {
       unreadCustomer: true,
       unreadAdmin: true,
       botNeedsReview: mode === 'reply' && !botReply.escalateToHuman && !shouldFlipToStaffMode,
-      waitingReply: botReply.escalateToHuman || shouldFlipToStaffMode,
-      needsHumanReply: botReply.escalateToHuman || shouldFlipToStaffMode,
+      waitingReply: botReply.escalateToHuman || shouldFlipToStaffMode || autoResumedByTimeout,
+      needsHumanReply: botReply.escalateToHuman || shouldFlipToStaffMode || autoResumedByTimeout,
       ...(shouldFlipToStaffMode
         ? {
             humanRequested: true,
@@ -688,9 +718,9 @@ export async function POST(request: Request) {
       await notifyAfterSalesStaff({
         ticketId,
         ticket,
-        trigger: shouldFlipToStaffMode ? 'human_request' : shouldRunSlaPush ? 'sla_overdue' : 'escalate',
+        trigger: shouldFlipToStaffMode ? 'human_request' : autoResumedByTimeout ? 'human_timeout' : shouldRunSlaPush ? 'sla_overdue' : 'escalate',
         customerMessage: managerPushNote,
-        forceWa: explicitStaffAsk,
+        forceWa: explicitStaffAsk || autoResumedByTimeout,
       }).catch(() => {});
     } else if (botReply.escalateToHuman) {
       await notifyAfterSales();

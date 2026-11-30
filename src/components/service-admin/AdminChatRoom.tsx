@@ -130,6 +130,13 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
       ticket.mark && getMark(ticket.mark)?.name ? getMark(ticket.mark)?.name : null,
     ].filter(Boolean);
 
+    const lastIncomingAt =
+      ticket.lastCustomerMessageAt ||
+      ticket.answeredAt ||
+      ticket.updatedAt ||
+      ticket.createdAt;
+    const lastIncomingTitle = `Pesan masuk: ${getFullDate(lastIncomingAt)}${ticket.createdAt ? ` · Dibuat: ${getFullDate(ticket.createdAt)}` : ''}`;
+
     return (
       <div
         key={ticket.id}
@@ -143,7 +150,7 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
         <div className="flex justify-between items-center gap-2 mb-1">
           <span className="text-[10px] font-bold text-gray-400 tracking-wider font-mono truncate">{ticket.id}</span>
           <div className="flex items-center gap-1.5 shrink-0">
-            <span className="text-[10px] font-medium text-gray-400" title={`Dibuat: ${getFullDate(ticket.createdAt)}`}>{getTimeElapsed(ticket.createdAt)}</span>
+            <span className="text-[10px] font-medium text-gray-400" title={lastIncomingTitle}>{getTimeElapsed(lastIncomingAt)}</span>
             {(replyBadge.active || botUnread) && (
               <span
                 title={replyBadge.active ? replyBadge.label : 'Dijawab AI · perlu dicek After Sales'}

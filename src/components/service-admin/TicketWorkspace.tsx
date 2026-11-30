@@ -1802,6 +1802,7 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
                             updateDoc(doc(db, 'tickets', selectedTicket.id), {
                               humanRequested: nextHuman,
                               humanRequestedAt: nextHuman ? serverTimestamp() : null,
+                              humanTimeoutHandledAt: nextHuman ? null : selectedTicket?.humanTimeoutHandledAt || null,
                               humanRequestReason: nextHuman ? 'Dialihkan staf ke Mode Staf' : null,
                               needsHumanReply: nextHuman,
                               waitingReply: nextHuman,

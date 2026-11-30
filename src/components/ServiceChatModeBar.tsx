@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Bot, Clock, Headphones } from 'lucide-react';
 import { getServiceOperatingHours, HUMAN_WAIT_TIMEOUT_MS } from '@/lib/serviceOperatingHours';
+import { authHeaders } from '@/lib/ticketAccess';
 
 export interface ServiceChatModeBarProps {
   ticketId: string;
@@ -57,14 +58,18 @@ export default function ServiceChatModeBar({
   useEffect(() => {
     if (isFinished || !rawHumanRequested || !reqMs || !ticketId) return;
 
-    const fireTimeoutResume = () => {
+    const fireTimeoutResume = async () => {
       if (firedForReqRef.current === reqMs) return;
       firedForReqRef.current = reqMs;
-      fetch('/api/service/consultation-bot', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ticketId, pin, mode: 'human_timeout' }),
-      }).catch(() => {});
+      try {
+        await fetch('/api/service/consultation-bot', {
+          method: 'POST',
+          headers: await authHeaders(),
+          body: JSON.stringify({ ticketId, pin, mode: 'human_timeout' }),
+        });
+      } catch {
+        // retry on next remount / staff sweep if transient network error
+      }
     };
 
     const delay = reqMs + HUMAN_WAIT_TIMEOUT_MS - Date.now();
@@ -95,7 +100,7 @@ export default function ServiceChatModeBar({
     try {
       await fetch('/api/service/cost-decision', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await authHeaders(),
         body: JSON.stringify(
           target === 'ai'
             ? { ticketId, pin, action: 'resume_ai' }

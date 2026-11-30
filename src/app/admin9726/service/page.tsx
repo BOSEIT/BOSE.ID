@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState, useEffect } from 'react';
+import { Suspense, useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { db, auth } from "@/lib/firebase";
 import { onAuthStateChanged } from 'firebase/auth';
@@ -29,6 +29,7 @@ import AreaManagerView from '@/components/service-admin/AreaManagerView';
 import { LayoutDashboard, Kanban, ShieldCheck, Headset, Wrench, Archive, MessageSquare, Settings, BadgeCheck, Gauge, ClipboardCheck, FileSpreadsheet, PackageCheck, Package, Menu, X, ArrowLeftRight, Zap, ExternalLink, Copy, RefreshCw, QrCode, Bot } from 'lucide-react';
 import { Dropdown, MenuItem, MenuLabel, MenuDivider, Chevron } from '@/components/service-admin/ui';
 import { hasAnyChatNotification } from '@/lib/ticketReplyPriority';
+import { HUMAN_WAIT_TIMEOUT_MS } from '@/lib/serviceOperatingHours';
 import SmartScanModal from '@/components/service-admin/SmartScanModal';
 import ProcessTicketModal from '@/components/service-admin/ProcessTicketModal';
 
@@ -190,6 +191,52 @@ function AdminServicePortal() {
     setActiveTab('admin_chat');
     router.replace('/admin9726/service');
   }, [agent, chatTicketParam, router]);
+
+  // Auto-sweep server timeout (>10 menit di Mode Staf tanpa balasan) supaya AI tetap membalas & mem-push ke After Sales
+  // meskipun pelanggan sudah menutup halaman chat. Transaksi atomik di server menjamin tidak dobel.
+  const sweptTimeoutReqRef = useRef<Map<string, number>>(new Map());
+  useEffect(() => {
+    if (!agent || !isAfterSales || canAccessFrontliner || tickets.length === 0) return;
+    const toMsLocal = (v: unknown): number => {
+      if (!v) return 0;
+      const obj = v as { toMillis?: () => number; _seconds?: number; seconds?: number };
+      if (typeof obj?.toMillis === 'function') return obj.toMillis();
+      if (typeof obj?._seconds === 'number') return obj._seconds * 1000;
+      if (typeof obj?.seconds === 'number') return obj.seconds * 1000;
+      const ms = Date.parse(String(v));
+      return Number.isNaN(ms) ? 0 : ms;
+    };
+
+    const runSweep = async () => {
+      const nowMs = Date.now();
+      const stale = tickets.filter(t => {
+        if (t.humanRequested !== true) return false;
+        if (['Closed', 'Cancelled', 'Void'].includes(String(t.status || ''))) return false;
+        const reqMs = toMsLocal(t.humanRequestedAt) || toMsLocal(t.updatedAt);
+        if (!reqMs || nowMs - reqMs < HUMAN_WAIT_TIMEOUT_MS) return false;
+        const handledMs = toMsLocal(t.humanTimeoutHandledAt);
+        if (handledMs >= reqMs) return false;
+        return sweptTimeoutReqRef.current.get(t.id) !== reqMs;
+      }).slice(0, 3);
+
+      if (stale.length === 0) return;
+      const token = await auth.currentUser?.getIdToken().catch(() => null);
+      if (!token) return;
+      for (const t of stale) {
+        const reqMs = toMsLocal(t.humanRequestedAt) || toMsLocal(t.updatedAt);
+        sweptTimeoutReqRef.current.set(t.id, reqMs);
+        fetch('/api/service/consultation-bot', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ ticketId: t.id, mode: 'human_timeout' }),
+        }).catch(() => {});
+      }
+    };
+
+    runSweep();
+    const id = setInterval(runSweep, 60_000);
+    return () => clearInterval(id);
+  }, [agent, isAfterSales, canAccessFrontliner, tickets]);
 
   const checkBrandNotification = (brandName: string) => {
     return tickets.some(t =>
