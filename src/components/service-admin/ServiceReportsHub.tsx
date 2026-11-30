@@ -157,11 +157,11 @@ const REPORT_CATALOG: ReportDefinition[] = [
   {
     id: 'xero_invoices',
     group: 'Keuangan & Piutang',
-    title: 'Export Invoice XERO (Per Item)',
-    scopeBadge: 'Masa Transisi Xero · Billable',
+    title: 'Export Invoice XERO (Sales Invoices)',
+    scopeBadge: 'Format Xero · Kelengkapan',
     badgeTone: 'indigo',
-    description: 'Baris detail per sparepart/jasa lengkap dengan *InvoiceNumber SL…, diskon, PPN, & AccountCode untuk masa transisi sebelum Xero dinonaktifkan.',
-    dataNote: 'Hanya tiket berbayar/billable yang sudah selesai atau batal dengan cancel fee. Nomor invoice SL… otomatis diterbitkan saat export jika belum ada.',
+    description: 'Format 44 kolom SalesInvoices Xero dengan InvoiceNumber di kolom pertama, Reference lengkap (cabang, PIC, SN, kelengkapan), UnitAmount/LineAmount excl. PPN 11%, & Tracking.',
+    dataNote: 'Mencakup tiket billable yang sudah memiliki tanggal bayar atau serah terima. Nomor invoice SL… otomatis diterbitkan saat export jika belum ada.',
     supportsMonth: true,
     supportsDateBasis: true,
     defaultDateBasis: 'selesai',
@@ -479,7 +479,12 @@ export default function ServiceReportsHub({ activeBrandFilter, brands, embedded 
               setTickets(prev => prev.map(t => (numbers[t.id] ? { ...t, invoiceNumber: numbers[t.id] } : t)));
               const refreshed = buildXeroInvoiceReport(tickets, monthFilter, dateBasis, effectiveBrand, numbers);
               datasetToExport = refreshed.dataset;
-              rowsToExport = refreshed.dataset.rows;
+              const q = tableSearch.trim().toLowerCase();
+              rowsToExport = q
+                ? refreshed.dataset.rows.filter(row =>
+                    Object.values(row).some(v => String(v ?? '').toLowerCase().includes(q))
+                  )
+                : refreshed.dataset.rows;
             }
           }
         }
@@ -862,7 +867,7 @@ export default function ServiceReportsHub({ activeBrandFilter, brands, embedded 
                           const raw = row[col.key];
                           const isMoneyCol =
                             col.key.includes('(Rp)') ||
-                            col.key === '*UnitAmount' ||
+                            ['Total', 'TaxTotal', 'InvoiceAmountPaid', 'InvoiceAmountDue', 'UnitAmount', '*UnitAmount', 'LineAmount', 'TaxAmount'].includes(col.key) ||
                             col.key.includes('Nilai');
                           const formatted =
                             typeof raw === 'number' && isMoneyCol

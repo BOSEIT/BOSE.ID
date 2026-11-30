@@ -418,8 +418,74 @@ export function buildSummaryMatrixReport(summary: SummaryDashboardDataVM | null)
   };
 }
 
+const STORE_SHORT_ALIASES: Record<string, string> = {
+  pusat: 'PIK',
+  pik: 'PIK',
+  'bose-pik': 'PIK',
+  sc_pik: 'PIK',
+  'bose-the-hudson': 'HUDSON',
+  hudson: 'HUDSON',
+  'pascal-hyper-square': 'PASCAL',
+  pascal: 'PASCAL',
+  lodan: 'LODAN',
+  'grand indonesia': 'GI',
+  'plaza indonesia': 'PI',
+  'pondok indah mall': 'PIM',
+  'plaza senayan': 'PS',
+  'mall of indonesia': 'MOI',
+  'lippo mall puri': 'LMP',
+  'summarecon mall bekasi': 'SMB',
+  'summarecon mall serpong': 'SMS',
+};
+
+function shortStoreLabel(t: ServiceTicketRecord): string {
+  const raw = String(t.location || t.storeLocation || t.originStore || 'PIK').trim();
+  if (!raw) return 'PIK';
+  const lower = raw.toLowerCase();
+  if (STORE_SHORT_ALIASES[lower]) return STORE_SHORT_ALIASES[lower];
+  const cleaned = raw.replace(/^bose\s+/i, '').trim();
+  return STORE_SHORT_ALIASES[cleaned.toLowerCase()] || cleaned.toUpperCase();
+}
+
+function staffInitials(nameRaw: unknown): string {
+  const words = String(nameRaw || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) return '';
+  if (words.length === 1) return words[0].slice(0, 3).toUpperCase();
+  return words.map(w => w[0]).join('').slice(0, 3).toUpperCase();
+}
+
+function buildXeroReference(t: ServiceTicketRecord): string {
+  const storeCode = shortStoreLabel(t);
+  const picInit = staffInitials(t.agentName);
+  const headerPart = picInit ? `${storeCode} / ${picInit}` : storeCode;
+  const snRef = t.snReference as { sn?: string } | undefined;
+  const sn = String(t.serialNumber || snRef?.sn || '').trim();
+  const product = String(t.productName || '').trim();
+  const unitPart = [
+    product,
+    sn && sn !== 'NO-SN' && sn !== '-' ? `SN ${sn}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const kelengkapan = String(t.kelengkapan || t.accessories || '').trim() || 'UNIT ONLY';
+  const ticketTag = t.id ? `[${t.id}]` : '';
+
+  return [headerPart, [ticketTag, unitPart].filter(Boolean).join(' '), kelengkapan]
+    .filter(Boolean)
+    .join(', ');
+}
+
+function roundTo(val: number, decimals: number): number {
+  const factor = Math.pow(10, decimals);
+  return Math.round((val + Number.EPSILON) * factor) / factor;
+}
+
 /**
- * 4. XERO Bulk Invoice (per line item).
+ * 4. Export Sales Invoices XERO sesuai struktur SalesInvoices PT Prima Prestasi Indonesia,
+ * dengan InvoiceNumber di kolom pertama dan Reference memuat kelengkapan unit.
  */
 export function buildXeroInvoiceReport(
   tickets: ServiceTicketRecord[],
@@ -428,8 +494,18 @@ export function buildXeroInvoiceReport(
   brandFilter: string,
   assignedNumbers?: Record<string, string>
 ): { dataset: BuiltReportDataset; billableTicketIds: string[] } {
-  const formatXeroDate = (d: Date) =>
-    `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+  const formatXeroDate = (d: Date) => {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Jakarta',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    }).formatToParts(d);
+    const dd = parts.find(p => p.type === 'day')?.value || '01';
+    const mm = parts.find(p => p.type === 'month')?.value || '01';
+    const yyyy = parts.find(p => p.type === 'year')?.value || '2026';
+    return `${dd}/${mm}/${yyyy}`;
+  };
 
   const source = tickets
     .filter(t => !t.mergedIntoTicketId)
@@ -448,68 +524,228 @@ export function buildXeroInvoiceReport(
     const finishedDate = invoiceIssuedDateOf(t)!;
     const dateStr = formatXeroDate(finishedDate);
     const invoiceNumber = assignedNumbers?.[t.id] || String(t.invoiceNumber || t.id);
-    const contactName = String(t.userName || t.guestName || t.userEmail || 'Pelanggan');
-    const snRef = t.snReference as { sn?: string } | undefined;
-    const sn = String(t.serialNumber || snRef?.sn || '');
-    const reference = `${t.productName || ''}${sn && sn !== 'NO-SN' && sn !== '-' ? ` - ${sn}` : ''}`;
-    const statusLabel = isCancelledTicket(t) ? 'Cancelled' : 'Completed';
-    const warrantyLabel = t.isWarranty ? 'Yes' : 'No';
+    const rawName = String(t.userName || t.guestName || t.userEmail || 'Pelanggan').trim();
+    const phone = String(t.phone || t.userPhone || '').trim();
+    const contactName = phone && !rawName.includes(phone) ? `${rawName} - ${phone}` : rawName;
+    const rawEmail = String(t.userEmail || t.email || '').trim();
+    const emailAddress =
+      rawEmail && rawEmail.includes('@') && !/@(guest\.local|placeholder\.local|example\.com)$/i.test(rawEmail)
+        ? rawEmail
+        : '';
+    const poAddress1 = String(t.customerAddress || t.address || '').trim();
+    const poCity = String(t.city || '').trim();
+    const reference = buildXeroReference(t);
+
+    const cat = inferServiceCategory(t);
+    const cancelled = isCancelledTicket(t);
+    const dokuPaid = (t.dokuPayment as { status?: string } | undefined)?.status === 'PAID';
+    const isPaid = Boolean(t.paymentConfirmed || dokuPaid || (cancelled && t.cancelFeePaid));
     const inv = buildServiceInvoice(t);
     totalAmount += inv.total;
 
-    const items = inv.lines.map(l => ({
-      name: l.name,
-      price: l.unitPrice,
-      quantity: l.qty,
-      isFree: l.isFree,
-      productId: l.productId,
-      coaCode: l.coaCode,
-    }));
-    if (inv.discount > 0) {
-      items.push({
-        name: 'Diskon',
-        price: -inv.discount,
-        quantity: 1,
-        isFree: false,
-        productId: '',
-        coaCode: items[0]?.coaCode || '',
-      });
-    }
+    const paidAmount =
+      inv.total <= 0
+        ? 0
+        : isPaid
+        ? Number(t.paymentConfirmedAmount) > 0
+          ? Math.min(inv.total, Number(t.paymentConfirmedAmount))
+          : inv.total
+        : 0;
+    const dueAmount = Math.max(0, roundTo(inv.total - paidAmount, 2));
+    const statusText = dueAmount === 0 && (isPaid || inv.total === 0) ? 'Paid' : 'Awaiting Payment';
+    const sentText = t.invoiceEmailSentAt ? 'Sent' : 'Unsent';
 
-    items.forEach(item => {
+    const items = inv.lines.map(l => {
+      const nameLower = l.name.toLowerCase();
+      const isServiceLine =
+        l.productId?.toUpperCase() === 'SC' ||
+        nameLower.includes('service charge') ||
+        nameLower.includes('jasa') ||
+        nameLower.includes('pembatalan') ||
+        nameLower.includes('pengecekan');
+      const fallbackCoa =
+        cat === 'BRV'
+          ? isServiceLine
+            ? '4.00.16'
+            : '4.00.15'
+          : isServiceLine
+          ? '4.00.04'
+          : cat === 'PRO'
+          ? '4.00.12'
+          : '4.00.11';
+      const accountCode = l.coaCode || fallbackCoa;
+      const isExempt = accountCode === '1.06.03' || accountCode === '2.05.01';
+      const tracking1 = t.isExchange ? 'Product (Service)' : isServiceLine ? 'Service' : 'Sparepart';
+      const tracking2 =
+        t.isWarranty || l.isFree
+          ? cat === 'BRV'
+            ? 'Warranty BRV'
+            : cat === 'PRO'
+            ? 'Warranty Pro'
+            : 'Warranty CE'
+          : 'Service';
+
+      return {
+        itemCode: l.productId || (isServiceLine ? 'SC' : ''),
+        name: l.isFree ? `${l.name} (GRATIS - Garansi)` : l.name,
+        unitPrice: Number(l.unitPrice) || 0,
+        quantity: Number(l.qty || 1),
+        isFree: l.isFree,
+        accountCode,
+        isExempt,
+        tracking1,
+        tracking2,
+      };
+    });
+
+    const chargeableIndexes = items
+      .map((it, idx) => (!it.isFree && it.unitPrice * it.quantity > 0 ? idx : -1))
+      .filter(idx => idx >= 0);
+    const chargeableGrossSum = chargeableIndexes.reduce(
+      (sum, idx) => sum + items[idx].unitPrice * items[idx].quantity,
+      0
+    );
+
+    let remainingDiscount = inv.discount;
+    const lineMetrics = items.map((item, idx) => {
+      const grossLine = item.unitPrice * item.quantity;
+      const taxDivisor = item.isExempt ? 1 : 1.11;
+      const unitAmount = roundTo(item.unitPrice / taxDivisor, 4);
+
+      if (item.isFree) {
+        return {
+          unitAmount,
+          discount: 100 as number | '',
+          lineAmount: 0,
+          taxAmount: 0,
+          taxType: item.unitPrice > 0 ? (item.isExempt ? 'Tax Exempt' : 'PPN') : '',
+        };
+      }
+
+      let lineDiscRp = 0;
+      if (inv.discount > 0 && chargeableGrossSum > 0 && grossLine > 0) {
+        const isLastChargeable = idx === chargeableIndexes[chargeableIndexes.length - 1];
+        lineDiscRp = isLastChargeable
+          ? remainingDiscount
+          : Math.round((grossLine / chargeableGrossSum) * inv.discount);
+        remainingDiscount = Math.max(0, remainingDiscount - lineDiscRp);
+      }
+
+      const netGross = Math.max(0, grossLine - lineDiscRp);
+      const discountPct = lineDiscRp > 0 && grossLine > 0 ? roundTo((lineDiscRp / grossLine) * 100, 2) : '';
+      const lineAmount = roundTo(netGross / taxDivisor, 2);
+      const taxAmount = item.isExempt ? 0 : roundTo(lineAmount * 0.11, 2);
+
+      return {
+        unitAmount,
+        discount: discountPct as number | '',
+        lineAmount,
+        taxAmount,
+        taxType: grossLine > 0 ? (item.isExempt ? 'Tax Exempt' : 'PPN') : '',
+      };
+    });
+
+    const taxTotal = roundTo(
+      lineMetrics.reduce((sum, m) => sum + m.taxAmount, 0),
+      2
+    );
+
+    items.forEach((item, idx) => {
+      const m = lineMetrics[idx];
       rows.push({
-        '*ContactName': contactName,
-        '*InvoiceNumber': invoiceNumber,
-        'Reference': `${t.id}${reference ? ` · ${reference}` : ''}`,
-        '*InvoiceDate': dateStr,
-        '*DueDate': dateStr,
-        'InventoryItemCode': item.productId || '',
-        '*Description': item.isFree ? `${item.name} (GRATIS - Garansi)` : item.name,
-        '*Quantity': Number(item.quantity || 1),
-        '*UnitAmount': Number(item.price) || 0,
-        'Discount': item.isFree ? 100 : 0,
-        '*AccountCode': item.coaCode || '',
-        '*TaxType': 'Include Tax',
-        'Category': String(t.productCategory || ''),
-        'Warranty': warrantyLabel,
-        'Status': statusLabel,
+        InvoiceNumber: invoiceNumber,
+        ContactName: contactName,
+        EmailAddress: emailAddress,
+        POAddressLine1: poAddress1,
+        POAddressLine2: '',
+        POAddressLine3: '',
+        POAddressLine4: '',
+        POCity: poCity,
+        PORegion: '',
+        POPostalCode: '',
+        POCountry: '',
+        SAAddressLine1: '',
+        SAAddressLine2: '',
+        SAAddressLine3: '',
+        SAAddressLine4: '',
+        SACity: '',
+        SARegion: '',
+        SAPostalCode: '',
+        SACountry: '',
+        Reference: reference,
+        InvoiceDate: dateStr,
+        DueDate: dateStr,
+        PlannedDate: '',
+        Total: roundTo(inv.total, 2),
+        TaxTotal: taxTotal,
+        InvoiceAmountPaid: roundTo(paidAmount, 2),
+        InvoiceAmountDue: dueAmount,
+        InventoryItemCode: item.itemCode,
+        Description: item.name,
+        Quantity: item.quantity,
+        UnitAmount: m.unitAmount,
+        Discount: m.discount,
+        LineAmount: m.lineAmount,
+        AccountCode: item.accountCode,
+        TaxType: m.taxType,
+        TaxAmount: m.taxAmount,
+        TrackingName1: 'Product and Sparepart',
+        TrackingOption1: item.tracking1,
+        TrackingName2: 'Sales',
+        TrackingOption2: item.tracking2,
+        Currency: 'IDR',
+        Type: 'Sales invoice',
+        Sent: sentText,
+        Status: statusText,
       });
     });
   });
 
   const columns: ReportColumnDef[] = [
-    { key: '*ContactName', label: 'ContactName', width: 22 },
-    { key: '*InvoiceNumber', label: 'InvoiceNumber', width: 16 },
-    { key: 'Reference', label: 'Reference', width: 28 },
-    { key: '*InvoiceDate', label: 'InvoiceDate', width: 12 },
-    { key: 'InventoryItemCode', label: 'ItemCode', width: 14 },
-    { key: '*Description', label: 'Description', width: 32 },
-    { key: '*Quantity', label: 'Qty', align: 'right', width: 8 },
-    { key: '*UnitAmount', label: 'UnitAmount', align: 'right', width: 14 },
-    { key: 'Discount', label: 'Disc (%)', align: 'right', width: 10 },
-    { key: '*AccountCode', label: 'AccountCode', width: 12 },
-    { key: '*TaxType', label: 'TaxType', width: 12 },
-    { key: 'Status', label: 'Status', width: 12 },
+    { key: 'InvoiceNumber', label: 'InvoiceNumber', width: 18 },
+    { key: 'ContactName', label: 'ContactName', width: 28 },
+    { key: 'EmailAddress', label: 'EmailAddress', width: 24 },
+    { key: 'POAddressLine1', label: 'POAddressLine1', width: 22 },
+    { key: 'POAddressLine2', label: 'POAddressLine2', width: 14 },
+    { key: 'POAddressLine3', label: 'POAddressLine3', width: 14 },
+    { key: 'POAddressLine4', label: 'POAddressLine4', width: 14 },
+    { key: 'POCity', label: 'POCity', width: 14 },
+    { key: 'PORegion', label: 'PORegion', width: 12 },
+    { key: 'POPostalCode', label: 'POPostalCode', width: 12 },
+    { key: 'POCountry', label: 'POCountry', width: 12 },
+    { key: 'SAAddressLine1', label: 'SAAddressLine1', width: 14 },
+    { key: 'SAAddressLine2', label: 'SAAddressLine2', width: 14 },
+    { key: 'SAAddressLine3', label: 'SAAddressLine3', width: 14 },
+    { key: 'SAAddressLine4', label: 'SAAddressLine4', width: 14 },
+    { key: 'SACity', label: 'SACity', width: 12 },
+    { key: 'SARegion', label: 'SARegion', width: 12 },
+    { key: 'SAPostalCode', label: 'SAPostalCode', width: 12 },
+    { key: 'SACountry', label: 'SACountry', width: 12 },
+    { key: 'Reference', label: 'Reference', width: 46 },
+    { key: 'InvoiceDate', label: 'InvoiceDate', width: 13 },
+    { key: 'DueDate', label: 'DueDate', width: 13 },
+    { key: 'PlannedDate', label: 'PlannedDate', width: 12 },
+    { key: 'Total', label: 'Total', align: 'right', width: 15 },
+    { key: 'TaxTotal', label: 'TaxTotal', align: 'right', width: 14 },
+    { key: 'InvoiceAmountPaid', label: 'InvoiceAmountPaid', align: 'right', width: 16 },
+    { key: 'InvoiceAmountDue', label: 'InvoiceAmountDue', align: 'right', width: 16 },
+    { key: 'InventoryItemCode', label: 'InventoryItemCode', width: 16 },
+    { key: 'Description', label: 'Description', width: 34 },
+    { key: 'Quantity', label: 'Quantity', align: 'right', width: 10 },
+    { key: 'UnitAmount', label: 'UnitAmount', align: 'right', width: 15 },
+    { key: 'Discount', label: 'Discount', align: 'right', width: 10 },
+    { key: 'LineAmount', label: 'LineAmount', align: 'right', width: 15 },
+    { key: 'AccountCode', label: 'AccountCode', width: 12 },
+    { key: 'TaxType', label: 'TaxType', width: 12 },
+    { key: 'TaxAmount', label: 'TaxAmount', align: 'right', width: 14 },
+    { key: 'TrackingName1', label: 'TrackingName1', width: 20 },
+    { key: 'TrackingOption1', label: 'TrackingOption1', width: 16 },
+    { key: 'TrackingName2', label: 'TrackingName2', width: 12 },
+    { key: 'TrackingOption2', label: 'TrackingOption2', width: 14 },
+    { key: 'Currency', label: 'Currency', width: 10 },
+    { key: 'Type', label: 'Type', width: 14 },
+    { key: 'Sent', label: 'Sent', width: 10 },
+    { key: 'Status', label: 'Status', width: 18 },
   ];
 
   return {
@@ -522,8 +758,8 @@ export function buildXeroInvoiceReport(
         { label: 'Total Baris Item', value: String(rows.length), tone: 'default' },
         { label: 'Total Nilai Tagihan', value: `Rp ${totalAmount.toLocaleString('id-ID')}`, tone: 'emerald' },
       ],
-      sheetName: 'Invoices',
-      fileName: `Invoice_XERO_${brandFilter}_${monthKey || 'Semua_Waktu'}.xlsx`,
+      sheetName: 'SalesInvoices',
+      fileName: `SalesInvoices_XERO_${brandFilter}_${monthKey || 'Semua_Waktu'}.xlsx`,
     },
   };
 }
