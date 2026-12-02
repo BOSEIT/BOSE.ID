@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, Fragment } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { db, auth, storage } from '@/lib/firebase';
 import { doc, collection, addDoc, query, orderBy, onSnapshot, serverTimestamp, updateDoc, getDoc } from 'firebase/firestore';
@@ -1276,29 +1276,26 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
         </div>
 
         {/* CHAT ROOM - PREMIUM CLEAN GLASSMORPHISM */}
-        <div className="lg:col-span-8 bg-white/60 backdrop-blur-[50px] border-t lg:border border-white/80 lg:rounded-[2.5rem] flex flex-col h-full relative overflow-hidden shadow-[0_20px_80px_rgba(0,0,0,0.06)] ring-1 ring-black/5">
-          
-          {/* Efek Cahaya Ambient Clean */}
-          <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[80%] h-72 bg-white/80 rounded-full blur-[80px] pointer-events-none z-0"></div>
+        <div className="lg:col-span-8 bg-white border-t lg:border border-gray-200/80 lg:rounded-3xl flex flex-col h-full relative overflow-hidden lg:shadow-[0_8px_30px_rgba(0,0,0,0.05)]">
 
           {/* Chat Header Clean Luxury */}
-          <div className="bg-white/40 backdrop-blur-3xl border-b border-white/80 p-5 lg:p-8 flex items-center justify-between z-20 shrink-0 shadow-[0_4px_30px_rgba(0,0,0,0.02)]">
-            <div className="flex items-center gap-5">
-              <button onClick={() => router.push(brand === 'Bose' && user && !user.isAnonymous ? '/account?tab=service' : basePath)} className="lg:hidden flex items-center justify-center w-10 h-10 bg-white border border-gray-100 shadow-sm rounded-full text-black active:scale-95 transition-transform shrink-0 hover:bg-gray-50">
+          <div className="bg-white border-b border-gray-100 px-3 py-2.5 lg:px-6 lg:py-4 flex items-center justify-between gap-2 z-20 shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button onClick={() => router.push(brand === 'Bose' && user && !user.isAnonymous ? '/account?tab=service' : basePath)} className="lg:hidden flex items-center justify-center w-9 h-9 -ml-1 rounded-full text-black hover:bg-gray-100 active:bg-gray-100 transition shrink-0">
                 <ArrowLeft size={16}/>
               </button>
-              <div className="w-12 h-12 rounded-full bg-white border border-gray-200 shadow-[0_10px_20px_rgba(0,0,0,0.05)] flex items-center justify-center text-black shrink-0 relative">
+              <div className="w-10 h-10 rounded-full bg-[#131317] text-white flex items-center justify-center shrink-0 relative">
                  <BrandIcon size={20} />
                  {/* Online Indicator Clean */}
-                 <span className="absolute bottom-0 right-0 flex h-3.5 w-3.5">
-                   <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${['Closed', 'Cancelled'].includes(ticket.status) ? 'bg-gray-400' : 'bg-green-400'}`}></span>
-                   <span className={`relative inline-flex rounded-full h-3.5 w-3.5 border-2 border-white ${['Closed', 'Cancelled'].includes(ticket.status) ? 'bg-gray-500' : 'bg-green-500'}`}></span>
+                 <span className="absolute -bottom-0.5 -right-0.5 flex h-3 w-3">
+                   <span className={`relative inline-flex rounded-full h-3 w-3 border-2 border-white ${['Closed', 'Cancelled'].includes(ticket.status) ? 'bg-gray-500' : 'bg-green-500'}`}></span>
                  </span>
               </div>
-              <div>
-                 <h3 className="font-black text-sm md:text-base text-[#131317] tracking-widest uppercase">{brand === 'Bose' ? 'Concierge' : conciergeName}</h3>
-                 <p className="text-[10px] text-gray-500 uppercase tracking-[0.2em] mt-1.5 font-bold flex items-center gap-1.5">
-                   Status: <span className="text-[#131317]">{ticket.status}</span>
+              <div className="min-w-0">
+                 <h3 className="font-bold text-[15px] text-[#131317] leading-tight truncate">{brand === 'Bose' ? 'Concierge' : conciergeName}</h3>
+                 <p className="text-[12px] text-gray-500 mt-0.5 flex items-center gap-1.5 min-w-0">
+                   <span className="font-medium text-gray-700 shrink-0">{ticket.status}</span>
+                   {ticket.productName && (<><span className="text-gray-300">•</span><span className="truncate">{ticket.productName}</span></>)}
                  </p>
               </div>
             </div>
@@ -1315,7 +1312,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                  </button>
                )}
 
-               <button onClick={() => setIsMobileDetailsOpen(true)} className="lg:hidden flex items-center justify-center w-10 h-10 bg-white shadow-sm border border-white rounded-full text-black active:scale-95 transition-transform">
+               <button onClick={() => setIsMobileDetailsOpen(true)} className="lg:hidden flex items-center justify-center w-9 h-9 rounded-full text-black bg-gray-100 active:bg-gray-200 transition shrink-0">
                   <Info size={18}/>
                </button>
             </div>
@@ -1325,7 +1322,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
               disembunyiin di balik tombol Info) soalnya ganti-ganti device itu aksi
               yang sering dipakai, jangan sampai perlu ketemu dulu ikon kecilnya. */}
           {otherTickets.length > 0 && (
-            <div className="lg:hidden border-b border-white/80 bg-white/40 backdrop-blur-3xl px-4 py-3 shrink-0 z-20">
+            <div className="lg:hidden border-b border-gray-100 bg-white px-3 py-2 shrink-0 z-20">
               <p className="text-[9px] font-black text-gray-400 uppercase tracking-widest mb-2 px-1">Perangkat Lain Saya</p>
               <div className="flex gap-2 overflow-x-auto custom-scrollbar pb-1">
                 {otherTickets.map((t) => (
@@ -1345,7 +1342,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
           {/* Hitung mundur dipasang di luar area scroll — chat otomatis turun ke pesan
               terbaru, jadi kalau ditaruh di atas riwayat pesan bakal nggak kelihatan. */}
           {pickupInfo && (
-            <div className={`shrink-0 z-20 border-b px-4 md:px-8 py-3 flex items-center gap-3 ${pickupInfo.isOverdue ? 'bg-red-50 border-red-200' : pickupInfo.isNearDeadline ? 'bg-amber-50 border-amber-200' : 'bg-emerald-50 border-emerald-200'}`}>
+            <div className={`shrink-0 z-20 border-b px-3 md:px-6 py-2.5 flex items-center gap-3 ${pickupInfo.isOverdue ? 'bg-red-50 border-red-200' : pickupInfo.isNearDeadline ? 'bg-amber-50 border-amber-200' : 'bg-emerald-50 border-emerald-200'}`}>
               <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 text-white ${pickupInfo.isOverdue ? 'bg-red-600' : pickupInfo.isNearDeadline ? 'bg-amber-500' : 'bg-emerald-600'}`}>
                 <Clock size={16} />
               </div>
@@ -1369,16 +1366,16 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
 
           {/* Banner tagihan aktif di atas chat — pelanggan langsung lihat status lunas/bayar di desktop & mobile */}
           {showPaymentSection && !isBillPaid && !['Closed', 'Cancelled'].includes(ticket.status) && (
-            <div className="shrink-0 z-20 border-b border-amber-200/80 bg-amber-50/90 px-4 md:px-8 py-2.5 flex items-center justify-between gap-3 flex-wrap">
+            <div className="shrink-0 z-20 border-b border-gray-100 bg-[#fafafa] px-3 md:px-6 py-2.5 flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+                <div className="w-8 h-8 rounded-full bg-[#131317] text-white flex items-center justify-center shrink-0">
                   <CreditCard size={15} />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-xs font-black text-amber-950 truncate">
+                  <p className="text-[13px] font-bold text-[#131317]">
                     Tagihan {isTicketCancelled ? 'Biaya Pengecekan' : 'Servis'}: Rp {outstandingAmt.toLocaleString('id-ID')}
                   </p>
-                  <p className="text-[11px] text-amber-800/80 font-medium truncate">
+                  <p className="text-[12px] text-gray-500 leading-snug">
                     {!dokuEnabled
                       ? 'Pembayaran dilakukan saat pengambilan unit atau lewat konfirmasi After Sales'
                       : ticket.paymentPreference === 'PAY_AT_PICKUP'
@@ -1415,13 +1412,12 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
           )}
 
           {/* AREA PESAN: Menggunakan chatContainerRef */}
-          <div ref={chatContainerRef} className="flex-1 overflow-y-auto p-4 md:p-8 space-y-6 relative custom-scrollbar">
+          <div ref={chatContainerRef} className="flex-1 overflow-y-auto px-3 py-3 md:px-8 md:py-6 bg-[#f4f4f5] relative custom-scrollbar overscroll-contain">
             <div className="relative z-10 flex flex-col justify-end min-h-full pb-4">
               
               {/* BANNERS CLEAN LUXURY */}
               {ticket.status === 'Consultation' && (
-                <div className="mb-8 bg-white/80 backdrop-blur-2xl border border-white p-6 rounded-[2rem] rounded-bl-sm shadow-[0_15px_40px_rgba(0,0,0,0.06)] w-[90%] lg:w-[75%] relative overflow-hidden">
-                  <div className="absolute top-0 right-0 w-32 h-32 bg-gray-50 rounded-full blur-2xl -mr-10 -mt-10 pointer-events-none"></div>
+                <div className="mb-4 bg-white border border-gray-200/80 p-4 rounded-2xl w-full lg:w-[75%] relative overflow-hidden">
                   <div className="flex items-start gap-4 relative z-10">
                     <div className="w-10 h-10 bg-[#131317] rounded-full flex items-center justify-center shrink-0 shadow-md">
                       <Info className="text-white" size={18} />
@@ -1438,7 +1434,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
               )}
 
               {ticket.status === 'Awaiting Device' && isSelfCheckInWaiting && (
-                <div className="mb-8 bg-[#131317] text-white p-6 sm:p-8 rounded-[2rem] rounded-bl-sm shadow-[0_20px_50px_rgba(0,0,0,0.15)] w-full lg:w-[82%] relative overflow-hidden">
+                <div className="mb-4 bg-[#131317] text-white p-5 sm:p-6 rounded-2xl w-full lg:w-[82%] relative overflow-hidden">
                   <div className="absolute top-0 right-0 w-48 h-48 bg-amber-400/10 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none"></div>
                   <div className="space-y-5 relative z-10">
                     <div className="flex items-start gap-4">
@@ -1498,7 +1494,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
               )}
 
               {ticket.status === 'Awaiting Device' && !isSelfCheckInWaiting && (
-                <div className="mb-8 bg-[#131317] text-white p-8 rounded-[2rem] rounded-bl-sm shadow-[0_20px_50px_rgba(0,0,0,0.15)] w-[90%] lg:w-[75%] relative overflow-hidden">
+                <div className="mb-4 bg-[#131317] text-white p-5 sm:p-6 rounded-2xl w-full lg:w-[75%] relative overflow-hidden">
                   <div className="absolute top-0 right-0 w-48 h-48 bg-white/10 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none"></div>
                   <div className="flex items-start gap-5 relative z-10">
                     <div className="w-12 h-12 bg-white/10 rounded-full flex items-center justify-center shrink-0 border border-white/20 shadow-inner">
@@ -1512,7 +1508,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                           : 'Unit Anda ditunggu di Service Center PIK (Ruko Golf Island Blok E No. 181, Senin–Jumat 08.30–12.00 & 13.00–17.00 WIB, Telp 085156864781) atau titip di store resmi terdekat. Mohon tuliskan ID TIKET ini di luar kemasan paket Anda, dan unggah foto resi lewat tombol di atas bila sudah dikirim:'}
                       </p>
                       <div className="bg-white/10 backdrop-blur-xl px-6 py-4 rounded-2xl border border-white/20 text-center shadow-inner">
-                        <p className="text-2xl font-black tracking-[0.3em] text-white select-all">{ticket.id.replace(/-/g, '')}</p>
+                        <p className="text-xl sm:text-2xl font-black tracking-[0.2em] sm:tracking-[0.3em] break-all text-white select-all">{ticket.id.replace(/-/g, '')}</p>
                       </div>
                     </div>
                   </div>
@@ -1520,13 +1516,13 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
               )}
 
               {messages.length === 0 && !isSelfCheckInWaiting && (
-                <div className="flex justify-center mb-10 mt-20">
-                  <div className="bg-white/80 backdrop-blur-[60px] border border-white px-10 py-12 rounded-[3rem] text-center max-w-md shadow-[0_30px_100px_rgba(0,0,0,0.08)]">
-                    <div className="w-24 h-24 rounded-full flex items-center justify-center mx-auto mb-8 bg-[#131317] border border-gray-800 text-white shadow-[0_15px_40px_rgba(0,0,0,0.2)] relative">
-                      <BrandIcon size={36} strokeWidth={1.5}/>
+                <div className="flex justify-center mb-6 mt-8">
+                  <div className="bg-white border border-gray-200/80 px-6 py-8 rounded-3xl text-center max-w-sm">
+                    <div className="w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-5 bg-[#131317] text-white relative">
+                      <BrandIcon size={26} strokeWidth={1.5}/>
                     </div>
-                    <p className="text-3xl font-black text-[#131317] mb-4 tracking-tighter">Halo, {customerNameDisplay}.</p>
-                    <p className="text-[14px] text-gray-500 leading-relaxed font-medium">Spesialis kami siap mendengarkan kendala perangkat Anda. Silakan mulai percakapan di bawah ini.</p>
+                    <p className="text-xl font-bold text-[#131317] mb-2">Halo, {customerNameDisplay}.</p>
+                    <p className="text-[13.5px] text-gray-500 leading-relaxed">Spesialis kami siap mendengarkan kendala perangkat Anda. Silakan mulai percakapan di bawah ini.</p>
                   </div>
                 </div>
               )}
@@ -1550,33 +1546,64 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                     setPushHumanBusy(false);
                   }
                 };
-                return messages.map((msg) => {
+                const toDateSafe = (c: any): Date | null => {
+                  if (!c) return null;
+                  const d = c.toDate ? c.toDate() : new Date(c);
+                  return isNaN(d.getTime()) ? null : d;
+                };
+                const dayLabel = (d: Date) => {
+                  const now = new Date();
+                  const y = new Date(); y.setDate(now.getDate() - 1);
+                  if (d.toDateString() === now.toDateString()) return 'Hari ini';
+                  if (d.toDateString() === y.toDateString()) return 'Kemarin';
+                  return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+                };
+                return messages.map((msg, idx) => {
                 const isSystem = msg.isSystem || msg.senderId === 'system';
                 const mine = user && msg.senderId === user.uid;
+                const d = toDateSafe(msg.createdAt);
+                const prev = idx > 0 ? messages[idx - 1] : null;
+                const prevD = prev ? toDateSafe(prev.createdAt) : null;
+                const newDay = !!d && (!prevD || d.toDateString() !== prevD.toDateString());
+                const prevIsSystem = !!prev && (prev.isSystem || prev.senderId === 'system');
+                const sameSender = !!prev && !prevIsSystem && !newDay && !isSystem
+                  && prev.senderId === msg.senderId && !!prev.isBot === !!msg.isBot && !!prev.isAdmin === !!msg.isAdmin;
+                const timeText = d ? d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }).replace('.', ':') : '';
+                const dayDivider = newDay && d ? (
+                  <div className="flex justify-center my-3">
+                    <span className="text-[11px] font-semibold text-gray-500 bg-white border border-gray-200/70 px-3 py-1 rounded-full">{dayLabel(d)}</span>
+                  </div>
+                ) : null;
 
                 if (isSystem) {
                   return (
-                    <div key={msg.id} className="flex justify-center my-8">
-                       <div className="bg-transparent border-b border-gray-200 px-8 py-3 flex items-center gap-4 max-w-[90%] text-center">
-                          <ShieldCheck size={16} className="text-gray-400 shrink-0" />
-                          <p className="text-[9px] font-bold text-gray-400 leading-relaxed uppercase tracking-[0.2em]">{msg.text}</p>
-                       </div>
-                    </div>
+                    <Fragment key={msg.id}>
+                      {dayDivider}
+                      <div className="flex justify-center my-2.5">
+                        <div className="inline-flex items-start gap-2 bg-white border border-gray-200/70 text-gray-600 text-[12px] leading-snug px-3 py-2 rounded-2xl max-w-[92%] md:max-w-[70%]">
+                          <ShieldCheck size={14} className="text-gray-400 shrink-0 mt-px" />
+                          <p className="break-words whitespace-pre-wrap">{msg.text}</p>
+                        </div>
+                      </div>
+                    </Fragment>
                   );
                 }
 
-                // Desain VIP Bubble Chat (CLEAN HIGH CONTRAST)
-                const bubbleStyle = mine 
-                  ? 'bg-[#131317] text-white border border-gray-900 rounded-[2.5rem] rounded-tr-md shadow-[0_15px_40px_rgba(0,0,0,0.15)]' // Customer: Stark Black VIP
-                  : 'bg-white backdrop-blur-2xl border border-gray-100 text-[#131317] rounded-[2.5rem] rounded-tl-md shadow-[0_15px_40px_rgba(0,0,0,0.06)]'; // Concierge: Clean White
+                const bubbleStyle = mine
+                  ? 'bg-[#131317] text-white rounded-2xl rounded-br-md'
+                  : 'bg-white text-[#131317] border border-gray-200/70 rounded-2xl rounded-bl-md';
 
                 return (
-                  <div key={msg.id} className={`flex flex-col ${mine ? 'items-end' : 'items-start'} mb-8 group relative z-10`}>
-                    <span className={`text-[9px] font-black uppercase tracking-[0.25em] mb-2 mx-4 ${mine ? 'text-gray-400' : 'text-gray-400'}`}>
-                      {msg.isBot ? `${msg.senderName || conciergeName} · Asisten Otomatis` : msg.isAdmin ? conciergeName : msg.senderName}
-                    </span>
-                    
-                    <div className={`relative max-w-[90%] md:max-w-[75%] px-8 py-6 text-[15px] md:text-[16px] leading-loose font-medium min-w-[150px] transition-transform duration-300 hover:scale-[1.01] ${bubbleStyle}`}>
+                  <Fragment key={msg.id}>
+                  {dayDivider}
+                  <div className={`flex flex-col ${mine ? 'items-end' : 'items-start'} ${sameSender ? 'mt-0.5' : 'mt-3'} relative`}>
+                    {!sameSender && !mine && (
+                      <span className="text-[11px] font-semibold text-gray-500 mb-1 mx-1">
+                        {msg.isBot ? `${msg.senderName || conciergeName} · Asisten Otomatis` : msg.isAdmin ? conciergeName : msg.senderName}
+                      </span>
+                    )}
+
+                    <div className={`max-w-[85%] md:max-w-[68%] px-3.5 pt-2 pb-1.5 text-[14.5px] md:text-[15px] leading-[1.45] ${bubbleStyle}`}>
                       {(() => {
                         const mediaUrl = msg.fileUrl || msg.imageUrl;
                         if (!mediaUrl) return null;
@@ -1585,13 +1612,13 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
 
                         if (isVideo) {
                           return (
-                            <div className="mb-4 rounded-2xl overflow-hidden border border-white/20 bg-black shadow-lg">
+                            <div className="mb-2 rounded-xl overflow-hidden bg-black">
                               <video
                                 src={mediaUrl}
                                 controls
                                 playsInline
                                 preload="metadata"
-                                className="w-full max-h-80 rounded-2xl bg-black"
+                                className="w-full max-h-80 rounded-xl bg-black"
                               />
                             </div>
                           );
@@ -1599,27 +1626,24 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
 
                         if (isImage) {
                           return (
-                            <a href={mediaUrl} target="_blank" rel="noreferrer" className="block mb-5 rounded-2xl overflow-hidden border border-gray-200 shadow-lg bg-gray-50">
-                              <img src={mediaUrl} alt="attachment" className="w-full max-h-72 object-contain hover:scale-105 transition duration-500"/>
+                            <a href={mediaUrl} target="_blank" rel="noreferrer" className="block mb-2 rounded-xl overflow-hidden bg-black/5">
+                              <img src={mediaUrl} alt="attachment" className="w-full max-h-72 object-contain"/>
                             </a>
                           );
                         }
 
                         return (
-                          <a href={mediaUrl} target="_blank" rel="noopener noreferrer" className={`flex items-center gap-3 p-3.5 mb-4 rounded-2xl transition border ${mine ? 'bg-white/10 hover:bg-white/20 border-white/20 text-white' : 'bg-black/5 hover:bg-black/10 border-black/10 text-gray-900'}`}>
+                          <a href={mediaUrl} target="_blank" rel="noopener noreferrer" className={`flex items-center gap-3 p-3 mb-2 rounded-xl transition border ${mine ? 'bg-white/10 hover:bg-white/20 border-white/20 text-white' : 'bg-black/5 hover:bg-black/10 border-black/10 text-gray-900'}`}>
                             <Paperclip size={18} className="shrink-0 opacity-70" />
                             <span className="font-bold text-xs truncate max-w-[220px]">{msg.fileName || 'Lampiran Dokumen'}</span>
                           </a>
                         );
                       })()}
-                      {/* [+] FIX: Tambahkan break-words agar teks yang terlalu panjang otomatis turun ke bawah */}
                       <p className="whitespace-pre-wrap break-words"><FormattedChatText text={msg.text} /></p>
-                    </div>
-
-                    {/* [+] FIX: Pindahkan tanggal & waktu ke luar bubble chat dan tambahkan format tanggal */}
-                    <div className={`text-[9px] mt-2.5 mx-4 flex items-center gap-1.5 font-bold tracking-[0.15em] uppercase text-gray-400`}>
-                       {msg.createdAt ? new Date(msg.createdAt.toDate ? msg.createdAt.toDate() : msg.createdAt).toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).replace(/\./g, ':') : ''}
-                       {mine && <CheckCheck size={14} className="text-gray-400" />}
+                      <div className={`mt-0.5 flex items-center justify-end gap-1 text-[10px] leading-none ${mine ? 'text-white/55' : 'text-gray-400'}`}>
+                        {timeText}
+                        {mine && <CheckCheck size={12} />}
+                      </div>
                     </div>
 
                     {msg.id === lastBotMsgId && !['Closed', 'Cancelled', 'Void'].includes(ticket.status) && (
@@ -1660,6 +1684,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                       </div>
                     )}
                   </div>
+                  </Fragment>
                 );
               });
               })()}
@@ -1668,9 +1693,9 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
           </div>
 
 {/* INPUT AREA - CLEAN LUXURY FLOATING COMMAND BAR */}
-          <div className="shrink-0 p-4 md:p-6 lg:p-8 w-full relative z-20 bg-gradient-to-t from-white via-white/80 to-transparent">
+          <div className="shrink-0 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-6 md:pt-3 md:pb-5 w-full relative z-20 bg-white border-t border-gray-100">
             {ticket.status === 'Closed' ? (
-              <div className="max-w-3xl mx-auto bg-white border border-gray-200 rounded-[2rem] p-4 sm:p-5 shadow-[0_15px_40px_rgba(0,0,0,0.06)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="max-w-3xl mx-auto bg-gray-50 border border-gray-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <p className="text-xs font-black uppercase tracking-wider text-[#131317]">
                     {ticket.closedReason === 'consultation_expired'
@@ -1699,7 +1724,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                 ticket={ticket}
                 variant="luxury"
               />
-              <form onSubmit={(e) => sendMessage(e, null)} className="flex items-end gap-3 relative w-full max-w-5xl mx-auto bg-white/90 backdrop-blur-3xl border border-gray-200 p-3 rounded-[2.5rem] shadow-[0_20px_60px_rgba(0,0,0,0.08)] ring-1 ring-black/5">
+              <form onSubmit={(e) => sendMessage(e, null)} className="flex items-end gap-1 relative w-full max-w-4xl mx-auto bg-gray-100 border border-transparent focus-within:bg-white focus-within:border-gray-300 p-1.5 rounded-3xl transition">
               {isUploading && (
                 <div className="absolute -top-11 left-6 bg-black text-white text-[11px] font-medium px-4 py-2 rounded-full shadow-xl flex items-center gap-2.5 z-30">
                   <div className="w-2.5 h-2.5 border-2 border-white border-t-transparent rounded-full animate-spin shrink-0" />
@@ -1708,8 +1733,8 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
               )}
               <input type="file" accept="image/*,video/*,.pdf,.doc,.docx" onChange={handleFileUpload} ref={fileInputRef} className="hidden" />
               
-              <div className="flex gap-2 shrink-0 pb-1 pl-1">
-                <button type="button" onClick={() => fileInputRef.current?.click()} disabled={ticket.status === 'Closed' || ticket.status === 'Cancelled' || isUploading} className="w-12 h-12 bg-white border border-gray-200 rounded-full flex items-center justify-center text-gray-500 hover:text-black hover:bg-gray-50 shadow-sm transition-all disabled:opacity-50" title="Lampirkan Foto, Video, atau Dokumen">
+              <div className="flex gap-0.5 shrink-0">
+                <button type="button" onClick={() => fileInputRef.current?.click()} disabled={ticket.status === 'Closed' || ticket.status === 'Cancelled' || isUploading} className="w-10 h-10 rounded-full flex items-center justify-center text-gray-500 hover:text-black hover:bg-black/5 transition disabled:opacity-50" title="Lampirkan Foto, Video, atau Dokumen">
                   <Paperclip size={18} />
                 </button>
 
@@ -1717,7 +1742,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                   type="button" 
                   onClick={() => setWarrantyModal(true)} 
                   disabled={hasClaimedWarranty || ticket.status === 'Closed' || ticket.status === 'Cancelled'} 
-                  className={`w-12 h-12 rounded-full flex items-center justify-center transition-all shadow-sm ${hasClaimedWarranty ? 'bg-gray-50 text-gray-400 border border-gray-100 cursor-not-allowed' : 'bg-white border border-amber-200 text-amber-500 hover:bg-amber-50 hover:border-amber-300'}`} 
+                  className={`w-10 h-10 rounded-full flex items-center justify-center transition ${hasClaimedWarranty ? 'text-gray-300 cursor-not-allowed' : 'text-gray-500 hover:text-black hover:bg-black/5'}`} 
                   title={hasClaimedWarranty ? "Garansi sudah diajukan" : "Ajukan Garansi"}
                 >
                   <ShieldCheck size={18} />
@@ -1739,13 +1764,13 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                   }
                 }}
                 disabled={ticket.status === 'Closed' || ticket.status === 'Cancelled' || isUploading}
-                placeholder={ticket.status === 'Closed' || ticket.status === 'Cancelled' ? "Sesi konsultasi telah ditutup." : "Tulis pesan eksklusif Anda..."} 
-                className="flex-1 w-full px-6 py-4 min-h-[50px] bg-transparent focus:outline-none transition-all text-[#131317] placeholder-gray-400 text-[15px] font-medium disabled:cursor-not-allowed resize-none overflow-y-auto custom-scrollbar" 
+                placeholder={ticket.status === 'Closed' || ticket.status === 'Cancelled' ? "Sesi konsultasi telah ditutup." : "Tulis pesan..."} 
+                className="flex-1 w-full px-2 py-2.5 min-h-[40px] bg-transparent focus:outline-none text-[#131317] placeholder-gray-400 text-base md:text-[15px] disabled:cursor-not-allowed resize-none overflow-y-auto custom-scrollbar" 
                 rows={1}
               />
               
-              <div className="shrink-0 pb-0.5 pr-0.5">
-                <button type="submit" disabled={ticket.status === 'Closed' || ticket.status === 'Cancelled' || (!newMessage.trim() && !isUploading)} className="w-12 h-12 rounded-full flex items-center justify-center transition-all text-white transform hover:scale-105 active:scale-95 disabled:bg-gray-200 disabled:text-gray-400 disabled:shadow-none bg-[#131317] shadow-[0_10px_20px_rgba(0,0,0,0.15)]">
+              <div className="shrink-0">
+                <button type="submit" disabled={ticket.status === 'Closed' || ticket.status === 'Cancelled' || (!newMessage.trim() && !isUploading)} className="w-10 h-10 rounded-full flex items-center justify-center transition text-white active:scale-95 disabled:bg-gray-200 disabled:text-gray-400 bg-[#131317]">
                   {isUploading ? <div className="w-5 h-5 border-2 border-current border-t-transparent rounded-full animate-spin"></div> : <Send size={18} className="-ml-1" />}
                 </button>
               </div>

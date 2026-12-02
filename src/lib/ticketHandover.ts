@@ -17,8 +17,11 @@ export async function confirmTicketHandover({
     !!ticket.paymentConfirmed &&
     String(ticket.paymentMethod || '').toUpperCase().startsWith('DOKU') &&
     Number(ticket.paymentConfirmedAmount || 0) >= Number(amount || 0);
-  const finalAmount = alreadyConfirmedViaDoku ? Number(ticket.paymentConfirmedAmount || amount) : amount;
-  const finalMethod = alreadyConfirmedViaDoku ? String(ticket.paymentMethod || method) : method;
+  // Sudah ada pembayaran sebagian (mis. DOKU) tapi belum lunas: jangan ditimpa, tambahkan sisanya.
+  const priorPaid = !ticket.paymentConfirmed && !isCancelledReturn ? Math.max(0, Number(ticket.paymentConfirmedAmount) || 0) : 0;
+  const priorMethod = priorPaid > 0 ? String(ticket.paymentMethod || '') : '';
+  const finalAmount = alreadyConfirmedViaDoku ? Number(ticket.paymentConfirmedAmount || amount) : priorPaid + amount;
+  const finalMethod = alreadyConfirmedViaDoku ? String(ticket.paymentMethod || method) : priorMethod && priorMethod !== method ? `${priorMethod} + ${method}` : method;
   const isZeroCost = !finalAmount || finalAmount === 0;
   const autoMessage = isCancelledReturn
     ? `✅ Perangkat telah diserahkan kembali kepada pelanggan${!isZeroCost ? ` dan Biaya Pengecekan Rp ${finalAmount.toLocaleString('id-ID')} (${finalMethod}) telah diterima` : ''}. Pembatalan servis selesai. Terima kasih!`

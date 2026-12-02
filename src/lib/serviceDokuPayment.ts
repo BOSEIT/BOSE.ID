@@ -195,6 +195,15 @@ export async function markTicketDokuPaid(input: MarkDokuPaidInput): Promise<Mark
         });
       }
       const warnText = `[PERINGATAN DOUBLE PAYMENT DOKU] Notifikasi sukses DOKU untuk ${input.invoiceNumber} (Rp ${Math.round(input.paidAmount).toLocaleString('id-ID')}) diterima padahal tiket sudah berstatus Lunas. Mohon cek & proses refund jika diperlukan.`;
+      tx.update(ticketRef, {
+        dokuDuplicate: {
+          invoiceNumber: input.invoiceNumber,
+          amount: Math.round(input.paidAmount),
+          detectedAt: new Date().toISOString(),
+          resolved: false,
+        },
+        updatedAt: now,
+      });
       tx.set(ticketRef.collection('internalMessages').doc(), {
         text: warnText,
         senderId: 'system',
@@ -262,6 +271,20 @@ export async function markTicketDokuPaid(input: MarkDokuPaidInput): Promise<Mark
         ? customerDecisionFields(cur, true, adminFieldValues)
         : {};
 
+    const overpaidBy = Math.max(0, newPaidTotal - billing.totalBill);
+    const overpayFields =
+      billing.totalBill > 0 && overpaidBy > 0
+        ? {
+            dokuDuplicate: {
+              invoiceNumber: input.invoiceNumber,
+              amount: overpaidBy,
+              detectedAt: new Date().toISOString(),
+              resolved: false,
+              reason: 'Nominal masuk melebihi tagihan (biaya diturunkan setelah link dibuat)',
+            },
+          }
+        : {};
+
     const chatText = isNowFullyPaid
       ? `✅ Pembayaran sebesar Rp ${effectivePaid.toLocaleString('id-ID')} via ${channelLabel} (Ref: ${input.invoiceNumber}) telah diterima & terverifikasi LUNAS.`
       : `✅ Pembayaran sebagian Rp ${effectivePaid.toLocaleString('id-ID')} via ${channelLabel} (Ref: ${input.invoiceNumber}) diterima. Sisa tagihan: Rp ${stillOwes.toLocaleString('id-ID')}.`;
@@ -269,6 +292,7 @@ export async function markTicketDokuPaid(input: MarkDokuPaidInput): Promise<Mark
     const existingDoku = (cur.dokuPayment || {}) as Record<string, unknown>;
     tx.update(ticketRef, {
       ...approvalExtra,
+      ...overpayFields,
       paymentConfirmed: isNowFullyPaid,
       paymentConfirmedAmount: newPaidTotal,
       paymentStatus: isNowFullyPaid ? 'PAID' : 'PARTIAL',

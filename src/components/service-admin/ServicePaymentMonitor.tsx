@@ -517,6 +517,30 @@ export default function ServicePaymentMonitor({
       </div>
 
       {/* KPI Ringkas (Tiket Aktif Only) */}
+      {(() => {
+        const dup = tickets.filter((t) => {
+          const d = t.dokuDuplicate as { resolved?: boolean } | undefined;
+          return d && !d.resolved;
+        });
+        if (dup.length === 0) return null;
+        return (
+          <div className="rounded-2xl border border-rose-300 bg-rose-50 p-4 text-xs text-rose-900">
+            <b className="uppercase tracking-wider">Perlu refund DOKU — {dup.length} tiket kelebihan / dobel bayar</b>
+            <ul className="mt-2 space-y-1">
+              {dup.map((t) => {
+                const d = t.dokuDuplicate as { invoiceNumber?: string; amount?: number };
+                return (
+                  <li key={t.id}>
+                    {t.id} · Ref {d.invoiceNumber} · Rp {Math.round(Number(d.amount) || 0).toLocaleString('id-ID')}
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="mt-2 text-rose-700">Refund lewat dashboard DOKU, lalu tandai selesai dengan menghapus field dokuDuplicate di tiket.</p>
+          </div>
+        );
+      })()}
+
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <button
           type="button"

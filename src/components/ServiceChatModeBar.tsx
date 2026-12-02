@@ -121,7 +121,7 @@ export default function ServiceChatModeBar({
     <div
       className={
         isLuxury
-          ? 'max-w-5xl mx-auto mb-2.5 px-2 flex flex-wrap items-center justify-between gap-2'
+          ? 'max-w-4xl mx-auto mb-2 flex flex-wrap items-center justify-between gap-2'
           : 'mb-2.5 flex flex-wrap items-center justify-between gap-2'
       }
     >
@@ -162,7 +162,7 @@ export default function ServiceChatModeBar({
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-        {!isAfterSalesActive && (
+        {!isAfterSalesActive && !isLuxury && (
           <button
             type="button"
             disabled={Boolean(busyMode)}
@@ -179,7 +179,7 @@ export default function ServiceChatModeBar({
             Menunggu After Sales · otomatis balik ke AI dlm {remainingMins} mnt
           </span>
         ) : (
-          <span className="text-gray-500 font-medium">
+          <span className="hidden sm:inline text-gray-500 font-medium">
             {rawHumanRequested ? 'Asisten AI aktif · permintaan ke staf tetap menunggu dibalas' : 'Respon cepat Asisten AI aktif'}
           </span>
         )}

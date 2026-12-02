@@ -64,6 +64,12 @@ export async function POST(request: Request) {
   const txSnap = await txRef.get();
   if (!txSnap.exists) {
     console.warn('[DOKU WEBHOOK] doku_transactions tidak ditemukan untuk', invoiceNumber);
+    if (rawStatus === 'SUCCESS' || rawStatus === 'PAID') {
+      await dbAdmin.collection('doku_orphans').doc(invoiceNumber).set(
+        { invoiceNumber, rawStatus, amount: Number(order.amount) || 0, payload, createdAt: admin.firestore.FieldValue.serverTimestamp() },
+        { merge: true }
+      ).catch(() => {});
+    }
     return NextResponse.json({ ok: true, ignored: true, reason: 'Transaksi tidak ditemukan' });
   }
 

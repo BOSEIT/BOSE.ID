@@ -213,7 +213,15 @@ export async function createDokuCheckoutSession(
       ? input.customer.email.trim().slice(0, 100)
       : 'support@bettersound.id';
   const cleanPhone = String(input.customer.phone || '').replace(/[^0-9+]/g, '').slice(0, 20);
-  const cleanName = String(input.customer.name || 'Pelanggan').trim().slice(0, 100) || 'Pelanggan';
+  // VA/channel DOKU menolak nama berisi tanda baca (mis. kurung): sisakan huruf, angka, spasi.
+  const cleanName =
+    String(input.customer.name || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^A-Za-z0-9 ]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 50) || 'Pelanggan';
   const cleanCustId = String(input.customer.id || input.invoiceNumber).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || 'CUST';
 
   const orderObj: Record<string, unknown> = {
