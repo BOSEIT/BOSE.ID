@@ -6,7 +6,7 @@ import { auth, db } from '@/lib/firebase';
 import { addDoc, collection, doc, getDoc, runTransaction, serverTimestamp, updateDoc } from 'firebase/firestore';
 import {
   ArrowRightCircle, Ban, Bell, Check, CheckCircle2, Eye, FileText, MessageCircle, Package, RotateCcw,
-  Send, SendToBack, ShieldAlert, ShieldCheck, Wrench, X,
+  Send, ShieldAlert, ShieldCheck, Wrench, X,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { partApprovalFieldsFor, isPartApprovalPending, type PartTag } from '@/lib/partApproval';
@@ -305,14 +305,26 @@ export default function TicketProcessView({
     }
   };
 
-  const transferTicket = async () => {
-    await updateDoc(doc(db, 'tickets', ticket.id), { agentEmail: null, agentName: null, updatedAt: serverTimestamp() });
+  const claimOrphan = async () => {
+    const agentId = agent?.email || agent?.uid;
+    if (!agentId) return;
     const agentName = agent?.name || agent?.email?.split('@')[0] || agent?.uid || 'Teknisi';
-    await addDoc(collection(db, `tickets/${ticket.id}/logs`), {
-      text: `Teknisi ${agentName} melepas tiket ini ke antrean umum.`,
-      createdAt: serverTimestamp(),
-    });
-    toast.success('Tiket dilepas ke antrean umum.');
+    const ticketRef = doc(db, 'tickets', ticket.id);
+    try {
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(ticketRef);
+        if (!snap.exists()) throw new Error('NOT_FOUND');
+        if (snap.data().agentEmail) throw new Error('ALREADY_TAKEN');
+        tx.update(ticketRef, { agentEmail: agentId, agentName, updatedAt: serverTimestamp() });
+      });
+      await addDoc(collection(db, `tickets/${ticket.id}/logs`), {
+        text: `Teknisi ${agentName} memegang tiket yang belum punya teknisi (status tetap ${ticket.status}).`,
+        createdAt: serverTimestamp(),
+      });
+      toast.success('Tiket sekarang Anda pegang.');
+    } catch (err: unknown) {
+      toast.error(err instanceof Error && err.message === 'ALREADY_TAKEN' ? 'Tiket baru saja dipegang teknisi lain.' : 'Gagal memegang tiket.');
+    }
   };
 
   const requestTakeTicket = async () => {
@@ -579,7 +591,17 @@ export default function TicketProcessView({
     return (
       <div className="space-y-2.5">
         {partBanner}
-        {isUnassigned ? (
+        {isUnassigned && t.status !== 'In Queue' ? (
+          // Tiket yatim (tanpa teknisi tapi sudah lewat antrean, mis. dilepas sebelum perbaikan ini):
+          // tidak ada FIFO/ACC yang relevan, cukup pegang tanpa mengubah status.
+          renderStatusButton({
+            onClick: claimOrphan,
+            icon: <Wrench size={15} />,
+            label: 'Pegang Tiket',
+            sublabel: `Tiket belum ada teknisi (status ${t.status}) — pegang tanpa mengubah status`,
+            tone: 'primary',
+          })
+        ) : isUnassigned ? (
           isOldest || isPriority || isApproved || isTechSupervisor ? (
             renderStatusButton({
               onClick: assignToMe,
@@ -798,8 +820,8 @@ export default function TicketProcessView({
               </>
             )}
 
-            {(prevStatus || (t.status !== 'Completed' && t.status !== 'Void')) && (
-              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-gray-100">
+            {prevStatus && (
+              <div className="grid grid-cols-1 gap-2 pt-2 border-t border-gray-100">
                 {prevStatus && (
                   <button
                     type="button"
@@ -814,13 +836,6 @@ export default function TicketProcessView({
                     <RotateCcw size={13} /> Mundur
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={transferTicket}
-                  className={`${prevStatus ? '' : 'col-span-2 '}py-2 px-3 rounded-xl border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 hover:text-black text-xs font-bold transition flex items-center justify-center gap-1.5`}
-                >
-                  <SendToBack size={13} /> Lepas Tiket
-                </button>
               </div>
             )}
           </div>
