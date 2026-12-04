@@ -166,3 +166,4 @@ Order POS lama TIDAK diubah: kalau versi live sama dengan kode lama, `totalAmoun
 - Saran KPI: lib/serviceKpiSuggest.ts (SPV 3 indikator, info komplain & tunggu part). Repeat = SN sama < 90 hari.
 - Histori KPI Jul–Okt SUDAH diimpor (24 isian). Frontliner 31 akun Staff Retail dilepas; receptionist dinyalakan (backup di ~/Downloads).
 - Belum: standar jadwal kirim ke toko, form opname/jam unit diterima, link rating di email.
+- Ruang servis pelanggan: kaca terang netral, lembar HP tidak hitam lagi, tombol biru, font Jakarta (belum deploy, belum commit).

@@ -537,10 +537,10 @@ body[data-svc-glass] :is(input[type="text"], input[type="email"], input[type="pa
 @media screen {
   .svc-cust {
     background:
-      radial-gradient(45% 55% at 6% 20%, #c9dcff 0%, transparent 70%),
-      radial-gradient(40% 50% at 60% 0%, #e8d9ff 0%, transparent 70%),
-      radial-gradient(45% 60% at 96% 60%, #cdf2e6 0%, transparent 70%),
-      #f6f7fb !important;
+      radial-gradient(60% 40% at 8% 12%, #bcc8da 0%, transparent 70%),
+      radial-gradient(55% 40% at 96% 38%, #c6cfde 0%, transparent 70%),
+      radial-gradient(60% 40% at 24% 96%, #b4c1d6 0%, transparent 70%),
+      #eceef2 !important;
   }
   .svc-cust [class*="lg:col-span-8"] { background: rgb(255 255 255 / 0.62) !important; border-color: #fff !important; }
   .svc-cust [class*="lg:col-span-8"] > div[class~="bg-white"] { background: rgb(255 255 255 / 0.5) !important; border-color: rgb(15 23 42 / 0.06) !important; }
@@ -570,4 +570,28 @@ body[data-svc-glass] :is(input[type="text"], input[type="email"], input[type="pa
       radial-gradient(30% 50% at 98% 76%, #adbdd6 0%, transparent 70%),
       #e9edf3 !important;
   }
+}
+
+/* Ruang servis pelanggan: kaca bening ala iOS, netral. */
+@media screen {
+  .svc-cust, .svc-cust * { font-family: var(--font-cust), -apple-system, system-ui, sans-serif !important; }
+  .svc-cust .uppercase { text-transform: none; }
+  .svc-cust [class*="tracking-"] { letter-spacing: 0; }
+  .svc-cust :is(.font-black, .font-bold) { font-weight: 600; }
+  .svc-cust [class*="bg-[#f4f4f5]"] { background: transparent !important; }
+  .svc-cust [class*="lg:col-span-8"] { background: rgb(255 255 255 / 0.34) !important; backdrop-filter: blur(24px); }
+  .svc-cust :is([class*="bg-white/70"], [class*="bg-white/50"], [class*="bg-white/80"]) { background-color: rgb(255 255 255 / 0.42) !important; border-color: rgb(255 255 255 / 0.85) !important; backdrop-filter: blur(20px); }
+  .svc-cust button[class~="bg-black"], .svc-cust div[class~="bg-black"][class*="rounded-full"] { background-color: #2563eb !important; color: #fff !important; }
+
+  /* Kartu dan lembar yang tadinya hitam jadi kaca terang. */
+  .svc-cust .svc-dark { background: rgb(255 255 255 / 0.5) !important; backdrop-filter: blur(28px) saturate(150%); border: 1px solid rgb(255 255 255 / 0.9) !important; color: #0f172a !important; box-shadow: 0 10px 34px rgb(15 23 42 / 0.1) !important; }
+  .svc-cust .svc-sheet { background: rgb(244 246 250 / 0.78) !important; }
+  .svc-cust .svc-sheethead { background: transparent !important; border-color: rgb(15 23 42 / 0.08) !important; }
+  .svc-cust .svc-dark .svc-dark { box-shadow: none !important; }
+  .svc-cust .svc-dark :is(.text-white, [class*="text-white/"], [class~="text-gray-300"]):not([class~="bg-black"], [class*="bg-blue-"], [class*="bg-emerald-"], [class*="bg-amber-5"], [class*="bg-red-5"]),
+  .svc-cust .svc-sheethead :is(h3, button) { color: #0f172a !important; }
+  .svc-cust .svc-dark :is([class*="text-white/"], .text-gray-400, [class~="text-gray-300"]) { color: #475569 !important; }
+  .svc-cust .svc-dark button[class~="bg-black"] * { color: #fff !important; }
+  .svc-cust .svc-dark [class*="bg-white/"], .svc-cust .svc-sheethead button { background-color: rgb(15 23 42 / 0.05) !important; border-color: rgb(15 23 42 / 0.08) !important; }
+  .svc-cust .svc-dark [class*="border-white/"] { border-color: rgb(15 23 42 / 0.08) !important; }
 }

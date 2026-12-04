@@ -10,6 +10,7 @@ import { Send, CheckCircle2, ArrowLeft, ShieldCheck, Ban, Paperclip, X, Info, Ch
 import { PremiumAlert, PremiumConfirm } from '@/lib/premiumAlert';
 import CostApprovalPopup from '@/components/CostApprovalPopup';
 import { FormattedChatText } from '@/components/FormattedChatText';
+import { Plus_Jakarta_Sans } from 'next/font/google';
 import ServiceFeedbackCard from '@/components/ServiceFeedbackCard';
 import ServiceChatModeBar from '@/components/ServiceChatModeBar';
 import { authHeaders, ensureSession, grantTicketAccess } from '@/lib/ticketAccess';
@@ -18,6 +19,8 @@ import { useChatFocusStore } from '@/store/chatFocus';
 import { UNCLAIMED_DAYS, needsCustomerPolicyResponse, unclaimedPolicyHandover, unclaimedPolicyText, isReadyForPickup, pickupReadySince, unclaimedDeadline, unclaimedDaysLeft, isUnclaimedOverdue, formatDateID, formatDeadlineID } from '@/lib/unclaimedPolicy';
 import { processMediaForUpload, isVideoUrl } from '@/lib/mediaCompressor';
 import { isDokuClientEnabled } from '@/lib/dokuConfig';
+
+const custFont = Plus_Jakarta_Sans({ subsets: ['latin'], weight: ['400', '500', '600'], variable: '--font-cust', display: 'swap' });
 
 export type ServiceBrand = 'Bose' | 'Breville';
 
@@ -726,7 +729,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
   // LACI INFORMASI SEBELAH KIRI (Glassmorphism & Premium Design)
   const renderTicketDetailsPanel = () => (
     <div className="flex flex-col gap-5">
-      <div className="bg-black/90 backdrop-blur-2xl p-6 rounded-[2rem] border border-white/10 shadow-[0_10px_40px_rgba(0,0,0,0.15)] transition-all overflow-hidden relative">
+      <div className="svc-dark bg-black/90 backdrop-blur-2xl p-6 rounded-[2rem] border border-white/10 shadow-[0_10px_40px_rgba(0,0,0,0.15)] transition-all overflow-hidden relative">
         <div className="absolute top-0 right-0 w-32 h-32 bg-white/5 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none"></div>
         
         <div className="flex justify-between items-start cursor-pointer group relative z-10" onClick={() => setIsDetailsExpanded(!isDetailsExpanded)}>
@@ -1126,7 +1129,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
 
   return (
     // [+] FIX MOBILE: Menggunakan 100dvh dan overflow-hidden agar seluruh screen tidak bisa scroll, yang scroll hanya bagian chat
-    <div className="svc-cust flex flex-col h-[100dvh] bg-[#f8f8f9] lg:bg-gradient-to-br lg:from-[#ffffff] lg:to-[#f0f0f5] font-sans text-[#131317] overflow-hidden">
+    <div className={`${custFont.variable} svc-cust flex flex-col h-[100dvh] bg-[#f8f8f9] lg:bg-gradient-to-br lg:from-[#ffffff] lg:to-[#f0f0f5] font-sans text-[#131317] overflow-hidden`}>
       {/* MODALS TETAP SAMA SEPERTI SEBELUMNYA ... */}
       {isProgressModalOpen && (
         <div className="fixed inset-0 z-[100] bg-black/40 backdrop-blur-xl flex items-center justify-center p-4">
@@ -1265,8 +1268,8 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
 
         {/* LACI MOBILE BOTTOM SHEET */}
         <div className={`lg:hidden fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm transition-all duration-500 ${isMobileDetailsOpen ? 'opacity-100 visible' : 'opacity-0 invisible pointer-events-none'}`}>
-           <div className={`absolute bottom-0 w-full bg-[#131317] rounded-t-[2.5rem] max-h-[85vh] overflow-y-auto p-5 pb-10 transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] ${isMobileDetailsOpen ? 'translate-y-0' : 'translate-y-full'}`}>
-              <div className="sticky top-0 bg-[#131317] z-20 pb-4 mb-2 flex justify-between items-center border-b border-white/10 pt-2">
+           <div className={`svc-dark svc-sheet absolute bottom-0 w-full bg-[#131317] rounded-t-[2.5rem] max-h-[85vh] overflow-y-auto p-5 pb-10 transition-transform duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] ${isMobileDetailsOpen ? 'translate-y-0' : 'translate-y-full'}`}>
+              <div className="svc-sheethead sticky top-0 bg-[#131317] z-20 pb-4 mb-2 flex justify-between items-center border-b border-white/10 pt-2">
                   <h3 className="font-black text-lg tracking-tight text-white">Detail Sesi Layanan</h3>
                   <button onClick={() => setIsMobileDetailsOpen(false)} className="w-8 h-8 bg-white/10 rounded-full flex items-center justify-center text-white/70 hover:bg-white/20"><X size={16}/></button>
               </div>
@@ -1435,7 +1438,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
               )}
 
               {ticket.status === 'Awaiting Device' && isSelfCheckInWaiting && (
-                <div className="mb-4 bg-[#131317] text-white p-5 sm:p-6 rounded-2xl w-full lg:w-[82%] relative overflow-hidden">
+                <div className="svc-dark mb-4 bg-[#131317] text-white p-5 sm:p-6 rounded-2xl w-full lg:w-[82%] relative overflow-hidden">
                   <div className="absolute top-0 right-0 w-48 h-48 bg-amber-400/10 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none"></div>
                   <div className="space-y-5 relative z-10">
                     <div className="flex items-start gap-4">
@@ -1495,7 +1498,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
               )}
 
               {ticket.status === 'Awaiting Device' && !isSelfCheckInWaiting && (
-                <div className="mb-4 bg-[#131317] text-white p-5 sm:p-6 rounded-2xl w-full lg:w-[75%] relative overflow-hidden">
+                <div className="svc-dark mb-4 bg-[#131317] text-white p-5 sm:p-6 rounded-2xl w-full lg:w-[75%] relative overflow-hidden">
                   <div className="absolute top-0 right-0 w-48 h-48 bg-white/10 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none"></div>
                   <div className="flex items-start gap-5 relative z-10">
                     <div className="w-12 h-12 bg-white/10 rounded-full flex items-center justify-center shrink-0 border border-white/20 shadow-inner">
