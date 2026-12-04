@@ -85,7 +85,7 @@ function AdminServicePortal() {
   const {
     isTechnician, isAfterSales, isRetailAdmin, canAccessSpareparts, canAccessTeamPerformance,
     canAccessRequestApprovals, canAccessSparepartApproval, canAccessFrontliner, useDedicatedReception,
-    frontDesk, techAccess, warehouseAccess, canAccessReports, canAccessSummaryService,
+    frontDesk, techAccess, warehouseAccess, canAccessReports, canAccessSummaryService, canAccessKpi,
   } = getServiceAccess(agent);
   // Popup di-portal ke <body>, jadi gaya kaca (globals.css) ditandai di sana juga.
   useEffect(() => {
@@ -425,7 +425,7 @@ function AdminServicePortal() {
     { id: 'kanban', tabs: ['kanban'], label: 'Manager', icon: Kanban, badge: unreadCustomerChatsCount, show: frontDesk && !useDedicatedReception },
     { id: 'tech_kanban', tabs: ['tech_kanban'], label: 'Workspace', icon: Wrench, badge: techUnreadChatsCount, show: techAccess },
     { id: 'admin_chat', tabs: ['admin_chat'], label: 'Chat', icon: MessageSquare, badge: unreadCustomerChatsCount, show: isAfterSales && !canAccessFrontliner },
-    { id: 'dashboard', tabs: ['dashboard'], label: 'Dashboard', icon: LayoutDashboard, badge: frontDesk ? paidPendingHandoverCount : 0, show: isAfterSales || frontDesk || canAccessReports || canAccessSummaryService },
+    { id: 'dashboard', tabs: ['dashboard'], label: 'Dashboard', icon: LayoutDashboard, badge: frontDesk ? paidPendingHandoverCount : 0, show: isAfterSales || frontDesk || canAccessReports || canAccessSummaryService || canAccessKpi },
     { id: isTechnician ? 'tech_archive' : 'master_archive', tabs: ['master_archive', 'tech_archive'], label: 'Arsip', icon: Archive, badge: 0, show: true },
   ].filter(t => t.show).slice(0, 4);
   const menuTabActive = !mobileTabs.some(t => t.tabs.includes(activeTab));
@@ -608,6 +608,7 @@ function AdminServicePortal() {
             brands={brands}
             canAccessOverview={isAfterSales}
             canAccessSummary={canAccessSummaryService}
+            canAccessKpi={canAccessKpi}
             canAccessPayment={frontDesk}
             canAccessReports={canAccessReports}
             paidPendingHandoverCount={paidPendingHandoverCount}

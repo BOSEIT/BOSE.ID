@@ -155,3 +155,8 @@ Order POS lama TIDAK diubah: kalau versi live sama dengan kode lama, `totalAmoun
 - SLA teknisi: 15 jam kerja (Sen–Jum 08.30–12.00, 13.00–17.00), field techWaitWorkMs; scripts/test-tech-sla.ts.
 - Latar Service Center netral. Prefetch Link header/footer dimatikan (Vercel: /shop 24,5k dari 137k request/3 hari).
 - Daftar finance: ~/Downloads/bose-belum-ditagih-2026-12-04.csv. Tidak ada kasir lama yang terblokir aturan akses POS.
+
+## 4 Des — Tab "KPI After Sales" (Dashboard Service), belum deploy
+- API /api/service/kpi (lihat: SUPERADMIN / permissions.serviceKpi; ubah: SUPERADMIN), data di service_kpi/{tahun}, template di lib/serviceKpiTemplate.ts.
+- Histori Excel Jul–Okt (24 isian) BELUM ditulis: python3 -I scripts/import-kpi.py <xlsx> data.json && npx tsx --env-file=.env.local scripts/import-kpi-write.ts data.json --apply
+- Excel sumber: sheet Admin Breville kolom Oktober ke depan (R4-R6) rumusnya salah rujuk.

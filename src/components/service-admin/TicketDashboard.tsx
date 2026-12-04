@@ -41,6 +41,7 @@ import {
 } from 'recharts';
 import TicketDrawer from './TicketDrawer';
 import SummaryServiceView from './SummaryServiceView';
+import ServiceKpiView from './ServiceKpiView';
 import ServicePaymentMonitor from './ServicePaymentMonitor';
 import ServiceReportsHub from './ServiceReportsHub';
 import {
@@ -75,7 +76,7 @@ interface DashboardAgent {
   permissions?: Record<string, boolean>;
 }
 
-export type DashboardSubTab = 'overview' | 'summary_service' | 'payment_monitor' | 'reports';
+export type DashboardSubTab = 'overview' | 'summary_service' | 'payment_monitor' | 'reports' | 'kpi';
 
 interface TicketDashboardProps {
   agent: DashboardAgent | null;
@@ -85,6 +86,7 @@ interface TicketDashboardProps {
   brands?: Array<{ id: string; name: string }>;
   canAccessOverview?: boolean;
   canAccessSummary?: boolean;
+  canAccessKpi?: boolean;
   canAccessPayment?: boolean;
   canAccessReports?: boolean;
   paidPendingHandoverCount?: number;
@@ -143,6 +145,7 @@ export default function TicketDashboard({
   brands = [],
   canAccessOverview = true,
   canAccessSummary = canAccessOverview,
+  canAccessKpi = false,
   canAccessPayment = true,
   canAccessReports = true,
   paidPendingHandoverCount = 0,
@@ -153,6 +156,7 @@ export default function TicketDashboard({
     ...(canAccessSummary ? (['summary_service'] as DashboardSubTab[]) : []),
     ...(canAccessPayment ? (['payment_monitor'] as DashboardSubTab[]) : []),
     ...(canAccessReports ? (['reports'] as DashboardSubTab[]) : []),
+    ...(canAccessKpi ? (['kpi'] as DashboardSubTab[]) : []),
   ];
   const defaultSubTab: DashboardSubTab =
     initialSubTab && allowedSubTabs.includes(initialSubTab)
@@ -588,6 +592,7 @@ export default function TicketDashboard({
     summary_service: 'Rekap bulanan CE, PRO, BRV & produktivitas teknisi selaras tab Summary Service Google Sheets',
     payment_monitor: 'Pantau kas masuk, tagihan belum lunas, transaksi DOKU, dan serah terima unit',
     reports: 'Pusat laporan & export Excel terpadu (Principal, XERO, Open/All Tiket, Tim, Sparepart)',
+    kpi: 'KPI bulanan tim After Sales & pendukung: nilai per indikator dan nominalnya',
   };
 
   return (
@@ -740,6 +745,19 @@ export default function TicketDashboard({
                 Laporan &amp; Export
               </button>
             )}
+
+            {canAccessKpi && (
+              <button
+                type="button"
+                onClick={() => setSubTab('kpi')}
+                className={`inline-flex items-center gap-2 pb-3 text-xs font-semibold border-b-2 transition ${
+                  subTab === 'kpi' ? 'border-black text-black' : 'border-transparent text-black/45 hover:text-black'
+                }`}
+              >
+                <BarChart3 size={14} />
+                KPI After Sales
+              </button>
+            )}
           </div>
         </div>
 
@@ -767,6 +785,8 @@ export default function TicketDashboard({
         {subTab === 'reports' && (
           <ServiceReportsHub activeBrandFilter={activeBrandFilter} brands={brands} embedded={true} />
         )}
+
+        {subTab === 'kpi' && <ServiceKpiView />}
 
         {/* KONTEN SUB-TAB OVERVIEW */}
         {subTab === 'overview' && (
