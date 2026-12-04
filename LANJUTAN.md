@@ -178,3 +178,6 @@ Order POS lama TIDAK diubah: kalau versi live sama dengan kode lama, `totalAmoun
 - Satu No. PJ bisa banyak sparepart; Edit semua isian (opsi sesuaikan stok); form di panel samping; gaya iOS. Aksi update_note lama masih ada di API.
 - Belum diuji tulis (mengubah stok asli).
 - stockDeducted: sudah di-backfill (20 true, 326 false; backup ~/Downloads/backup-pinjaman-toko-2026-12-04.json). Retur/Batal data lama menanyakan tambah stok.
+
+## 4 Des — DEPLOY LIVE (ke-3): Pinjaman Toko
+- Live: dpl_HgzxSCFH9vsRibtt2GZR2X2YoLeU. Rollback: dpl_6up24D1ToLn5ENdG9gpR6TTY2md7. Uji tulis pinjaman belum dilakukan.
