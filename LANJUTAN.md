@@ -173,3 +173,7 @@ Order POS lama TIDAK diubah: kalau versi live sama dengan kode lama, `totalAmoun
 - Live: dpl_6up24D1ToLn5ENdG9gpR6TTY2md7 (bose-k7savm368). Rollback: dpl_3p5P6uXi3EqdxLTvJdcLebBqvetz.
 - Naik: kasir toko baru, KPI After Sales, rating pelanggan, ruang servis pelanggan kaca, dua tombol teknisi, SLA jam kerja, filter bulan, prefetch dimatikan.
 - Belum diuji manual di live: transaksi POS (total shift lewat webhook), kirim rating, dua tombol teknisi.
+
+## 4 Des — Pinjaman Toko (belum deploy)
+- Satu No. PJ bisa banyak sparepart; Edit semua isian (opsi sesuaikan stok); form di panel samping; gaya iOS. Aksi update_note lama masih ada di API.
+- Belum diuji tulis (mengubah stok asli).

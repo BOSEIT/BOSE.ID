@@ -107,6 +107,14 @@ export default function StorePartLoans() {
   const [formPrice, setFormPrice] = useState<number | ''>('');
   const [formNote, setFormNote] = useState('');
 
+  // Satu pinjaman bisa banyak sparepart: baris yang sudah ditambahkan, dan pinjaman yang sedang diedit.
+  type LoanItem = { sparepartId: string; name: string; qty: number; price: number; note: string };
+  const [formItems, setFormItems] = useState<LoanItem[]>([]);
+  const [editing, setEditing] = useState<StorePartLoan | null>(null);
+  const [formInvoice, setFormInvoice] = useState('');
+  const [formReturnCode, setFormReturnCode] = useState('');
+  const [adjustStock, setAdjustStock] = useState(true);
+
   // Realtime Listeners
   useEffect(() => {
     const unsubLoans = onSnapshot(collection(db, 'store_part_loans'), (snap) => {
@@ -248,6 +256,46 @@ export default function StorePartLoans() {
     setFormQty(1);
     setFormPrice('');
     setFormNote('');
+    setFormItems([]);
+    setEditing(null);
+  };
+
+  const closeForm = () => { setIsCreateModalOpen(false); resetForm(); };
+
+  const openEdit = (l: StorePartLoan) => {
+    resetForm();
+    setEditing(l);
+    setFormDate(l.date || '');
+    setFormNoPJ(l.noPJ || '');
+    setFormStoreName(l.storeName || '');
+    setFormReqBy(l.reqBy || '');
+    setFormCustomerName(l.customerName || '');
+    setFormCustomerPhone(l.customerPhone || '');
+    setFormSparepartId(l.sparepartId || '');
+    setFormPartSearch(`${l.sparepartName}${l.partNumber ? ` (PN: ${l.partNumber})` : ''}`);
+    setFormQty(l.qty || 1);
+    setFormPrice(l.price || 0);
+    setFormNote(l.note || '');
+    setFormInvoice(l.invoiceNumber || '');
+    setFormReturnCode(l.returnCode || '');
+    setAdjustStock(true);
+    setIsCreateModalOpen(true);
+  };
+
+  // Baris yang sedang diisi (sudah pilih sparepart) -> item.
+  const draftItem = (): LoanItem | null => formSparepartId
+    ? { sparepartId: formSparepartId, name: selectedPart?.name || formPartSearch, qty: formQty, price: typeof formPrice === 'number' ? formPrice : 0, note: formNote.trim() }
+    : null;
+
+  const addItem = () => {
+    const item = draftItem();
+    if (!item) { toast.error('Pilih sparepart dulu.'); return; }
+    setFormItems(list => [...list, item]);
+    setFormSparepartId('');
+    setFormPartSearch('');
+    setFormQty(1);
+    setFormPrice('');
+    setFormNote('');
   };
 
   // Open Create Modal with Auto No PJ
@@ -275,7 +323,8 @@ export default function StorePartLoans() {
   // Submit Create Loan
   const handleCreateLoan = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formSparepartId) {
+    const items = [...formItems, ...(draftItem() ? [draftItem()!] : [])];
+    if (!editing && items.length === 0) {
       toast.error('Pilih sparepart yang akan dipinjamkan.');
       return;
     }
@@ -292,30 +341,20 @@ export default function StorePartLoans() {
     const toastId = toast.loading('Memproses pinjaman sparepart...');
 
     try {
+      const header = { storeName: formStoreName.trim(), reqBy: formReqBy.trim(), customerName: formCustomerName.trim(), customerPhone: formCustomerPhone.trim(), date: formDate };
       const res = await fetch('/api/sparepart/loan', {
         method: 'POST',
         headers: await authHeaders(),
-        body: JSON.stringify({
-          action: 'create',
-          sparepartId: formSparepartId,
-          storeName: formStoreName.trim(),
-          reqBy: formReqBy.trim(),
-          customerName: formCustomerName.trim(),
-          customerPhone: formCustomerPhone.trim(),
-          qty: formQty,
-          customPrice: typeof formPrice === 'number' ? formPrice : 0,
-          customNoPJ: formNoPJ.trim(),
-          note: formNote.trim(),
-          date: formDate,
-        }),
+        body: JSON.stringify(editing
+          ? { action: 'update', loanId: editing.id, adjustStock, fields: { ...header, noPJ: formNoPJ, qty: formQty, price: typeof formPrice === 'number' ? formPrice : 0, note: formNote, sparepartId: formSparepartId || editing.sparepartId, ...(editing.status === 'INVOICED' ? { invoiceNumber: formInvoice } : {}), ...(editing.status === 'RETURNED' ? { returnCode: formReturnCode } : {}) } }
+          : { action: 'create', ...header, customNoPJ: formNoPJ.trim(), items: items.map(i => ({ sparepartId: i.sparepartId, qty: i.qty, customPrice: i.price, note: i.note })) }),
       });
 
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Gagal meminjamkan sparepart');
+      if (!res.ok) throw new Error(data.error || 'Gagal menyimpan pinjaman');
 
-      toast.success(`Pinjaman ${data.noPJ || ''} berhasil dibuat & stok terpotong!`, { id: toastId });
-      setIsCreateModalOpen(false);
-      resetForm();
+      toast.success(editing ? 'Perubahan tersimpan.' : `Pinjaman ${data.noPJ || ''} (${items.length} sparepart) tersimpan, stok terpotong.`, { id: toastId });
+      closeForm();
     } catch (err: any) {
       toast.error(err.message, { id: toastId });
     } finally {
@@ -393,39 +432,6 @@ export default function StorePartLoans() {
       toast.success(`Barang diterima di gudang! Stok bertambah kembali (+${loan.qty}). Kode Retur: ${data.returnCode}`, { id: toastId });
     } catch (err: any) {
       toast.error(err.message, { id: toastId });
-    }
-  };
-
-  // Action: Edit Note / SN
-  const handleEditNote = async (loan: StorePartLoan) => {
-    const res = await PremiumConfirm.fire({
-      title: 'Edit Keterangan / SN',
-      text: `Update keterangan untuk ${loan.noPJ}:`,
-      input: 'text',
-      inputValue: loan.note || '',
-      inputPlaceholder: 'Contoh: PPI - sn. 081367Z51130476AE',
-      showCancelButton: true,
-      confirmButtonText: 'Simpan',
-      cancelButtonText: 'Batal',
-    });
-
-    if (!res.isConfirmed) return;
-
-    try {
-      const apiRes = await fetch('/api/sparepart/loan', {
-        method: 'POST',
-        headers: await authHeaders(),
-        body: JSON.stringify({
-          action: 'update_note',
-          loanId: loan.id,
-          note: res.value || '',
-        }),
-      });
-      const data = await apiRes.json().catch(() => ({}));
-      if (!apiRes.ok) throw new Error(data.error || 'Gagal update keterangan');
-      toast.success('Keterangan berhasil diperbarui.');
-    } catch (err: any) {
-      toast.error(err.message);
     }
   };
 
@@ -641,7 +647,7 @@ export default function StorePartLoans() {
   };
 
   return (
-    <div className="h-full overflow-y-auto custom-scrollbar p-4 md:p-8 bg-[#FAFAFA] text-black">
+    <div className="svc-loans h-full overflow-y-auto custom-scrollbar p-4 md:p-8 bg-[#FAFAFA] text-black">
       <div className="max-w-[1360px] mx-auto space-y-6">
 
         {/* HEADER */}
@@ -829,7 +835,7 @@ export default function StorePartLoans() {
                             <button type="button" onClick={() => handleReturn(l)} className="px-3 py-1.5 border border-black/15 text-black font-semibold text-xs">Retur</button>
                           </>
                         )}
-                        <button type="button" onClick={() => handleEditNote(l)} className="p-1.5 border border-black/15 text-neutral-600" aria-label="Edit"><Edit3 size={13} /></button>
+                        <button type="button" onClick={() => openEdit(l)} className="p-1.5 border border-black/15 text-neutral-600" aria-label="Edit"><Edit3 size={13} /></button>
                         {isBorrowed && <button type="button" onClick={() => handleDelete(l)} className="p-1.5 border border-black/15 text-red-600" aria-label="Batalkan"><Trash2 size={13} /></button>}
                       </div>
                     </div>
@@ -929,7 +935,7 @@ export default function StorePartLoans() {
                                   </button>
                                 </>
                               )}
-                              <button aria-label="Edit Keterangan / Serial Number" type="button" onClick={() => handleEditNote(l)} className="h-8 w-8 inline-flex items-center justify-center border border-black/10 text-neutral-500 hover:text-black hover:border-black transition-colors cursor-pointer">
+                              <button aria-label="Edit pinjaman" type="button" onClick={() => openEdit(l)} className="h-8 w-8 inline-flex items-center justify-center border border-black/10 text-neutral-500 hover:text-black hover:border-black transition-colors cursor-pointer">
                                 <Edit3 size={13} />
                               </button>
                               {isBorrowed && (
@@ -982,15 +988,15 @@ export default function StorePartLoans() {
 
       {/* MODAL: PINJAMKAN SPAREPART KE TOKO */}
       {isCreateModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="bg-white max-w-lg w-full p-6 border border-black/15 max-h-[90vh] overflow-y-auto custom-scrollbar">
+        <div className="svc-side fixed inset-0 z-50 bg-black/50 flex items-end md:items-stretch justify-end md:p-3">
+          <div className="svc-loans bg-white w-full md:max-w-lg p-6 border border-black/15 rounded-3xl max-h-[92dvh] md:max-h-none overflow-y-auto custom-scrollbar">
             <div className="flex items-start justify-between pb-4 border-b border-black/10 mb-5">
               <div>
-                <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-neutral-400">Gudang → Cabang</p>
-                <h3 className="text-lg font-bold tracking-tight text-black mt-0.5">Pinjamkan Sparepart ke Toko</h3>
-                <p className="text-xs text-neutral-500 mt-0.5">Stok gudang otomatis dipotong saat disimpan.</p>
+                <p className="text-xs text-neutral-500">Gudang → Cabang</p>
+                <h3 className="text-lg font-bold tracking-tight text-black mt-0.5">{editing ? 'Edit pinjaman' : 'Pinjamkan sparepart ke toko'}</h3>
+                <p className="text-xs text-neutral-500 mt-0.5">{editing ? 'Semua isian bisa diubah.' : 'Bisa banyak sparepart sekaligus. Stok gudang dipotong saat disimpan.'}</p>
               </div>
-              <button aria-label="Tutup" type="button" onClick={() => setIsCreateModalOpen(false)} className="text-neutral-400 hover:text-black cursor-pointer">
+              <button aria-label="Tutup" type="button" onClick={closeForm} className="text-neutral-400 hover:text-black cursor-pointer">
                 <X size={18} />
               </button>
             </div>
@@ -1087,10 +1093,49 @@ export default function StorePartLoans() {
                 <input type="text" value={formNote} onChange={e => setFormNote(e.target.value)} placeholder="Contoh: PPI - sn. 081367Z51130476AE" className="w-full border border-black/15 px-3 py-2 text-xs font-mono text-black outline-none focus:border-black" />
               </div>
 
+              <div>
+                <label className="text-xs font-semibold text-neutral-500 block mb-1">No. HP customer</label>
+                <input type="tel" value={formCustomerPhone} onChange={e => setFormCustomerPhone(e.target.value)} className="w-full border border-black/15 px-3 py-2 text-xs text-black outline-none focus:border-black" />
+              </div>
+
+              {!editing && (
+                <div className="space-y-2">
+                  <button type="button" onClick={addItem} disabled={!formSparepartId} className="w-full py-2.5 border border-blue-300 text-blue-700 rounded-full text-xs font-semibold disabled:opacity-40">+ Tambah sparepart lain</button>
+                  {formItems.map((it, i) => (
+                    <div key={i} className="flex items-center justify-between gap-3 border border-black/10 rounded-2xl px-3 py-2 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-semibold truncate">{it.name}</p>
+                        <p className="text-neutral-500">{it.qty} × Rp {it.price.toLocaleString('id-ID')}{it.note ? ` · ${it.note}` : ''}</p>
+                      </div>
+                      <button type="button" onClick={() => setFormItems(list => list.filter((_, j) => j !== i))} aria-label="Hapus baris" className="text-rose-600 shrink-0"><Trash2 size={14} /></button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {editing?.status === 'INVOICED' && (
+                <div>
+                  <label className="text-xs font-semibold text-neutral-500 block mb-1">No. invoice</label>
+                  <input type="text" value={formInvoice} onChange={e => setFormInvoice(e.target.value)} className="w-full border border-black/15 px-3 py-2 text-xs font-mono outline-none focus:border-black" />
+                </div>
+              )}
+              {editing?.status === 'RETURNED' && (
+                <div>
+                  <label className="text-xs font-semibold text-neutral-500 block mb-1">Kode retur</label>
+                  <input type="text" value={formReturnCode} onChange={e => setFormReturnCode(e.target.value)} className="w-full border border-black/15 px-3 py-2 text-xs font-mono outline-none focus:border-black" />
+                </div>
+              )}
+              {editing && editing.status !== 'RETURNED' && (formQty !== (editing.qty || 1) || (!!formSparepartId && formSparepartId !== editing.sparepartId)) && (
+                <label className="flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                  <input type="checkbox" checked={adjustStock} onChange={e => setAdjustStock(e.target.checked)} className="mt-0.5" />
+                  <span>Sesuaikan stok gudang ({editing.qty} {editing.sparepartName} dikembalikan, {formQty} dipotong). Matikan untuk data lama hasil Import Excel, karena stoknya tidak pernah dipotong.</span>
+                </label>
+              )}
+
               <div className="flex gap-2.5 pt-4 border-t border-black/10">
-                <button type="button" onClick={() => setIsCreateModalOpen(false)} className="flex-1 py-2.5 border border-black/15 text-xs font-semibold text-neutral-600 hover:border-black cursor-pointer">Batal</button>
+                <button type="button" onClick={closeForm} className="flex-1 py-2.5 border border-black/15 text-xs font-semibold text-neutral-600 hover:border-black cursor-pointer">Batal</button>
                 <button type="submit" disabled={isSubmitting} className="flex-1 py-2.5 text-xs font-semibold bg-black hover:bg-neutral-800 text-white disabled:opacity-50 cursor-pointer">
-                  {isSubmitting ? 'Menyimpan...' : 'Simpan Pinjaman'}
+                  {isSubmitting ? 'Menyimpan...' : editing ? 'Simpan perubahan' : formItems.length ? `Simpan ${formItems.length + (formSparepartId ? 1 : 0)} sparepart` : 'Simpan pinjaman'}
                 </button>
               </div>
             </form>

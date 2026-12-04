@@ -595,3 +595,22 @@ body[data-svc-glass] :is(input[type="text"], input[type="email"], input[type="pa
   .svc-cust .svc-dark [class*="bg-white/"], .svc-cust .svc-sheethead button { background-color: rgb(15 23 42 / 0.05) !important; border-color: rgb(15 23 42 / 0.08) !important; }
   .svc-cust .svc-dark [class*="border-white/"] { border-color: rgb(15 23 42 / 0.08) !important; }
 }
+
+/* ── Pinjaman Toko: gaya iOS ──────────────────────────────────────────────── */
+@media screen {
+  body[data-svc-glass] div.svc-loans[class~="bg-[#FAFAFA]"] { background: transparent !important; }
+  body[data-svc-glass] .svc-loans .uppercase { text-transform: none; }
+  body[data-svc-glass] .svc-loans [class*="tracking-"] { letter-spacing: 0; }
+  body[data-svc-glass] .svc-loans :is([class~="text-[10px]"], [class~="text-[11px]"]) { font-size: 12px; }
+  body[data-svc-glass] .svc-loans .font-bold { font-weight: 600; }
+  /* Kartu statistik, daftar, dan tabel: kaca membulat. */
+  body[data-svc-glass] div.svc-loans div[class*="border-black/10"][class~="bg-white"] {
+    background: rgb(255 255 255 / 0.55) !important; border-color: rgb(255 255 255 / 0.9) !important;
+    border-radius: 22px !important; overflow: hidden; box-shadow: 0 8px 28px rgb(15 23 42 / 0.07);
+  }
+  body[data-svc-glass] .svc-loans table :is(thead, td.sticky) { background-color: rgb(255 255 255 / 0.85) !important; }
+  body[data-svc-glass] .svc-loans button { border-radius: 999px !important; }
+  body[data-svc-glass] .svc-loans div[class*="max-h-40"] button { border-radius: 0 !important; }
+  body[data-svc-glass] .svc-loans div[class*="max-h-40"] { border-radius: 14px; }
+  body[data-svc-glass] .svc-loans :is(input, select, textarea):not([type="checkbox"]) { border-radius: 12px !important; background-color: rgb(255 255 255 / 0.75); }
+}

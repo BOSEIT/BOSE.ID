@@ -28,111 +28,123 @@ export async function POST(request: Request) {
 
   const { action } = body;
 
-  // 1. CREATE LOAN
+  // 1. CREATE LOAN — satu No. PJ boleh berisi banyak sparepart (satu dokumen per sparepart).
   if (action === 'create') {
-    const {
-      sparepartId,
-      storeName,
-      reqBy,
-      customerName,
-      customerPhone,
-      qty = 1,
-      customPrice,
-      customNoPJ,
-      note = '',
-      date = new Date().toISOString().split('T')[0],
-    } = body;
-
-    if (!sparepartId) return NextResponse.json({ error: 'Pilih sparepart yang dipinjamkan.' }, { status: 400 });
+    const { storeName, reqBy, customerName, customerPhone, customNoPJ, date = new Date().toISOString().split('T')[0] } = body;
+    const raw: any[] = Array.isArray(body.items) ? body.items : [{ sparepartId: body.sparepartId, qty: body.qty, customPrice: body.customPrice, note: body.note }];
+    const items = raw.map(i => ({
+      sparepartId: String(i?.sparepartId || ''),
+      qty: Math.max(1, Math.floor(Number(i?.qty) || 1)),
+      price: typeof i?.customPrice === 'number' ? i.customPrice : null,
+      note: String(i?.note || '').trim(),
+    }));
+    if (!items.length || items.length > 50 || items.some(i => !i.sparepartId || i.sparepartId.includes('/'))) return NextResponse.json({ error: 'Pilih sparepart yang dipinjamkan.' }, { status: 400 });
     if (!storeName) return NextResponse.json({ error: 'Toko tujuan wajib diisi.' }, { status: 400 });
     if (!customerName) return NextResponse.json({ error: 'Nama customer wajib diisi.' }, { status: 400 });
 
-    const numQty = Math.max(1, Number(qty) || 1);
-
     try {
       const result = await dbAdmin.runTransaction(async (tx) => {
-        const partRef = dbAdmin.collection('spareparts').doc(sparepartId);
-        const partSnap = await tx.get(partRef);
-        if (!partSnap.exists) throw new Error('Sparepart tidak ditemukan.');
-        const partData = partSnap.data()!;
-
-        const isUnlimited = !!partData.unlimitedStock;
-        const currentStock = Number(partData.stock) || 0;
-
-        if (!isUnlimited && currentStock < numQty) {
-          throw new Error(`Stok di gudang tidak mencukupi (tersedia: ${currentStock}, diminta: ${numQty}).`);
+        const ids = Array.from(new Set(items.map(i => i.sparepartId)));
+        const snaps = await tx.getAll(...ids.map(id => dbAdmin.collection('spareparts').doc(id)));
+        const parts = new Map(snaps.map(s => [s.id, s]));
+        // Stok dicek per sparepart (baris yang sama dijumlah) sebelum ada yang ditulis.
+        for (const id of ids) {
+          const snap = parts.get(id);
+          if (!snap?.exists) throw new Error('Sparepart tidak ditemukan.');
+          const p = snap.data()!;
+          const need = items.filter(i => i.sparepartId === id).reduce((n, i) => n + i.qty, 0);
+          if (!p.unlimitedStock && (Number(p.stock) || 0) < need) throw new Error(`Stok ${p.name} tidak cukup (tersedia ${Number(p.stock) || 0}, diminta ${need}).`);
         }
 
-        // Generate No. PJ jika tidak diinput manual
         let noPJ = customNoPJ?.trim();
         if (!noPJ) {
           const now = new Date();
-          const monthIdx = now.getMonth();
-          const roman = ROMAN_MONTHS[monthIdx] || 'XI';
-          const yy = String(now.getFullYear()).slice(-2);
-          
-          // Hitung urutan di bulan berjalan
-          const countSnap = await dbAdmin.collection('store_part_loans')
-            .where('date', '>=', `${now.getFullYear()}-${String(monthIdx + 1).padStart(2, '0')}-01`)
-            .get();
-          const seq = countSnap.size + 1;
-          noPJ = `${String(seq).padStart(3, '0')}/PJ/${roman}/${yy}`;
+          const countSnap = await tx.get(dbAdmin.collection('store_part_loans').where('date', '>=', `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`));
+          noPJ = `${String(countSnap.size + 1).padStart(3, '0')}/PJ/${ROMAN_MONTHS[now.getMonth()]}/${String(now.getFullYear()).slice(-2)}`;
         }
 
-        // Potong stok jika tidak unlimited
-        if (!isUnlimited) {
-          tx.update(partRef, {
-            stock: FieldValue.increment(-numQty),
+        for (const id of ids) {
+          if (parts.get(id)!.data()!.unlimitedStock) continue;
+          tx.update(parts.get(id)!.ref, {
+            stock: FieldValue.increment(-items.filter(i => i.sparepartId === id).reduce((n, i) => n + i.qty, 0)),
             updatedAt: FieldValue.serverTimestamp(),
             lastUpdatedBy: actor.name,
           });
         }
 
-        const loanRef = dbAdmin.collection('store_part_loans').doc();
-        const price = typeof customPrice === 'number' ? customPrice : (partData.price || 0);
-
-        const newLoan = {
-          noPJ,
-          date,
-          storeName,
-          reqBy: reqBy || '',
-          customerName,
-          customerPhone: customerPhone || '',
-          sparepartId,
-          sparepartName: partData.name || '',
-          partNumber: partData.partNumber || '',
-          qty: numQty,
-          price,
-          note: note.trim(),
-          status: 'BORROWED',
-          createdBy: actor.name,
-          createdByEmail: actor.email,
-          createdAt: FieldValue.serverTimestamp(),
-          updatedAt: FieldValue.serverTimestamp(),
-        };
-
-        tx.set(loanRef, newLoan);
-
-        // Catat di sparepart_usage_log
-        const logRef = dbAdmin.collection('sparepart_usage_log').doc();
-        tx.set(logRef, {
-          sparepartId,
-          sparepartName: partData.name || '',
-          quantity: numQty,
-          actionType: 'LOAN_TO_STORE',
-          note: `Pinjaman Toko ${storeName} (Cust: ${customerName}) · No PJ: ${noPJ}${note ? ` · ${note}` : ''}`,
-          approvedBy: actor.name,
-          approvedByUid: actor.uid,
-          usedAt: FieldValue.serverTimestamp(),
-          source: 'STORE_LOAN',
-        });
-
-        return { id: loanRef.id, noPJ };
+        for (const item of items) {
+          const p = parts.get(item.sparepartId)!.data()!;
+          tx.set(dbAdmin.collection('store_part_loans').doc(), {
+            noPJ, date, storeName, reqBy: reqBy || '', customerName, customerPhone: customerPhone || '',
+            sparepartId: item.sparepartId, sparepartName: p.name || '', partNumber: p.partNumber || '',
+            qty: item.qty, price: item.price ?? (p.price || 0), note: item.note, status: 'BORROWED',
+            createdBy: actor.name, createdByEmail: actor.email,
+            createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+          });
+          tx.set(dbAdmin.collection('sparepart_usage_log').doc(), {
+            sparepartId: item.sparepartId, sparepartName: p.name || '', quantity: item.qty, actionType: 'LOAN_TO_STORE',
+            note: `Pinjaman Toko ${storeName} (Cust: ${customerName}) · No PJ: ${noPJ}${item.note ? ` · ${item.note}` : ''}`,
+            approvedBy: actor.name, approvedByUid: actor.uid, usedAt: FieldValue.serverTimestamp(), source: 'STORE_LOAN',
+          });
+        }
+        return { noPJ, count: items.length };
       });
 
       return NextResponse.json({ success: true, ...result });
     } catch (err: any) {
       return NextResponse.json({ error: err.message || 'Gagal membuat pinjaman sparepart.' }, { status: 400 });
+    }
+  }
+
+  // EDIT SEMUA ISIAN. Stok gudang hanya disesuaikan kalau diminta dan barangnya masih di luar gudang.
+  if (action === 'update') {
+    const { loanId, fields = {}, adjustStock } = body;
+    if (!loanId) return NextResponse.json({ error: 'ID pinjaman tidak valid' }, { status: 400 });
+    try {
+      await dbAdmin.runTransaction(async (tx) => {
+        const loanRef = dbAdmin.collection('store_part_loans').doc(String(loanId));
+        const snap = await tx.get(loanRef);
+        if (!snap.exists) throw new Error('Data pinjaman tidak ditemukan');
+        const loan = snap.data()!;
+        const patch: Record<string, any> = {};
+        for (const k of ['date', 'noPJ', 'storeName', 'reqBy', 'customerName', 'customerPhone', 'note', 'invoiceNumber', 'returnCode']) {
+          if (typeof fields[k] === 'string') patch[k] = fields[k].trim();
+        }
+        if (patch.storeName === '' || patch.customerName === '') throw new Error('Toko dan nama customer wajib diisi.');
+        if (fields.price !== undefined) patch.price = Math.max(0, Number(fields.price) || 0);
+        const qty = fields.qty !== undefined ? Math.max(1, Math.floor(Number(fields.qty) || 1)) : loan.qty || 1;
+        const sparepartId = typeof fields.sparepartId === 'string' && fields.sparepartId && !fields.sparepartId.includes('/') ? fields.sparepartId : loan.sparepartId;
+        patch.qty = qty;
+
+        const partChanged = sparepartId !== loan.sparepartId;
+        const moved = partChanged || qty !== (loan.qty || 1);
+        const ref = (id: string) => dbAdmin.collection('spareparts').doc(id);
+        const newPart = sparepartId ? await tx.get(ref(sparepartId)) : null;
+        const oldPart = partChanged && loan.sparepartId ? await tx.get(ref(loan.sparepartId)) : newPart;
+        if (partChanged) {
+          if (!newPart?.exists) throw new Error('Sparepart baru tidak ditemukan.');
+          Object.assign(patch, { sparepartId, sparepartName: newPart.data()!.name || '', partNumber: newPart.data()!.partNumber || '' });
+        }
+        if (moved && adjustStock && loan.status !== 'RETURNED') {
+          const deltas = new Map<string, number>();
+          if (oldPart?.exists && !oldPart.data()!.unlimitedStock) deltas.set(oldPart.id, loan.qty || 1);
+          if (newPart?.exists && !newPart.data()!.unlimitedStock) deltas.set(newPart.id, (deltas.get(newPart.id) || 0) - qty);
+          for (const [id, delta] of deltas) {
+            const stock = Number((id === newPart?.id ? newPart : oldPart)!.data()!.stock) || 0;
+            if (stock + delta < 0) throw new Error(`Stok tidak cukup untuk perubahan ini (tersedia ${stock}).`);
+            if (delta) tx.update(ref(id), { stock: FieldValue.increment(delta), updatedAt: FieldValue.serverTimestamp(), lastUpdatedBy: actor.name });
+          }
+        }
+        tx.update(loanRef, { ...patch, updatedAt: FieldValue.serverTimestamp(), updatedBy: actor.name });
+        tx.set(dbAdmin.collection('sparepart_usage_log').doc(), {
+          sparepartId, sparepartName: patch.sparepartName || loan.sparepartName || '', quantity: qty, actionType: 'LOAN_EDITED',
+          note: `Edit pinjaman ${patch.noPJ || loan.noPJ}${moved ? ` · ${loan.sparepartName} x${loan.qty} → x${qty}${adjustStock ? ' (stok disesuaikan)' : ' (stok tidak diubah)'}` : ''}`,
+          approvedBy: actor.name, approvedByUid: actor.uid, usedAt: FieldValue.serverTimestamp(), source: 'STORE_LOAN_EDIT',
+        });
+      });
+      return NextResponse.json({ success: true });
+    } catch (err: any) {
+      return NextResponse.json({ error: err.message || 'Gagal menyimpan perubahan.' }, { status: 400 });
     }
   }
 
