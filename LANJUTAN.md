@@ -168,3 +168,8 @@ Order POS lama TIDAK diubah: kalau versi live sama dengan kode lama, `totalAmoun
 - Belum: standar jadwal kirim ke toko, form opname/jam unit diterima, link rating di email.
 - Ruang servis pelanggan: kaca terang netral, lembar HP tidak hitam lagi, tombol biru, font Jakarta (belum deploy).
 - SLA per Teknisi punya filter bulan. Keputusan user 4 Des: gudang/input fisik/training/accounting dihitung manual, TIDAK usah dibuatkan form.
+
+## 4 Des siang — DEPLOY LIVE (ke-2)
+- Live: dpl_6up24D1ToLn5ENdG9gpR6TTY2md7 (bose-k7savm368). Rollback: dpl_3p5P6uXi3EqdxLTvJdcLebBqvetz.
+- Naik: kasir toko baru, KPI After Sales, rating pelanggan, ruang servis pelanggan kaca, dua tombol teknisi, SLA jam kerja, filter bulan, prefetch dimatikan.
+- Belum diuji manual di live: transaksi POS (total shift lewat webhook), kirim rating, dua tombol teknisi.
