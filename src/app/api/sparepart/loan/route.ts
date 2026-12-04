@@ -78,7 +78,7 @@ export async function POST(request: Request) {
             noPJ, date, storeName, reqBy: reqBy || '', customerName, customerPhone: customerPhone || '',
             sparepartId: item.sparepartId, sparepartName: p.name || '', partNumber: p.partNumber || '',
             qty: item.qty, price: item.price ?? (p.price || 0), note: item.note, status: 'BORROWED',
-            createdBy: actor.name, createdByEmail: actor.email,
+            stockDeducted: true, createdBy: actor.name, createdByEmail: actor.email,
             createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
           });
           tx.set(dbAdmin.collection('sparepart_usage_log').doc(), {
@@ -179,7 +179,7 @@ export async function POST(request: Request) {
 
   // 3. RETURN (BARANG KEMBALI KE GUDANG)
   if (action === 'return') {
-    const { loanId, customReturnCode, returnNote } = body;
+    const { loanId, customReturnCode, returnNote, restock } = body;
     if (!loanId) return NextResponse.json({ error: 'ID pinjaman tidak valid' }, { status: 400 });
 
     try {
@@ -205,12 +205,13 @@ export async function POST(request: Request) {
           returnCode = `RT${yy}${mm}-${String(seq).padStart(3, '0')}`;
         }
 
-        // Balikkan stok gudang
+        // Data lama/import tidak pernah memotong stok: ditambah hanya kalau petugas memilih begitu.
+        const giveBack = typeof restock === 'boolean' ? restock : loan.stockDeducted === true;
         const partRef = dbAdmin.collection('spareparts').doc(loan.sparepartId);
         const partSnap = await tx.get(partRef);
         if (partSnap.exists) {
           const partData = partSnap.data()!;
-          if (!partData.unlimitedStock) {
+          if (giveBack && !partData.unlimitedStock) {
             tx.update(partRef, {
               stock: FieldValue.increment(loan.qty || 1),
               updatedAt: FieldValue.serverTimestamp(),
@@ -265,7 +266,7 @@ export async function POST(request: Request) {
 
   // 5. DELETE LOAN (HANYA JIKA MASIH BORROWED - BATALKAN)
   if (action === 'delete') {
-    const { loanId } = body;
+    const { loanId, restock } = body;
     if (!loanId) return NextResponse.json({ error: 'ID pinjaman tidak valid' }, { status: 400 });
 
     try {
@@ -276,7 +277,7 @@ export async function POST(request: Request) {
         const loan = snap.data()!;
 
         // Jika status masih BORROWED, balikin stok
-        if (loan.status === 'BORROWED') {
+        if (loan.status === 'BORROWED' && (typeof restock === 'boolean' ? restock : loan.stockDeducted === true)) {
           const partRef = dbAdmin.collection('spareparts').doc(loan.sparepartId);
           const partSnap = await tx.get(partRef);
           if (partSnap.exists && !partSnap.data()?.unlimitedStock) {
@@ -320,6 +321,7 @@ export async function POST(request: Request) {
           price: item.price || 0,
           note: item.note || '',
           status: item.status || 'BORROWED',
+          stockDeducted: false, // hasil import: stok tidak dipotong
           ...(item.invoiceNumber ? { invoiceNumber: item.invoiceNumber } : {}),
           ...(item.returnCode ? { returnCode: item.returnCode } : {}),
           createdBy: actor.name,

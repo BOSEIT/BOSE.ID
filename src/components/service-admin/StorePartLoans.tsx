@@ -38,6 +38,7 @@ export interface StorePartLoan {
   returnedAt?: any;
   returnedBy?: string;
   returnNote?: string;
+  stockDeducted?: boolean;
   createdBy?: string;
   createdAt?: any;
 }
@@ -278,7 +279,7 @@ export default function StorePartLoans() {
     setFormNote(l.note || '');
     setFormInvoice(l.invoiceNumber || '');
     setFormReturnCode(l.returnCode || '');
-    setAdjustStock(true);
+    setAdjustStock(l.stockDeducted === true);
     setIsCreateModalOpen(true);
   };
 
@@ -362,6 +363,21 @@ export default function StorePartLoans() {
     }
   };
 
+  // Data lama/import tidak pernah memotong stok: petugas yang memutuskan ditambah atau tidak. null = batal.
+  const askRestock = async (loan: StorePartLoan): Promise<boolean | null> => {
+    if (loan.stockDeducted) return true;
+    const res = await PremiumConfirm.fire({
+      title: 'Tambah ke stok gudang?',
+      text: `${loan.sparepartName} (${loan.qty}) ini data lama hasil import, stoknya tidak dipotong oleh aplikasi. Tambahkan hanya kalau angka stok gudang sekarang belum menghitung barang ini.`,
+      icon: 'question',
+      showCancelButton: true,
+      confirmButtonText: 'Ya, tambah stok',
+      cancelButtonText: 'Tidak, stok tetap',
+    });
+    if (res.isConfirmed) return true;
+    return String(res.dismiss) === 'cancel' ? false : null;
+  };
+
   // Action: Invoice (Laku)
   const handleInvoice = async (loan: StorePartLoan) => {
     const res = await PremiumConfirm.fire({
@@ -415,6 +431,8 @@ export default function StorePartLoans() {
     });
 
     if (!res.isConfirmed || !res.value) return;
+    const restock = await askRestock(loan);
+    if (restock === null) return;
 
     const toastId = toast.loading('Memproses retur & mengembalikan stok gudang...');
     try {
@@ -423,13 +441,14 @@ export default function StorePartLoans() {
         headers: await authHeaders(),
         body: JSON.stringify({
           action: 'return',
+          restock,
           loanId: loan.id,
           customReturnCode: res.value.trim(),
         }),
       });
       const data = await apiRes.json().catch(() => ({}));
       if (!apiRes.ok) throw new Error(data.error || 'Gagal proses retur');
-      toast.success(`Barang diterima di gudang! Stok bertambah kembali (+${loan.qty}). Kode Retur: ${data.returnCode}`, { id: toastId });
+      toast.success(`Barang diterima di gudang${restock ? `, stok +${loan.qty}` : ', stok tidak diubah'}. Kode retur: ${data.returnCode}`, { id: toastId });
     } catch (err: any) {
       toast.error(err.message, { id: toastId });
     }
@@ -439,14 +458,16 @@ export default function StorePartLoans() {
   const handleDelete = async (loan: StorePartLoan) => {
     const res = await PremiumConfirm.fire({
       title: 'Batalkan Pinjaman?',
-      text: `Apakah Anda yakin ingin membatalkan pinjaman ${loan.noPJ} (${loan.sparepartName})? Stok gudang akan dikembalikan (+${loan.qty}).`,
+      text: `Batalkan pinjaman ${loan.noPJ} (${loan.sparepartName})?${loan.stockDeducted ? ` Stok gudang dikembalikan (+${loan.qty}).` : ''}`,
       icon: 'warning',
       showCancelButton: true,
-      confirmButtonText: 'Ya, Batalkan & Balikkan Stok',
+      confirmButtonText: 'Ya, batalkan',
       cancelButtonText: 'Batal',
     });
 
     if (!res.isConfirmed) return;
+    const restock = await askRestock(loan);
+    if (restock === null) return;
 
     const toastId = toast.loading('Membatalkan pinjaman...');
     try {
@@ -455,6 +476,7 @@ export default function StorePartLoans() {
         headers: await authHeaders(),
         body: JSON.stringify({
           action: 'delete',
+          restock,
           loanId: loan.id,
         }),
       });
@@ -1128,7 +1150,7 @@ export default function StorePartLoans() {
               {editing && editing.status !== 'RETURNED' && (formQty !== (editing.qty || 1) || (!!formSparepartId && formSparepartId !== editing.sparepartId)) && (
                 <label className="flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
                   <input type="checkbox" checked={adjustStock} onChange={e => setAdjustStock(e.target.checked)} className="mt-0.5" />
-                  <span>Sesuaikan stok gudang ({editing.qty} {editing.sparepartName} dikembalikan, {formQty} dipotong). Matikan untuk data lama hasil Import Excel, karena stoknya tidak pernah dipotong.</span>
+                  <span>Sesuaikan stok gudang ({editing.qty} {editing.sparepartName} dikembalikan, {formQty} dipotong). {editing.stockDeducted ? '' : 'Ini data lama hasil import, jadi bawaannya tidak mengubah stok.'}</span>
                 </label>
               )}
 
