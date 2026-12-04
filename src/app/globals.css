@@ -614,3 +614,9 @@ body[data-svc-glass] :is(input[type="text"], input[type="email"], input[type="pa
   body[data-svc-glass] .svc-loans div[class*="max-h-40"] { border-radius: 14px; }
   body[data-svc-glass] .svc-loans :is(input, select, textarea):not([type="checkbox"]) { border-radius: 12px !important; background-color: rgb(255 255 255 / 0.75); }
 }
+
+/* Panel samping gudang: lebih buram supaya terbaca di monitor yang kurang kontras. */
+@media screen {
+  body[data-svc-glass] .fixed.inset-0.svc-side > div.svc-loans { background-color: rgb(255 255 255 / 0.84) !important; }
+  body[data-svc-glass] .fixed.inset-0.svc-side > div.svc-loans::before { backdrop-filter: blur(24px) !important; }
+}
