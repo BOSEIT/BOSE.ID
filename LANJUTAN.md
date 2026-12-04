@@ -181,3 +181,6 @@ Order POS lama TIDAK diubah: kalau versi live sama dengan kode lama, `totalAmoun
 
 ## 4 Des — DEPLOY LIVE (ke-3): Pinjaman Toko
 - Live: dpl_HgzxSCFH9vsRibtt2GZR2X2YoLeU. Rollback: dpl_6up24D1ToLn5ENdG9gpR6TTY2md7. Uji tulis pinjaman belum dilakukan.
+
+## 4 Des — DEPLOY ke-4: panel Pinjaman Toko lebih buram
+- Live: dpl_CFU4LKjEqCbgbPdeAxa3rWJb78g9. Rollback: dpl_HgzxSCFH9vsRibtt2GZR2X2YoLeU.
