@@ -113,7 +113,6 @@ export default function ServiceKpiView() {
                 </label>
                 );
               })}
-              <input type="text" value={r.note} disabled={!data.canEdit} onChange={e => change(r, { note: e.target.value })} placeholder="Catatan / bukti (training, opname, tanggal lapor)" className="w-full h-9 px-3 rounded-xl border border-gray-200 bg-white text-xs disabled:bg-gray-50" />
               <label className="flex items-center gap-3 pt-2 border-t border-gray-100">
                 <span className="flex-1 text-xs text-gray-700">Tambahan / komisi lain (Rp)</span>
                 <input type="number" min={0} value={r.extra} disabled={!data.canEdit} onChange={e => change(r, { extra: e.target.value })} className={`${input} !w-32`} />

@@ -517,12 +517,14 @@ export default function SummaryServiceView({
   }, [activeData, categoryFilter]);
 
   // Rekap SLA teknisi: batas 24 jam sejak masuk antrean, di luar tunggu ACC, part, dan harga.
+  const [slaMonth, setSlaMonth] = useState(-1); // -1 = setahun penuh
   const techSlaRows = useMemo(() => {
     const map = new Map<string, { name: string; total: number; activeLate: number; doneOnTime: number; doneLate: number }>();
     brandScopedTickets
       .filter(isSummaryIncludedTicket)
       .filter(t => toDateObj(t.createdAt || t.updatedAt)?.getFullYear() === selectedYear)
       .filter(t => categoryFilter === 'ALL' || inferServiceCategory(t) === categoryFilter)
+      .filter(t => slaMonth < 0 || toDateObj(t.createdAt || t.updatedAt)?.getMonth() === slaMonth)
       .forEach(t => {
         const name = String(t.agentName || (t.agentEmail ? String(t.agentEmail).split('@')[0] : '')).trim().toUpperCase();
         if (!name) return;
@@ -537,7 +539,7 @@ export default function SummaryServiceView({
         map.set(name, row);
       });
     return Array.from(map.values()).sort((a, b) => b.total - a.total);
-  }, [brandScopedTickets, selectedYear, categoryFilter]);
+  }, [brandScopedTickets, selectedYear, categoryFilter, slaMonth]);
 
   const visibleTechTables = useMemo(() => {
     if (categoryFilter === 'ALL') return activeData.technicianTables;
@@ -1195,12 +1197,19 @@ export default function SummaryServiceView({
         </div>
       )}
 
-      {showTechnicians && techSlaRows.length > 0 && (
+      {showTechnicians && (
         <div className="bg-white border border-gray-200/80 rounded-2xl overflow-hidden">
-          <div className="px-4 py-3 border-b border-gray-200">
-            <h3 className="text-sm font-semibold text-black">SLA per Teknisi · {selectedYear}</h3>
-            <p className="text-xs text-gray-500">Batas 15 jam kerja (2 hari) sejak tiket dipegang teknisi. Senin–Jumat 08.30–12.00 & 13.00–17.00; libur nasional belum dikecualikan. Tunggu ACC, sparepart, dan harga tidak dihitung.</p>
+          <div className="px-4 py-3 border-b border-gray-200 flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <h3 className="text-sm font-semibold text-black">SLA per Teknisi · {slaMonth < 0 ? selectedYear : `${new Date(selectedYear, slaMonth, 1).toLocaleDateString('id-ID', { month: 'long' })} ${selectedYear}`}</h3>
+              <p className="text-xs text-gray-500">Batas 15 jam kerja (2 hari) sejak tiket dipegang teknisi. Senin–Jumat 08.30–12.00 & 13.00–17.00; libur nasional belum dikecualikan. Tunggu ACC, sparepart, dan harga tidak dihitung. Bulan mengikuti tanggal unit masuk.</p>
+            </div>
+            <select value={slaMonth} onChange={e => setSlaMonth(Number(e.target.value))} aria-label="Bulan SLA teknisi" className="h-9 px-3 rounded-xl border border-gray-200 bg-white text-xs font-semibold">
+              <option value={-1}>Semua bulan</option>
+              {Array.from({ length: 12 }, (_, i) => <option key={i} value={i}>{new Date(2026, i, 1).toLocaleDateString('id-ID', { month: 'long' })}</option>)}
+            </select>
           </div>
+          {techSlaRows.length === 0 && <p className="px-4 py-6 text-center text-xs text-gray-500">Belum ada tiket teknisi di periode ini.</p>}
           <div className="overflow-x-auto">
             <table className="w-full text-xs min-w-[640px] tabular-nums">
               <thead>
