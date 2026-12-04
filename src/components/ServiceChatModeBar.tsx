@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Bot, Clock, Headphones } from 'lucide-react';
+import { Sparkles, Clock, Headphones } from 'lucide-react';
 import { getServiceOperatingHours, HUMAN_WAIT_TIMEOUT_MS } from '@/lib/serviceOperatingHours';
 import { authHeaders } from '@/lib/ticketAccess';
 
@@ -141,7 +141,7 @@ export default function ServiceChatModeBar({
               : 'text-gray-600 hover:text-black'
           }`}
         >
-          <Bot size={12} />
+          <Sparkles size={12} />
           <span>{busyMode === 'ai' ? 'Beralih…' : 'Asisten AI'}</span>
         </button>
 

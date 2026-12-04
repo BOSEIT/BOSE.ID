@@ -287,7 +287,7 @@ body.swal2-toast-shown .swal2-container {
    round icon buttons) untouched. Scoped out of the admin dashboard (.admin-shell),
    which keeps its own separate design system. */
 /* Komponen gaya Bose Korea (.kr-ui) memakai radius persis dari bose.co.kr, jadi dikecualikan. */
-body:not(:has(.admin-shell)) [class*="rounded-"]:not([class*="rounded-full"]):not(.kr-ui [class*="rounded-"]) {
+body:not(:has(.admin-shell)) [class*="rounded-"]:not([class*="rounded-full"]):not(.kr-ui [class*="rounded-"]):not(.svc-cust [class*="rounded-"]) {
   border-radius: 0 !important;
 }
 /* ─── CHECKOUT GAYA BOSE.CO.KR (.kr-checkout) ───
@@ -333,3 +333,241 @@ body:not(:has(.admin-shell)) [class*="rounded-"]:not([class*="rounded-full"]):no
 
 /* Halaman admin setinggi layar (POS) dikurangi navbar atas 56px. */
 .admin-fit .h-screen { height: calc(100dvh - 56px); }
+
+/* ── Service Center: kaca bening ala iOS ─────────────────────────────────────
+   Hanya layar, hanya selama halaman Service Center terbuka (body[data-svc-glass]). */
+@media screen {
+  body[data-svc-glass] .svc-glass {
+    background:
+      radial-gradient(60% 55% at 8% 12%, #bfd6ff 0%, transparent 70%),
+      radial-gradient(50% 50% at 92% 8%, #e6ccff 0%, transparent 70%),
+      radial-gradient(55% 60% at 78% 96%, #bdf0dc 0%, transparent 70%),
+      radial-gradient(45% 50% at 22% 92%, #ffdcc2 0%, transparent 70%),
+      #eef0f7 !important;
+  }
+  body[data-svc-glass] .svc-glass > header,
+  body[data-svc-glass] .svc-glass > header + div,
+  body[data-svc-glass] .svc-glass > header + div > div { background-color: transparent !important; }
+  body[data-svc-glass] .svc-glass > header {
+    background-color: rgb(255 255 255 / 0.5) !important;
+    border-color: rgb(255 255 255 / 0.7) !important;
+  }
+
+  @media (min-width: 768px) {
+    body[data-svc-glass] .svc-board { background: transparent !important; border-color: transparent !important; }
+    body[data-svc-glass] .svc-col {
+      --tint: 148 163 184;
+      background: linear-gradient(180deg, rgb(var(--tint) / 0.24), rgb(255 255 255 / 0.22) 45%) !important;
+      border: 1px solid rgb(255 255 255 / 0.75) !important;
+      border-radius: 22px !important;
+      box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.8), 0 8px 28px rgb(40 50 90 / 0.08);
+    }
+    body[data-svc-glass] .svc-colhead { background: transparent !important; border-color: rgb(255 255 255 / 0.6) !important; }
+    body[data-svc-glass] .svc-col:is([data-col="Consultation"], [data-col="On Check"]) { --tint: 96 165 250; }
+    body[data-svc-glass] .svc-col[data-col="Awaiting Device"] { --tint: 251 146 60; }
+    body[data-svc-glass] .svc-col[data-col="Tech Check"] { --tint: 56 189 248; }
+    body[data-svc-glass] .svc-col:is([data-col="Cost Approval"], [data-col="In Repair"]) { --tint: 192 132 252; }
+    body[data-svc-glass] .svc-col:is([data-col="Completed"], [data-col="Done"]) { --tint: 52 211 153; }
+    body[data-svc-glass] .svc-col[data-col="Ready"] { --tint: 45 212 191; }
+    body[data-svc-glass] .svc-col:is([data-col="Delivery"], [data-col="Waiting Admin"]) { --tint: 129 140 248; }
+    body[data-svc-glass] .svc-col[data-col="Waiting Sparepart"] { --tint: 251 191 36; }
+  }
+
+  /* Kartu: hampir putih tanpa blur per kartu supaya teks tajam dan scroll tetap ringan. */
+  body[data-svc-glass] .svc-card {
+    background-color: rgb(255 255 255 / 0.82) !important;
+    border-radius: 16px !important;
+    box-shadow: 0 2px 10px rgb(40 50 90 / 0.07);
+  }
+
+  /* Tombol utama berwarna (bukan hitam ala toko). */
+  body[data-svc-glass] button:is([class~="bg-black"], [class~="bg-gray-900"], [class~="bg-neutral-900"], [class~="bg-[#1d1d1f]"]),
+  body[data-svc-glass] .swal2-popup:not(.swal2-toast) .bose-btn-primary {
+    background-color: #2563eb !important;
+    background-image: none !important;
+    color: #fff !important;
+  }
+}
+/* Sudut lembut di popup & isian Service Center (menimpa gaya kotak toko). */
+body[data-svc-glass] .swal2-popup:not(.swal2-toast) :is(button, input, select, textarea),
+body[data-svc-glass] :is(input[type="text"], input[type="email"], input[type="password"], input[type="number"], select, textarea) {
+  border-radius: 12px !important;
+}
+
+/* ── Service Center: tipografi & bentuk ala iOS ───────────────────────────── */
+@media screen {
+  body[data-svc-glass],
+  body[data-svc-glass] :is(.admin-shell, .admin-shell *, .fixed, .fixed *, aside[role="dialog"] *) {
+    font-family: var(--font-svc), -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif !important;
+  }
+  body[data-svc-glass] :is(.svc-glass, .fixed, aside[role="dialog"]) :is(.font-bold, .font-extrabold, .font-black) { font-weight: 600; }
+  body[data-svc-glass] :is(.svc-glass, .fixed, aside[role="dialog"]) :is(.uppercase, [class*="tracking-wide"], .tracking-widest) {
+    text-transform: none;
+    letter-spacing: 0;
+  }
+  /* Kartu & kepala kolom: tidak ada teks di bawah 12px, angka sejajar. */
+  body[data-svc-glass] .svc-col { font-variant-numeric: tabular-nums; }
+  body[data-svc-glass] .svc-col :is([class~="text-[10px]"], [class~="text-[11px]"], [class~="text-[9px]"]) { font-size: 12px; line-height: 1.35; }
+  body[data-svc-glass] .svc-card { border-top-color: rgb(15 23 42 / 0.07); border-right-color: rgb(15 23 42 / 0.07); border-bottom-color: rgb(15 23 42 / 0.07); }
+  body[data-svc-glass] .svc-card h3 { font-size: 15px; font-weight: 600; }
+  /* Mark & status jadi kapsul. */
+  body[data-svc-glass] .svc-card span:is([class~="rounded-sm"], [class~="rounded-md"], [class~="rounded"]) { border-radius: 999px !important; padding-inline: 8px; }
+  /* Tombol, chip, dan pencarian: kapsul iOS. */
+  body[data-svc-glass] .svc-glass button:is([class~="h-7"], [class~="h-8"], [class~="h-9"], [class~="h-10"]) { border-radius: 999px !important; }
+  body[data-svc-glass] .svc-card button[class*="w-full"] { border-radius: 12px !important; }
+  body[data-svc-glass] .svc-glass input { border-radius: 12px !important; }
+  /* Segmented control. */
+  body[data-svc-glass] .svc-glass div[class*="bg-neutral-100"][class*="p-1"] { background: rgb(118 118 128 / 0.12) !important; border-color: transparent !important; border-radius: 999px !important; }
+  body[data-svc-glass] .svc-glass div[class*="bg-neutral-100"][class*="p-1"] > button[class~="bg-black"] { background: #fff !important; color: #111 !important; box-shadow: 0 1px 4px rgb(0 0 0 / 0.14); }
+  body[data-svc-glass] .svc-glass div[class*="bg-neutral-100"][class*="p-1"] > button[class~="bg-black"] span { color: inherit; }
+}
+
+/* Latar & kolom: putih bersih, warna hanya sebagai semburat. */
+@media screen {
+  body[data-svc-glass] .svc-glass {
+    background:
+      radial-gradient(45% 55% at 6% 20%, #b9d3ff 0%, transparent 70%),
+      radial-gradient(40% 50% at 55% 0%, #e0cbff 0%, transparent 70%),
+      radial-gradient(45% 60% at 96% 45%, #bdeede 0%, transparent 70%),
+      radial-gradient(45% 55% at 30% 100%, #ffdcc6 0%, transparent 70%),
+      #f4f6fa !important;
+  }
+  @media (min-width: 768px) {
+    body[data-svc-glass] .svc-col {
+      background: linear-gradient(180deg, rgb(var(--tint) / 0.18), rgb(255 255 255 / 0.28) 40%) !important;
+      border-color: rgb(255 255 255 / 0.8) !important;
+    }
+    body[data-svc-glass] .svc-col [class~="bg-white"]:not(.svc-card, .svc-card *) { background-color: rgb(255 255 255 / 0.5) !important; }
+  }
+  body[data-svc-glass] .svc-card { background-color: rgb(255 255 255 / 0.8) !important; }
+  body[data-svc-glass] :is(.svc-glass, .fixed, aside[role="dialog"]) button[class~="border-gray-900"] { border-color: transparent !important; }
+
+  /* Popup tengah: kertas putih bersih, latar diredupkan netral. */
+  body[data-svc-glass] .fixed.inset-0[class*="bg-black/"]:not(.svc-side, .svc-side-backdrop),
+  body[data-svc-glass] .fixed.inset-0[class*="bg-slate-950/"] {
+    background-color: rgb(15 23 42 / 0.22) !important;
+    backdrop-filter: blur(10px) !important;
+  }
+  body[data-svc-glass] .fixed.inset-0[class*="bg-black/"]:not(.svc-side, .svc-side-backdrop) > :is([class*="bg-white"], [class*="bg-[#F"]),
+  body[data-svc-glass] .fixed.inset-0[class*="bg-slate-950/"] > [class*="bg-white"],
+  body[data-svc-glass] .swal2-popup:not(.swal2-toast) {
+    background-color: rgb(255 255 255 / 0.95) !important;
+    border: 1px solid #fff !important;
+    box-shadow: 0 24px 70px rgb(15 23 42 / 0.22) !important;
+  }
+  body[data-svc-glass] .fixed.inset-0[class*="bg-black/"]:not(.svc-side, .svc-side-backdrop) > * > :is(header, div)[class*="bg-"] { background-color: transparent !important; }
+  body[data-svc-glass] .swal2-popup:not(.swal2-toast) { border-radius: 28px !important; }
+
+  /* Panel samping: putih bening + blur tipis; halaman di belakang tetap tajam dan bisa dipakai. */
+  body[data-svc-glass] aside[role="dialog"],
+  body[data-svc-glass] .fixed.inset-0.svc-side > * {
+    background-color: rgb(255 255 255 / 0.68) !important;
+    border: 1px solid rgb(255 255 255 / 0.9) !important;
+    box-shadow: -12px 0 48px rgb(15 23 42 / 0.16) !important;
+  }
+  /* Blur di ::before, bukan di panelnya: backdrop-filter pada panel menggeser menu position:fixed di dalamnya. */
+  body[data-svc-glass] .fixed.inset-0.svc-side > * { position: relative; z-index: 0; pointer-events: auto; }
+  body[data-svc-glass] aside[role="dialog"]::before,
+  body[data-svc-glass] .fixed.inset-0.svc-side > *::before {
+    content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
+    backdrop-filter: blur(16px);
+  }
+  @media (min-width: 768px) {
+    body[data-svc-glass] .fixed.inset-0.svc-side,
+    body[data-svc-glass] .svc-side-backdrop.fixed.inset-0 {
+      background: transparent !important;
+      backdrop-filter: none !important;
+      pointer-events: none;
+    }
+  }
+  /* Isi panel samping ikut bening; isian dan tombol tetap solid. */
+  body[data-svc-glass] :is(aside[role="dialog"], .svc-side > *) :is(div, header, footer, section)[class*="bg-"]:is([class~="bg-white"], [class~="bg-[#F8FAFC]"], [class~="bg-gray-50"], [class~="bg-[#FAFAFA]"]) {
+    background-color: transparent !important;
+    border-color: rgb(15 23 42 / 0.08) !important;
+  }
+  body[data-svc-glass] :is(aside[role="dialog"], .svc-side > *) div[class*="rounded"]:is([class~="bg-white"], [class~="bg-gray-50"]) {
+    background-color: rgb(255 255 255 / 0.72) !important;
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    body[data-svc-glass] .fixed.inset-0, body[data-svc-glass] *::before { backdrop-filter: none !important; }
+    body[data-svc-glass] :is(aside[role="dialog"], .svc-side > *) { background-color: #fff !important; }
+  }
+}
+
+/* Chatroom: tiga lapis kaca di atas latar berwarna. */
+@media screen {
+  body[data-svc-glass] .svc-chat { background: transparent !important; }
+  @media (min-width: 768px) {
+    body[data-svc-glass] .svc-chat { gap: 10px; padding: 10px; }
+    body[data-svc-glass] .svc-chat > div { background: rgb(255 255 255 / 0.72) !important; border: 1px solid #fff !important; border-radius: 22px !important; overflow: hidden; }
+    body[data-svc-glass] .svc-chat > div [class~="bg-[#F8FAFC]"] { background: transparent !important; }
+    body[data-svc-glass] .svc-chat > div [class~="bg-white"]:not(input, select, textarea, button, [class*="rounded"]) { background: transparent !important; border-color: rgb(15 23 42 / 0.06) !important; }
+    body[data-svc-glass] .svc-chat > div div[class*="rounded"][class~="bg-white"] { background-color: rgb(255 255 255 / 0.66) !important; border-color: rgb(255 255 255 / 0.8) !important; }
+  }
+}
+
+/* Toolbar Ticket Manager & panel kanan chatroom: kaca putih bening. */
+@media screen {
+  body[data-svc-glass] .svc-toolbar {
+    background: rgb(255 255 255 / 0.55) !important;
+    border-color: #fff !important;
+    border-radius: 22px !important;
+    box-shadow: 0 6px 22px rgb(15 23 42 / 0.06);
+  }
+  body[data-svc-glass] .svc-toolbar :is(input, button[class~="bg-white"]) { background-color: rgb(255 255 255 / 0.6) !important; }
+  body[data-svc-glass] .svc-rail, body[data-svc-glass] .svc-rail [class~="bg-[#F8FAFC]"] { background: transparent !important; }
+  body[data-svc-glass] .svc-rail div[class*="rounded"][class~="bg-white"] { background-color: rgb(255 255 255 / 0.55) !important; border-color: #fff !important; }
+  body[data-svc-glass] .svc-chat { background: rgb(255 255 255 / 0.35) !important; }
+}
+
+/* Kaca lebih tembus: putih netral, tanpa warna tambahan. */
+@media screen {
+  body[data-svc-glass] aside[role="dialog"],
+  body[data-svc-glass] .fixed.inset-0.svc-side > * { background-color: rgb(255 255 255 / 0.36) !important; }
+  body[data-svc-glass] aside[role="dialog"]::before,
+  body[data-svc-glass] .fixed.inset-0.svc-side > *::before { backdrop-filter: blur(12px) !important; }
+  body[data-svc-glass] :is(aside[role="dialog"], .svc-side > *) div[class*="rounded"]:is([class~="bg-white"], [class~="bg-gray-50"], [class~="bg-[#F8FAFC]"]) { background-color: rgb(255 255 255 / 0.5) !important; }
+  /* Chatroom: latar putih bersih, panel kaca tipis. */
+  body[data-svc-glass] .svc-chat { background: rgb(255 255 255 / 0.78) !important; }
+  body[data-svc-glass] .svc-chat > div { background: rgb(255 255 255 / 0.5) !important; box-shadow: 0 6px 24px rgb(15 23 42 / 0.07); }
+}
+
+/* Ruang servis pelanggan: kaca putih bersih, senada dengan chatroom admin. */
+@media screen {
+  .svc-cust {
+    background:
+      radial-gradient(45% 55% at 6% 20%, #c9dcff 0%, transparent 70%),
+      radial-gradient(40% 50% at 60% 0%, #e8d9ff 0%, transparent 70%),
+      radial-gradient(45% 60% at 96% 60%, #cdf2e6 0%, transparent 70%),
+      #f6f7fb !important;
+  }
+  .svc-cust [class*="lg:col-span-8"] { background: rgb(255 255 255 / 0.62) !important; border-color: #fff !important; }
+  .svc-cust [class*="lg:col-span-8"] > div[class~="bg-white"] { background: rgb(255 255 255 / 0.5) !important; border-color: rgb(15 23 42 / 0.06) !important; }
+  .svc-cust .fixed.inset-0[class*="bg-black/"] { background-color: rgb(15 23 42 / 0.22) !important; backdrop-filter: blur(10px) !important; }
+  .svc-cust input[type="text"], .svc-cust textarea, .svc-cust select { border-radius: 12px !important; }
+}
+
+/* ── Kasir toko (POS): kaca putih bening ──────────────────────────────────── */
+.pos-glass {
+  /* Bidang lembut abu-biru di belakang supaya kaca punya sesuatu untuk ditembus. */
+  background:
+    radial-gradient(34% 44% at 10% 24%, #a9bbd6 0%, transparent 70%),
+    radial-gradient(30% 40% at 44% 82%, #bcc8dc 0%, transparent 70%),
+    radial-gradient(32% 46% at 70% 12%, #b5c3da 0%, transparent 70%),
+    radial-gradient(30% 50% at 98% 76%, #9fb2cf 0%, transparent 70%),
+    #e8ecf3;
+}
+.pos-glass input[type="text"], .pos-glass input[type="email"], .pos-glass input[type="number"] { border-radius: 12px !important; }
+.pos-glass, .pos-glass * { font-family: var(--font-pos), -apple-system, system-ui, sans-serif !important; }
+
+/* Latar Service Center netral, senada kasir. */
+@media screen {
+  body[data-svc-glass] .svc-glass {
+    background:
+      radial-gradient(34% 44% at 10% 24%, #b7c6dd 0%, transparent 70%),
+      radial-gradient(32% 46% at 70% 12%, #c2cde0 0%, transparent 70%),
+      radial-gradient(30% 50% at 98% 76%, #adbdd6 0%, transparent 70%),
+      #e9edf3 !important;
+  }
+}

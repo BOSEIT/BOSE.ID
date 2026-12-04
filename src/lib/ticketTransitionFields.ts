@@ -53,6 +53,14 @@ export function buildTransitionFields(ticket: any, action: string, agent: any, a
       fields.destinationStoreId = ticket.location;
     }
   }
+  // Mundur dari meja teknisi ke antrean: lepaskan pemegangnya, supaya bisa diambil lagi.
+  if (action === 'In Queue' && ['On Check', 'In Repair', 'Waiting Sparepart', 'Approved - Ready to Repair'].includes(ticket?.status)) {
+    Object.assign(fields, { agentEmail: null, agentName: null, requestTakeBy: null, requestTakeName: null, requestTakeStatus: null });
+  }
+  // Mundur dari Menunggu Part ke pengecekan: permintaan harga ikut ditarik, After Sales tidak lagi pegang bola.
+  if (ticket?.status === 'Waiting Sparepart' && ['On Check', 'In Queue'].includes(action) && ticket?.costStatus === 'Needs Pricing') {
+    fields.costStatus = null;
+  }
   // Waktu masuk area teknis & serah terima Front Desk — dipakai SLA timer teknisi.
   if (action === 'In Queue') {
     if (!ticket?.firstQueuedAt) fields.firstQueuedAt = serverTimestamp();

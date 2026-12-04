@@ -16,7 +16,7 @@ import { SparepartTagPicker } from './SparepartTagPicker';
 import type { PartTag } from '@/lib/partApproval';
 import { BOSE_SYMPTOM_CODES, matchBoseSymptomCode } from '@/lib/boseSymptomCodes';
 
-export type TechModalMode = 'REPAIR' | 'NEEDS_PRICING' | 'NO_FAULT' | 'UNAVAILABLE' | 'VOID' | 'PART_DISCONTINUED';
+export type TechModalMode = 'REPAIR' | 'NEEDS_PRICING' | 'CHECK_FIRST' | 'NO_FAULT' | 'UNAVAILABLE' | 'VOID' | 'PART_DISCONTINUED';
 
 interface TechOutcomeModalProps {
   isOpen: boolean;
@@ -71,6 +71,7 @@ function TechOutcomeForm({
   });
   const activeSymptomCode = symptomOverride ?? autoSymptom.code;
 
+  const isPricing = outcome === 'NEEDS_PRICING' || outcome === 'CHECK_FIRST';
   const isUnavailableMode = initialMode === 'UNAVAILABLE' || outcome === 'VOID' || outcome === 'PART_DISCONTINUED';
   const hidesDifficulty = outcome === 'VOID' || outcome === 'PART_DISCONTINUED' || outcome === 'NO_FAULT';
   const hasNewUnapprovedParts = outcome === 'REPAIR' && (ticket.partApprovalPending || hasPendingNewParts(ticket, parts));
@@ -79,7 +80,7 @@ function TechOutcomeForm({
     (outcome === 'VOID' && !!voidReason.trim()) ||
     outcome === 'PART_DISCONTINUED' ||
     (outcome === 'NO_FAULT' && !!diagnosisNotes.trim()) ||
-    (outcome === 'NEEDS_PRICING' && !!diagnosisNotes.trim() && !!difficulty) ||
+    (isPricing && !!diagnosisNotes.trim() && !!difficulty) ||
     (outcome === 'REPAIR' && !!diagnosisNotes.trim() && !!difficulty);
 
   const selectUnavailableKind = (next: 'VOID' | 'PART_DISCONTINUED') => {
@@ -121,11 +122,11 @@ function TechOutcomeForm({
             ? 'bg-orange-50 text-orange-600'
             : outcome === 'NO_FAULT'
             ? 'bg-teal-50 text-teal-600'
-            : outcome === 'NEEDS_PRICING'
+            : isPricing
             ? 'bg-blue-50 text-blue-600'
             : 'bg-emerald-50 text-emerald-600'
         }`}>
-          {outcome === 'VOID' ? <Ban size={28} /> : outcome === 'PART_DISCONTINUED' ? <ShieldAlert size={28} /> : outcome === 'NO_FAULT' ? <ShieldCheck size={28} /> : outcome === 'NEEDS_PRICING' ? <FileText size={28} /> : <CheckCircle2 size={28} />}
+          {outcome === 'VOID' ? <Ban size={28} /> : outcome === 'PART_DISCONTINUED' ? <ShieldAlert size={28} /> : outcome === 'NO_FAULT' ? <ShieldCheck size={28} /> : isPricing ? <FileText size={28} /> : <CheckCircle2 size={28} />}
         </div>
 
         <h3 className="text-lg font-extrabold mb-1 text-center text-black">
@@ -133,7 +134,7 @@ function TechOutcomeForm({
             ? 'Tidak Bisa Diperbaiki'
             : outcome === 'NO_FAULT'
             ? 'Produk Aman Saat Dicek'
-            : outcome === 'NEEDS_PRICING'
+            : isPricing
             ? 'Lapor Diagnosa ke After Sales'
             : 'Selesai di Teknisi'}
         </h3>
@@ -301,11 +302,11 @@ function TechOutcomeForm({
           </div>
         )}
 
-        {(outcome === 'NEEDS_PRICING' || outcome === 'REPAIR') && (
+        {(isPricing || outcome === 'REPAIR') && (
           <div className="space-y-3.5 mb-4">
-            {outcome === 'NEEDS_PRICING' ? (
+            {isPricing ? (
               <p className="text-[11px] font-medium text-blue-700 bg-blue-50 border border-blue-100 rounded-xl px-3 py-2 leading-relaxed">
-                Tiket akan diteruskan ke After Sales untuk pengajuan harga &amp; ACC pelanggan sebelum unit diserahkan.
+                {outcome === 'CHECK_FIRST' ? 'Unit belum diperbaiki. Status jadi Waiting Pricing; setelah pelanggan ACC, tiket kembali ke Anda (Siap Repair).' : 'Unit sudah diperbaiki, tinggal harga. After Sales mengajukan biaya sebelum unit diserahkan.'}
               </p>
             ) : (
               <p className="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 leading-relaxed">
@@ -321,7 +322,7 @@ function TechOutcomeForm({
                 value={diagnosisNotes}
                 onChange={e => setDiagnosisNotes(e.target.value)}
                 rows={3}
-                placeholder={outcome === 'NEEDS_PRICING' ? 'Contoh: Baterai kembung, sudah diganti unit Baterai baru...' : 'Tuliskan hasil diagnosa & tindakan perbaikan...'}
+                placeholder={isPricing ? (outcome === 'CHECK_FIRST' ? 'Contoh: Baterai kembung, perlu diganti...' : 'Contoh: Baterai kembung, sudah diganti baterai baru...') : 'Tuliskan hasil diagnosa & tindakan perbaikan...'}
                 className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-xs font-semibold outline-none focus:border-black resize-none"
               />
             </div>
@@ -412,7 +413,7 @@ function TechOutcomeForm({
           </select>
         </div>
 
-        {outcome !== 'NEEDS_PRICING' && outcome !== 'NO_FAULT' && (
+        {!isPricing && outcome !== 'NO_FAULT' && (
           <div className="mb-4 rounded-xl border border-gray-200 bg-slate-50 px-3.5 py-2.5 text-[11px] text-gray-600 leading-relaxed">
             {outcome === 'VOID'
               ? 'Setelah di-Void, tiket masuk ke kolom Void (Teknisi & After Sales) untuk proses Siap Diambil / Kirim ke Toko Asal / Arsip & kirim WA pelanggan.'
@@ -448,7 +449,7 @@ function TechOutcomeForm({
               ? 'Memproses...'
               : outcome === 'NO_FAULT'
               ? (chargeCheckFee ? 'Kirim Biaya Cek ke Admin' : 'Unit Aman · Lempar Admin')
-              : outcome === 'NEEDS_PRICING'
+              : isPricing
               ? 'Kirim ke After Sales'
               : outcome === 'VOID'
               ? 'Tandai Void · Lempar After Sales'

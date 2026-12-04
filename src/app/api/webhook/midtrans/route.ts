@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { createMailTransport, mailConfigured, mailFrom, mailReplyTo } from '@/lib/mailer';
+import { emailLayout, p, fine, strong, details, heading, itemList, totals, button, actions, esc, rupiah } from '@/lib/email/layout';
 import { dbAdmin, verifyAdminRequest, verifyFirebaseToken } from '@/lib/firebaseAdmin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { sendPushToAdmins } from '@/lib/pushNotify';
@@ -64,6 +65,22 @@ export async function POST(request: Request) {
           webhookProcessed: true,
           ...(isPOSOrder && { warrantyExpiry: oneYearFromNow.toISOString() })
         });
+
+        // Total shift kasir: dihitung sekali per order, di server.
+        if (isPOSOrder && orderData.shiftId) {
+          try {
+            const shiftRef = dbAdmin.collection('pos_shifts').doc(orderData.shiftId);
+            const amount = Math.round(Number(payload.gross_amount) || 0);
+            await dbAdmin.runTransaction(async (tx) => {
+              const [order, shift] = await Promise.all([tx.get(orderDoc.ref), tx.get(shiftRef)]);
+              if (order.data()?.shiftCounted || !shift.exists) return;
+              tx.update(shiftRef, { midtransSales: FieldValue.increment(amount), totalSales: FieldValue.increment(amount) });
+              tx.update(orderDoc.ref, { shiftCounted: true });
+            });
+          } catch (shiftErr) {
+            console.error('[Webhook] Gagal menambah total shift:', shiftErr);
+          }
+        }
 
         console.log(`✅ [STATUS ORDER BERHASIL ${isPOSOrder ? 'COMPLETED (POS Auto)' : 'PAID'}]`);
 
@@ -222,26 +239,23 @@ export async function POST(request: Request) {
           const isPOS = payload.order_id.startsWith('POS-') || orderData.type === 'OFFLINE_POS';
 
           const emailSubject = isPOS
-            ? `In-Store Payment Success - Order #${payload.order_id}`
-            : `Payment Received - Order #${payload.order_id}`;
+            ? `Pembayaran di toko berhasil - Order #${payload.order_id}`
+            : `Pembayaran diterima - Order #${payload.order_id}`;
 
           const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://bose-indonesia.vercel.app';
-          // Logo di-embed sebagai base64 sebelumnya — banyak email client (mis. Outlook
-          // desktop) nggak render data-URI di <img>, jatuh ke alt text doang ("BOSE"
-          // polos, kayak font bukan logo). Pakai URL asli yang di-hosting, lebih kompatibel.
-          const logoSrc = `${siteUrl}/bose-logo.png`;
           const isGuest = !orderData.userId;
           const emailParam = isGuest ? `&email=${encodeURIComponent(orderData.customerEmail)}` : '';
           const trackUrl = `${siteUrl}/track?id=${payload.order_id}${emailParam}`;
           const invoiceUrl = `${siteUrl}/invoice/${payload.order_id}${isGuest ? `?email=${encodeURIComponent(orderData.customerEmail)}` : ''}`;
 
-          const itemsHtml = (orderData.items || []).map((item: any) => `
-            <tr>
-              <td style="padding:10px 0;border-bottom:1px solid #f0f0f0;font-size:13px;font-weight:bold;color:#131317;">${item.name} <span style="font-weight:normal;color:#888;">(${item.color || 'Standard'})</span></td>
-              <td style="padding:10px 0;border-bottom:1px solid #f0f0f0;text-align:center;font-size:13px;">${item.quantity}</td>
-              <td style="padding:10px 0;border-bottom:1px solid #f0f0f0;text-align:right;font-size:13px;font-weight:bold;">Rp ${(item.price * item.quantity).toLocaleString('id-ID')}</td>
-            </tr>
-          `).join('');
+          const lines = (orderData.items || []).map((item: any) => ({
+            name: esc(item.name),
+            qty: item.quantity,
+            meta: [`Warna: ${esc(item.color || 'Standard')}`],
+            amount: rupiah(item.price * item.quantity),
+          }));
+          const paid = rupiah(parseInt(payload.gross_amount));
+          const footer = ['Bose Indonesia Official Store', 'PT Prima Audio Indonesia', 'Simpan email ini sebagai bukti pembelian resmi Anda.'];
 
           const mailOptions = {
             from: mailFrom(`Bose Indonesia Official`),
@@ -252,71 +266,28 @@ export async function POST(request: Request) {
             bcc: (process.env.ORDER_NOTIFY_BCC || process.env.SMTP_EMAIL || '')
               .split(',').map(e => e.trim()).filter(Boolean).join(', '),
             subject: emailSubject,
-            html: isPOS ? `
-              <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #eaeaea;">
-                <div style="background:#131317;padding:30px;text-align:center;">
-                  <div style="display:inline-block;background:#ffffff;padding:10px 24px;border-radius:4px;margin-bottom:14px;">
-                    <img src="${logoSrc}" alt="BOSE" width="110" height="28" style="display:block;height:28px;width:auto;" />
-                  </div>
-                </div>
-                <div style="padding:30px;">
-                  <h2 style="color:#131317;text-transform:uppercase;margin-top:0;">Payment Successful!</h2>
-                  <p>Hi ${cName}, thank you for shopping at our store. Your payment of <strong>Rp ${parseInt(payload.gross_amount).toLocaleString('id-ID')}</strong> has been received.</p>
-                  <div style="background:#f8f8f8;padding:15px;border-left:4px solid #000;margin:20px 0;">
-                    <p style="margin:0;"><strong>Order ID:</strong> ${payload.order_id}</p>
-                    <p style="margin:5px 0 0;color:#16a34a;font-weight:bold;">STATUS: PAID & COMPLETED</p>
-                  </div>
-                  <div style="margin-top:20px;text-align:center;">
-                    <a href="${invoiceUrl}" style="background:#131317;color:#fff;padding:12px 24px;text-decoration:none;font-weight:bold;font-size:11px;text-transform:uppercase;letter-spacing:2px;border-radius:4px;display:inline-block;">Download Invoice</a>
-                  </div>
-                </div>
-              </div>
-            ` : `
-              <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;border:1px solid #eaeaea;">
-                <div style="background:#131317;padding:30px;text-align:center;">
-                  <div style="display:inline-block;background:#ffffff;padding:10px 24px;border-radius:4px;margin-bottom:14px;">
-                    <img src="${logoSrc}" alt="BOSE" width="110" height="28" style="display:block;height:28px;width:auto;" />
-                  </div>
-                  <p style="color:#888;font-size:10px;text-transform:uppercase;letter-spacing:2px;margin:0;">Official Digital Receipt</p>
-                </div>
-                <div style="padding:30px;">
-                  <h2 style="color:#131317;text-transform:uppercase;margin-top:0;">Payment Successful!</h2>
-                  <p>Hi ${cName}, your payment of <strong>Rp ${parseInt(payload.gross_amount).toLocaleString('id-ID')}</strong> has been confirmed. Your order is being processed.</p>
-
-                  <div style="background:#f8f8f8;padding:15px;border-left:4px solid #000;margin:20px 0;">
-                    <p style="margin:0;font-size:11px;color:#888;text-transform:uppercase;letter-spacing:1px;">Order ID</p>
-                    <p style="margin:5px 0;font-size:18px;font-weight:bold;">${payload.order_id}</p>
-                    <p style="margin:0;color:#16a34a;font-weight:bold;font-size:11px;">STATUS: PAID & VERIFIED</p>
-                  </div>
-
-                  <h3 style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#888;margin-top:25px;">Order Details</h3>
-                  <table style="width:100%;border-collapse:collapse;">
-                    <thead>
-                      <tr style="border-bottom:2px solid #131317;font-size:10px;text-transform:uppercase;color:#888;">
-                        <th style="padding-bottom:8px;text-align:left;">Item</th>
-                        <th style="padding-bottom:8px;text-align:center;">Qty</th>
-                        <th style="padding-bottom:8px;text-align:right;">Total</th>
-                      </tr>
-                    </thead>
-                    <tbody>${itemsHtml}</tbody>
-                  </table>
-                  <div style="text-align:right;margin-top:15px;padding-top:15px;border-top:1px dashed #ccc;">
-                    <p style="margin:4px 0;color:#555;font-size:13px;">Shipping: <strong>Rp ${(orderData.shippingCost || 0).toLocaleString('id-ID')}</strong></p>
-                    ${orderData.discount > 0 ? `<p style="margin:4px 0;color:#16a34a;font-size:13px;">Voucher: <strong>- Rp ${orderData.discount.toLocaleString('id-ID')}</strong></p>` : ''}
-                    <p style="margin:10px 0 0;font-size:17px;font-weight:bold;">Total: <strong>Rp ${orderData.totalAmount?.toLocaleString('id-ID')}</strong></p>
-                  </div>
-
-                  <div style="margin-top:30px;display:flex;gap:12px;flex-wrap:wrap;">
-                    <a href="${trackUrl}" style="background:#131317;color:#fff;padding:12px 24px;text-decoration:none;font-weight:bold;font-size:11px;text-transform:uppercase;letter-spacing:2px;border-radius:4px;display:inline-block;">Track Your Order</a>
-                    <a href="${invoiceUrl}" style="background:#fff;color:#131317;padding:12px 24px;text-decoration:none;font-weight:bold;font-size:11px;text-transform:uppercase;letter-spacing:2px;border-radius:4px;border:1px solid #131317;display:inline-block;">Download Invoice</a>
-                  </div>
-                </div>
-                <div style="background:#fafafa;padding:20px 30px;text-align:center;border-top:1px solid #eaeaea;font-size:11px;color:#888;">
-                  <p style="margin:0;">Bose Indonesia Official Store — PT Inti Berkat Jaya</p>
-                  <p style="margin:5px 0 0;">Simpan email ini sebagai bukti pembelian resmi Anda.</p>
-                </div>
-              </div>
-            `
+            html: emailLayout({
+              siteUrl,
+              eyebrow: isPOS ? 'Struk pembelian toko' : 'Struk digital resmi',
+              preheader: `Pembayaran ${paid} untuk order ${payload.order_id} sudah diterima.`,
+              title: 'Pembayaran Anda berhasil',
+              body: [
+                p(isPOS
+                  ? `Halo ${strong(esc(cName))}, terima kasih sudah berbelanja di toko kami. Pembayaran sebesar ${strong(paid)} sudah kami terima.`
+                  : `Halo ${strong(esc(cName))}, pembayaran sebesar ${strong(paid)} sudah kami konfirmasi. Pesanan Anda sedang kami proses.`),
+                details([{ label: 'Nomor pesanan', value: esc(payload.order_id) }, { label: 'Status pembayaran', value: 'Lunas' }]),
+                isPOS ? '' : heading('Rincian pesanan') + itemList(lines) + totals([
+                  { label: 'Ongkos kirim', value: rupiah(orderData.shippingCost || 0) },
+                  orderData.discount > 0 && { label: 'Voucher', value: `- ${rupiah(orderData.discount)}` },
+                  { label: 'Total', value: rupiah(orderData.totalAmount), grand: true },
+                ]),
+                actions(
+                  !isPOS && button('Lacak pesanan', trackUrl),
+                  button('Unduh invoice', invoiceUrl, isPOS ? 'primary' : 'secondary'),
+                ),
+              ].join(''),
+              footer,
+            })
           };
 
           await transporter.sendMail(mailOptions);
@@ -557,17 +528,18 @@ export async function PUT(request: Request) {
             from: mailFrom(`Bose Indonesia Official`),
             replyTo: mailReplyTo(),
             to: orderData.customerEmail,
-            subject: `Order Cancelled - #${orderId}`,
-            html: `
-              <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #eaeaea; padding: 20px;">
-                <h2 style="color: #dc2626; text-transform: uppercase;">Order Cancelled ❌</h2>
-                <p>Hi ${cName},</p>
-                <p>Your order <strong>#${orderId}</strong> has been cancelled.</p>
-                <div style="background-color: #fef2f2; padding: 15px; margin-top: 20px; border-left: 4px solid #dc2626; color: #991b1b;">
-                  <p style="margin: 0;"><strong>Reason:</strong> ${reason}</p>
-                </div>
-              </div>
-            `
+            subject: `Pesanan dibatalkan - #${orderId}`,
+            html: emailLayout({
+              siteUrl: process.env.NEXT_PUBLIC_SITE_URL || 'https://bose.id',
+              preheader: `Pesanan ${orderId} telah dibatalkan.`,
+              title: 'Pesanan Anda dibatalkan',
+              body: [
+                p(`Halo ${strong(esc(cName))}, pesanan ${strong(`#${esc(orderId)}`)} telah dibatalkan.`),
+                p(`${strong('Alasan:')} ${esc(reason)}`),
+                fine('Ada pertanyaan? Balas email ini untuk menghubungi tim kami.'),
+              ].join(''),
+              footer: ['Bose Indonesia Official Store', 'PT Prima Audio Indonesia'],
+            })
           };
         }
 

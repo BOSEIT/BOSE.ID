@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { createMailTransport, mailFrom, mailReplyTo } from '@/lib/mailer';
+import { emailLayout, p, dataTable, button, actions, esc } from '@/lib/email/layout';
 
 if (!getApps().length) {
   initializeApp({
@@ -59,41 +60,23 @@ export async function GET(request: Request) {
 
   if (alerts.length === 0) return NextResponse.json({ success: true, alerts: 0 });
 
-  const rows = alerts.map(a => `
-    <tr>
-      <td style="padding:10px 12px;border-bottom:1px solid #f0f0f0;font-size:13px;font-weight:700;">${a.productName || a.productId}</td>
-      <td style="padding:10px 12px;border-bottom:1px solid #f0f0f0;font-size:13px;">${a.color}</td>
-      <td style="padding:10px 12px;border-bottom:1px solid #f0f0f0;font-size:13px;">${a.storeName}</td>
-      <td style="padding:10px 12px;border-bottom:1px solid #f0f0f0;font-size:13px;font-weight:900;color:${a.qty <= 1 ? '#dc2626' : '#d97706'};">${a.qty} unit</td>
-    </tr>
-  `).join('');
-
-  const html = `
-    <div style="font-family:'Helvetica Neue',Arial,sans-serif;max-width:640px;margin:0 auto;background:#fff;border:1px solid #e5e5e5;">
-      <div style="background:#131317;padding:20px 28px;">
-        <p style="color:#fff;font-weight:900;font-size:14px;margin:0;text-transform:uppercase;letter-spacing:2px;">⚠️ Low Stock Alert</p>
-      </div>
-      <div style="padding:28px;">
-        <p style="font-size:14px;color:#555;margin:0 0 20px;">${alerts.length} varian produk hampir habis (≤ ${LOW_STOCK_THRESHOLD} unit).</p>
-        <table style="width:100%;border-collapse:collapse;">
-          <thead>
-            <tr style="background:#f4f4f5;">
-              <th style="padding:10px 12px;text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#888;">Produk</th>
-              <th style="padding:10px 12px;text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#888;">Warna</th>
-              <th style="padding:10px 12px;text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#888;">Toko</th>
-              <th style="padding:10px 12px;text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:1px;color:#888;">Sisa Stok</th>
-            </tr>
-          </thead>
-          <tbody>${rows}</tbody>
-        </table>
-        <div style="margin-top:24px;">
-          <a href="${process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000'}/admin/inventory" style="background:#131317;color:#fff;padding:12px 24px;text-decoration:none;font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:2px;border-radius:4px;display:inline-block;">
-            Buka Inventory Dashboard
-          </a>
-        </div>
-      </div>
-    </div>
-  `;
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
+  const html = emailLayout({
+    siteUrl,
+    eyebrow: 'Laporan internal',
+    preheader: `${alerts.length} varian produk hampir habis.`,
+    title: `${alerts.length} varian hampir habis`,
+    body: [
+      p(`Sisa stok sudah ${LOW_STOCK_THRESHOLD} unit atau kurang.`),
+      dataTable(['Produk', 'Toko', 'Sisa'], alerts.map(a => [
+        `${esc(a.productName || a.productId)}<br/><span style="color:#737373;font-size:12.5px;">${esc(a.color)}</span>`,
+        esc(a.storeName),
+        `<strong style="white-space:nowrap;">${a.qty} unit</strong>`,
+      ])),
+      actions(button('Buka inventory', `${siteUrl}/admin9726/inventory`)),
+    ].join(''),
+    footer: ['Email otomatis internal Bose Indonesia'],
+  });
 
   const transporter = createMailTransport();
 
@@ -101,7 +84,7 @@ export async function GET(request: Request) {
     from: mailFrom(`Bose Indonesia System`),
     replyTo: mailReplyTo(),
     to: adminEmail,
-    subject: `⚠️ ${alerts.length} Produk Hampir Habis Stok — Bose Indonesia`,
+    subject: `${alerts.length} produk hampir habis stok - Bose Indonesia`,
     html,
   });
 

@@ -110,3 +110,48 @@ Order POS lama TIDAK diubah: kalau versi live sama dengan kode lama, `totalAmoun
 - Rules Firebase live beda sedikit dari repo (baca `sparepart_po` untuk staf); belum di-deploy.
 - Lokal (`npx next dev -p 3000`) memakai database LIVE; email bisa benar-benar terkirim.
 - `.env.development.local` dibuat untuk uji cek garansi (mengarah ke emulator :8686 dan Penawaran lokal :3955). Hapus file itu kalau mau cek garansi di lokal membaca data live; jalur Penawaran live butuh `BOSE_LINK_SECRET` yang hanya ada di Vercel.
+
+## 3 Des 2026 — Service Center (lokal, BELUM commit/deploy)
+- AI ambil alih hanya untuk pesan < 24 jam; susulan pelanggan setelah staf balas ikut dipasangi timer.
+- Invoice: nomor terbit lewat kalender di halaman invoice (kapan saja); tanggal itu dipakai cetak/laporan/XERO. Export XERO masih auto-isi tiket berbiaya tanpa nomor.
+- Izin baru `summaryService` (User & Staf). Drag kanban dimatikan.
+- Gaya kaca (globals.css `body[data-svc-glass]`), Proses jadi panel samping, chip fokus diringkas, 2 celah "Mundur" ditutup.
+- SISA: uji di aplikasi asli (menu ⋮, dropdown, Walk-In), audit UI halaman Sparepart/Laporan/Performa/Resepsionis/Pengaturan, audit tagihan Vercel (CDN request).
+- Sebelum deploy: bandingkan dengan live, repo punya perubahan lain yang belum di-commit.
+- (lanjutan) Ticket Manager & Workspace: "Pilih" pindah ke menu Aksi; Workspace punya menu "Tampilan"; kolom dipersempit; tombol utama panel Proses dibesarkan. Audit halaman lain ditunda sampai dua ini beres.
+- (lanjutan) Tipografi/bentuk ala iOS (Plus Jakarta Sans) di Service Center, emoji kartu Workspace dibuang. Baru dicek di replika, belum di aplikasi asli.
+- (lanjutan) SLA berhenti di completedAt + rekap SLA per teknisi; baris Waiting Pricing (Admin) di Summary; kaca lebih bening; chatroom dirapikan.
+- (lanjutan) SLA per teknisi dihitung sejak assignedAt; pesan sistem di chat jadi kartu berpembatas + jam. Menunggu keputusan: jam kerja vs 24 jam kalender.
+- (lanjutan) Kaca ditulis ulang: popup putih bersih, panel samping bening dengan halaman belakang tetap tajam & bisa diklik (desktop).
+- (lanjutan) Bug Summary: Completed+Needs Pricing (101 tiket) dulu dihitung selesai, sekarang Waiting Pricing. Panel kaca dibuat lebih tembus.
+- (lanjutan) Chatroom pelanggan (ServiceTicketRoom) bergaya kaca + kartu info sistem; popup Summary menandai 'Harga belum diajukan'.
+
+### Posisi berhenti (3 Des sore) — user: "lanjut nanti", BELUM deploy
+- User sudah minta "deploy aja dulu", lalu menunda. Konfirmasi lagi sebelum deploy.
+- Live: dpl_9ijMAThvLZTHiJdcx7EDJt9tkeWR (2 Des, bose-o5ey1y5lo). Belum selesai: bandingkan file lokal vs live, build percobaan, `vercel --prod`.
+- 56 file belum commit, termasuk dari sesi lain (email, cron, webhook Midtrans, mail ganti unit, Minta Staf kedaluwarsa) — semuanya ikut naik.
+- Menunggu keputusan: tombol "Butuh Harga" dipakai juga untuk "sudah diperbaiki, harga belakangan" → JANGAN ubah status ke Waiting Pricing begitu saja. Usul: dua tombol ("dua tombol" / "selalu tunggu ACC").
+- Pending lain: cek layar asli (chatroom pelanggan, Workspace, Walk-In, kalender invoice, akses Summary teknisi); SLA jam kerja vs 24 jam; 20 tiket keluar + 78 Closed masih "Needs Pricing" (finance); Xero auto-nomor; audit UI Resepsionis/Arsip/Pengaturan/Sparepart/Performa.
+- Angka Completed & % Finish di Summary akan turun ~101 tiket: kabari pembaca laporan.
+- Dev server lokal port 3001 tidak membaca perubahan CSS: restart + hapus .next/dev.
+
+## 4 Des 2026 — DEPLOY LIVE
+- Live: dpl_3p5P6uXi3EqdxLTvJdcLebBqvetz (bose-2u31x61gu). Rollback: dpl_9ijMAThvLZTHiJdcx7EDJt9tkeWR (`vercel rollback`).
+- Semua kerjaan Service Center 3 Des ikut naik. BELUM commit.
+- Belum diuji manual di live. Pending lain sama dengan "Posisi berhenti" (kecuali deploy).
+
+## 4 Des — Kasir toko (POS), LOKAL, belum deploy
+- PIN dihapus (kasir = akun login). Tampilan kaca putih, grid produk (hero/carousel auto-geser & tema gelap dibuang).
+- Diperbaiki: voucher tetap menempel di bawah minimum; poin tanpa member/negatif/melebihi total; held cart hilang saat refresh; total order = yang ditagih.
+- BELUM diperbaiki: poin member gagal untuk role selain Superadmin (rules users) → perlu pindah ke server; QRIS pending tidak masuk total shift; "Simpan ke Antrean" mengembalikan poin tapi diskon tetap; tukar unit dari jalur 3DS kirim productId kosong & hanya SN pertama; /api/checkout POS menerima role staf apa pun.
+- Field PIN masih ada di halaman Cabang (tidak dipakai POS lagi).
+- Latar POS netral; katalog tidak menunggu sinkron stok; gagal katalog tidak mengunci layar. Sanity CORS hanya izinkan localhost:3000 (bukan 3001).
+- 4 Des siang: bug POS lain diperbaiki (total shift dihitung webhook + shiftCounted; API checkout POS hanya admin / permissions.pos; tukar unit pilih SN + productId 3DS; simpan antrean kosongkan keranjang; tukar poin dimatikan lewat POINTS_REDEEM_ENABLED). isLive=true di data asli. BELUM deploy.
+- Katalog POS: pakai foto per warna (dikecilkan CDN), kartu besar, font Jakarta.
+
+## 4 Des (lanjutan) — belum deploy
+- Summary: Completed kembali dihitung Completed; yang belum ditagih jadi sub-baris "Belum Ditagih".
+- Teknisi: dua tombol (Cek Dulu → Waiting Pricing; Sudah Diperbaiki → Completed + Needs Pricing).
+- SLA teknisi: 15 jam kerja (Sen–Jum 08.30–12.00, 13.00–17.00), field techWaitWorkMs; scripts/test-tech-sla.ts.
+- Latar Service Center netral. Prefetch Link header/footer dimatikan (Vercel: /shop 24,5k dari 137k request/3 hari).
+- Daftar finance: ~/Downloads/bose-belum-ditagih-2026-12-04.csv. Tidak ada kasir lama yang terblokir aturan akses POS.

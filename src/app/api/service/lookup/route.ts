@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { dbAdmin } from '@/lib/firebaseAdmin';
 import { normalizePhone } from '@/lib/phone';
 import { createMailTransport, mailConfigured, mailFrom, mailReplyTo } from '@/lib/mailer';
+import { emailLayout, companyOf, p, fine, details, button } from '@/lib/email/layout';
 
 const escapeHtml = (v: unknown) => String(v ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -245,45 +246,36 @@ export async function POST(request: Request) {
 
       const brandName = body.brand === 'Breville' ? 'Breville' : (body.brand === 'Bose' ? 'Bose' : ticketBrand(tickets[0].data()));
       const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
-      const logoSrc = `${siteUrl}${brandName === 'Breville' ? '/breville-logo.png' : '/bose-logo.png'}`;
       const rows = tickets.map(d => {
         const t = d.data();
         const trackPath = ticketBrand(t) === 'Breville' ? '/breville/service' : '/service';
         const isActive = !['Closed', 'Cancelled'].includes(t.status ?? '');
-        return `
-          <div style="padding:16px 0;border-bottom:1px solid #f0f0f0;">
-            <p style="margin:0 0 4px;font-size:10px;color:#888;text-transform:uppercase;letter-spacing:1px;">Tiket #${escapeHtml(d.id)} · ${escapeHtml(t.status ?? '-')}</p>
-            <p style="margin:0 0 8px;font-size:14px;font-weight:900;color:#131317;">${escapeHtml(t.productName ?? 'Produk')}</p>
-            <p style="margin:0;font-size:12px;color:#555;">PIN: <strong style="font-family:monospace;font-size:18px;letter-spacing:4px;color:#131317;">${escapeHtml(t.trackingPin)}</strong>
-            ${isActive ? ` &nbsp;·&nbsp; <a href="${siteUrl}${trackPath}?tab=TRACK&pin=${escapeHtml(t.trackingPin)}" style="color:#131317;font-weight:bold;">Buka Tiket</a>` : ''}</p>
-          </div>`;
+        return details([
+          { label: `Tiket #${escapeHtml(d.id)} (${escapeHtml(t.status ?? '-')})`, value: escapeHtml(t.productName ?? 'Produk') },
+          { label: 'PIN', value: escapeHtml(t.trackingPin) },
+        ]) + (isActive ? `<div style="margin:-8px 0 24px;">${button('Buka tiket', `${siteUrl}${trackPath}?tab=TRACK&pin=${t.trackingPin}`, 'secondary')}</div>` : '');
       }).join('');
 
-      const html = `
-        <div style="font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;max-width:600px;margin:0 auto;background:#ffffff;color:#131317;border:1px solid #eaeaea;">
-          <div style="background:#131317;padding:36px 30px;text-align:center;">
-            <div style="display:inline-block;background-color:#ffffff;padding:10px 24px;border-radius:4px;margin-bottom:14px;">
-              <img src="${logoSrc}" alt="${brandName.toUpperCase()}" width="110" height="28" style="display:block;height:28px;width:auto;" />
-            </div>
-            <p style="color:#888888;font-size:10px;text-transform:uppercase;letter-spacing:2px;margin:0;">Service Center — Indonesia</p>
-          </div>
-          <div style="padding:40px 30px;">
-            <h2 style="font-size:20px;margin-top:0;font-weight:900;text-transform:uppercase;letter-spacing:1px;">PIN Tracking Tiket Anda</h2>
-            <p style="font-size:14px;color:#555;line-height:1.7;">Berikut PIN untuk tiket service yang terdaftar dengan email ini. Jangan bagikan PIN kepada siapa pun.</p>
-            <div style="margin:20px 0;">${rows}</div>
-            <p style="font-size:12px;color:#999;line-height:1.7;">Tidak merasa meminta PIN? Abaikan email ini.</p>
-          </div>
-          <div style="background:#fafafa;padding:30px;text-align:center;border-top:1px solid #eaeaea;">
-            <p style="margin:0;font-size:11px;color:#888888;">${brandName} Indonesia Service Center — PT Inti Berkat Jaya</p>
-          </div>
-        </div>`;
+      const html = emailLayout({
+        siteUrl,
+        brand: brandName === 'Breville' ? 'Breville' : 'Bose',
+        eyebrow: 'Service Center Indonesia',
+        preheader: 'PIN tracking untuk tiket service Anda.',
+        title: 'PIN tracking tiket Anda',
+        body: [
+          p('Berikut PIN untuk tiket service yang terdaftar dengan email ini. Jangan bagikan PIN kepada siapa pun.'),
+          rows,
+          fine('Tidak merasa meminta PIN? Abaikan email ini.'),
+        ].join(''),
+        footer: [`${brandName} Indonesia Service Center`, companyOf(brandName)],
+      });
 
       try {
         await createMailTransport().sendMail({
           from: mailFrom(`${brandName} Indonesia Service`),
           replyTo: mailReplyTo(),
           to: email,
-          subject: `PIN Tracking Tiket Service ${brandName} Anda`,
+          subject: `PIN tracking tiket service ${brandName} Anda`,
           html,
         });
       } catch (mailErr: any) {

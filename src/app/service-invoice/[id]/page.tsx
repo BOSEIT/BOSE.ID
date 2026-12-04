@@ -6,6 +6,8 @@ import { doc, getDoc, collection, getDocs } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
 import { useParams, useSearchParams } from 'next/navigation';
 import ServiceInvoiceView from '@/components/ServiceInvoiceView';
+import InvoiceIssuePanel from '@/components/InvoiceIssuePanel';
+import { displayInvoiceNumber } from '@/lib/serviceBilling';
 import { ensureSession, grantTicketAccess } from '@/lib/ticketAccess';
 import { Printer, X } from 'lucide-react';
 
@@ -19,6 +21,9 @@ export default function ServiceInvoicePage() {
   const [invoiceNumber, setInvoiceNumber] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [authorized, setAuthorized] = useState(false);
+  const [needsIssue, setNeedsIssue] = useState(false);
+  const [issuing, setIssuing] = useState(false);
+  const [issueError, setIssueError] = useState('');
 
   useEffect(() => {
     if (!params?.id) return;
@@ -53,27 +58,12 @@ export default function ServiceInvoicePage() {
 
         if (ok) {
           setTicket(data);
-          setInvoiceNumber(data.invoiceNumber || null);
+          setInvoiceNumber(displayInvoiceNumber(data));
 
-          // Nomor invoice dibuat server-side (bulan selesai, bukan bulan masuk) —
-          // sekali aja, cetak ulang dapat nomor yang sama. Ditunggu dulu sebelum
-          // setAuthorized biar dialog print nggak kebuka duluan tanpa nomornya.
-          if (!data.invoiceNumber) {
-            try {
-              const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-              if (authUser && !authUser.isAnonymous) headers.Authorization = `Bearer ${await authUser.getIdToken()}`;
-              const res = await fetch('/api/service/invoice-number', {
-                method: 'POST',
-                headers,
-                body: JSON.stringify({ ticketId: data.id, ...(pin ? { pin } : {}) }),
-              });
-              if (res.ok) {
-                const json = await res.json();
-                setInvoiceNumber(json.numbers?.[data.id] || null);
-              }
-            } catch (e) {
-              console.warn('Gagal membuat nomor invoice:', e);
-            }
+          // Nomor invoice tidak terbit otomatis: staf memilih tanggalnya dulu di panel.
+          // Pelanggan yang membuka link sebelum itu cuma melihat proforma.
+          if (!data.invoiceNumber && authUser && !authUser.isAnonymous && authUser.uid !== data.userId) {
+            setNeedsIssue(!displayInvoiceNumber(data));
           }
 
           setAuthorized(true);
@@ -99,8 +89,31 @@ export default function ServiceInvoicePage() {
   }, [params?.id]);
 
   useEffect(() => {
-    if (authorized) setTimeout(() => window.print(), 800);
-  }, [authorized]);
+    if (authorized && !needsIssue) setTimeout(() => window.print(), 800);
+  }, [authorized, needsIssue]);
+
+  const issueNumber = async (date: Date) => {
+    setIssuing(true);
+    setIssueError('');
+    try {
+      const res = await fetch('/api/service/invoice-number', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await auth.currentUser?.getIdToken()}` },
+        body: JSON.stringify({ ticketId: ticket.id, invoiceDate: date.toISOString() }),
+      });
+      const json = await res.json();
+      const number = json.numbers?.[ticket.id];
+      if (!res.ok || !number) throw new Error(json.error || 'Nomor invoice belum bisa diterbitkan.');
+      const snap = await getDoc(doc(db, 'tickets', ticket.id));
+      setTicket({ id: snap.id, ...snap.data() });
+      setInvoiceNumber(number);
+      setNeedsIssue(false);
+    } catch (e) {
+      setIssueError(e instanceof Error ? e.message : 'Gagal menerbitkan nomor invoice.');
+    } finally {
+      setIssuing(false);
+    }
+  };
 
   if (loading) return <div className="min-h-screen flex items-center justify-center text-xs text-[#86868b] animate-pulse">Memuat invoice…</div>;
   if (!authorized || !ticket) return <div className="min-h-screen flex items-center justify-center p-10 text-center text-sm text-[#86868b]">Akses ditolak — tautan tidak valid atau sudah kedaluwarsa.</div>;
@@ -115,6 +128,13 @@ export default function ServiceInvoicePage() {
           <X size={16} />
         </button>
       </div>
+
+      {needsIssue && <InvoiceIssuePanel busy={issuing} error={issueError} onIssue={issueNumber} />}
+      {ticket.invoiceNumberAssignedAt?.toDate && (
+        <p className="fixed bottom-4 right-4 print:hidden text-xs text-gray-500 bg-white px-3 py-2 shadow">
+          Nomor terbit {ticket.invoiceNumberAssignedAt.toDate().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}
+        </p>
+      )}
 
       <ServiceInvoiceView ticket={ticket} storeName={storeName} invoiceNumber={invoiceNumber} />
     </div>

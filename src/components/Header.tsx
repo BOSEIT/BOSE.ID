@@ -302,7 +302,7 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
               return (
                 <li key={item.label} className="relative"
                   onMouseEnter={() => setOpenDropdown(item.label)} onMouseLeave={() => setOpenDropdown(null)}>
-                  <Link href={item.href} onClick={() => setOpenDropdown(null)}
+                  <Link prefetch={false} href={item.href} onClick={() => setOpenDropdown(null)}
                     className={`${pillBase} block text-[15px] leading-[21px] py-[7px] rounded-[50px] ${active ? 'bg-white text-[#181818] font-bold px-[15px]' : 'text-white hover:text-white/70'}`}>
                     {item.label}
                   </Link>
@@ -310,7 +310,7 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
                     <ul className="absolute left-0 top-[35px] z-50 w-[160px] bg-white text-[#181818] shadow-[0_6px_12px_rgba(0,0,0,0.176)] py-0">
                       {item.children.map((c) => (
                         <li key={c.label}>
-                          <Link href={c.href} onClick={() => setOpenDropdown(null)}
+                          <Link prefetch={false} href={c.href} onClick={() => setOpenDropdown(null)}
                             className="font-poppins block text-[14px] leading-[20px] px-[20px] py-[11px] hover:bg-[#f5f5f5] truncate">
                             {c.label}
                           </Link>
@@ -332,7 +332,7 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
             </li>
             {navItems.map((item) => (
               <li key={item.label} className="shrink-0">
-                <Link href={item.href}
+                <Link prefetch={false} href={item.href}
                   className={`block text-[11px] leading-[19px] rounded-[15px] ${isNavActive(item) ? 'bg-white text-[#181818] font-bold px-[10px] py-[2px]' : 'text-white/70'}`}>
                   {item.label}
                 </Link>
@@ -420,7 +420,7 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
                 return (
                   <li key={item.label}>
                     <div className={`relative flex items-center ${active ? 'bg-[#dddddd] text-[#181818]' : 'text-white'}`}>
-                      <Link href={item.href} onClick={() => setDrawerOpen(false)} className="flex-1 block pt-[9px] pb-[10px] px-[20px] text-[14px] leading-[14px]">
+                      <Link prefetch={false} href={item.href} onClick={() => setDrawerOpen(false)} className="flex-1 block pt-[9px] pb-[10px] px-[20px] text-[14px] leading-[14px]">
                         {item.label}
                       </Link>
                       {item.children && item.children.length > 0 && (
@@ -434,7 +434,7 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
                       <ul className="bg-[#222] py-[4px]">
                         {item.children.map((c) => (
                           <li key={c.label}>
-                            <Link href={c.href} onClick={() => setDrawerOpen(false)} className="block py-[8px] pl-[32px] pr-[20px] text-[13px] leading-[17px] text-[#aaa] hover:text-white">{c.label}</Link>
+                            <Link prefetch={false} href={c.href} onClick={() => setDrawerOpen(false)} className="block py-[8px] pl-[32px] pr-[20px] text-[13px] leading-[17px] text-[#aaa] hover:text-white">{c.label}</Link>
                           </li>
                         ))}
                       </ul>
@@ -457,7 +457,7 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
             <ul className="mt-[16px] text-center">
               {[{ label: 'HOME', href: '/' }, ...navItems].map((item) => (
                 <li key={item.label}>
-                  <Link href={item.href} onClick={() => setDrawerOpen(false)}
+                  <Link prefetch={false} href={item.href} onClick={() => setDrawerOpen(false)}
                     className={`font-poppins inline-block py-[6.5px] text-[18px] leading-[30.6px] tracking-[1px] transition-colors ${isNavActive(item) ? 'text-white' : 'text-white/50 hover:text-white'}`}>
                     {item.label}
                   </Link>

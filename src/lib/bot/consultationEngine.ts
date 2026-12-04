@@ -311,32 +311,33 @@ function buildLiveStatusText(ctx: ConsultationContext, product: string, name: st
 
   const sla = ctx.slaAnalysis;
   const inQueueEn = sla?.isOverdue
-    ? `Hello ${name}, your *${product}* has been waiting in the technician queue (*In Queue*) since ${sla.stageStartedAtWib || 'arrival'} (${sla.stageBusinessDays} working days, Mon–Fri). Because our workshop queue has been quite busy, we have flagged and prioritized your ticket directly to our Technician & After Sales team for an immediate inspection update.`
-    : `Hello ${name}, your *${product}* has arrived${ctx.dropOffStoreName ? ` via *${ctx.dropOffStoreName}*` : ''} and is currently *In Queue*${sla?.stageStartedAtWib ? ` (since ${sla.stageStartedAtWib})` : ''}.\n• Our workshop inspection queue is currently busy, so your unit is waiting in line for a technician (Mon–Fri working days, closed on Sat & Sun; standard initial check takes 7–14 working days).\n• Thank you for your patience — we will update you right here as soon as our technician picks up your unit.`;
+    ? `Hello ${name}, your *${product}* has been *In Queue* since ${sla.stageStartedAtWib || 'arrival'} (${sla.stageBusinessDays} working days). This ticket has been prioritized to our Technician & After Sales team.`
+    : `Hello ${name}, your *${product}* is *In Queue*${sla?.stageStartedAtWib ? ` (since ${sla.stageStartedAtWib})` : ''}. Standard technician diagnosis takes 7–14 working days (Mon–Fri).`;
 
   if (en) {
     const enMap: Record<string, string> = {
-      Consultation: `Hello ${name}, your ticket for *${product}* is currently in *Consultation* (no physical unit shipment recorded yet). If you have already sent/dropped off the unit or want to ship it, click the *"Kirim Unit"* button at the top to upload your receipt; otherwise please wait while our team checks.`,
-      'Awaiting Device': `Hello ${name}, your ticket for *${product}* is in *Awaiting Device*. We are waiting for the unit to arrive at our PIK Service Center${ctx.hasShippingProof ? ' (your receipt has been recorded)' : ' — please upload your receipt via "Upload Resi" once shipped'}.`,
-      'In Transit to Center': `Hello ${name}, your *${product}* is currently *In Transit* to our PIK Service Center.`,
+      Consultation: `Hello ${name}, your *${product}* ticket is in *Consultation* (no unit shipment recorded yet). Click *"Kirim Unit"* at the top to upload your receipt once shipped.`,
+      'Awaiting Device': `Hello ${name}, your *${product}* ticket is in *Awaiting Device*${ctx.hasShippingProof ? ' (receipt recorded)' : ' — please upload your receipt via "Upload Resi" once shipped'}.`,
+      'In Transit to Center': `Hello ${name}, your *${product}* is *In Transit* to our PIK Service Center.`,
       'In Queue': inQueueEn,
       'On Check': sla?.isOverdue
-        ? `Hello ${name}, your *${product}* is currently *On Check* (since ${sla.stageStartedAtWib || 'inspection start'}). As it has taken longer than usual, we have escalated this ticket to our Technician & After Sales team to send you an update shortly.`
-        : `Hello ${name}, your *${product}* is currently being inspected (*On Check*) by our technician. You will receive a cost/claim update here once inspection finishes.`,
+        ? `Hello ${name}, your *${product}* is *On Check* (since ${sla.stageStartedAtWib || 'start'}) and has been escalated to our Technician & After Sales team.`
+        : `Hello ${name}, your *${product}* is currently *On Check* by our technician.`,
       'Waiting Pricing': sla?.isOverdue
-        ? `Hello ${name}, technician inspection for *${product}* is complete and we have alerted our After Sales team to finalize and send your cost quote as soon as possible.`
-        : `Hello ${name}, technician inspection for *${product}* is complete and our team is finalizing the repair cost quote.`,
-      'Waiting Approval': `Hello ${name}, technician inspection for *${product}* is done${costText ? ` with an estimated cost of *${costText}*` : ''}. Please review and approve/decline via the *Persetujuan Biaya* popup on this page so we can proceed.`,
-      'Waiting Sparepart': `Hello ${name}, your *${product}* repair is currently waiting for sparepart readiness (*Waiting Sparepart*). We will proceed immediately once the part arrives.`,
+        ? `Hello ${name}, inspection for *${product}* is complete; our After Sales team has been alerted to send the cost quote.`
+        : `Hello ${name}, inspection for *${product}* is complete; cost quote is being finalized.`,
+      'Waiting Approval': `Hello ${name}, *${product}* is *Waiting Approval*${costText ? ` (*${costText}*)` : ''}. Please respond via the *Persetujuan Biaya* popup on this page.`,
+      'Waiting Sparepart': `Hello ${name}, *${product}* is *Waiting Sparepart*. Repair will resume once the part arrives.`,
       'In Repair': sla?.isOverdue
-        ? `Hello ${name}, your *${product}* is currently *In Repair* and we have followed up internally with our Technician & After Sales team to confirm the latest progress for you.`
-        : `Hello ${name}, your *${product}* is actively being repaired (*In Repair*, estimated 1–2 working days).`,
-      'Ready to Pickup': `Hello ${name}, great news! Your *${product}* is *Ready to Pickup*${storeLoc || ' at Service Center PIK'}${totalCost > 0 && !isPaid ? `. Please complete payment (${costText}) via DOKU or BCA before pickup` : ''}.`,
-      'Shipped to Store': `Hello ${name}, your *${product}* has been sent to the store${storeLoc} and is currently in transit.`,
-      'Arrived at Store': `Hello ${name}, your *${product}* has arrived at the store${storeLoc} and is ready to be picked up.`,
+        ? `Hello ${name}, *${product}* is *In Repair* and we have followed up internally for an update.`
+        : `Hello ${name}, *${product}* is *In Repair* (est. 1–2 working days).`,
+      Completed: `Hello ${name}, technical work on *${product}* is *Completed*; After Sales is preparing handover${totalCost > 0 && !isPaid ? ` (pending payment *${costText}*)` : ''}.`,
+      'Ready to Pickup': `Hello ${name}, *${product}* is *Ready to Pickup*${storeLoc || ' at Service Center PIK'}${totalCost > 0 && !isPaid ? `. Please complete payment (*${costText}*) via DOKU or BCA before pickup` : ''}.`,
+      'Shipped to Store': `Hello ${name}, *${product}* is *Shipped to Store*${storeLoc}.`,
+      'Arrived at Store': `Hello ${name}, *${product}* has *Arrived at Store*${storeLoc} and is ready for pickup.`,
     };
     return {
-      text: enMap[status] || `Hello ${name}, the current status of *${product}* is *${status}*. You can monitor live progress directly on this ticket page.`,
+      text: enMap[status] || `Hello ${name}, *${product}* status is *${status}*.`,
       escalateToHuman: Boolean(sla?.isOverdue) || ['Consultation', 'Waiting Pricing'].includes(status),
       intent: 'status_check',
     };
@@ -344,7 +345,7 @@ function buildLiveStatusText(ctx: ConsultationContext, product: string, name: st
 
   if (status === 'Waiting Approval' || ctx.costStatus === 'Awaiting Approval') {
     return {
-      text: `Halo ${name}, status *${product}* saat ini *Menunggu Persetujuan Biaya (Waiting Approval)*${costText ? ` sebesar *${costText}*` : ''}.\n\nSilakan klik/buka popup *Persetujuan Biaya* di halaman tiket ini untuk menyetujui agar teknisi bisa langsung mengerjakan perbaikan ya.`,
+      text: `Halo ${name}, *${product}* berstatus *Waiting Approval*${costText ? ` (*${costText}*)` : ''}. Silakan konfirmasi lewat popup *Persetujuan Biaya* di halaman ini.`,
       escalateToHuman: false,
       intent: 'status_check',
     };
@@ -352,7 +353,7 @@ function buildLiveStatusText(ctx: ConsultationContext, product: string, name: st
 
   if (status === 'Waiting Sparepart' || ctx.hasPendingPart) {
     return {
-      text: `Halo ${name}, perbaikan *${product}* saat ini sedang dalam status *Menunggu Sparepart (Waiting Sparepart)*. Begitu komponen dari gudang tiba, unit akan langsung diproses pengerjaan (estimasi 1–2 hari kerja setelah part ready) dan kami kabari lewat halaman tiket ini.`,
+      text: `Halo ${name}, *${product}* berstatus *Waiting Sparepart*. Pengerjaan dilanjutkan (1–2 hari kerja) setelah part tiba.`,
       escalateToHuman: false,
       intent: 'status_check',
     };
@@ -360,38 +361,38 @@ function buildLiveStatusText(ctx: ConsultationContext, product: string, name: st
 
   if (status === 'Cancel Perbaikan' || status === 'Waiting Cancel') {
     return {
-      text: `Halo ${name}, tiket *${product}* sedang dalam proses pembatalan perbaikan & penyiapan pengembalian unit${totalCost > 0 && !isPaid ? ` (biaya pengecekan *${costText}*)` : ''}. Tim kami akan mengabari begitu unit siap diambil/dikirim kembali.`,
+      text: `Halo ${name}, *${product}* sedang dalam proses pembatalan & penyiapan pengembalian unit${totalCost > 0 && !isPaid ? ` (biaya cek *${costText}*)` : ''}.`,
       escalateToHuman: false,
       intent: 'status_check',
     };
   }
 
   const idMap: Record<string, string> = {
-    Consultation: `Halo ${name}, tiket *${product}* masih berada di tahap *Konsultasi (Consultation)* karena unit belum tercatat dikirim ke Service Center.\n\n• Jika masih ada pertanyaan teknis/garansi, silakan lanjut chat di sini atau lampirkan foto/video.\n• Jika Anda sudah/akan mengirim unit ke Service Center, klik tombol *"Kirim Unit"* di kanan atas dan unggah resi agar status langsung berpindah ke *Menunggu Unit*.`,
-    'Awaiting Device': `Halo ${name}, status *${product}* saat ini *Menunggu Unit (Awaiting Device)* — ${ctx.hasShippingProof ? 'resi Anda sudah tercatat dan tim PIK menunggu paket tiba.' : 'jika unit sudah dikirim, silakan klik *"Upload Resi"* di kanan atas agar pengiriman tercatat.'}\n\nAlamat tujuan:\n${SERVICE_CENTER_ADDRESS}`,
-    'In Transit to Center': `Halo ${name}, unit *${product}* sedang dalam pengiriman menuju Service Center Pusat PIK (*In Transit to Center*).`,
+    Consultation: `Halo ${name}, tiket *${product}* masih di tahap *Consultation* (belum ada catatan pengiriman unit). Jika sudah dikirim, klik *"Kirim Unit"* di kanan atas untuk unggah resi.`,
+    'Awaiting Device': `Halo ${name}, status *${product}* adalah *Awaiting Device* (${ctx.hasShippingProof ? 'resi sudah tercatat, menunggu unit tiba di PIK' : 'silakan klik *"Upload Resi"* jika sudah dikirim'}).\nAlamat: ${SERVICE_CENTER_ADDRESS}`,
+    'In Transit to Center': `Halo ${name}, *${product}* sedang dalam pengiriman ke Service Center PIK (*In Transit to Center*).`,
     'In Queue': sla?.isOverdue
-      ? `Halo ${name}, unit *${product}* masuk antrean pengecekan (*In Queue*) sejak ${sla.stageStartedAtWib || 'diterima'} (${sla.stageBusinessDays} hari kerja, Senin–Jumat). Mohon maaf atas waktu tunggunya — tiket ini sudah kami prioritaskan dan teruskan langsung ke tim Teknisi & After Sales agar segera diambil untuk pengecekan dan dikabari updatenya.`
-      : `Halo ${name}, unit *${product}* sudah kami terima dan saat ini berada di antrean pengecekan (*In Queue*${sla?.stageStartedAtWib ? ` sejak ${sla.stageStartedAtWib}` : ''}).\n• Karena antrean di workshop sedang cukup padat, unit masih menunggu giliran diambil teknisi (hari kerja Senin–Jumat, Sabtu & Minggu libur; estimasi pengecekan awal 7–14 hari kerja).\n• Mohon kesediaannya menunggu ya, kami akan langsung kabari begitu teknisi mulai mengecek.`,
+      ? `Halo ${name}, *${product}* di antrean *In Queue* sejak ${sla.stageStartedAtWib || 'diterima'} (${sla.stageBusinessDays} hari kerja). Tiket sudah diprioritaskan ke tim Teknisi & After Sales.`
+      : `Halo ${name}, *${product}* sudah diterima dan berstatus *In Queue*${sla?.stageStartedAtWib ? ` sejak ${sla.stageStartedAtWib}` : ''}. Estimasi pengecekan teknisi 7–14 hari kerja (Senin–Jumat).`,
     'On Check': sla?.isOverdue
-      ? `Halo ${name}, unit *${product}* sedang dalam pengecekan (*On Check*${sla.stageStartedAtWib ? ` sejak ${sla.stageStartedAtWib}` : ''}). Karena sudah melebihi estimasi waktu wajar, pesan ini sudah kami teruskan ke tim Teknisi & After Sales agar segera menyampaikan hasil pengecekannya di sini.`
-      : `Halo ${name}, unit *${product}* saat ini sedang diperiksa langsung oleh teknisi (*On Check*). Hasil diagnosa dan estimasi biaya (jika di luar garansi) akan dikirimkan ke halaman tiket ini setelah pengecekan selesai.`,
+      ? `Halo ${name}, *${product}* berstatus *On Check*${sla.stageStartedAtWib ? ` sejak ${sla.stageStartedAtWib}` : ''} dan sudah diteruskan ke tim Teknisi & After Sales untuk update.`
+      : `Halo ${name}, *${product}* sedang diperiksa teknisi (*On Check*). Hasil diagnosa akan diinfokan setelah pengecekan selesai.`,
     'Waiting Pricing': sla?.isOverdue
-      ? `Halo ${name}, pengecekan teknisi untuk *${product}* sudah selesai dan tim After Sales sudah kami ingatkan untuk segera mengirimkan rincian biaya perbaikannya.`
-      : `Halo ${name}, pengecekan teknisi untuk *${product}* sudah selesai dan tim kami sedang menyiapkan rincian biaya perbaikannya.`,
+      ? `Halo ${name}, pengecekan *${product}* selesai dan tim After Sales sudah diingatkan untuk mengirim rincian biaya.`
+      : `Halo ${name}, pengecekan *${product}* selesai; rincian biaya sedang disiapkan tim After Sales.`,
     'In Repair': sla?.isOverdue
-      ? `Halo ${name}, unit *${product}* berstatus *In Repair* dan tim Teknisi & After Sales sudah kami follow-up langsung agar segera memberi update penyelesaian pengerjaannya.`
-      : `Halo ${name}, unit *${product}* sedang dalam proses pengerjaan teknisi (*In Repair*, estimasi 1–2 hari kerja). Kami akan mengabari begitu unit selesai & siap diambil.`,
-    Completed: `Halo ${name}, pengerjaan teknis *${product}* sudah selesai (*Completed*)${totalCost > 0 && !isPaid ? ` dan menunggu pelunasan (*${costText}*) sebelum penyerahan/pengiriman` : ', tim kami sedang menyiapkan serah terima unit Anda'}.`,
-    'Ready to Pickup': `Halo ${name}, unit *${product}* sudah *Siap Diambil (Ready to Pickup)*${storeLoc ? ` di ${storeLoc}` : ' di Service Center PIK'}${totalCost > 0 && !isPaid ? `.\nMohon selesaikan pembayaran (*${costText}*) via tombol *Bayar / DOKU* di halaman tiket atau transfer *BCA 528-5979-797 a/n PT Prima Prestasi Indonesia* sebelum pengambilan` : ''}.\n\nAlamat PIK:\n${SERVICE_CENTER_ADDRESS}`,
-    'Shipped to Store': `Halo ${name}, unit *${product}* sedang dalam perjalanan dikirim ke store tujuan${storeLoc} (*Shipped to Store*). Tim store akan mengabari begitu unit tiba.`,
-    'Arrived at Store': `Halo ${name}, unit *${product}* sudah tiba di store${storeLoc} (*Arrived at Store*) dan sudah dapat diambil${totalCost > 0 && !isPaid ? ` setelah pelunasan (*${costText}*)` : ''}.`,
-    'Ready to Ship': `Halo ${name}, unit *${product}* sudah selesai dan siap dikirim kembali ke alamat Anda (*Ready to Ship*)${totalCost > 0 && !isPaid ? ` setelah pelunasan (*${costText}*)` : ''}.`,
-    'Shipped to Customer': `Halo ${name}, unit *${product}* sudah dikirim balik ke alamat Anda (*Shipped to Customer*).`,
+      ? `Halo ${name}, *${product}* berstatus *In Repair* dan sudah kami follow-up ke tim Teknisi & After Sales.`
+      : `Halo ${name}, *${product}* sedang dikerjakan teknisi (*In Repair*, estimasi 1–2 hari kerja).`,
+    Completed: `Halo ${name}, pengerjaan teknis *${product}* sudah selesai (*Completed*) dan sedang disiapkan After Sales${totalCost > 0 && !isPaid ? ` (menunggu pelunasan *${costText}*)` : ''}.`,
+    'Ready to Pickup': `Halo ${name}, *${product}* berstatus *Ready to Pickup*${storeLoc ? ` di ${storeLoc}` : ' di Service Center PIK'}${totalCost > 0 && !isPaid ? `. Pelunasan *${costText}* via tombol *Bayar / DOKU* atau *BCA 528-5979-797 a/n PT Prima Prestasi Indonesia* sebelum pengambilan` : ''}.\nAlamat PIK: ${SERVICE_CENTER_ADDRESS}`,
+    'Shipped to Store': `Halo ${name}, *${product}* sedang dikirim ke store${storeLoc} (*Shipped to Store*).`,
+    'Arrived at Store': `Halo ${name}, *${product}* sudah tiba di store${storeLoc} (*Arrived at Store*) dan siap diambil${totalCost > 0 && !isPaid ? ` setelah pelunasan *${costText}*` : ''}.`,
+    'Ready to Ship': `Halo ${name}, *${product}* berstatus *Ready to Ship*${totalCost > 0 && !isPaid ? ` (menunggu pelunasan *${costText}*)` : ''}.`,
+    'Shipped to Customer': `Halo ${name}, *${product}* sudah dikirim ke alamat Anda (*Shipped to Customer*).`,
   };
 
   return {
-    text: idMap[status] || `Halo ${name}, status *${product}* saat ini tercatat sebagai *${status}*. Progress terbaru selalu tampil real-time di bagian atas halaman tiket ini.`,
+    text: idMap[status] || `Halo ${name}, status *${product}* saat ini: *${status}*.`,
     escalateToHuman: Boolean(sla?.isOverdue) || ['Waiting Pricing'].includes(status),
     intent: 'status_check',
   };
@@ -414,8 +415,8 @@ export function buildConsultationFollowUpReply(
   if (/^(halo|hallo|hai|hi|hello|pagi|siang|sore|malam|permisi|p|tes|test)$/.test(t)) {
     return {
       text: en
-        ? `Hello ${name}! How can we help with your *${product}*? You can ask about current ticket status, Service Center address, warranty, repair fees, or attach photos/videos here.`
-        : `Halo ${name}! Ada yang ingin ditanyakan terkait *${product}*? Anda bisa tanyakan cek status unit, alamat kirim/titip toko, estimasi waktu & biaya, klaim garansi, atau lampirkan foto/video kendalanya di sini ya.`,
+        ? `Hello ${name}, how can we help with your *${product}*?`
+        : `Halo ${name}, ada yang ingin dicek terkait *${product}*?`,
       escalateToHuman: false,
       intent: 'greeting',
     };
@@ -429,8 +430,8 @@ export function buildConsultationFollowUpReply(
   if (isExplicitStaffRequest(message)) {
     return {
       text: en
-        ? `Understood, ${name}. I have switched this chat to Staff Mode and notified our After Sales team directly.`
-        : `Baik ${name}, permintaan Anda sudah kami alihkan langsung ke mode **Chat Staf (After Sales)**. Tim kami sudah mendapat notifikasi untuk segera membalas di sini ya.`,
+        ? `Noted, ${name}. Switched to Staff Mode — our After Sales team has been notified.`
+        : `Baik ${name}, dialihkan ke mode **Chat Staf**. Tim After Sales sudah dinotifikasi.`,
       escalateToHuman: true,
       intent: 'request_human',
       escalationSummary: `Customer meminta dijawab langsung oleh staf: "${message.slice(0, 90)}"`,
@@ -451,8 +452,8 @@ export function buildConsultationFollowUpReply(
   ) {
     return {
       text: en
-        ? `Thank you for the update, ${name}. Our After Sales team has been notified to check and follow up directly in this ticket room.`
-        : `Baik ${name}, terima kasih konfirmasinya. Pesan ini sudah kami catat dan diteruskan ke tim After Sales untuk ditindaklanjuti langsung di ruang chat ini ya.`,
+        ? `Noted, ${name}. Forwarded to our After Sales team for follow-up.`
+        : `Baik ${name}, dicatat dan diteruskan ke tim After Sales untuk tindak lanjut.`,
       escalateToHuman: true,
       intent: 'escalate_human',
       escalationSummary: message.slice(0, 120),
@@ -464,10 +465,10 @@ export function buildConsultationFollowUpReply(
     const stillConsultation = !ctx.status || statusStr === 'Consultation';
     return {
       text: en
-        ? `You're welcome, ${name}! If there is anything else you need for *${product}*, feel free to message here anytime.`
+        ? `You're welcome, ${name}.`
         : stillConsultation
-        ? `Sama-sama ${name}! 😊 Jika unit sudah dikirim dan status masih Konsultasi, jangan lupa unggah foto resi lewat tombol *"Kirim Unit"* di atas dan cantumkan *ID Tiket* di luar paket ya.`
-        : `Sama-sama ${name}! 😊 Bila ada hal lain terkait *${product}* yang perlu dibantu, silakan kabari kami lagi di sini ya.`,
+        ? `Sama-sama ${name}. Jika unit sudah dikirim, unggah resi lewat tombol *"Kirim Unit"* di atas dan cantumkan *ID Tiket* di paket.`
+        : `Sama-sama ${name}.`,
       escalateToHuman: false,
       intent: 'thanks',
     };
@@ -809,11 +810,11 @@ export function buildConsultationFollowUpReply(
     }
   }
 
-  // Fallback sopan: teruskan ke staf CS manusia tanpa menebak-nebak
+  // Fallback sopan: teruskan ke staf tanpa basa-basi
   return {
     text: en
-      ? `Thank you for the update, ${name}. Your message has been recorded for our Service Center team to review directly in this ticket room.`
-      : `Terima kasih informasinya, ${name}. Pesan Anda sudah kami catat dan diteruskan ke tim spesialis Service Center kami agar segera ditindaklanjuti langsung di ruang chat ini.\n\nJika ingin melampirkan foto/video kerusakan atau bukti invoice garansi, Anda bisa gunakan tombol lampiran / perisai di sebelah kiri kolom ketik ya.`,
+      ? `Noted, ${name}. Your message has been forwarded to our Service Center team.`
+      : `Baik ${name}, pesan dicatat dan diteruskan ke tim Service Center untuk dicek.`,
     escalateToHuman: true,
     intent: 'escalate_human',
   };

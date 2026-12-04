@@ -1125,7 +1125,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
 
   return (
     // [+] FIX MOBILE: Menggunakan 100dvh dan overflow-hidden agar seluruh screen tidak bisa scroll, yang scroll hanya bagian chat
-    <div className="flex flex-col h-[100dvh] bg-[#f8f8f9] lg:bg-gradient-to-br lg:from-[#ffffff] lg:to-[#f0f0f5] font-sans text-[#131317] overflow-hidden">
+    <div className="svc-cust flex flex-col h-[100dvh] bg-[#f8f8f9] lg:bg-gradient-to-br lg:from-[#ffffff] lg:to-[#f0f0f5] font-sans text-[#131317] overflow-hidden">
       {/* MODALS TETAP SAMA SEPERTI SEBELUMNYA ... */}
       {isProgressModalOpen && (
         <div className="fixed inset-0 z-[100] bg-black/40 backdrop-blur-xl flex items-center justify-center p-4">
@@ -1580,9 +1580,12 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                     <Fragment key={msg.id}>
                       {dayDivider}
                       <div className="flex justify-center my-2.5">
-                        <div className="inline-flex items-start gap-2 bg-white border border-gray-200/70 text-gray-600 text-[12px] leading-snug px-3 py-2 rounded-2xl max-w-[92%] md:max-w-[70%]">
-                          <ShieldCheck size={14} className="text-gray-400 shrink-0 mt-px" />
-                          <p className="break-words whitespace-pre-wrap">{msg.text}</p>
+                        <div className="w-full max-w-[600px] rounded-2xl border border-gray-200/70 bg-white px-4 py-3">
+                          <div className="flex items-center justify-between gap-3 pb-1.5 mb-1.5 border-b border-gray-100 text-[11px] text-gray-400">
+                            <span className="flex items-center gap-1.5 font-semibold"><ShieldCheck size={13} className="text-blue-500 shrink-0" /> Info sistem</span>
+                            {d && <span>{timeText}</span>}
+                          </div>
+                          <p className="text-[13px] leading-relaxed text-gray-700 break-words whitespace-pre-wrap">{String(msg.text || '').replace(/^[\p{Extended_Pictographic}\uFE0F\s]+/u, '').replace(/\n{3,}/g, '\n\n')}</p>
                         </div>
                       </div>
                     </Fragment>
@@ -1590,7 +1593,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                 }
 
                 const bubbleStyle = mine
-                  ? 'bg-[#131317] text-white rounded-2xl rounded-br-md'
+                  ? 'bg-blue-600 text-white rounded-2xl rounded-br-md'
                   : 'bg-white text-[#131317] border border-gray-200/70 rounded-2xl rounded-bl-md';
 
                 return (
@@ -1598,7 +1601,8 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
                   {dayDivider}
                   <div className={`flex flex-col ${mine ? 'items-end' : 'items-start'} ${sameSender ? 'mt-0.5' : 'mt-3'} relative`}>
                     {!sameSender && !mine && (
-                      <span className="text-[11px] font-semibold text-gray-500 mb-1 mx-1">
+                      <span className="flex items-center gap-1.5 text-[11px] font-semibold text-gray-500 mb-1 mx-1">
+                        {msg.isBot && <img src={brand === 'Breville' ? '/favicon-breville.png' : '/bose-favicon.png'} alt="" className="w-5 h-5 rounded-full object-cover" />}
                         {msg.isBot ? `${msg.senderName || conciergeName} · Asisten Otomatis` : msg.isAdmin ? conciergeName : msg.senderName}
                       </span>
                     )}
@@ -1770,7 +1774,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
               />
               
               <div className="shrink-0">
-                <button type="submit" disabled={ticket.status === 'Closed' || ticket.status === 'Cancelled' || (!newMessage.trim() && !isUploading)} className="w-10 h-10 rounded-full flex items-center justify-center transition text-white active:scale-95 disabled:bg-gray-200 disabled:text-gray-400 bg-[#131317]">
+                <button type="submit" disabled={ticket.status === 'Closed' || ticket.status === 'Cancelled' || (!newMessage.trim() && !isUploading)} className="w-10 h-10 rounded-full flex items-center justify-center transition text-white active:scale-95 disabled:bg-gray-200 disabled:text-gray-400 bg-blue-600">
                   {isUploading ? <div className="w-5 h-5 border-2 border-current border-t-transparent rounded-full animate-spin"></div> : <Send size={18} className="-ml-1" />}
                 </button>
               </div>

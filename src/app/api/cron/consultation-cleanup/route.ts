@@ -2,6 +2,9 @@ import { NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { dbAdmin, verifyAdminRequest } from '@/lib/firebaseAdmin';
 import { toDateObj } from '@/lib/serviceSummaryMetrics';
+import { isExpirableStaffFlag, isStaffRequestExpired } from '@/lib/staffRequestExpiry';
+import { tsToMs } from '@/lib/staffResponseKpi';
+import { buildTicketChatSignature } from '@/lib/aiManagerAutopilot';
 
 /**
  * Cron harian (/api/cron/consultation-cleanup) + pemicu manual Superadmin/After Sales (POST).
@@ -104,12 +107,63 @@ async function runConsultationCleanup() {
   return summary;
 }
 
+/** Lepas tanda "Minta Staf" pada tiket yang pelanggannya sudah diam 2 hari kerja. */
+async function expireIdleStaffRequests() {
+  const flagged = new Map<string, FirebaseFirestore.QueryDocumentSnapshot>();
+  for (const field of ['humanRequested', 'aiManagerEscalated']) {
+    const snap = await dbAdmin.collection('tickets').where(field, '==', true).get();
+    snap.docs.forEach((d) => flagged.set(d.id, d));
+  }
+
+  const result = { checked: 0, expired: 0, errors: [] as string[] };
+  for (const docSnap of flagged.values()) {
+    const first = docSnap.data();
+    if (!isExpirableStaffFlag(first) || !isStaffRequestExpired(first, 0)) continue;
+    result.checked++;
+    try {
+      // Pastikan dari isi chat: tidak semua jalur chat pelanggan mengisi lastCustomerMessageAt.
+      const msgs = await docSnap.ref.collection('messages').orderBy('createdAt', 'desc').limit(30).get();
+      const lastCustomer = msgs.docs.map((d) => d.data()).find((m) => !m.isAdmin && !m.isSystem && !m.isBot && m.senderId !== 'bot' && m.senderId !== 'system');
+      const done = await dbAdmin.runTransaction(async (tx) => {
+        const cur = (await tx.get(docSnap.ref)).data();
+        if (!cur || !isStaffRequestExpired(cur, tsToMs(lastCustomer?.createdAt))) return false;
+        // needsHumanReply/waitingReply sengaja tidak diubah: yang belum dibalas tetap di "Wajib Balas".
+        tx.update(docSnap.ref, {
+          humanRequested: false,
+          humanRequestedAt: null,
+          humanRequestReason: null,
+          humanTimeoutHandledAt: null,
+          staffWaitSince: null,
+          staffRequestExpiredAt: FieldValue.serverTimestamp(),
+          ...(cur.aiManagerDivision !== 'TECH' ? { aiManagerEscalated: false } : {}),
+          // Tandai chat ini sudah diperiksa supaya Scan Chat tidak menandainya lagi dari pesan lama.
+          aiChatAuditSig: buildTicketChatSignature({
+            ...cur,
+            humanRequested: false,
+            ...(cur.aiManagerDivision !== 'TECH' ? { aiManagerEscalated: false } : {}),
+          }),
+        });
+        tx.set(docSnap.ref.collection('logs').doc(), {
+          text: 'Tanda "Minta Staf" dilepas otomatis: pelanggan tidak merespons selama 2 hari kerja.',
+          createdAt: FieldValue.serverTimestamp(),
+        });
+        return true;
+      });
+      if (done) result.expired++;
+    } catch (err: unknown) {
+      result.errors.push(`${docSnap.id}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return result;
+}
+
 export async function GET(request: Request) {
   if (!CRON_SECRET || request.headers.get('authorization') !== `Bearer ${CRON_SECRET}`) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   const summary = await runConsultationCleanup();
-  return NextResponse.json({ ok: true, ...summary });
+  const staffRequests = await expireIdleStaffRequests();
+  return NextResponse.json({ ok: true, ...summary, staffRequests });
 }
 
 export async function POST(request: Request) {
@@ -118,5 +172,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   const summary = await runConsultationCleanup();
-  return NextResponse.json({ ok: true, ...summary });
+  const staffRequests = await expireIdleStaffRequests();
+  return NextResponse.json({ ok: true, ...summary, staffRequests });
 }

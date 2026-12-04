@@ -22,7 +22,7 @@ export default function TicketDrawer({ ticket, agent, initialTab, initialEdit, r
 
   return (
     <>
-      <div className="fixed inset-0 z-[99] bg-black/40" onClick={onClose} aria-hidden="true" />
+      <div className="svc-side-backdrop fixed inset-0 z-[99] bg-black/40" onClick={onClose} aria-hidden="true" />
       <aside role="dialog" aria-modal="true" aria-label={`Tiket ${ticket.id}`} className="svc-mobile fixed top-0 right-0 h-dvh w-full sm:w-[540px] lg:w-[640px] z-[100] bg-white shadow-[-16px_0_50px_rgba(0,0,0,0.18)] border-l border-gray-200">
         <TicketWorkspace
           ticket={ticket}

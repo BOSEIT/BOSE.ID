@@ -1,3 +1,4 @@
+import { buildWaitingTimeFields } from '@/lib/ticketTiming';
 import { addDoc, collection, doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import toast from 'react-hot-toast';
 import { db } from '@/lib/firebase';
@@ -57,6 +58,7 @@ export async function executeTechQuickFinish(params: {
   await updateDoc(doc(db, 'tickets', ticket.id), {
     status: 'Completed',
     completedAt: serverTimestamp(),
+    ...buildWaitingTimeFields(ticket as Record<string, unknown>, 'Completed'),
     updatedAt: serverTimestamp(),
     techNotes: finalNote,
     noFaultFound: meta.noFaultFound,

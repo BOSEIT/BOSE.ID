@@ -547,7 +547,8 @@ export default function AccountServiceDrawer({ initialTicket, user, onClose, onT
 
                 return (
                   <div key={msg.id} className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
-                    <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#86868B] mb-1.5 px-1">
+                    <span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#86868B] mb-1.5 px-1">
+                      {msg.isBot && <img src={msg.senderName?.includes('Breville') ? '/favicon-breville.png' : '/bose-favicon.png'} alt="" className="w-5 h-5 rounded-full object-cover" />}
                       {msg.isBot
                         ? `${msg.senderName || 'Asisten Service'} · Otomatis`
                         : msg.isAdmin

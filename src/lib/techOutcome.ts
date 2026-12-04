@@ -7,7 +7,7 @@ import { matchBoseSymptomCode } from '@/lib/boseSymptomCodes';
 import { type ReadyAction } from '@/lib/ticketReady';
 import { buildWaitingTimeFields } from '@/lib/ticketTiming';
 
-export type TechOutcomeType = 'REPAIR' | 'NEEDS_PRICING' | 'NO_FAULT' | 'VOID' | 'PART_DISCONTINUED';
+export type TechOutcomeType = 'REPAIR' | 'NEEDS_PRICING' | 'CHECK_FIRST' | 'NO_FAULT' | 'VOID' | 'PART_DISCONTINUED';
 
 export const DIFFICULTY_OPTIONS: { value: 1 | 2 | 3; label: string }[] = [
   { value: 1, label: 'Gampang' },
@@ -112,7 +112,8 @@ export async function submitTechOutcome({
     toast.error('Isi alasan/hasil pemeriksaan dulu!');
     return false;
   }
-  if ((outcome === 'NEEDS_PRICING' || outcome === 'REPAIR' || outcome === 'NO_FAULT') && !diagnosisNotes.trim()) {
+  const pricing = outcome === 'NEEDS_PRICING' || outcome === 'CHECK_FIRST';
+  if ((pricing || outcome === 'REPAIR' || outcome === 'NO_FAULT') && !diagnosisNotes.trim()) {
     toast.error(outcome === 'NO_FAULT' ? 'Catatan hasil pemeriksaan unit aman wajib diisi!' : 'Diagnosa / catatan hasil teknisi wajib diisi!');
     return false;
   }
@@ -131,7 +132,7 @@ export async function submitTechOutcome({
   const agentName = agent?.name || agent?.email?.split('@')[0] || agent?.uid || 'Teknisi';
 
   const toastId = toast.loading(
-    outcome === 'NEEDS_PRICING' || (outcome === 'NO_FAULT' && chargeCheckFee)
+    pricing || (outcome === 'NO_FAULT' && chargeCheckFee)
       ? 'Meneruskan ke After Sales untuk input biaya...'
       : 'Menyelesaikan & meneruskan ke After Sales...'
   );
@@ -142,10 +143,11 @@ export async function submitTechOutcome({
         ? (chargeCheckFee ? 'Unit aman saat dicek · Ajukan biaya cek' : 'Unit aman saat dicek · Tanpa biaya (Set Ready)')
         : outcome === 'VOID' ? 'Void · Tidak ada kerusakan komponen'
         : outcome === 'PART_DISCONTINUED' ? `Part Discontinued${partNote.trim() ? `: ${partNote.trim()}` : ''}`
-        : outcome === 'NEEDS_PRICING' ? 'Diagnosa selesai · Butuh harga'
+        : outcome === 'CHECK_FIRST' ? 'Sudah dicek · Tunggu harga (belum diperbaiki)'
+        : outcome === 'NEEDS_PRICING' ? 'Sudah diperbaiki · Butuh harga'
         : 'Selesai perbaikan · Siap diproses After Sales';
 
-    const targetStatus = outcome === 'VOID' ? 'Void' : 'Completed';
+    const targetStatus = outcome === 'VOID' ? 'Void' : outcome === 'CHECK_FIRST' ? 'Waiting Pricing' : 'Completed';
     const resolvedSymptom =
       (principalSymptomCode || '').trim() ||
       matchBoseSymptomCode({
@@ -162,7 +164,7 @@ export async function submitTechOutcome({
       status: targetStatus,
       difficulty,
       principalSymptomCode: resolvedSymptom,
-      ...(ticket.completedAt ? {} : { completedAt: serverTimestamp() }),
+      ...(ticket.completedAt || outcome === 'CHECK_FIRST' ? {} : { completedAt: serverTimestamp() }),
       checkPhaseEndedAt: serverTimestamp(),
       ...buildWaitingTimeFields(ticket, targetStatus),
       ...(trimmedSn ? { serialNumber: trimmedSn } : {}),
@@ -187,7 +189,7 @@ export async function submitTechOutcome({
           }
         : {}),
       ...(outcome === 'PART_DISCONTINUED' ? { partDiscontinued: true, voidCheck: false, noFaultFound: false, partDiscontinuedNote: partNote.trim() || '' } : {}),
-      ...(outcome === 'NEEDS_PRICING' ? { noFaultFound: false, voidCheck: false, partDiscontinued: false, techNotes: diagnosisNotes.trim(), costStatus: 'Needs Pricing', unreadAdminInternal: true, neededSpareparts: parts } : {}),
+      ...(pricing ? { noFaultFound: false, voidCheck: false, partDiscontinued: false, techNotes: diagnosisNotes.trim(), costStatus: 'Needs Pricing', unreadAdminInternal: true, neededSpareparts: parts } : {}),
       ...(outcome === 'REPAIR' ? { noFaultFound: false, voidCheck: false, partDiscontinued: false, techNotes: diagnosisNotes.trim(), neededSpareparts: parts } : {}),
       ...(clearsCost ? { costStatus: null, costDetails: [], totalCost: 0, repairCost: 0, costDiscount: 0 } : {}),
       ...(hidesDifficulty
@@ -219,6 +221,8 @@ export async function submitTechOutcome({
       ? `Tiket di-Void — unit sudah dicek, tidak ada kerusakan yang perlu diperbaiki. Alasan: ${voidReason.trim()}`
       : outcome === 'PART_DISCONTINUED'
       ? `Tiket ditandai Part Discontinued — sparepart tidak diproduksi/tidak tersedia.${partNote.trim() ? ` Part: ${partNote.trim()}.` : ''}`
+      : outcome === 'CHECK_FIRST'
+      ? `Unit sudah dicek (kategori: ${diffLabel}), belum diperbaiki — menunggu pengajuan harga & ACC pelanggan.`
       : outcome === 'NEEDS_PRICING'
       ? `Unit sudah diperbaiki (kategori: ${diffLabel}) — diteruskan ke After Sales untuk pengajuan harga.`
       : `Repair selesai (kategori: ${diffLabel}). Diagnosa: ${diagnosisNotes.trim()}`;
@@ -240,9 +244,9 @@ export async function submitTechOutcome({
         isAdmin: true,
         createdAt: serverTimestamp(),
       });
-    } else if (outcome === 'NEEDS_PRICING') {
+    } else if (pricing) {
       await addDoc(collection(db, `tickets/${ticket.id}/internalMessages`), {
-        text: `[DIAGNOSA TEKNISI]\nUnit sudah diperbaiki. Kendala & Sparepart yang dipakai:\n${diagnosisNotes.trim()}${taggedPartsLine}\n\nMohon Admin / After Sales meninjau & mengajukan harga ke pelanggan.`,
+        text: `[DIAGNOSA TEKNISI]\n${outcome === 'CHECK_FIRST' ? 'Unit BELUM diperbaiki, menunggu ACC. Kendala & sparepart yang dibutuhkan:' : 'Unit sudah diperbaiki. Kendala & Sparepart yang dipakai:'}\n${diagnosisNotes.trim()}${taggedPartsLine}\n\nMohon Admin / After Sales meninjau & mengajukan harga ke pelanggan.`,
         senderId: auth.currentUser?.uid || agent?.uid || 'tech',
         senderName: agentName,
         senderRole: 'TECH',

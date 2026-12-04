@@ -1,6 +1,6 @@
 import { dbAdmin } from '@/lib/firebaseAdmin';
 import { FieldValue } from 'firebase-admin/firestore';
-import { invoiceIssuedDateOf, isBillable, isLegacyInvoice } from '@/lib/serviceBilling';
+import { invoiceNumberDateOf, isBillable, isLegacyInvoice } from '@/lib/serviceBilling';
 
 // Nomor invoice servis TERPISAH dari ID tiket. ID tiket (BS0826001) pakai bulan
 // barang MASUK. Nomor invoice mengikuti bulan BAYAR (paymentConfirmedAt / DOKU paidAt)
@@ -8,7 +8,7 @@ import { invoiceIssuedDateOf, isBillable, isLegacyInvoice } from '@/lib/serviceB
 // dan SL{YYMM}-{urut}BRV buat Breville (mis. SL2610-113 / SL2610-113BRV).
 // Counter per brand+bulan di collection "counters" (invoice_{BS|BV}_{MMYY}).
 //
-// Diberikan sekali (lazy) setelah tiket memiliki tanggal bayar/ambil,
+// Diberikan sekali: saat staf menerbitkan dengan tanggal pilihan (atau export XERO),
 // lalu disimpan permanen di ticket.invoiceNumber — cetak ulang selalu dapat nomor yang sama.
 
 const BRAND_SUFFIX: Record<string, string> = { BS: '', BV: 'BRV' };
@@ -33,7 +33,7 @@ export function jakartaMMYY(date: Date): string {
  * Pastikan tiap tiket (yang eligible) punya invoiceNumber. Idempotent — tiket yang
  * udah punya nomor dikembalikan apa adanya. Hasil: { [ticketId]: nomor | null }.
  */
-export async function ensureInvoiceNumbers(ticketIds: string[]): Promise<Record<string, string | null>> {
+export async function ensureInvoiceNumbers(ticketIds: string[], chosenDate?: Date): Promise<Record<string, string | null>> {
   const ids = Array.from(new Set(ticketIds.filter(Boolean)));
   const result: Record<string, string | null> = {};
   if (ids.length === 0) return result;
@@ -47,9 +47,9 @@ export async function ensureInvoiceNumbers(ticketIds: string[]): Promise<Record<
     if (!snap.exists) { result[snap.id] = null; return; }
     const t = snap.data()!;
     if (t.invoiceNumber) { result[snap.id] = t.invoiceNumber; return; }
-    const date = invoiceIssuedDateOf(t);
-    // Tiket yang belum memiliki tanggal bayar maupun tanggal ambil/tutup (closedAt)
-    // belum diterbitkan No. Invoice resmi agar nomor tidak terbuang sebelum transaksi terjadi.
+    // Staf memilih tanggal = boleh terbit kapan saja. Tanpa tanggal (export XERO) hanya yang
+    // sudah di-ACC, dibayar, atau diambil.
+    const date = chosenDate || invoiceNumberDateOf(t);
     if (!date) { result[snap.id] = null; return; }
     // Invoice berbayar lama (sebelum cutoff) udah masuk XERO pakai ID tiket — jangan dikasih
     // nomor baru. Yang gratis nggak pernah masuk XERO, jadi aman dapat nomor SL….
@@ -80,7 +80,7 @@ export async function ensureInvoiceNumbers(ticketIds: string[]): Promise<Record<
           seq += 1;
           const yyMM = group.mmYY.slice(2) + group.mmYY.slice(0, 2);
           const num = `SL${yyMM}-${String(seq).padStart(3, '0')}${BRAND_SUFFIX[group.brandCode] ?? ''}`;
-          tx.update(ts.ref, { invoiceNumber: num, invoiceNumberAssignedAt: FieldValue.serverTimestamp() });
+          tx.update(ts.ref, { invoiceNumber: num, invoiceNumberAssignedAt: FieldValue.serverTimestamp(), ...(chosenDate ? { invoiceDateManual: chosenDate } : {}) });
           out[ts.id] = num;
         });
         tx.set(counterRef, { value: seq }, { merge: true });

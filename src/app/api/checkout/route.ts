@@ -122,6 +122,11 @@ export async function POST(request: Request) {
         console.warn('[SECURITY] Checkout source=pos ditolak — token staff tidak valid.');
         return NextResponse.json({ error: 'Akses POS tidak sah.' }, { status: 403 });
       }
+      // Sama dengan akses halaman kasir; role lain hanya kalau dicentang POS di User & Staf.
+      if (!['SUPERADMIN', 'ADMIN'].includes(staff.role)
+        && !(await dbAdmin.collection('users').doc(staff.uid).get()).data()?.permissions?.pos) {
+        return NextResponse.json({ error: 'Akun ini tidak punya akses kasir.' }, { status: 403 });
+      }
     }
 
     // Stock belum divalidasi di sini secara sengaja — data stok per toko di Firestore

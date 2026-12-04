@@ -48,10 +48,12 @@ export function getServiceAccess(agent: AdminAgent) {
   // Akun lama belum punya kunci `branchTransit`: After Sales tetap boleh sampai diatur manual.
   const canAccessBranchTransit = role === 'SUPERADMIN' || (p?.branchTransit ?? role === 'AFTER_SALES');
   const canAccessReports = isAfterSales || isRetailAdmin || canAccessTeamPerformance || warehouseAccess;
+  // Dashboard Summary Service: After Sales otomatis, role lain lewat centang di User & Staf.
+  const canAccessSummaryService = isAfterSales || !!p?.summaryService;
   return {
     isTechnician, isAfterSales, isRetailAdmin, canAccessSpareparts, canAccessTechWorkspace, canAccessTeamPerformance,
     canAccessTechAreaManager, canAccessRequestApprovals, canAccessSparepartApproval, canAccessFrontliner, canAccessReception, useDedicatedReception,
-    frontDesk, techAccess, warehouseAccess, canAccessReports, canAccessBranchTransit,
+    frontDesk, techAccess, warehouseAccess, canAccessReports, canAccessBranchTransit, canAccessSummaryService,
   };
 }
 
@@ -63,7 +65,7 @@ export function getServiceTabs(agent: AdminAgent): ServiceTab[] {
   const hasMultiplePerf =
     [a.canAccessTeamPerformance, a.isAfterSales && !a.canAccessFrontliner, a.techAccess].filter(Boolean).length > 1;
   const tabs: ServiceTab[] = [
-    { id: 'dashboard', label: 'Dashboard', group: 'Operasional', show: a.isAfterSales || a.canAccessReports, primary: true },
+    { id: 'dashboard', label: 'Dashboard', group: 'Operasional', show: a.isAfterSales || a.canAccessReports || a.canAccessSummaryService, primary: true },
     { id: 'kanban', label: a.canAccessFrontliner ? 'Ticket Manager (Lihat)' : 'Ticket Manager', group: 'Operasional', show: a.isAfterSales && !a.useDedicatedReception, primary: true },
     { id: 'admin_chat', label: 'Chat Room', group: 'Operasional', show: a.isAfterSales && !a.canAccessFrontliner && !a.useDedicatedReception, primary: true },
     { id: 'area_manager', label: 'Area Manager', group: 'Operasional', show: (a.isAfterSales && !a.canAccessFrontliner) || a.canAccessTeamPerformance || a.canAccessTechAreaManager || a.techAccess, primary: (a.isAfterSales && !a.canAccessFrontliner) || a.canAccessTeamPerformance || a.canAccessTechAreaManager },

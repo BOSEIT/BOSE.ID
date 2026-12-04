@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { createMailTransport, mailConfigured, mailFrom, mailReplyTo } from '@/lib/mailer';
+import { emailLayout, heading, dataTable, esc } from '@/lib/email/layout';
 import { getPlaceDetails } from '@/lib/googlePlaces';
 import { computeMonthlyGrowth, RATING_TARGET, MONTHLY_REVIEW_GROWTH_TARGET } from '@/lib/storeReviewUtils';
 
@@ -79,27 +80,26 @@ export async function GET(request: Request) {
     try {
       const transporter = createMailTransport();
 
-      const section = (title: string, rows: string, cols: string) => rows
-        ? `<h3 style="margin:24px 0 8px;">${title}</h3><table style="width:100%;border-collapse:collapse;"><tr>${cols}</tr>${rows}</table>`
-        : '';
-
-      const dropRows = ratingDrops.map(d => `<tr><td style="padding:8px;border-bottom:1px solid #eee;">${d.storeName}</td><td style="padding:8px;border-bottom:1px solid #eee;">${d.from.toFixed(1)} → ${d.to.toFixed(1)}</td></tr>`).join('');
-      const ratingTargetRows = belowRatingTarget.map(d => `<tr><td style="padding:8px;border-bottom:1px solid #eee;">${d.storeName}</td><td style="padding:8px;border-bottom:1px solid #eee;">${d.rating.toFixed(1)} (target ${RATING_TARGET})</td></tr>`).join('');
-      const growthRows = belowGrowthTarget.map(d => `<tr><td style="padding:8px;border-bottom:1px solid #eee;">${d.storeName}</td><td style="padding:8px;border-bottom:1px solid #eee;">+${d.growth} review/bulan (target +${MONTHLY_REVIEW_GROWTH_TARGET})</td></tr>`).join('');
+      const section = (title: string, head: string, rows: string[][]) => rows.length ? heading(title) + dataTable(['Cabang', head], rows) : '';
+      const html = emailLayout({
+        siteUrl: process.env.NEXT_PUBLIC_SITE_URL || 'https://bose.id',
+        eyebrow: 'Laporan internal',
+        preheader: 'Ada cabang di bawah target ulasan.',
+        title: 'Laporan harian ulasan toko',
+        body: [
+          section('Rating turun signifikan', 'Rating', ratingDrops.map(d => [esc(d.storeName), `${d.from.toFixed(1)} → ${d.to.toFixed(1)}`])),
+          section(`Rating di bawah target (${RATING_TARGET})`, 'Rating saat ini', belowRatingTarget.map(d => [esc(d.storeName), `${d.rating.toFixed(1)} (target ${RATING_TARGET})`])),
+          section(`Pertumbuhan ulasan di bawah target (${MONTHLY_REVIEW_GROWTH_TARGET}/bulan)`, 'Pertumbuhan 30 hari', belowGrowthTarget.map(d => [esc(d.storeName), `+${d.growth} ulasan/bulan (target +${MONTHLY_REVIEW_GROWTH_TARGET})`])),
+        ].join(''),
+        footer: ['Email otomatis internal Bose Indonesia'],
+      });
 
       await transporter.sendMail({
         from: mailFrom(`Bose Indonesia System`),
         replyTo: mailReplyTo(),
         to: adminEmail,
-        subject: `⚠️ Store Reviews — ada cabang di bawah target`,
-        html: `
-          <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;">
-            <h2>Laporan Harian Store Reviews</h2>
-            ${section('Rating Turun Signifikan', dropRows, '<th style="text-align:left;padding:8px;border-bottom:2px solid #333;">Cabang</th><th style="text-align:left;padding:8px;border-bottom:2px solid #333;">Rating</th>')}
-            ${section(`Rating di Bawah Target (${RATING_TARGET})`, ratingTargetRows, '<th style="text-align:left;padding:8px;border-bottom:2px solid #333;">Cabang</th><th style="text-align:left;padding:8px;border-bottom:2px solid #333;">Rating Saat Ini</th>')}
-            ${section(`Pertumbuhan Review di Bawah Target (${MONTHLY_REVIEW_GROWTH_TARGET}/bulan)`, growthRows, '<th style="text-align:left;padding:8px;border-bottom:2px solid #333;">Cabang</th><th style="text-align:left;padding:8px;border-bottom:2px solid #333;">Pertumbuhan 30 Hari</th>')}
-          </div>
-        `,
+        subject: `Ulasan toko: ada cabang di bawah target`,
+        html,
       });
     } catch (e) {
       console.error('Gagal kirim email alert store reviews:', e);

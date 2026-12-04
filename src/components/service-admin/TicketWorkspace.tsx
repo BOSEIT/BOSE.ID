@@ -1546,43 +1546,15 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
                             </div>
                           )}
                           {replyPriority.active && (
-                            <div className={`rounded-2xl border px-4 py-3 flex items-start justify-between gap-3 ${
-                              replyPriority.level === 'customer_pushed'
-                                ? 'bg-rose-50 border-rose-300 text-rose-950'
-                                : 'bg-amber-50 border-amber-300 text-amber-950'
-                            }`}>
-                              <div className="min-w-0 flex-1">
-                                <p className="text-xs font-black uppercase tracking-wider">
-                                  {replyPriority.level === 'customer_pushed' ? '🙋 Customer Minta Dijawab Staf' : '🟠 Wajib Dijawab Tim'}
+                            <div className={`rounded-2xl border px-3.5 py-2 flex items-center justify-between gap-3 ${replyPriority.level === 'customer_pushed' ? 'bg-rose-50/70 border-rose-200 text-rose-900' : 'bg-amber-50/70 border-amber-200 text-amber-900'}`}>
+                              <div className="min-w-0 flex-1" title={[replyPriority.reason, selectedTicket.aiManagerReason, replyPriority.requestedAtLabel && `Diminta sejak ${replyPriority.requestedAtLabel}`, 'Penanda hilang setelah Anda membalas atau menekan Selesai.'].filter(Boolean).join('\n')}>
+                                <p className="text-xs font-semibold truncate">
+                                  {replyPriority.level === 'customer_pushed' ? 'Pelanggan minta dijawab staf' : 'Wajib dijawab tim'}
+                                  {replyPriority.elapsedShort ? ` · menunggu ${replyPriority.elapsedShort}` : ''}
                                 </p>
-                                {replyPriority.reason && (
-                                  <p className="text-[11px] font-semibold mt-0.5 leading-snug">Topik: {replyPriority.reason}</p>
-                                )}
-                                {selectedTicket.aiManagerReason && (
-                                  <p className="text-[11px] font-semibold mt-0.5 leading-snug">Eskalasi AI Manager: {selectedTicket.aiManagerReason}</p>
-                                )}
-                                {replyPriority.requestedAtLabel && (
-                                  <p className="text-[11px] font-semibold mt-0.5 leading-snug">
-                                    Diminta sejak {replyPriority.requestedAtLabel} ({replyPriority.elapsedShort} lalu)
-                                  </p>
-                                )}
-                                <p className="text-[10px] opacity-80 mt-0.5">Penanda ini otomatis hilang setelah Anda membalas atau menekan Selesai.</p>
+                                {replyPriority.reason && <p className="text-[11px] opacity-80 truncate">{replyPriority.reason}</p>}
                               </div>
-                              <div className="flex flex-col items-end gap-1.5 shrink-0">
-                                {replyPriority.elapsedShort && (
-                                  <span
-                                    title={replyPriority.requestedAtLabel ? `Sejak ${replyPriority.requestedAtLabel}` : undefined}
-                                    className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                                      replyPriority.overdue24h
-                                        ? 'bg-rose-600 text-white'
-                                        : replyPriority.overdue4h
-                                          ? 'bg-amber-500 text-white'
-                                          : 'bg-white/80 text-gray-700 border border-black/10'
-                                    }`}
-                                  >
-                                    Menunggu {replyPriority.elapsedShort}
-                                  </span>
-                                )}
+                              <div className="shrink-0">
                                 {!readOnly && (
                                   <button
                                     type="button"
@@ -1598,9 +1570,9 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
                                         aiManagerResolvedAt: serverTimestamp(),
                                       }).catch(() => {});
                                     }}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-black hover:bg-neutral-800 text-white text-[10px] font-bold transition cursor-pointer"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black text-white text-xs font-semibold transition cursor-pointer"
                                   >
-                                    <Check size={11} /> Tandai Selesai &amp; Aktifkan AI
+                                    <Check size={11} /> Selesai, aktifkan AI
                                   </button>
                                 )}
                               </div>
@@ -1614,11 +1586,11 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
                               </p>
                             </div>
                           )}
-                          {policyAccepted && !showFullPolicy ? (
+                          {!showFullPolicy && customerPolicy.tone !== 'red' ? (
                             <div className="rounded-xl border border-gray-200 bg-white px-3.5 py-2 flex items-center justify-between gap-2 text-[11px]">
-                              <span className="font-semibold text-emerald-700 truncate">
-                                ✓ Ketentuan {UNCLAIMED_DAYS} Hari disetujui
-                                {selectedTicket.unclaimedPolicyAcceptedBy ? ` (via ${selectedTicket.unclaimedPolicyAcceptedBy})` : ''}
+                              <span className={`font-semibold truncate ${policyAccepted ? 'text-emerald-700' : 'text-amber-800'}`}>
+                                Ketentuan {UNCLAIMED_DAYS} hari · {policyAccepted ? 'disetujui' : customerPolicy.label}
+                                {policyAccepted && selectedTicket.unclaimedPolicyAcceptedBy ? ` (via ${selectedTicket.unclaimedPolicyAcceptedBy})` : ''}
                               </span>
                               <button
                                 type="button"
@@ -1634,7 +1606,7 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
                                 <p className={`text-xs font-bold ${customerPolicy.tone === 'red' ? 'text-red-700' : customerPolicy.tone === 'green' ? 'text-emerald-700' : 'text-amber-800'}`}>
                                   Ketentuan {UNCLAIMED_DAYS} Hari · {customerPolicy.label}
                                 </p>
-                                {policyAccepted && (
+                                {showFullPolicy && (
                                   <button type="button" onClick={() => setShowFullPolicy(false)} className="text-[11px] font-bold text-gray-400 hover:text-black">
                                     Ringkas
                                   </button>
@@ -1700,8 +1672,14 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
                       const isMsgFromTech = msg.senderRole ? msg.senderRole === 'TECH' : isTechnician;
 
                       if (isSystem) return (
-                          <div key={msg.id} className="flex flex-col items-center gap-2 my-6">
-                            <div className="bg-gray-100 text-gray-500 px-5 py-2.5 rounded-full text-xs font-bold border border-gray-200 flex items-center gap-2 max-w-[80%] text-center leading-relaxed"><ShieldCheck size={12} className="shrink-0 text-blue-500"/> {msg.text}</div>
+                          <div key={msg.id} className="flex flex-col items-center gap-2 my-3">
+                            <div className="w-full max-w-[600px] rounded-2xl border border-gray-200 bg-white px-4 py-3">
+                              <div className="flex items-center justify-between gap-3 pb-1.5 mb-1.5 border-b border-gray-100 text-[11px] text-gray-400">
+                                <span className="flex items-center gap-1.5 font-semibold"><ShieldCheck size={12} className="text-blue-500" /> Info sistem</span>
+                                {msg.createdAt?.toDate && <span>{msg.createdAt.toDate().toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>}
+                              </div>
+                              <p className="text-xs leading-relaxed text-gray-700 whitespace-pre-line">{String(msg.text || '').replace(/^[\p{Extended_Pictographic}\uFE0F\s]+/u, '').replace(/\n{3,}/g, '\n\n')}</p>
+                            </div>
                             {msg.actionUrl && (
                               <a href={msg.actionUrl} target="_blank" rel="noreferrer" className="bg-black text-white hover:bg-gray-800 px-4 py-2 rounded-full text-xs font-bold transition">
                                 {msg.actionLabel || 'Buka'}
@@ -1714,7 +1692,7 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
 
                       return (
                         <div key={msg.id} className={`flex gap-3 max-w-[85%] group ${isMe ? 'ml-auto flex-row-reverse' : ''}`}>
-                          <div className="shrink-0 pt-1">{showAvatar ? <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold border ${isMe ? (msg.isBot ? 'bg-indigo-600 border-indigo-600 text-white' : chatTab === 'internal' ? (isMsgFromTech ? 'bg-indigo-100 border-indigo-200 text-indigo-700' : 'bg-blue-100 border-blue-200 text-blue-700') : 'bg-black border-black text-white') : 'bg-white border-gray-200 text-gray-600 '}`}>{isMe ? (msg.isBot ? 'BOT' : chatTab === 'internal' ? (isMsgFromTech ? 'TK' : 'CS') : (isTechnician ? 'TK' : 'CS')) : 'PL'}</div> : <div className="w-8 h-8"></div>}</div>
+                          <div className="shrink-0 pt-1">{showAvatar ? (msg.isBot ? <img src={selectedTicket?.brand === 'Breville' ? '/favicon-breville.png' : '/bose-favicon.png'} alt="" className="w-8 h-8 rounded-full object-cover" /> : <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold border ${isMe ? (chatTab === 'internal' ? (isMsgFromTech ? 'bg-indigo-100 border-indigo-200 text-indigo-700' : 'bg-blue-100 border-blue-200 text-blue-700') : 'bg-black border-black text-white') : 'bg-white border-gray-200 text-gray-600 '}`}>{isMe ? (chatTab === 'internal' ? (isMsgFromTech ? 'TK' : 'CS') : (isTechnician ? 'TK' : 'CS')) : 'PL'}</div>) : <div className="w-8 h-8"></div>}</div>
                           <div className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
                              {showAvatar && <span className="text-xs font-bold text-gray-400 mb-1.5 px-1">{msg.senderName}{msg.isBot ? ' · Otomatis' : ''}</span>}
 
@@ -1734,7 +1712,7 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
                                </div>
                              ) : (
                                <div className={`flex items-center gap-1.5 ${isMe ? 'flex-row-reverse' : ''}`}>
-                                 <div className={`p-4 rounded-[1.5rem] text-sm whitespace-pre-wrap leading-relaxed ${msg.deleted ? 'italic text-gray-400 bg-gray-50 border border-gray-100' : isMe ? (chatTab === 'internal' ? (isMsgFromTech ? 'bg-indigo-600 text-white rounded-tr-sm ' : 'bg-blue-600 text-white rounded-tr-sm ') : 'bg-black text-white rounded-tr-sm ') : 'bg-white text-gray-800 rounded-tl-sm border border-gray-100'}`}>
+                                 <div className={`px-4 py-2.5 rounded-[1.25rem] text-sm whitespace-pre-wrap leading-relaxed ${msg.deleted ? 'italic text-gray-400 bg-gray-50 border border-gray-100' : isMe ? (chatTab === 'internal' ? (isMsgFromTech ? 'bg-indigo-600 text-white rounded-tr-sm ' : 'bg-blue-600 text-white rounded-tr-sm ') : 'bg-blue-600 text-white rounded-tr-sm ') : 'bg-white text-gray-800 rounded-tl-sm border border-gray-100'}`}>
                                     {msg.deleted ? 'Pesan ini telah dihapus' : (msg.fileUrl || msg.imageUrl || msg.image) ? (
                                       <div className="flex flex-col gap-2">
                                         {msg.text && <span className="mb-1"><FormattedChatText text={msg.text} /></span>}
@@ -1820,11 +1798,11 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
                           title={selectedTicket?.humanRequested ? 'Saat ini Mode Staf aktif — klik untuk aktifkan Asisten AI kembali' : 'Pindahkan tiket ini ke Mode Staf (Minta Dijawab Staf)'}
                           className={`shrink-0 flex items-center gap-1 text-[11px] font-bold rounded-full px-2.5 py-1 border transition cursor-pointer ${
                             selectedTicket?.humanRequested
-                              ? 'bg-rose-600 text-white border-rose-600 hover:bg-rose-700'
+                              ? 'bg-rose-50 text-rose-700 border-rose-200'
                               : 'bg-white text-gray-600 border-gray-200 hover:border-black hover:text-black'
                           }`}
                         >
-                          <span>{selectedTicket?.humanRequested ? 'Mode Staf ON (Klik -> AI)' : 'Tandai Minta Staf'}</span>
+                          <span>{selectedTicket?.humanRequested ? 'Mode staf aktif · kembalikan ke AI' : 'Tandai minta staf'}</span>
                         </button>
                         {Boolean(selectedTicket?.userEmail && !String(selectedTicket.userEmail).toLowerCase().endsWith('.local')) && (() => {
                           const prevMs = selectedTicket?.lastCustomerReplyEmailAt?.toMillis?.()
@@ -1910,7 +1888,7 @@ export default function TicketWorkspace({ ticket, agent, layout, variant = 'defa
         </div>
 
         {layout === 'page' && variant !== 'desk' && (
-          <aside className="hidden lg:flex flex-col w-[330px] xl:w-[380px] shrink-0 border-l border-gray-200 bg-[#F8FAFC] overflow-hidden">
+          <aside className="svc-rail hidden lg:flex flex-col w-[330px] xl:w-[380px] shrink-0 border-l border-gray-200 bg-[#F8FAFC] overflow-hidden">
             <div className="bg-white border-b border-gray-100 p-2 grid grid-cols-2 gap-1.5 shrink-0">
               <button
                 type="button"

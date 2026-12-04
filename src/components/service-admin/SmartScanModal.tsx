@@ -10,6 +10,7 @@ import {
   Search, ShoppingBag, Truck, Wrench, X,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { buildWaitingTimeFields } from '@/lib/ticketTiming';
 import { getServiceAccess } from '@/lib/adminNav';
 import { canOverrideTechOwnership } from '@/lib/serviceRoles';
 import { isPartApprovalPending, type PartTag } from '@/lib/partApproval';
@@ -438,6 +439,7 @@ export default function SmartScanModal({
       await updateDoc(doc(db, 'tickets', ticket.id), {
         status: 'In Repair',
         updatedAt: serverTimestamp(),
+        ...buildWaitingTimeFields(ticket, 'In Repair'),
         ...buildHandoffSignal({ target: 'TECH', byRole: 'TECH', byName: actorName, note: 'Mulai perbaikan via Smart Scan', timestampValue: serverTimestamp() }),
       });
       await addDoc(collection(db, `tickets/${ticket.id}/logs`), {

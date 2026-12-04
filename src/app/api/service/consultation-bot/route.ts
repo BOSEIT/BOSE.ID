@@ -10,6 +10,9 @@ import { analyzeTicketSlaForAi } from '@/lib/serviceSlaAnalysis';
 import { tryAutoMergeTicket } from '@/lib/ticketAutoMerge';
 import { getServiceOperatingHours, HUMAN_WAIT_TIMEOUT_MS } from '@/lib/serviceOperatingHours';
 import { billedTotal } from '@/lib/serviceBilling';
+import { isCustomerAwaitingReply } from '@/lib/aiTimeoutGuard';
+import { sendRepairInvoice } from '@/lib/repairInvoiceMail';
+import { canAutoSendInvoice, isInvoiceRequest, INVOICE_AUTO_COOLDOWN_MS } from '@/lib/invoiceRequest';
 import {
   buildConsultationFollowUpReply,
   buildInitialConsultationReply,
@@ -177,7 +180,7 @@ export async function POST(request: Request) {
       const history: AiChatHistoryItem[] = msgSnap.docs
         .map(d => d.data())
         .filter(m => typeof m.text === 'string' && m.text.trim())
-        .slice(-10)
+        .slice(-6)
         .map(m => ({
           sender: m.isSystem ? 'system' : m.isBot || m.senderId === 'bot' ? 'bot' : m.isAdmin ? 'admin' : 'customer',
           text: String(m.text).trim(),
@@ -231,6 +234,10 @@ export async function POST(request: Request) {
         await ticketRef.update({ humanRequested: false, humanRequestedAt: null, humanRequestReason: null, staffWaitSince: null });
         return NextResponse.json({ ok: true, skipped: 'human_already_replied' });
       }
+      const chat = msgSnap.docs.map(d => ({ ...d.data(), atMs: toMs(d.data().createdAt) }));
+      if (!isCustomerAwaitingReply(chat, toMs(ticket.customerRequestedStaffAt))) {
+        return NextResponse.json({ ok: true, skipped: 'customer_not_waiting' });
+      }
 
       const claimed = await dbAdmin.runTransaction(async (tx) => {
         const cur = await tx.get(ticketRef);
@@ -275,11 +282,11 @@ export async function POST(request: Request) {
 
       const { response: followReply } = await loadAiReply(followQuery, baseCtx);
       const apologyLead =
-        'Mohon maaf sebesar-besarnya atas waktu tunggunya, saat ini tim After Sales kami sedang cukup sibuk menangani antrean lainnya. Untuk sementara saya (Asisten AI) aktif kembali untuk membantu melanjutkan percakapan Anda.';
-      const hoursPart = !opHours.isOpen ? `\n\n${opHours.closedNotice}` : '';
+        'Tim After Sales sedang menangani antrean lain; sementara saya bantu lanjutkan.';
+      const hoursPart = !opHours.isOpen ? ` (Di luar jam kerja: ${opHours.hoursLabel})` : '';
       const continuePart = followReply?.text
         ? `\n\n${followReply.text}`
-        : '\n\nSilakan sampaikan pertanyaan Anda di bawah ini, saya siap membantu.';
+        : '\n\nSilakan sampaikan pertanyaan Anda.';
       const fullText = `${apologyLead}${hoursPart}${continuePart}`;
 
       const botName = ticket.brand === 'Breville' ? 'Asisten Breville Care' : 'Asisten Bose Service';
@@ -344,6 +351,26 @@ export async function POST(request: Request) {
 
     // Jika customer menekan "Minta Staf Balas" atau mode Staf aktif, tahan bot 10 menit agar tim manusia sempat merespons.
     // Jika customer kembali bertanya lagi saat menunggu staf ("kapan saya bisa serah terima?"), naikkan/push ke paling atas After Sales.
+    // Pelanggan minta invoice & tagihannya sudah pasti: langsung kirim ke email tiket
+    // (bukan alamat yang diketik di chat). Selain itu lanjut ke alur bot/staf biasa.
+    if (mode === 'reply' && isInvoiceRequest(String(body.message || '')) && canAutoSendInvoice(ticket)) {
+      const claimed = await dbAdmin.runTransaction(async (tx) => {
+        const cur = await tx.get(ticketRef);
+        if (Date.now() - toMs(cur.data()?.invoiceAutoSentAt) < INVOICE_AUTO_COOLDOWN_MS) return false;
+        tx.update(ticketRef, { invoiceAutoSentAt: admin.firestore.FieldValue.serverTimestamp() });
+        return true;
+      });
+      if (claimed) {
+        try {
+          if ((await sendRepairInvoice(ticketId))?.emailSent) {
+            return NextResponse.json({ ok: true, intent: 'invoice_sent' });
+          }
+        } catch (e) {
+          console.error('Kirim invoice otomatis gagal:', e);
+        }
+      }
+    }
+
     let staffAlreadyReplied = false;
     let autoResumedByTimeout = false;
     const customerMsgSnippet = String(body.message || '').trim().slice(0, 120);
@@ -398,6 +425,8 @@ export async function POST(request: Request) {
         needsHumanReply: true,
         unreadAdmin: true,
         waitingReply: true,
+        // Pasang hitungan 10 menit: kalau staf lalu diam, AI ambil alih. Balasan staf menghapusnya lagi.
+        ...(mode === 'reply' && !keepStaffPending ? staffRequestFields(ticket, false, nowActive, followNote.slice(0, 140)) : {}),
         ...buildHandoffSignal({
           target: 'ADMIN',
           byRole: 'CUSTOMER',
@@ -483,7 +512,7 @@ export async function POST(request: Request) {
       answeredByAi = loaded.answeredByAi;
       botReply = loaded.response;
       if (autoResumedByTimeout && botReply.text) {
-        const prefix = `Mohon maaf karena tim After Sales kami sedang cukup sibuk menangani antrean lainnya, Asisten AI kembali membantu melanjutkan percakapan Anda.${!opHours.isOpen ? ` (${opHours.closedNotice})` : ''}\n\n`;
+        const prefix = `Tim After Sales sedang menangani antrean lain; sementara saya bantu lanjutkan.${!opHours.isOpen ? ` (Di luar jam kerja: ${opHours.hoursLabel})` : ''}\n\n`;
         botReply = { ...botReply, text: `${prefix}${botReply.text}` };
       }
     }

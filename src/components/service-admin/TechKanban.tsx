@@ -6,6 +6,7 @@ import { db, auth } from "@/lib/firebase";
 import { collection, query, onSnapshot, doc, updateDoc, serverTimestamp, addDoc, getDoc, increment, where, runTransaction } from 'firebase/firestore';
 import { listenWarm, spareparts as sparepartsRef, activeTickets } from '@/lib/firestoreSaver';
 import { Wrench, Package, ChevronRight, ChevronLeft, X, Search, Clock, CheckCircle2, Activity, LayoutList, Kanban, ShieldAlert, Flame, ArrowUp, ArrowDown, Pencil, Info, MessageSquare, Glasses, Send, AlertCircle, Bell, Sparkles, Ban, Calendar } from 'lucide-react';
+import { Dropdown, MenuItem, MenuDivider, Chevron } from './ui';
 import TicketDrawer from './TicketDrawer';
 import type { TicketWorkspaceTab } from './TicketWorkspace';
 import ColumnGuideModal, { type ColumnGuide } from './ColumnGuideModal';
@@ -118,8 +119,8 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
   const panStartX = useRef(0);
   const panScrollLeft = useRef(0);
   const handleBoardMouseDown = (e: React.MouseEvent) => {
-    // Jangan ganggu drag-and-drop kartu tiket yang udah ada.
-    if ((e.target as HTMLElement).closest('[draggable="true"]')) return;
+    // Klik di kartu tiket bukan untuk menggeser papan.
+    if ((e.target as HTMLElement).closest('[data-ticket-card]')) return;
     if (!boardScrollRef.current) return;
     isPanning.current = true;
     panStartX.current = e.pageX;
@@ -654,64 +655,6 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
 
   
 
-  const handleDragStart = (e: any, ticketId: string) => {
-    e.dataTransfer.setData("ticketId", ticketId);
-  };
-
-  const handleDrop = (e: any, targetStatus: string) => {
-    e.preventDefault();
-    const ticketId = e.dataTransfer.getData("ticketId");
-    if (!ticketId) return;
-
-    const ticket = tickets.find(t => t.id === ticketId);
-    if (!ticket || ticket.status === targetStatus) return;
-
-    if (ticket.agentEmail !== agent.email && !canOverrideTechOwnership(agent)) {
-      toast.error("Ambil tiket terlebih dahulu sebelum memindahkannya.");
-      return;
-    }
-
-    let message = `Pindahkan tiket ke kolom ${targetStatus}?`;
-    let autoMessage = `Update: Status tiket Anda dipindahkan ke ${targetStatus}.`;
-    let silent = false;
-
-    if (targetStatus === 'Completed' || targetStatus === 'Done') {
-      setTechOutcomeModal({ isOpen: true, ticket, mode: 'REPAIR' });
-      return;
-    }
-    if (targetStatus === 'Void') {
-      setTechOutcomeModal({ isOpen: true, ticket, mode: 'VOID' });
-      return;
-    }
-    if (targetStatus === 'Waiting Admin') {
-      toast('Gunakan tombol Proses → Lapor Diagnosa untuk meneruskan ke Admin.', { icon: 'ℹ️' });
-      return;
-    }
-
-    if (targetStatus === 'On Check') {
-      message = 'Mulai proses pengecekan?';
-      autoMessage = '⚙️ Teknisi mulai melakukan pengecekan menyeluruh pada perangkat Anda.';
-    } else if (targetStatus === 'In Repair') {
-      message = 'Langsung mulai perbaikan?';
-      autoMessage = '🔧 Perangkat Anda sedang dalam proses perbaikan oleh teknisi.';
-    } else if (targetStatus === 'Waiting Sparepart') {
-      if (!ticket.techNotes) {
-        setReportModal({ isOpen: true, ticketId: ticket.id, techNotes: '', isEditMode: false, parts: ticket.neededSpareparts || [] });
-        return;
-      }
-      message = 'Ubah ke status Menunggu Sparepart / ACC?';
-      autoMessage = '⏳ Tiket sedang dalam status menunggu persetujuan harga atau ketersediaan sparepart.';
-    } else if (targetStatus === 'Approved - Ready to Repair') {
-      message = 'Tandai biaya sudah disetujui dan siap dikerjakan?';
-      autoMessage = '✅ Persetujuan biaya sudah dikonfirmasi. Perbaikan akan segera dimulai.';
-    } else if (targetStatus === 'In Queue') {
-      message = 'Kembalikan tiket ke Antrean Masuk?';
-      autoMessage = 'Tiket dikembalikan ke antrean pengecekan.';
-    }
-
-    setConfirmModal({ isOpen: true, ticketId, action: targetStatus, message, autoMessage, silent });
-  };
-
   const getPreviousStatus = (status: string) => {
     if (status === 'On Check') return 'In Queue';
     if (status === 'Approved - Ready to Repair') return 'On Check';
@@ -951,7 +894,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
       statuses: ['On Check', 'Cancel Perbaikan'],
       summary: 'Tahap pemeriksaan kerusakan unit serta penanganan unit batal perbaikan.',
       items: [
-        { title: 'Pengecekan Unit (On Check)', description: 'Setelah cek, buka Proses dan pilih hasil: 1) Selesai · Lempar After Sales (garansi/tanpa biaya), 2) Lapor Diagnosa (Butuh Harga), 3) Butuh Sparepart, atau 4) Tidak Bisa Diperbaiki (Void / Part Habis).' },
+        { title: 'Pengecekan Unit (On Check)', description: 'Setelah cek, buka Proses dan pilih hasil: 1) Selesai · Lempar After Sales (garansi/tanpa biaya), 2) Cek Dulu, Tunggu Harga / Sudah Diperbaiki, Tinggal Harga, 3) Butuh Sparepart, atau 4) Tidak Bisa Diperbaiki (Void / Part Habis).' },
         { title: 'Copot Part Pembatalan (Cancel Perbaikan)', description: 'Jika perbaikan dibatalkan setelah part terpasang, lepas sparepart terpasang dan rakit ulang unit, lalu konfirmasi Part Dicopot.' },
       ],
     },
@@ -1006,7 +949,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
       statuses: ['Void'],
       summary: 'Unit yang diperiksa dan ditandai Void (tidak dilakukan perbaikan / bebas biaya), dipisahkan agar tidak bercampur dengan unit selesai perbaikan.',
       items: [
-        { title: 'Seret ke Kolom Void atau Pilih dari Proses', description: 'Saat unit ditandai Void, wajib mengisi alasan agar jelas bagi After Sales.' },
+        { title: 'Pilih Void dari tombol Proses', description: 'Saat unit ditandai Void, wajib mengisi alasan agar jelas bagi After Sales.' },
         { title: 'Tindak Lanjut After Sales', description: 'Tim After Sales memproses pengembalian unit (Siap Diambil / Kirim ke Toko Asal / Arsip) ke pelanggan.' },
       ],
     },
@@ -1576,22 +1519,22 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
             );
           })()}
 
-          <div className="bg-gray-100 p-1 rounded-xl inline-flex shadow-xs">
-            <button onClick={() => setViewMode('kanban')} className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${viewMode === 'kanban' ? 'bg-white text-black shadow-xs' : 'text-gray-500 hover:text-black'}`}>
-              <Kanban size={14}/> Papan
-            </button>
-            <button onClick={() => setViewMode('list')} className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${viewMode === 'list' ? 'bg-white text-black shadow-xs' : 'text-gray-500 hover:text-black'}`}>
-              <LayoutList size={14}/> Tabel
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('desk')}
-              className="px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 text-indigo-700 hover:bg-white/80"
-              title="Ubah ke Meja Kerja Teknisi (Flow Baru)"
-            >
-              <Sparkles size={13} /> Flow Baru
-            </button>
-          </div>
+          <Dropdown
+            label="Tampilan"
+            panelClassName="w-[260px]"
+            triggerClassName="flex items-center gap-1.5 h-8 px-3 rounded-xl border border-gray-200 bg-white text-xs font-bold text-gray-700 hover:border-black transition"
+            trigger={(open) => (<><span>Tampilan: {viewMode === 'list' ? 'Tabel' : 'Papan'}</span><Chevron open={open} /></>)}
+          >
+            {(close) => (
+              <>
+                <MenuItem icon={Kanban} label="Papan" active={viewMode === 'kanban'} onClick={() => { setViewMode('kanban'); close(); }} />
+                <MenuItem icon={LayoutList} label="Tabel" active={viewMode === 'list'} onClick={() => { setViewMode('list'); close(); }} />
+                <MenuItem icon={Sparkles} label="Flow Baru" hint="Meja kerja teknisi" onClick={() => { setViewMode('desk'); close(); }} />
+                <MenuDivider />
+                <MenuItem icon={Glasses} label="Mode nyaman" hint="Tulisan dan tombol lebih besar" active={comfortMode} onClick={() => { toggleComfortMode(); close(); }} />
+              </>
+            )}
+          </Dropdown>
 
           {/* BY DATE — Pop-up Kalender Filter Workspace Teknisi */}
           <button
@@ -1607,24 +1550,6 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
             <Calendar size={14} className={dateFilter ? 'text-white/80' : 'text-gray-500'} />
             <span>{dateFilter ? formatDateFilterLabel(dateFilter.key, dateFilter.dateField) : 'By Date'}</span>
           </button>
-
-          {/* [+] Mode Nyaman / Mata Minus toggle */}
-          {viewMode === 'kanban' && (
-            <button
-              type="button"
-              onClick={toggleComfortMode}
-              title={comfortMode ? 'Matikan Mode Mata Minus / Nyaman' : 'Aktifkan Mode Mata Minus (Teks & tombol lebih besar, tanpa deskripsi panjang)'}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border shrink-0 ${
-                comfortMode
-                  ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                  : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
-              }`}
-            >
-              <Glasses size={14} className={comfortMode ? 'text-white' : 'text-blue-600'} />
-              <span>Mode Nyaman</span>
-              <span className={`w-1.5 h-1.5 rounded-full ${comfortMode ? 'bg-emerald-300' : 'bg-gray-300'}`} />
-            </button>
-          )}
 
         </div>
       </header>
@@ -1706,7 +1631,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
           onMouseMove={handleBoardMouseMove}
           onMouseUp={stopBoardPan}
           onMouseLeave={stopBoardPan}
-          className="flex gap-4 overflow-x-auto pb-6 custom-scrollbar flex-1 min-h-0 cursor-grab select-none scroll-smooth max-md:gap-0 max-md:pb-0 max-md:snap-x max-md:snap-mandatory max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden"
+          className="svc-board flex gap-4 overflow-x-auto pb-6 custom-scrollbar flex-1 min-h-0 cursor-grab select-none scroll-smooth max-md:gap-0 max-md:pb-0 max-md:snap-x max-md:snap-mandatory max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden"
         >
           {columns.map(col => {
             const isQueueCol = col.id === 'In Queue';
@@ -1729,11 +1654,10 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
             return (
               <div
                 key={col.id}
-                className={`${comfortMode ? 'w-[420px]' : 'w-[340px]'} max-md:w-full max-md:snap-start max-md:snap-always max-md:!rounded-none max-md:!border-0 max-md:!bg-transparent max-md:!p-0 shrink-0 flex flex-col overflow-hidden ${
+                data-col={col.id}
+                className={`svc-col ${comfortMode ? 'w-[390px]' : 'w-[300px]'} max-md:w-full max-md:snap-start max-md:snap-always max-md:!rounded-none max-md:!border-0 max-md:!bg-transparent max-md:!p-0 shrink-0 flex flex-col overflow-hidden ${
                   'bg-gray-50 rounded-2xl p-2.5 border border-gray-200'
                 }`}
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => handleDrop(e, col.id)}
               >
                 {/* Column Header */}
                 <div className="max-md:hidden flex items-center justify-between mb-3 px-1 pt-0.5">
@@ -1765,7 +1689,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                   <div className="flex items-center gap-1.5 shrink-0">
                     {unreadColCount > 0 && (
                       <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500 text-white flex items-center gap-1`}>
-                        💬 {unreadColCount}
+                        <MessageSquare size={11} /> {unreadColCount}
                       </span>
                     )}
                     <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${col.badge} ${col.border}`}>
@@ -1823,7 +1747,6 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                   
                   {visibleTickets.map(ticket => {
                     const isMine = ticket.agentEmail === agent.email;
-                    const canDragCard = isMine || isTechSupervisor;
                     const isUnread = !!ticket.unreadAdmin;
                     const isWaitingReply = !isUnread && (ticket.waitingReply === true || ticket.lastMessageSender === 'customer');
                     const handoff = getTechHandoff(ticket, agent.email);
@@ -1841,12 +1764,11 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                     return (
                       <div
                         key={ticket.id}
-                        draggable={canDragCard}
-                        onDragStart={(e) => handleDragStart(e, ticket.id)}
+                        data-ticket-card
                         onClick={() => setProcessTicket(ticket)}
-                        className={`relative bg-white ${comfortMode ? 'p-4' : 'p-3.5'} rounded-2xl border border-gray-200/90 border-l-4 ${
+                        className={`svc-card relative bg-white ${comfortMode ? 'p-4' : 'p-3.5'} rounded-2xl border border-gray-200/90 border-l-4 ${
                           isUnread ? 'border-l-rose-500 ring-1 ring-rose-300' : handoff.accentBorder
-                        } hover:border-gray-300 hover:shadow-md transition-all cursor-pointer group ${canDragCard ? 'active:cursor-grabbing' : ''}`}
+                        } hover:border-gray-300 hover:shadow-md transition-all cursor-pointer group`}
                       >
                         {/* Compact Top Alert Strip: New Handoff from After Sales OR Chat Unread */}
                         {isUnreadHandoffFor(ticket, 'TECH') && (
@@ -1861,10 +1783,10 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                         {(isUnread || isWaitingReply) && (
                           <div
                             onClick={(e) => { e.preventDefault(); e.stopPropagation(); setQuickChatTicket(ticket); }}
-                            className={`mb-2.5 px-2.5 py-1.5 rounded-xl text-white flex items-center justify-between gap-2 text-xs font-bold shadow-xs hover:brightness-105 ${isUnread ? 'bg-rose-500' : 'bg-amber-500'}`}
+                            className={`mb-2.5 px-3 py-1.5 rounded-xl border flex items-center justify-between gap-2 text-xs font-semibold hover:brightness-95 ${isUnread ? 'bg-rose-50 border-rose-200 text-rose-700' : 'bg-amber-50 border-amber-200 text-amber-800'}`}
                           >
-                            <span className="truncate">{isUnread ? '💬 Chat Baru:' : '💬 Belum Dibalas:'} {ticket.lastMessage || 'Pesan pelanggan'}</span>
-                            <span className="shrink-0 bg-white/25 px-2 py-0.5 rounded-md">Balas</span>
+                            <span className="truncate">{isUnread ? 'Chat baru:' : 'Belum dibalas:'} {ticket.lastMessage || 'Pesan pelanggan'}</span>
+                            <span className="shrink-0 font-bold">Balas</span>
                           </div>
                         )}
 
@@ -1922,7 +1844,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                             title={sla.tooltip}
                             className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1 mt-2.5 ${comfortMode ? 'text-xs' : 'text-[10px]'} ${sla.barClass}`}
                           >
-                            <span className="font-semibold truncate">⏱ {sla.elapsedLabel}</span>
+                            <span className="font-semibold truncate">{sla.elapsedLabel}</span>
                             {sla.targetLabel && <span className="font-bold shrink-0">{sla.targetLabel}</span>}
                           </div>
                         )}
@@ -1969,7 +1891,7 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                   )}
                   {!hasMore && columnTickets.length > INITIAL_COL_LIMIT && (
                     <div className="py-2 text-center text-xs text-gray-400 font-bold">
-                      Semua {columnTickets.length} tiket telah dimuat ✓
+                      Semua {columnTickets.length} tiket telah dimuat
                     </div>
                   )}
                 </div>
@@ -2015,17 +1937,17 @@ export default function TechKanban({ agent, activeBrandFilter, setActiveTab, set
                        <span className="text-xs font-bold text-gray-400 flex items-center gap-1 mb-1"><Clock size={10}/> {getTimeLabel(ticket.updatedAt)}</span>
                        {(() => { const sla = getSLAInfo(ticket); const check = getCheckPhaseInfo(ticket); return (
                          <div className="flex flex-wrap gap-1" title={sla.tooltip}>
-                           {sla.total && <span className={`text-xs font-bold px-1.5 py-0.5 rounded border ${sla.totalClass}`}>⏱ {sla.total}</span>}
-                           {sla.tech && <span className={`text-xs font-bold px-1.5 py-0.5 rounded border ${sla.techClass}`}>🔧 {sla.tech}</span>}
+                           {sla.total && <span className={`text-xs font-bold px-1.5 py-0.5 rounded border ${sla.totalClass}`}>Total {sla.total}</span>}
+                           {sla.tech && <span className={`text-xs font-bold px-1.5 py-0.5 rounded border ${sla.techClass}`}>Tech {sla.tech}</span>}
                            {sla.targetLabel && <span className={`text-xs font-bold px-1.5 py-0.5 rounded border ${sla.targetBadgeClass}`}>{sla.targetLabel}</span>}
-                           {check && <span className={`text-xs font-bold px-1.5 py-0.5 rounded border ${check.cls}`}>🔍 {check.label}</span>}
+                           {check && <span className={`text-xs font-bold px-1.5 py-0.5 rounded border ${check.cls}`}>{check.label}</span>}
                          </div>
                        ); })()}
                     </div>
 
                     <div className="lg:col-span-2 w-full">
                        <p className="text-xs font-bold text-gray-800 line-clamp-1 mb-0.5">{ticket.userName || 'Pelanggan'}</p>
-                       {ticket.phone && <p className="text-[10px] font-semibold text-gray-400 mb-1.5">📞 {ticket.phone}</p>}
+                       {ticket.phone && <p className="text-[10px] font-semibold text-gray-400 mb-1.5">{ticket.phone}</p>}
                        <button 
                          type="button" 
                          onClick={(e) => { 

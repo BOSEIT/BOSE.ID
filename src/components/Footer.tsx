@@ -93,7 +93,7 @@ export default function Footer() {
 
   const linkEl = (l: { label: string; href: string; external?: boolean }) => l.external
     ? <a href={l.href} target="_blank" rel="noopener noreferrer" className="text-[14px] leading-[23.8px] text-[#999] hover:text-white transition-colors">{l.label}</a>
-    : <Link href={l.href} className="text-[14px] leading-[23.8px] text-[#999] hover:text-white transition-colors">{l.label}</Link>;
+    : <Link prefetch={false} href={l.href} className="text-[14px] leading-[23.8px] text-[#999] hover:text-white transition-colors">{l.label}</Link>;
 
   return (
     <footer className="kr-ui">

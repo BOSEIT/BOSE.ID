@@ -23,12 +23,12 @@ import EnterSearchInput from '@/components/admin/EnterSearchInput';
   ];
 
   const DEFAULT_PERMISSIONS: Record<string, Record<string, boolean>> = {
-    SUPERADMIN:  { inventory: true,  pos: true,  orders: true,  vouchers: true,  reviews: true,  frontdesk: true,  techwork: true,  spareparts: true,  customers: true,  analytics: true,  teamPerformance: false, techAreaManager: true,  requestApprovals: false, frontliner: false, receptionist: false, sparepartApproval: true, partRequest: true, replacementApproval: false, replacementWarehouse: false, branchTransit: true },
-    ADMIN:       { inventory: true,  pos: true,  orders: true,  vouchers: false, reviews: true,  frontdesk: true,  techwork: false, spareparts: false, customers: false, analytics: true,  teamPerformance: false, techAreaManager: false, requestApprovals: false, frontliner: false, receptionist: true, sparepartApproval: false, partRequest: true, replacementApproval: false, replacementWarehouse: false, branchTransit: false },
-    AFTER_SALES: { inventory: false, pos: false, orders: false, vouchers: false, reviews: false, frontdesk: true,  techwork: false, spareparts: false, customers: true,  analytics: false, teamPerformance: false, techAreaManager: true,  requestApprovals: false, frontliner: false, receptionist: false, sparepartApproval: false, partRequest: false, replacementApproval: false, replacementWarehouse: false, branchTransit: true },
-    TECH:        { inventory: false, pos: false, orders: false, vouchers: false, reviews: false, frontdesk: false, techwork: true,  spareparts: true,  customers: false, analytics: false, teamPerformance: false, techAreaManager: false, requestApprovals: false, frontliner: false, receptionist: false, sparepartApproval: false, partRequest: false, replacementApproval: false, replacementWarehouse: false, branchTransit: false },
-    CASHIER:     { inventory: false, pos: true,  orders: false, vouchers: false, reviews: false, frontdesk: false, techwork: false, spareparts: false, customers: false, analytics: false, teamPerformance: false, techAreaManager: false, requestApprovals: false, frontliner: false, receptionist: false, sparepartApproval: false, partRequest: false, replacementApproval: false, replacementWarehouse: false, branchTransit: false },
-    CUSTOMER:    { inventory: false, pos: false, orders: false, vouchers: false, reviews: false, frontdesk: false, techwork: false, spareparts: false, customers: false, analytics: false, teamPerformance: false, techAreaManager: false, requestApprovals: false, frontliner: false, receptionist: false, sparepartApproval: false, partRequest: false, replacementApproval: false, replacementWarehouse: false, branchTransit: false },
+    SUPERADMIN:  { inventory: true,  pos: true,  orders: true,  vouchers: true,  reviews: true,  frontdesk: true,  techwork: true,  spareparts: true,  customers: true,  analytics: true,  teamPerformance: false, techAreaManager: true,  requestApprovals: false, frontliner: false, receptionist: false, sparepartApproval: true, partRequest: true, replacementApproval: false, replacementWarehouse: false, branchTransit: true, summaryService: true },
+    ADMIN:       { inventory: true,  pos: true,  orders: true,  vouchers: false, reviews: true,  frontdesk: true,  techwork: false, spareparts: false, customers: false, analytics: true,  teamPerformance: false, techAreaManager: false, requestApprovals: false, frontliner: false, receptionist: true, sparepartApproval: false, partRequest: true, replacementApproval: false, replacementWarehouse: false, branchTransit: false, summaryService: false },
+    AFTER_SALES: { inventory: false, pos: false, orders: false, vouchers: false, reviews: false, frontdesk: true,  techwork: false, spareparts: false, customers: true,  analytics: false, teamPerformance: false, techAreaManager: true,  requestApprovals: false, frontliner: false, receptionist: false, sparepartApproval: false, partRequest: false, replacementApproval: false, replacementWarehouse: false, branchTransit: true, summaryService: true },
+    TECH:        { inventory: false, pos: false, orders: false, vouchers: false, reviews: false, frontdesk: false, techwork: true,  spareparts: true,  customers: false, analytics: false, teamPerformance: false, techAreaManager: false, requestApprovals: false, frontliner: false, receptionist: false, sparepartApproval: false, partRequest: false, replacementApproval: false, replacementWarehouse: false, branchTransit: false, summaryService: false },
+    CASHIER:     { inventory: false, pos: true,  orders: false, vouchers: false, reviews: false, frontdesk: false, techwork: false, spareparts: false, customers: false, analytics: false, teamPerformance: false, techAreaManager: false, requestApprovals: false, frontliner: false, receptionist: false, sparepartApproval: false, partRequest: false, replacementApproval: false, replacementWarehouse: false, branchTransit: false, summaryService: false },
+    CUSTOMER:    { inventory: false, pos: false, orders: false, vouchers: false, reviews: false, frontdesk: false, techwork: false, spareparts: false, customers: false, analytics: false, teamPerformance: false, techAreaManager: false, requestApprovals: false, frontliner: false, receptionist: false, sparepartApproval: false, partRequest: false, replacementApproval: false, replacementWarehouse: false, branchTransit: false, summaryService: false },
   };
 
   const PERM_LIST = [
@@ -51,6 +51,7 @@ import EnterSearchInput from '@/components/admin/EnterSearchInput';
     { key: 'frontliner', label: 'Frontliner (Lihat Tiket + Walk-In + Pickup)', icon: Eye },
     { key: 'receptionist', label: 'Mode Resepsionis & Toko (Simpel · Anti Ticket Manager)', icon: ClipboardCheck },
     { key: 'branchTransit', label: 'Paket Cabang (Transit) · Terima di Pusat', icon: Package },
+    { key: 'summaryService', label: 'Dashboard Summary Service', icon: Gauge },
     // Warehouse sparepart — satu-satunya yang boleh ACC pemakaian part dari teknisi
     // & request part dari toko (stok terpotong saat ACC). Sengaja terpisah dari
     // "Master Sparepart" yang default-nya nyala buat teknisi.
@@ -191,7 +192,7 @@ import EnterSearchInput from '@/components/admin/EnterSearchInput';
       setEditWaNumber(user.waNumber || '');
       const perms = user.permissions || DEFAULT_PERMISSIONS[role] || DEFAULT_PERMISSIONS['CUSTOMER'];
       // Kunci baru: centang harus sama dengan akses yang berlaku sekarang (lihat getServiceAccess).
-      setEditPermissions({ ...perms, branchTransit: perms.branchTransit ?? ['SUPERADMIN', 'AFTER_SALES'].includes(role) });
+      setEditPermissions({ ...perms, branchTransit: perms.branchTransit ?? ['SUPERADMIN', 'AFTER_SALES'].includes(role), summaryService: ['SUPERADMIN', 'AFTER_SALES'].includes(role) || !!perms.summaryService });
     };
 
     const handleRoleChange = (role: string) => {

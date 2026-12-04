@@ -450,11 +450,11 @@ export default function TicketProcessView({
         type="button"
         disabled={disabled}
         onClick={onClick}
-        className={`w-full px-3.5 py-2.5 rounded-xl border text-left transition flex items-center gap-2.5 disabled:opacity-60 ${toneStyle}`}
+        className={`w-full px-3.5 py-2.5 ${isSolid ? 'min-h-[56px]' : 'min-h-[44px]'} rounded-xl border text-left transition flex items-center gap-2.5 disabled:opacity-60 ${toneStyle}`}
       >
         <span className="shrink-0">{icon}</span>
         <span className="min-w-0 flex-1">
-          <span className="block text-xs font-bold leading-snug">{label}</span>
+          <span className={`block ${isSolid ? 'text-sm' : 'text-xs'} font-bold leading-snug`}>{label}</span>
           {sublabel && (
             <span className={`block text-[11px] font-medium leading-snug mt-0.5 ${isSolid ? 'text-white/75' : 'text-gray-500'}`}>
               {sublabel}
@@ -684,11 +684,18 @@ export default function TicketProcessView({
                   tone: 'emerald',
                 })}
                 {renderStatusButton({
-                  onClick: () => setTechOutcomeModal({ isOpen: true, mode: 'NEEDS_PRICING' }),
+                  onClick: () => setTechOutcomeModal({ isOpen: true, mode: 'CHECK_FIRST' }),
                   icon: <FileText size={15} />,
-                  label: 'Lapor Diagnosa (Butuh Harga)',
-                  sublabel: 'Kirim hasil cek ke After Sales untuk penawaran biaya',
+                  label: 'Cek Dulu, Tunggu Harga',
+                  sublabel: 'Belum diperbaiki — dikerjakan setelah pelanggan ACC',
                   tone: 'blue',
+                })}
+                {renderStatusButton({
+                  onClick: () => setTechOutcomeModal({ isOpen: true, mode: 'NEEDS_PRICING' }),
+                  icon: <CheckCircle2 size={15} />,
+                  label: 'Sudah Diperbaiki, Tinggal Harga',
+                  sublabel: 'Selesai dikerjakan — After Sales ajukan biaya',
+                  tone: 'default',
                 })}
                 {renderStatusButton({
                   onClick: () => setReportModal({ isOpen: true, techNotes: t.techNotes || '', parts: t.neededSpareparts || [] }),

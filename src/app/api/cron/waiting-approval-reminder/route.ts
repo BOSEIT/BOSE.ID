@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { dbAdmin, verifyAdminRequest } from '@/lib/firebaseAdmin';
 import { createMailTransport, mailConfigured, mailFrom, mailReplyTo } from '@/lib/mailer';
+import { emailLayout, companyOf, p, strong, details, itemList, totals, button, actions } from '@/lib/email/layout';
 import { sendPushToAfterSales } from '@/lib/pushNotify';
 import { computeCharges } from '@/lib/serviceBilling';
 
@@ -116,68 +117,41 @@ async function runWaitingApprovalReminders() {
     const charges = computeCharges(costDetails, t.costDiscount);
     const totalCost = costDetails.length > 0 ? charges.total : Number(t.totalCost ?? t.repairCost ?? 0);
 
-    const costRowsHtml = costDetails.length > 0
+    const costLines = costDetails.length > 0
       ? costDetails.map((c) => {
           const qty = Math.max(1, parseInt(String(c.quantity ?? c.qty ?? 1), 10) || 1);
           const lineTotal = c.isFree ? 0 : Math.max(0, Number(c.price || 0)) * qty;
-          const qtySuffix = qty > 1 ? ` (${qty}x)` : '';
-          return `
-          <tr>
-            <td style="padding:6px 0;font-size:13px;color:#333;border-bottom:1px solid #f1f5f9;">${escapeHtml(c.name || 'Komponen / Jasa Servis')}${qtySuffix}</td>
-            <td style="padding:6px 0;font-size:13px;font-weight:700;color:${c.isFree ? '#16a34a' : '#131317'};text-align:right;border-bottom:1px solid #f1f5f9;">${c.isFree ? 'GRATIS (Garansi)' : formatRp(lineTotal)}</td>
-          </tr>`;
-        }).join('') + (charges.discount > 0 ? `
-          <tr>
-            <td style="padding:6px 0;font-size:12px;color:#666;border-bottom:1px solid #f1f5f9;">Diskon</td>
-            <td style="padding:6px 0;font-size:12px;font-weight:700;color:#16a34a;text-align:right;border-bottom:1px solid #f1f5f9;">-${formatRp(charges.discount)}</td>
-          </tr>` : '')
-      : `<tr>
-           <td style="padding:6px 0;font-size:13px;color:#333;">Estimasi Biaya Perbaikan</td>
-           <td style="padding:6px 0;font-size:13px;font-weight:700;color:#131317;text-align:right;">${totalCost > 0 ? formatRp(totalCost) : 'Sesuai rincian tiket'}</td>
-         </tr>`;
+          return {
+            name: `${escapeHtml(c.name || 'Komponen / Jasa Servis')}${qty > 1 ? ` (${qty}x)` : ''}`,
+            amount: c.isFree ? 'Gratis (garansi)' : formatRp(lineTotal),
+          };
+        })
+      : [{ name: 'Estimasi biaya perbaikan', amount: totalCost > 0 ? formatRp(totalCost) : 'Sesuai rincian tiket' }];
 
     const isSecond = stage === 'H5';
     const subject = isSecond
-      ? `Pengingat Terakhir Persetujuan Biaya Servis — Tiket #${shortId}`
-      : `Menunggu Persetujuan Biaya Servis Anda — Tiket #${shortId}`;
+      ? `Pengingat terakhir: persetujuan biaya servis - Tiket #${shortId}`
+      : `Menunggu persetujuan biaya servis Anda - Tiket #${shortId}`;
 
-    const html = `
-      <div style="font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;max-width:600px;margin:0 auto;background:#ffffff;color:#131317;border:1px solid #eaeaea;">
-        <div style="background:#131317;padding:34px 30px;text-align:center;">
-          <div style="display:inline-block;background-color:#ffffff;padding:10px 24px;border-radius:4px;margin-bottom:14px;">
-            <img src="${SITE_URL}${brand === 'Breville' ? '/breville-logo.png' : '/bose-logo.png'}" alt="${brand.toUpperCase()}" width="110" height="28" style="display:block;height:28px;width:auto;" />
-          </div>
-          <p style="color:#888888;font-size:10px;text-transform:uppercase;letter-spacing:2px;margin:0;">Service Center — Indonesia</p>
-        </div>
-        <div style="padding:36px 30px;">
-          <h2 style="font-size:19px;margin-top:0;font-weight:900;text-transform:uppercase;letter-spacing:1px;color:#131317;">
-            ${isSecond ? 'Pengingat Kedua: Konfirmasi Biaya Servis' : 'Menunggu Konfirmasi Biaya Servis'}
-          </h2>
-          <p style="font-size:14px;color:#555;line-height:1.7;">
-            Hai <strong>${escapeHtml(t.userName || t.guestName || 'Pelanggan')}</strong>,<br/>
-            Perangkat <strong>${escapeHtml(t.productName || 'Anda')}</strong> (Tiket <strong>#${shortId}</strong>) telah selesai diperiksa dan saat ini masih menunggu keputusan persetujuan Anda${isSecond ? ' sejak 5 hari yang lalu' : ' sejak 2 hari yang lalu'}.
-          </p>
-          <div style="background:#fffbeb;padding:20px;border-radius:8px;margin:22px 0;border-left:4px solid #d97706;">
-            <p style="margin:0 0 10px;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:1px;color:#92400e;">Rincian Biaya Servis</p>
-            <table style="width:100%;border-collapse:collapse;">
-              ${costRowsHtml}
-              <tr>
-                <td style="padding:10px 0 0;font-size:13px;font-weight:900;color:#131317;">Total Estimasi</td>
-                <td style="padding:10px 0 0;font-size:15px;font-weight:900;color:#131317;text-align:right;">${totalCost > 0 ? formatRp(totalCost) : '-'}</td>
-              </tr>
-            </table>
-          </div>
-          <p style="font-size:13px;color:#555;line-height:1.7;">
-            Silakan buka halaman tracking tiket di bawah untuk memilih <strong>Setujui Perbaikan</strong> atau <strong>Batalkan / Ambil Kembali</strong> agar perangkat Anda dapat segera kami proses.
-          </p>
-          <div style="margin:28px 0;text-align:center;">
-            <a href="${trackUrl}" style="background:#131317;color:#ffffff;padding:14px 32px;text-decoration:none;font-weight:bold;font-size:11px;text-transform:uppercase;letter-spacing:2px;border-radius:4px;display:inline-block;">Konfirmasi Tiket Sekarang</a>
-          </div>
-        </div>
-        <div style="background:#fafafa;padding:26px;text-align:center;border-top:1px solid #eaeaea;">
-          <p style="margin:0;font-size:11px;color:#888888;">${brand} Indonesia Service Center — PT Inti Berkat Jaya</p>
-        </div>
-      </div>`;
+    const html = emailLayout({
+      siteUrl: SITE_URL,
+      brand,
+      eyebrow: 'Service Center Indonesia',
+      preheader: `Kami menunggu persetujuan Anda untuk tiket #${shortId}.`,
+      title: isSecond ? 'Pengingat kedua: konfirmasi biaya servis' : 'Konfirmasi biaya servis',
+      body: [
+        p(`Halo ${strong(escapeHtml(t.userName || t.guestName || 'Pelanggan'))}, ${strong(escapeHtml(t.productName || 'perangkat Anda'))} sudah selesai diperiksa dan masih menunggu keputusan Anda ${isSecond ? 'sejak 5 hari yang lalu' : 'sejak 2 hari yang lalu'}.`),
+        details([{ label: 'Nomor tiket', value: `#${shortId}` }]),
+        itemList(costLines),
+        totals([
+          costDetails.length > 0 && charges.discount > 0 && { label: 'Diskon', value: `- ${formatRp(charges.discount)}` },
+          { label: 'Total estimasi', value: totalCost > 0 ? formatRp(totalCost) : '-', grand: true },
+        ]),
+        p(`Buka halaman tiket untuk memilih ${strong('Setujui Perbaikan')} atau ${strong('Batalkan / Ambil Kembali')}, supaya perangkat Anda bisa segera kami proses.`),
+        actions(button('Konfirmasi tiket sekarang', trackUrl)),
+      ].join(''),
+      footer: [`${brand} Indonesia Service Center`, companyOf(brand)],
+    });
 
     try {
       await transporter.sendMail({

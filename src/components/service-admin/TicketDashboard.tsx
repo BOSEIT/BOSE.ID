@@ -84,6 +84,7 @@ interface TicketDashboardProps {
   setSelectedChatTicketId: (id: string) => void;
   brands?: Array<{ id: string; name: string }>;
   canAccessOverview?: boolean;
+  canAccessSummary?: boolean;
   canAccessPayment?: boolean;
   canAccessReports?: boolean;
   paidPendingHandoverCount?: number;
@@ -141,13 +142,15 @@ export default function TicketDashboard({
   setSelectedChatTicketId,
   brands = [],
   canAccessOverview = true,
+  canAccessSummary = canAccessOverview,
   canAccessPayment = true,
   canAccessReports = true,
   paidPendingHandoverCount = 0,
   initialSubTab,
 }: TicketDashboardProps) {
   const allowedSubTabs: DashboardSubTab[] = [
-    ...(canAccessOverview ? (['overview', 'summary_service'] as DashboardSubTab[]) : []),
+    ...(canAccessOverview ? (['overview'] as DashboardSubTab[]) : []),
+    ...(canAccessSummary ? (['summary_service'] as DashboardSubTab[]) : []),
     ...(canAccessPayment ? (['payment_monitor'] as DashboardSubTab[]) : []),
     ...(canAccessReports ? (['reports'] as DashboardSubTab[]) : []),
   ];
@@ -683,7 +686,7 @@ export default function TicketDashboard({
               </button>
             )}
 
-            {canAccessOverview && (
+            {canAccessSummary && (
               <button
                 type="button"
                 onClick={() => setSubTab('summary_service')}

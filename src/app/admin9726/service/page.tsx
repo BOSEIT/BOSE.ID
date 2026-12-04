@@ -8,6 +8,7 @@ import { collection, onSnapshot, doc, getDoc, query, where } from 'firebase/fire
 import { activeTickets, listenWarm } from '@/lib/firestoreSaver';
 import toast from 'react-hot-toast';
 import type { SparepartMasterItem } from '@/lib/sparepartPo';
+import { Plus_Jakarta_Sans } from 'next/font/google';
 import { getServiceAccess, getServiceTabs } from '@/lib/adminNav';
 
 // IMPORT KOMPONEN TAB
@@ -32,6 +33,8 @@ import { hasAnyChatNotification } from '@/lib/ticketReplyPriority';
 import { HUMAN_WAIT_TIMEOUT_MS } from '@/lib/serviceOperatingHours';
 import SmartScanModal from '@/components/service-admin/SmartScanModal';
 import ProcessTicketModal from '@/components/service-admin/ProcessTicketModal';
+
+const svcFont = Plus_Jakarta_Sans({ subsets: ['latin'], weight: ['400', '500', '600'], variable: '--font-svc', display: 'swap' });
 
 // Penanda chat pelanggan di navigasi admin: wajib dijawab manusia ATAU chat baru yang dibalas bot (belum dibuka admin).
 // Reset hanya saat dibuka admin / dibalas staf manusia.
@@ -82,8 +85,14 @@ function AdminServicePortal() {
   const {
     isTechnician, isAfterSales, isRetailAdmin, canAccessSpareparts, canAccessTeamPerformance,
     canAccessRequestApprovals, canAccessSparepartApproval, canAccessFrontliner, useDedicatedReception,
-    frontDesk, techAccess, warehouseAccess, canAccessReports,
+    frontDesk, techAccess, warehouseAccess, canAccessReports, canAccessSummaryService,
   } = getServiceAccess(agent);
+  // Popup di-portal ke <body>, jadi gaya kaca (globals.css) ditandai di sana juga.
+  useEffect(() => {
+    document.body.dataset.svcGlass = '';
+    document.body.classList.add(svcFont.variable);
+    return () => { delete document.body.dataset.svcGlass; document.body.classList.remove(svcFont.variable); };
+  }, []);
   const [pendingPartCount, setPendingPartCount] = useState(0);
   const [pendingRequestTakeCount, setPendingRequestTakeCount] = useState(0);
   const [activeLoanCount, setActiveLoanCount] = useState(0);
@@ -416,14 +425,14 @@ function AdminServicePortal() {
     { id: 'kanban', tabs: ['kanban'], label: 'Manager', icon: Kanban, badge: unreadCustomerChatsCount, show: frontDesk && !useDedicatedReception },
     { id: 'tech_kanban', tabs: ['tech_kanban'], label: 'Workspace', icon: Wrench, badge: techUnreadChatsCount, show: techAccess },
     { id: 'admin_chat', tabs: ['admin_chat'], label: 'Chat', icon: MessageSquare, badge: unreadCustomerChatsCount, show: isAfterSales && !canAccessFrontliner },
-    { id: 'dashboard', tabs: ['dashboard'], label: 'Dashboard', icon: LayoutDashboard, badge: frontDesk ? paidPendingHandoverCount : 0, show: isAfterSales || frontDesk || canAccessReports },
+    { id: 'dashboard', tabs: ['dashboard'], label: 'Dashboard', icon: LayoutDashboard, badge: frontDesk ? paidPendingHandoverCount : 0, show: isAfterSales || frontDesk || canAccessReports || canAccessSummaryService },
     { id: isTechnician ? 'tech_archive' : 'master_archive', tabs: ['master_archive', 'tech_archive'], label: 'Arsip', icon: Archive, badge: 0, show: true },
   ].filter(t => t.show).slice(0, 4);
   const menuTabActive = !mobileTabs.some(t => t.tabs.includes(activeTab));
   const exportPeriodText = exportMonth ? formatMonthLabel(exportMonth) : 'Semua waktu';
 
   return (
-    <div className="svc-mobile flex flex-col h-[calc(100dvh-56px)] bg-white overflow-hidden font-sans">
+    <div className="svc-mobile svc-glass flex flex-col h-[calc(100dvh-56px)] bg-white overflow-hidden font-sans">
 
       {/* ── TOP BAR TUNGGAL: navigasi (desktop) · Brand · Aksi ── */}
       <header className="shrink-0 flex items-center gap-2 px-3 md:px-4 h-14 md:h-[52px] border-b border-gray-200/80 bg-white z-20">
@@ -598,6 +607,7 @@ function AdminServicePortal() {
             setSelectedChatTicketId={setSelectedChatTicketId}
             brands={brands}
             canAccessOverview={isAfterSales}
+            canAccessSummary={canAccessSummaryService}
             canAccessPayment={frontDesk}
             canAccessReports={canAccessReports}
             paidPendingHandoverCount={paidPendingHandoverCount}

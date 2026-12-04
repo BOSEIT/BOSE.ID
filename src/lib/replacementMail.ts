@@ -1,5 +1,6 @@
 import { createMailTransport, mailConfigured, mailFrom, mailReplyTo } from '@/lib/mailer';
 import { STATUS_LABEL, type Replacement } from '@/lib/replacement';
+import { emailLayout, dataTable, button, actions } from '@/lib/email/layout';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
@@ -14,10 +15,15 @@ export function mailHtml(r: Replacement, link: string) {
     ['Disetujui oleh', r.approval ? `${r.approval.name}${r.approval.note ? `: ${r.approval.note}` : ''}` : ''],
     ['No. DIP', r.dipNumber], ['No. DO', r.doNumber], ['SN pengganti', r.replacementSerial], ['Driver / kurir', r.driver], ['Alasan', r.closeReason],
   ];
-  return `<div style="font-family:Arial,sans-serif;color:#111;font-size:14px"><h2 style="margin:0 0 12px">${esc(r.id)}</h2><table cellpadding="6" style="border-collapse:collapse">${rows
-    .filter(([, v]) => v.trim())
-    .map(([k, v]) => `<tr><td style="color:#666;vertical-align:top;border-bottom:1px solid #eee">${k}</td><td style="border-bottom:1px solid #eee"><b>${esc(v)}</b></td></tr>`)
-    .join('')}</table><p><a href="${esc(link)}" style="background:#000;color:#fff;padding:10px 18px;border-radius:99px;text-decoration:none">Buka pengajuan</a></p></div>`;
+  return emailLayout({
+    siteUrl: process.env.NEXT_PUBLIC_SITE_URL || 'https://bose.id',
+    eyebrow: 'Service Center, internal',
+    preheader: `${r.product} - ${r.customerName}`,
+    title: `Pengajuan ganti unit ${esc(r.id)}`,
+    body: dataTable(['Rincian', ''], rows.filter(([, v]) => v.trim()).map(([k, v]) => [`<span style="color:#737373;">${k}</span>`, `<strong>${esc(v)}</strong>`]))
+      + actions(button('Buka pengajuan', link)),
+    footer: ['Email otomatis internal Bose Service Center'],
+  });
 }
 
 export async function sendReplacementMail(r: Replacement, to: string[], link: string): Promise<{ messageId?: string; error?: string }> {

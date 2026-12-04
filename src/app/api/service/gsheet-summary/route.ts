@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { verifyAdminRequest } from '@/lib/firebaseAdmin';
+import { dbAdmin, verifyAdminRequest } from '@/lib/firebaseAdmin';
 import {
   DEFAULT_SERVICE_SPREADSHEET_ID,
   getGoogleSheetsStatus,
@@ -11,7 +11,8 @@ export async function GET(request: Request) {
   if (!staff) {
     return NextResponse.json({ error: 'Tidak diizinkan.' }, { status: 401 });
   }
-  if (!['SUPERADMIN', 'AFTER_SALES', 'ADMIN'].includes(staff.role)) {
+  if (!['SUPERADMIN', 'AFTER_SALES', 'ADMIN'].includes(staff.role)
+    && !(await dbAdmin.collection('users').doc(staff.uid).get()).data()?.permissions?.summaryService) {
     return NextResponse.json({ error: 'Hanya Front Desk / Admin / Superadmin yang dapat melihat Summary Service.' }, { status: 403 });
   }
 

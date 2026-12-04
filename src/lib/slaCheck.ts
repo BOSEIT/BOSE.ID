@@ -1,3 +1,4 @@
+import { workingMsBetween, TECH_SLA_WORK_HOURS } from '@/lib/serviceOperatingHours';
 // SLA breach — definisi tunggal dipakai bersama oleh TicketManagement, TechKanban,
 // TeamPerformance, dan TechDashboard: tiket AKTIF yang total umurnya >= 48 jam
 // sejak dibuat (di luar tunggu ACC & sparepart), atau fase antrean+teknisi sejak
@@ -36,6 +37,8 @@ export interface TicketSlaMetrics {
   isDone: boolean;
   isPaused: boolean;
   breached: boolean;
+  techLate: boolean | null;
+  handleHrs: number | null;
 }
 
 export function getTicketSlaMetrics(ticket: any, nowMs = Date.now()): TicketSlaMetrics {
@@ -50,6 +53,10 @@ export function getTicketSlaMetrics(ticket: any, nowMs = Date.now()): TicketSlaM
     toMs(ticket?.techQueuedAt) ||
     toMs(ticket?.assignedAt);
 
+  // Tiket selesai: hitungan berhenti di waktu selesai, bukan terus jalan sampai sekarang.
+  const finishedMs = isDone ? (toMs(ticket?.completedAt) || toMs(ticket?.closedAt)) : null;
+  const endMs = finishedMs ?? nowMs;
+
   const approvalWaitMs =
     (Number(ticket?.waitingApprovalMs) || 0) + ongoingWait(ticket, 'Waiting Approval', 'waitingApprovalStartedAt', nowMs);
   const sparepartWaitMs =
@@ -60,8 +67,8 @@ export function getTicketSlaMetrics(ticket: any, nowMs = Date.now()): TicketSlaM
   const totalWaitMs = approvalWaitMs + sparepartWaitMs;
   const techWaitMs = approvalWaitMs + sparepartWaitMs + pricingWaitMs;
 
-  const totalHrs = createdMs ? Math.max(0, nowMs - createdMs - totalWaitMs) / 3_600_000 : null;
-  const techHrs = queueMs ? Math.max(0, nowMs - queueMs - techWaitMs) / 3_600_000 : null;
+  const totalHrs = createdMs ? Math.max(0, endMs - createdMs - totalWaitMs) / 3_600_000 : null;
+  const techHrs = queueMs ? Math.max(0, endMs - queueMs - techWaitMs) / 3_600_000 : null;
 
   const totalDeadlineMs = createdMs !== null ? createdMs + 48 * 3_600_000 + totalWaitMs : null;
   const techDeadlineMs = queueMs !== null ? queueMs + 24 * 3_600_000 + techWaitMs : null;
@@ -74,7 +81,24 @@ export function getTicketSlaMetrics(ticket: any, nowMs = Date.now()): TicketSlaM
   const isPaused = ['Waiting Approval', 'Waiting Sparepart', 'Waiting Pricing'].includes(String(ticket?.status || ''));
   const breached = !isDone && ((totalHrs !== null && totalHrs >= 48) || (techHrs !== null && techHrs >= 24));
 
+  // Dipakai rekap teknisi: null = tidak bisa dinilai (belum pernah masuk antrean, atau selesai tanpa catatan waktu).
+  // Penilaian per teknisi: sejak tiket DIPEGANG (bukan sejak antre), di luar tunggu ACC, part, dan harga.
+  const takenMs = toMs(ticket?.assignedAt);
+  // Dalam jam kerja. Tiket lama yang punya waktu tunggu tanpa catatan jam kerja tidak dinilai.
+  const waitingStart = ticket?.status === 'Waiting Approval' ? ticket?.waitingApprovalStartedAt
+    : ticket?.status === 'Waiting Sparepart' ? ticket?.waitingSparepartStartedAt
+    : ticket?.status === 'Waiting Pricing' ? ticket?.waitingPricingStartedAt : null;
+  const pastWaitMs = (Number(ticket?.waitingApprovalMs) || 0) + (Number(ticket?.waitingSparepartMs) || 0) + (Number(ticket?.waitingPricingMs) || 0);
+  const unknownWait = pastWaitMs > 0 && ticket?.techWaitWorkMs === undefined;
+  const ongoingWorkMs = !isDone && toMs(waitingStart) ? workingMsBetween(toMs(waitingStart)!, nowMs) : 0;
+  const handleHrs = takenMs && !unknownWait
+    ? Math.max(0, workingMsBetween(takenMs, endMs) - (Number(ticket?.techWaitWorkMs) || 0) - ongoingWorkMs) / 3_600_000
+    : null;
+  const techLate = handleHrs === null || (isDone && !finishedMs) ? null : handleHrs >= TECH_SLA_WORK_HOURS;
+
   return {
+    handleHrs,
+    techLate,
     createdMs,
     queueMs,
     totalWaitMs,

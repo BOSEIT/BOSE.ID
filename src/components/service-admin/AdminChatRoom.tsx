@@ -148,7 +148,7 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
         }`}
       >
         <div className="flex justify-between items-center gap-2 mb-1">
-          <span className="text-[10px] font-bold text-gray-400 tracking-wider font-mono truncate">{ticket.id}</span>
+          <span className="text-[10px] font-bold text-gray-400 truncate">{ticket.id}</span>
           <div className="flex items-center gap-1.5 shrink-0">
             <span className="text-[10px] font-medium text-gray-400" title={lastIncomingTitle}>{getTimeElapsed(lastIncomingAt)}</span>
             {(replyBadge.active || botUnread) && (
@@ -176,10 +176,10 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
             {replyBadge.active && (
               <span
                 title={replyBadge.requestedAtLabel ? `Diminta sejak ${replyBadge.requestedAtLabel}` : undefined}
-                className={`px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wide border ${
+                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
                   replyBadge.level === 'customer_pushed'
-                    ? 'bg-rose-600 text-white border-rose-600'
-                    : 'bg-amber-50 text-amber-800 border-amber-300'
+                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                    : 'bg-amber-50 text-amber-800 border-amber-200'
                 }`}
               >
                 {replyBadge.level === 'customer_pushed' ? 'Minta Staf' : 'Wajib Jawab'}
@@ -187,12 +187,12 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
               </span>
             )}
             {!replyBadge.active && botUnread && (
-              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wide border bg-amber-50 text-amber-800 border-amber-300">
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold border bg-amber-50 text-amber-800 border-amber-300">
                 Cek Jawaban AI
               </span>
             )}
             {criticalFlags.slice(0, 2).map((flag) => (
-              <span key={flag.label} className={`px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wide border ${flag.cls}`}>
+              <span key={flag.label} className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${flag.cls}`}>
                 {flag.label}
               </span>
             ))}
@@ -237,7 +237,7 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
   };
 
   return (
-    <div className="h-full flex bg-[#F8FAFC]">
+    <div className="svc-chat h-full flex bg-[#F8FAFC]">
       {/* SIDEBAR TIKET */}
       <div className={`w-full ${approvalKanbanMode ? 'md:w-[560px]' : 'md:w-80'} bg-white border-r border-gray-200 flex flex-col shrink-0 transition-all ${selectedTicket ? 'hidden md:flex' : 'flex'}`}>
         <div className="p-6 max-md:p-3 border-b border-gray-100">
@@ -283,7 +283,7 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
                 key={qTab.id}
                 type="button"
                 onClick={() => setReplyQueueFilter(qTab.id)}
-                className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border transition cursor-pointer ${
+                className={`px-3 py-1 rounded-full text-xs font-semibold border transition cursor-pointer ${
                   replyQueueFilter === qTab.id
                     ? qTab.id === 'PUSHED'
                       ? 'bg-rose-600 text-white border-rose-600'
@@ -296,7 +296,7 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
             ))}
           </div>
           <div className="flex items-center justify-between px-0.5">
-            <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest flex items-center gap-1.5">
+            <span className="text-xs font-semibold text-gray-500 flex items-center gap-1.5">
               <Kanban size={12}/> Kanban Approval Biaya
             </span>
             <button
@@ -346,7 +346,7 @@ export default function AdminChatRoom({ agent, activeBrandFilter, selectedChatTi
         {!selectedTicket ? (
           <div className="flex-1 flex flex-col items-center justify-center text-center p-8">
             <div className="w-24 h-24 bg-white rounded-full flex items-center justify-center text-gray-200 mb-6 border border-gray-100"><MessageCircle size={40} /></div>
-            <h2 className="text-xl font-black text-gray-300 uppercase tracking-widest mb-2">Pilih Obrolan</h2>
+            <h2 className="text-xl font-semibold text-gray-400 mb-2">Pilih obrolan</h2>
             <p className="text-sm font-medium text-gray-400">Pilih tiket di sidebar untuk mulai merespon pelanggan.</p>
           </div>
         ) : (

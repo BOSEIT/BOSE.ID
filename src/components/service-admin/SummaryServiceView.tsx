@@ -8,6 +8,7 @@ import {
   getPendingPartReasons,
   inferServiceCategory,
   isSummaryIncludedTicket,
+  isTicketWaitingPricing,
   isTicketDone,
   isTicketPendingPart,
   isTicketPendingQueue,
@@ -16,6 +17,7 @@ import {
   type ServiceCategory,
   type ServiceTicketRecord,
 } from '@/lib/serviceSummaryMetrics';
+import { getTicketSlaMetrics } from '@/lib/slaCheck';
 import { isCancelledTicket } from '@/lib/serviceBilling';
 import { getWAReminderMessage } from '@/lib/waMessage';
 import { normalizePhone } from '@/lib/phone';
@@ -58,6 +60,7 @@ interface PendingDetailItem {
   isPendingQueue: boolean;
   isWaitingApproval: boolean;
   isInProgress: boolean;
+  isWaitingPricing: boolean;
   reason: string;
   ageDays: number | null;
   liveTicket: ServiceTicketRecord;
@@ -158,7 +161,8 @@ function buildLivePendingItems(
         pendingPart: pendingPartLabel,
         isPendingQueue: isPendingQueueRow,
         isWaitingApproval: isWaitingApprovalRow,
-        isInProgress: !isPendingQueueRow && !isPendingPartRow && !isWaitingApprovalRow,
+        isWaitingPricing: isTicketWaitingPricing(t),
+        isInProgress: !isPendingQueueRow && !isPendingPartRow && !isWaitingApprovalRow && !isTicketWaitingPricing(t),
         reason: String(t.manualPendingPartNote || t.technicianNote || t.techNotes || t.diagnosis || ''),
         ageDays: d ? Math.max(0, Math.floor((nowMs - d.getTime()) / 86_400_000)) : null,
         liveTicket: t,
@@ -168,7 +172,7 @@ function buildLivePendingItems(
 }
 
 type CategoryFilter = 'ALL' | ServiceCategory;
-type PendingFilterMode = 'all' | 'pending_part' | 'unassigned' | 'waiting_approval' | 'in_progress';
+type PendingFilterMode = 'all' | 'pending_part' | 'unassigned' | 'waiting_approval' | 'waiting_pricing' | 'in_progress';
 
 export default function SummaryServiceView({
   tickets,
@@ -511,6 +515,29 @@ export default function SummaryServiceView({
     if (categoryFilter === 'ALL') return activeData.sections;
     return activeData.sections.filter(s => s.category === categoryFilter);
   }, [activeData, categoryFilter]);
+
+  // Rekap SLA teknisi: batas 24 jam sejak masuk antrean, di luar tunggu ACC, part, dan harga.
+  const techSlaRows = useMemo(() => {
+    const map = new Map<string, { name: string; total: number; activeLate: number; doneOnTime: number; doneLate: number }>();
+    brandScopedTickets
+      .filter(isSummaryIncludedTicket)
+      .filter(t => toDateObj(t.createdAt || t.updatedAt)?.getFullYear() === selectedYear)
+      .filter(t => categoryFilter === 'ALL' || inferServiceCategory(t) === categoryFilter)
+      .forEach(t => {
+        const name = String(t.agentName || (t.agentEmail ? String(t.agentEmail).split('@')[0] : '')).trim().toUpperCase();
+        if (!name) return;
+        const row = map.get(name) || { name, total: 0, activeLate: 0, doneOnTime: 0, doneLate: 0 };
+        row.total++;
+        const sla = getTicketSlaMetrics(t);
+        if (sla.techLate !== null) {
+          if (!sla.isDone) { if (sla.techLate) row.activeLate++; }
+          else if (sla.techLate) row.doneLate++;
+          else row.doneOnTime++;
+        }
+        map.set(name, row);
+      });
+    return Array.from(map.values()).sort((a, b) => b.total - a.total);
+  }, [brandScopedTickets, selectedYear, categoryFilter]);
 
   const visibleTechTables = useMemo(() => {
     if (categoryFilter === 'ALL') return activeData.technicianTables;
@@ -971,6 +998,15 @@ export default function SummaryServiceView({
                                   >
                                     {formatCell(val)}
                                   </button>
+                                ) : row.label.trim() === 'Waiting Pricing (Admin)' && numVal > 0 ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openPendingDrilldown(mIdx, section.monthLabels[mIdx] || `Bulan ${mIdx + 1}`, section.category, 'waiting_pricing')}
+                                    className="inline-flex items-center justify-end gap-1 font-bold text-orange-700 underline decoration-orange-300 underline-offset-2 cursor-pointer"
+                                    title="Klik untuk lihat tiket yang menunggu Admin mengajukan harga"
+                                  >
+                                    {formatCell(val)}
+                                  </button>
                                 ) : isOnProcessRow && numVal > 0 ? (
                                   <button
                                     type="button"
@@ -1159,6 +1195,41 @@ export default function SummaryServiceView({
         </div>
       )}
 
+      {showTechnicians && techSlaRows.length > 0 && (
+        <div className="bg-white border border-gray-200/80 rounded-2xl overflow-hidden">
+          <div className="px-4 py-3 border-b border-gray-200">
+            <h3 className="text-sm font-semibold text-black">SLA per Teknisi · {selectedYear}</h3>
+            <p className="text-xs text-gray-500">Batas 15 jam kerja (2 hari) sejak tiket dipegang teknisi. Senin–Jumat 08.30–12.00 & 13.00–17.00; libur nasional belum dikecualikan. Tunggu ACC, sparepart, dan harga tidak dihitung.</p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs min-w-[640px] tabular-nums">
+              <thead>
+                <tr className="text-gray-500 border-b border-gray-200">
+                  {['Teknisi', 'Tiket', 'Aktif lewat SLA', 'Selesai tepat waktu', 'Selesai lewat SLA', '% tepat waktu'].map((h, i) => (
+                    <th key={h} className={`px-4 py-2 font-semibold ${i ? 'text-right' : 'text-left'}`}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {techSlaRows.map(r => {
+                  const done = r.doneOnTime + r.doneLate;
+                  return (
+                    <tr key={r.name} className="border-b border-gray-100">
+                      <td className="px-4 py-2 font-semibold text-black">{r.name}</td>
+                      <td className="px-4 py-2 text-right">{r.total}</td>
+                      <td className={`px-4 py-2 text-right ${r.activeLate ? 'text-rose-700 font-semibold' : 'text-gray-400'}`}>{r.activeLate}</td>
+                      <td className="px-4 py-2 text-right">{r.doneOnTime}</td>
+                      <td className={`px-4 py-2 text-right ${r.doneLate ? 'text-rose-700 font-semibold' : 'text-gray-400'}`}>{r.doneLate}</td>
+                      <td className="px-4 py-2 text-right font-semibold">{done ? `${Math.round((r.doneOnTime / done) * 100)}%` : '-'}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* MODAL DRILL-DOWN TIKET BELUM 100% SELESAI */}
       {pendingModal && (() => {
         const counts = {
@@ -1167,6 +1238,7 @@ export default function SummaryServiceView({
           waiting_approval: pendingModalItems.filter(it => it.isWaitingApproval).length,
           unassigned: pendingModalItems.filter(it => it.isPendingQueue).length,
           in_progress: pendingModalItems.filter(it => it.isInProgress).length,
+          waiting_pricing: pendingModalItems.filter(it => it.isWaitingPricing).length,
         };
         const q = pendingModal.search.trim().toLowerCase();
         const filtered = pendingModalItems.filter(item => {
@@ -1181,6 +1253,9 @@ export default function SummaryServiceView({
             return false;
           }
           if (pendingModal.filterMode === 'unassigned' && !item.isPendingQueue) {
+            return false;
+          }
+          if (pendingModal.filterMode === 'waiting_pricing' && !item.isWaitingPricing) {
             return false;
           }
           if (pendingModal.filterMode === 'in_progress' && !item.isInProgress) {
@@ -1207,7 +1282,7 @@ export default function SummaryServiceView({
               <div className="px-5 py-4 bg-white border-b border-black/10 flex items-start justify-between gap-3 shrink-0">
                 <div>
                   <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-black/45">
-                    Summary Service · Pending Queue
+                    Summary Service
                   </p>
                   <h3 className="text-sm sm:text-base font-bold text-black mt-0.5">
                     Daftar Tiket Belum Selesai — {pendingModal.category === 'ALL' ? 'Semua Kategori (CE · PRO · BRV)' : pendingModal.category} ({pendingModal.monthLabel})
@@ -1232,6 +1307,7 @@ export default function SummaryServiceView({
                     { id: 'all' as const, label: 'Semua', count: counts.all },
                     { id: 'unassigned' as const, label: 'Pending Queue', count: counts.unassigned },
                     { id: 'waiting_approval' as const, label: 'Waiting Approval', count: counts.waiting_approval },
+                    { id: 'waiting_pricing' as const, label: 'Waiting Pricing (Admin)', count: counts.waiting_pricing },
                     { id: 'pending_part' as const, label: 'Pending Part', count: counts.pending_part },
                     { id: 'in_progress' as const, label: 'On Process / Pricing', count: counts.in_progress },
                   ].map(f => (
@@ -1350,6 +1426,9 @@ export default function SummaryServiceView({
                               >
                                 {item.techStatus}
                               </span>
+                              {item.isWaitingPricing && (
+                                <span className="block mt-1 w-fit px-2 py-0.5 rounded-full text-[11px] font-semibold bg-orange-50 text-orange-700 border border-orange-200">Harga belum diajukan</span>
+                              )}
                             </td>
                             <td className="px-3 py-2.5 text-black/70 max-w-[240px]" title={item.reason || undefined}>
                               {item.pendingPart && (

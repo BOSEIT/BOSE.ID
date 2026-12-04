@@ -85,14 +85,14 @@ function ProcessTicketBody({
 
   return createPortal(
     <div
-      className="svc-mobile fixed inset-0 z-[120] bg-black/50 backdrop-blur-xs flex items-end md:items-center justify-center md:p-4"
+      className="svc-mobile svc-side fixed inset-0 z-[120] bg-black/50 backdrop-blur-xs flex items-end md:items-stretch justify-center md:justify-end md:p-3"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label={`Proses tiket ${liveTicket.id}`}
     >
       <div
-        className="bg-[#F8FAFC] w-full max-w-lg rounded-3xl max-md:rounded-b-none max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl border border-gray-200"
+        className="bg-[#F8FAFC] w-full max-w-lg rounded-3xl max-md:rounded-b-none max-h-[90dvh] md:max-h-none flex flex-col overflow-hidden shadow-2xl border border-gray-200"
         onClick={(e) => e.stopPropagation()}
       >
         <header className="bg-white px-5 py-4 border-b border-gray-100 flex items-start justify-between gap-3 shrink-0">
@@ -138,7 +138,7 @@ function ProcessTicketBody({
 }
 
 /**
- * Pop-up terpusat di tengah layar khusus untuk memproses perubahan status tiket,
+ * Panel samping kanan (desktop) / sheet bawah (HP) khusus untuk memproses perubahan status tiket,
  * terpisah sepenuhnya dari side drawer (`TicketDrawer`) agar tidak bercampur dengan Info, Print, maupun Chat.
  */
 export default function ProcessTicketModal({

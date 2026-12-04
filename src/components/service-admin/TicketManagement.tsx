@@ -159,6 +159,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
   const openTicketEdit = (ticket: any, edit: TicketWorkspaceEdit) => setPanelTicket({ ticket, tab: 'info', edit });
   const [onlyUnreadFilter, setOnlyUnreadFilter] = useState(false); // [+] Filter tiket dengan pesan pelanggan baru
   const [focusFilter, setFocusFilter] = useState<'ALL' | 'HUMAN_REQUESTED' | 'NEEDS_ADMIN' | 'NEEDS_REPLY' | 'AI_UNREAD' | 'FROM_TECH' | 'COST_APPROVED' | 'COST_PENDING' | 'SLA_BREACH' | 'STALE_30D'>('ALL');
+  const [showMoreFocus, setShowMoreFocus] = useState(false);
   const [colQuickFilter, setColQuickFilter] = useState<Record<string, string>>({}); // Filter cepat per kolom (Konfirmasi Biaya / Selesai Service)
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10; 
@@ -2580,7 +2581,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
       )}
 
       {/* ── TOOLBAR DESKTOP: Editorial Monochrome Command Bar ── */}
-      <div className="max-md:hidden shrink-0 mb-3 bg-white border border-black/10 rounded-xl px-4 py-3 space-y-2.5">
+      <div className="svc-toolbar max-md:hidden shrink-0 mb-3 bg-white border border-black/10 rounded-xl px-4 py-3 space-y-2.5">
         <div className="flex items-center gap-2.5">
           <div className="flex items-center gap-2 shrink-0">
             <h1 className="text-[15px] font-bold text-black tracking-tight">Ticket Manager</h1>
@@ -2702,23 +2703,15 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
               <span className="max-w-[140px] truncate">{dateFilter ? formatDateFilterLabel(dateFilter.key, dateFilter.dateField) : 'By Date'}</span>
             </button>
 
-            {/* PILIH MASSAL (BATCH MULTI-SELECT) */}
-            {!readOnly && (
+            {/* Mode pilih massal dinyalakan dari menu Aksi; tombol ini muncul selama aktif. */}
+            {!readOnly && selectMode && (
               <button
                 type="button"
-                onClick={() => {
-                  setSelectMode(v => !v);
-                  if (selectMode) setSelectedTicketIds([]);
-                }}
-                className={`flex items-center gap-1.5 h-9 px-3 rounded-lg border text-xs font-semibold transition ${
-                  selectMode
-                    ? 'border-black bg-black text-white'
-                    : 'border-black/15 bg-white text-black hover:border-black'
-                }`}
-                title="Pilih beberapa tiket sekaligus untuk kirim reminder atau ubah prioritas"
+                onClick={() => { setSelectMode(false); setSelectedTicketIds([]); }}
+                className="flex items-center gap-1.5 h-9 px-3 rounded-lg border border-black bg-black text-white text-xs font-semibold transition"
               >
                 <CheckSquare size={14} />
-                <span>{selectMode ? `Pilih (${selectedTicketIds.length})` : 'Pilih'}</span>
+                <span>Selesai pilih ({selectedTicketIds.length})</span>
               </button>
             )}
 
@@ -2736,6 +2729,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
             >
               {(close) => (
                 <>
+                  {!readOnly && <MenuItem icon={CheckSquare} label="Pilih banyak tiket" hint="Kirim reminder atau ubah prioritas sekaligus" active={selectMode} onClick={() => { setSelectMode(v => !v); if (selectMode) setSelectedTicketIds([]); close(); }} />}
                   <MenuLabel>Penerimaan & pengiriman</MenuLabel>
                   {canBranchTransit && <MenuItem icon={Package} label="Paket cabang" hint="Terima unit kiriman cabang / kurir" badge={inTransitCount} onClick={() => { setBatchArrivalModalOpen(true); close(); }} />}
                   <MenuItem icon={Truck} label="Kirim / serah massal" hint="Cek status teknisi sebelum barang keluar" onClick={() => { setDispatchModalState({ open: true, tab: 'dispatch' }); close(); }} />
@@ -2787,7 +2781,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
           return (
             <div className="flex items-center justify-between gap-2 pt-2 border-t border-black/8 flex-wrap">
               <div className="inline-flex items-center gap-0.5 bg-neutral-100/90 border border-black/8 p-1 rounded-lg flex-wrap">
-                {focusTabs.filter(tab => tab.show).map(tab => {
+                {focusTabs.filter(tab => tab.show && (showMoreFocus || focusFilter === tab.id || ['ALL', 'HUMAN_REQUESTED', 'NEEDS_REPLY', 'NEEDS_ADMIN', 'SLA_BREACH'].includes(tab.id))).map(tab => {
                   const active = focusFilter === tab.id;
                   return (
                     <button
@@ -2810,6 +2804,14 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                     </button>
                   );
                 })}
+                <button
+                  type="button"
+                  onClick={() => setShowMoreFocus(v => !v)}
+                  aria-expanded={showMoreFocus}
+                  className="h-7 px-2.5 rounded-md text-xs font-semibold text-blue-700 hover:bg-white/70 transition"
+                >
+                  {showMoreFocus ? 'Ringkas' : 'Filter lainnya'}
+                </button>
               </div>
 
               {(replyCount > 0 || onlyUnreadFilter) && (
@@ -2852,7 +2854,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
       <div
         ref={boardScrollRef}
         onScroll={handleBoardScroll}
-        className="relative flex gap-3 overflow-x-auto pb-3 custom-scrollbar flex-1 min-h-0 scroll-smooth p-2.5 rounded-xl bg-[#F4F4F5] border border-black/10 max-md:gap-0 max-md:p-0 max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:snap-x max-md:snap-mandatory max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden"
+        className="svc-board relative flex gap-3 overflow-x-auto pb-3 custom-scrollbar flex-1 min-h-0 scroll-smooth p-2.5 rounded-xl bg-[#F4F4F5] border border-black/10 max-md:gap-0 max-md:p-0 max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:snap-x max-md:snap-mandatory max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden"
       >
           {columns.map(col => {
             const allColTickets = columnTicketsMap[col.id] || [];
@@ -2872,9 +2874,10 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
               <section
                 key={col.id}
                 aria-label={col.title}
-                className={`${comfortMode ? 'w-[400px]' : 'w-[320px]'} max-md:w-full max-md:snap-start max-md:snap-always shrink-0 flex flex-col rounded-xl bg-white/90 border border-black/10 overflow-hidden max-md:!rounded-none max-md:!border-0 max-md:!bg-transparent`}
+                data-col={col.id}
+                className={`svc-col ${comfortMode ? 'w-[380px]' : 'w-[296px]'} max-md:w-full max-md:snap-start max-md:snap-always shrink-0 flex flex-col rounded-xl bg-white/90 border border-black/10 overflow-hidden max-md:!rounded-none max-md:!border-0 max-md:!bg-transparent`}
               >
-                <div className="max-md:hidden px-4 py-3 flex justify-between items-center border-b border-black/10 bg-white shrink-0">
+                <div className="svc-colhead max-md:hidden px-4 py-3 flex justify-between items-center border-b border-black/10 bg-white shrink-0">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <col.icon size={comfortMode ? 18 : 15} className="text-black/45 shrink-0" />
                     <h2 className={`${comfortMode ? 'text-base' : 'text-[13px]'} font-semibold text-black truncate`}>
@@ -2984,7 +2987,7 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                             else setProcessTicket(ticket);
                           }
                         }}
-                        className={`relative rounded-xl border border-l-[3px] ${h.accentBorder} bg-white cursor-pointer transition hover:border-black/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/30 ${
+                        className={`svc-card relative rounded-xl border border-l-[3px] ${h.accentBorder} bg-white cursor-pointer transition hover:border-black/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/30 ${
                           isSelected
                             ? 'border-black ring-2 ring-black bg-neutral-50/70'
                             : m.chat?.fresh

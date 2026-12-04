@@ -1,4 +1,5 @@
 import { serverTimestamp, increment } from 'firebase/firestore';
+import { workingMsBetween } from '@/lib/serviceOperatingHours';
 
 // "Rata-rata Waktu Penyelesaian" (TechDashboard) ngukur techQueuedAt -> completedAt,
 // tapi rentang itu suka kepotong lama nunggu ACC biaya dari pelanggan atau nunggu
@@ -56,7 +57,10 @@ export function buildWaitingTimeFields(currentTicket: any, nextStatus: string, f
   const prevWaiting = WAITING_STATUSES[prevStatus];
   if (prevWaiting) {
     const startMs = toMs(currentTicket[prevWaiting.startField]);
-    if (startMs) fields[prevWaiting.totalField] = fv.increment(Date.now() - startMs);
+    if (startMs) {
+      fields[prevWaiting.totalField] = fv.increment(Date.now() - startMs);
+      fields.techWaitWorkMs = fv.increment(workingMsBetween(startMs, Date.now())); // untuk SLA teknisi (jam kerja)
+    }
   }
 
   const nextWaiting = WAITING_STATUSES[nextStatus];

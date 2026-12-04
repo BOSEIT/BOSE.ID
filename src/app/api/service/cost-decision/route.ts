@@ -103,6 +103,7 @@ export async function POST(request: Request) {
         needsHumanReply: true,
         humanRequested: true,
         humanRequestedAt: now,
+        customerRequestedStaffAt: now,
         humanRequestReason: cleanReason,
         humanTimeoutHandledAt: null,
         staffWaitSince: t.humanRequested ? t.staffWaitSince || t.humanRequestedAt || now : now,

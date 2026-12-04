@@ -63,3 +63,21 @@ export function getServiceOperatingHours(date: Date = new Date()): OperatingHour
     closedNotice: CLOSED_HOURS_NOTICE,
   };
 }
+
+// Jam kerja bengkel (WIB): Senin–Jumat 08.30–12.00 & 13.00–17.00. Libur nasional belum dikecualikan.
+const WORK_BLOCKS: [number, number][] = [[8.5, 12], [13, 17]];
+export const TECH_SLA_WORK_HOURS = 15; // 2 hari kerja
+
+export function workingMsBetween(startMs: number, endMs: number): number {
+  const WIB = 7 * 3_600_000;
+  const DAY = 86_400_000;
+  const from = startMs + WIB;
+  const to = endMs + WIB;
+  let total = 0;
+  for (let day = Math.floor(from / DAY) * DAY; day < to; day += DAY) {
+    const weekday = new Date(day).getUTCDay();
+    if (weekday === 0 || weekday === 6) continue;
+    for (const [a, b] of WORK_BLOCKS) total += Math.max(0, Math.min(to, day + b * 3_600_000) - Math.max(from, day + a * 3_600_000));
+  }
+  return total;
+}

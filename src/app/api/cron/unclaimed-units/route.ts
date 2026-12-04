@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { dbAdmin } from '@/lib/firebaseAdmin';
 import { createMailTransport, mailConfigured, mailFrom, mailReplyTo } from '@/lib/mailer';
+import { emailLayout, companyOf, p, strong, details, button, actions, section } from '@/lib/email/layout';
 import { sendWhatsApp } from '@/lib/whatsapp';
 import { sendPushToAdmins } from '@/lib/pushNotify';
 import {
@@ -48,7 +49,7 @@ const clearedReadyFields = () => ({
 const RESET_LOG = 'Hitungan batas pengambilan diulang karena unit pindah tempat atau belum bisa diambil.';
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://bose.id';
 
-const brandOf = (t: any) => (t.brand === 'Breville' ? 'Breville' : 'Bose');
+const brandOf = (t: any): 'Breville' | 'Bose' => (t.brand === 'Breville' ? 'Breville' : 'Bose');
 const trackUrlOf = (t: any) =>
   `${SITE_URL}${brandOf(t) === 'Breville' ? '/breville/service' : '/service'}${t.trackingPin ? `?tab=TRACK&pin=${t.trackingPin}` : ''}`;
 const escapeHtml = (v: unknown) => String(v ?? '')
@@ -70,40 +71,28 @@ async function storeOf(t: any): Promise<{ name: string; waNumber: string } | nul
 async function sendCustomerEmail(t: any, deadline: Date, pickupPlace: string) {
   if (!t.userEmail || String(t.userEmail).endsWith('.local') || !mailConfigured()) return false;
   const brand = brandOf(t);
-  const html = `
-    <div style="font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;max-width:600px;margin:0 auto;background:#ffffff;color:#131317;border:1px solid #eaeaea;">
-      <div style="background:#131317;padding:36px 30px;text-align:center;">
-        <div style="display:inline-block;background-color:#ffffff;padding:10px 24px;border-radius:4px;margin-bottom:14px;">
-          <img src="${SITE_URL}${brand === 'Breville' ? '/breville-logo.png' : '/bose-logo.png'}" alt="${brand.toUpperCase()}" width="110" height="28" style="display:block;height:28px;width:auto;" />
-        </div>
-        <p style="color:#888888;font-size:10px;text-transform:uppercase;letter-spacing:2px;margin:0;">Service Center — Indonesia</p>
-      </div>
-      <div style="padding:40px 30px;">
-        <h2 style="font-size:20px;margin-top:0;font-weight:900;text-transform:uppercase;letter-spacing:1px;">Pengingat: Unit Belum Diambil</h2>
-        <p style="font-size:14px;color:#555;line-height:1.7;">
-          Hai <strong>${escapeHtml(t.userName || 'Pelanggan')}</strong>,<br/>
-          Unit <strong>${escapeHtml(t.productName || 'Anda')}</strong> sudah siap diambil di <strong>${escapeHtml(pickupPlace)}</strong> sejak ${UNCLAIMED_DAYS - UNCLAIMED_REMIND_BEFORE_DAYS} hari lalu dan belum diambil.
-        </p>
-        <div style="background:#fffbeb;padding:24px;border-radius:8px;margin:28px 0;border-left:4px solid #d97706;">
-          <p style="margin:0 0 6px;font-size:10px;color:#888;text-transform:uppercase;letter-spacing:1px;">Batas Pengambilan</p>
-          <p style="margin:0 0 14px;font-size:20px;font-weight:900;color:#131317;">${formatDeadlineID(deadline)}</p>
-          <p style="margin:0 0 6px;font-size:10px;color:#888;text-transform:uppercase;letter-spacing:1px;">Nomor Tiket</p>
-          <p style="margin:0;font-size:14px;font-weight:900;font-family:monospace;letter-spacing:2px;">#${escapeHtml(t.id)}</p>
-        </div>
-        <p style="font-size:12px;color:#777;line-height:1.7;">${escapeHtml(unclaimedPolicyText(brand))}</p>
-        <div style="margin:28px 0;text-align:center;">
-          <a href="${trackUrlOf(t)}" style="background:#131317;color:#ffffff;padding:14px 32px;text-decoration:none;font-weight:bold;font-size:11px;text-transform:uppercase;letter-spacing:2px;border-radius:4px;display:inline-block;">Lihat Tiket Saya</a>
-        </div>
-      </div>
-      <div style="background:#fafafa;padding:30px;text-align:center;border-top:1px solid #eaeaea;">
-        <p style="margin:0;font-size:11px;color:#888888;">${brand} Indonesia Service Center — PT Inti Berkat Jaya</p>
-      </div>
-    </div>`;
+  const html = emailLayout({
+    siteUrl: SITE_URL,
+    brand,
+    eyebrow: 'Service Center Indonesia',
+    preheader: `Mohon ambil unit Anda sebelum ${formatDeadlineID(deadline)}.`,
+    title: 'Unit Anda belum diambil',
+    body: [
+      p(`Halo ${strong(escapeHtml(t.userName || 'Pelanggan'))}, ${strong(escapeHtml(t.productName || 'unit Anda'))} sudah siap diambil di ${strong(escapeHtml(pickupPlace))} sejak ${UNCLAIMED_DAYS - UNCLAIMED_REMIND_BEFORE_DAYS} hari lalu.`),
+      details([
+        { label: 'Batas pengambilan', value: formatDeadlineID(deadline) },
+        { label: 'Nomor tiket', value: `#${escapeHtml(t.id)}` },
+      ]),
+      actions(button('Lihat tiket saya', trackUrlOf(t))),
+      section('Ketentuan pengambilan', escapeHtml(unclaimedPolicyText(brand))),
+    ].join(''),
+    footer: [`${brand} Indonesia Service Center`, companyOf(brand)],
+  });
   await createMailTransport().sendMail({
     from: mailFrom(`${brand} Indonesia Service`),
     replyTo: mailReplyTo(),
     to: t.userEmail,
-    subject: `Pengingat: ${t.productName || 'Unit'} Anda belum diambil — batas ${formatDeadlineID(deadline)}`,
+    subject: `Pengingat: ${t.productName || 'Unit'} Anda belum diambil, batas ${formatDeadlineID(deadline)}`,
     html,
   });
   return true;

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { createMailTransport, mailFrom, mailReplyTo } from '@/lib/mailer';
+import { emailLayout, p, fine, details, heading, itemList, totals, button, actions, esc, rupiah } from '@/lib/email/layout';
 import crypto from 'crypto';
 import { baseProductId } from '@/lib/productKey';
 
@@ -34,56 +35,30 @@ const getTransporter = () => createMailTransport();
 const bccList = () => (process.env.ORDER_NOTIFY_BCC || process.env.SMTP_EMAIL || '')
   .split(',').map(e => e.trim()).filter(Boolean).join(', ');
 
-function orderItemRows(items: any[] = []) {
-  return items.slice(0, 5).map((item: any) => `
-    <tr>
-      <td style="padding:10px 0;border-bottom:1px solid #f0f0f0;">
-        <p style="margin:0;font-size:13px;font-weight:700;color:#131317;">${item.name || 'Produk'}</p>
-        ${item.color ? `<p style="margin:2px 0 0;font-size:11px;color:#888;">${item.color} &times; ${item.quantity || 1}</p>` : ''}
-      </td>
-      <td style="padding:10px 0;border-bottom:1px solid #f0f0f0;text-align:right;font-weight:700;font-size:13px;">
-        Rp ${((item.price || 0) * (item.quantity || 1)).toLocaleString('id-ID')}
-      </td>
-    </tr>
-  `).join('');
-}
-
-function emailShell(opts: { badge: string; badgeColor: string; title: string; intro: string; orderId: string; items: any[]; total: number; footerNote: string }) {
-  const logoSrc = `${SITE_URL}/bose-logo.png`;
-  return `
-    <div style="background:#f4f4f5;padding:40px 20px;font-family:'Helvetica Neue',Arial,sans-serif;">
-      <div style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #e5e5e5;">
-        <div style="background:#131317;padding:24px 32px;">
-          <div style="display:inline-block;background-color:#ffffff;padding:8px 18px;border-radius:4px;">
-            <img src="${logoSrc}" alt="Bose Indonesia" style="height:22px;display:block;" />
-          </div>
-        </div>
-        <div style="padding:36px 32px;">
-          <span style="display:inline-block;background:${opts.badgeColor};color:#fff;font-size:10px;font-weight:900;text-transform:uppercase;letter-spacing:1px;padding:4px 10px;border-radius:4px;margin-bottom:12px;">${opts.badge}</span>
-          <h2 style="font-size:20px;font-weight:900;text-transform:uppercase;letter-spacing:-0.5px;margin:8px 0;">${opts.title}</h2>
-          <p style="font-size:14px;color:#555;margin:0 0 24px;">${opts.intro}</p>
-          <p style="font-size:11px;color:#999;font-weight:700;text-transform:uppercase;letter-spacing:1px;margin:0 0 8px;">Order #${opts.orderId}</p>
-          <table style="width:100%;border-collapse:collapse;">
-            ${orderItemRows(opts.items)}
-          </table>
-          <div style="border-top:2px solid #131317;margin:20px 0;padding-top:16px;display:flex;justify-content:space-between;">
-            <span style="font-size:13px;font-weight:700;">Total</span>
-            <span style="font-size:16px;font-weight:900;">Rp ${opts.total.toLocaleString('id-ID')}</span>
-          </div>
-          <a href="${SITE_URL}/track" style="display:block;text-align:center;background:#131317;color:#fff;padding:16px;text-decoration:none;font-weight:900;font-size:12px;text-transform:uppercase;letter-spacing:2px;margin-top:20px;">
-            Cek Status Pesanan
-          </a>
-          <a href="${WA_SUPPORT_LINK}" style="display:block;text-align:center;background:#fff;color:#131317;border:1px solid #131317;padding:14px;text-decoration:none;font-weight:900;font-size:12px;text-transform:uppercase;letter-spacing:2px;margin-top:10px;">
-            Hubungi Kami via WhatsApp
-          </a>
-          <p style="font-size:11px;color:#999;margin-top:20px;">${opts.footerNote}</p>
-        </div>
-        <div style="background:#f4f4f5;padding:16px 32px;text-align:center;border-top:1px solid #e5e5e5;">
-          <p style="margin:0;font-size:10px;color:#999;">Bose Indonesia Official Store — PT Prima Audio Indonesia</p>
-        </div>
-      </div>
-    </div>
-  `;
+function emailShell(opts: { title: string; intro: string; orderId: string; items: any[]; total: number; footerNote: string }) {
+  return emailLayout({
+    siteUrl: SITE_URL,
+    preheader: `${opts.title}, order ${opts.orderId}`,
+    title: opts.title,
+    body: [
+      p(opts.intro),
+      details([{ label: 'Nomor pesanan', value: esc(opts.orderId) }]),
+      heading('Rincian pesanan'),
+      itemList(opts.items.slice(0, 5).map((item: any) => ({
+        name: esc(item.name || 'Produk'),
+        qty: item.quantity || 1,
+        meta: [item.color && esc(item.color)],
+        amount: rupiah((item.price || 0) * (item.quantity || 1)),
+      }))),
+      totals([{ label: 'Total', value: rupiah(opts.total), grand: true }]),
+      actions(
+        button('Cek status pesanan', `${SITE_URL}/track`),
+        button('Hubungi kami via WhatsApp', WA_SUPPORT_LINK, 'secondary'),
+      ),
+      fine(opts.footerNote),
+    ].join(''),
+    footer: ['Bose Indonesia Official Store', 'PT Prima Audio Indonesia'],
+  });
 }
 
 // Expire order langsung di Firestore & lepas serial number / refund point jika ada
@@ -195,12 +170,10 @@ export async function GET(request: Request) {
               replyTo: mailReplyTo(),
               to: email,
               bcc: bccList(),
-              subject: `Pesanan #${order.orderId} Dibatalkan Otomatis — Belum Dibayar`,
+              subject: `Pesanan #${order.orderId} dibatalkan otomatis karena belum dibayar`,
               html: emailShell({
-                badge: 'Order Expired',
-                badgeColor: '#dc2626',
-                title: 'Pesanan Otomatis Dibatalkan',
-                intro: `Hai ${name}, pesanan kamu belum kami terima pembayarannya dalam 2x24 jam (48 jam) sejak dibuat, jadi otomatis dibatalkan sistem. Kalau masih ingin produk ini, silakan buat pesanan baru.`,
+                title: 'Pesanan otomatis dibatalkan',
+                intro: `Halo ${esc(name)}, pesanan Anda belum kami terima pembayarannya dalam 2x24 jam (48 jam) sejak dibuat, jadi otomatis dibatalkan sistem. Jika masih menginginkan produk ini, silakan buat pesanan baru.`,
                 orderId: order.orderId,
                 items,
                 total,
@@ -217,12 +190,10 @@ export async function GET(request: Request) {
             from: mailFrom(`Bose Indonesia Official`),
             replyTo: mailReplyTo(),
             to: email,
-            subject: `⏰ 24 Jam Lagi — Pesanan #${order.orderId} Belum Dibayar`,
+            subject: `24 jam lagi: pesanan #${order.orderId} belum dibayar`,
             html: emailShell({
-              badge: 'Segera Bayar',
-              badgeColor: '#d97706',
-              title: 'Waktu Pembayaran Hampir Habis',
-              intro: `Hai ${name}, kami belum menerima pembayaran untuk pesanan ini. Selesaikan pembayaran dalam 24 jam ke depan sebelum pesanan otomatis dibatalkan sistem.`,
+              title: 'Waktu pembayaran hampir habis',
+              intro: `Halo ${esc(name)}, kami belum menerima pembayaran untuk pesanan ini. Selesaikan pembayaran dalam 24 jam ke depan sebelum pesanan otomatis dibatalkan sistem.`,
               orderId: order.orderId,
               items,
               total,

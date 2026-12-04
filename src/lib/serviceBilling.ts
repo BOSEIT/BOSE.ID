@@ -27,6 +27,10 @@ export function invoiceDateOf(t: any): Date | null {
 // diperiksa teknisi. Fallback ke completedAt/cancelledAt hanya untuk tiket legacy
 // sebelum cutoff Oktober 2026 agar re-export lama ke XERO tetap konsisten.
 export function invoiceIssuedDateOf(t: any): Date | null {
+  // Tanggal yang dipilih staf saat menerbitkan nomor selalu menang (cetakan, laporan, XERO).
+  const manual = toDate(t?.invoiceDateManual);
+  if (manual) return manual;
+
   const paidAt =
     (t?.paymentConfirmed ? toDate(t.paymentConfirmedAt) : null) ||
     ((t?.paymentConfirmed || t?.dokuPayment?.status === 'PAID')
@@ -121,6 +125,15 @@ export function isLegacyInvoice(t: any): boolean {
 export function isBillable(t: any): boolean {
   if (isCancelledTicket(t)) return Number(t?.cancelFee) > 0;
   return t?.costStatus === 'Approved';
+}
+
+// Tanggal buat MENERBITKAN nomor invoice: tanggal bayar/ambil, atau sudah sejak biaya
+// di-ACC (tagihan > 0). Laporan/XERO tetap pakai invoiceIssuedDateOf.
+export function invoiceNumberDateOf(t: any, now: Date = new Date()): Date | null {
+  const issued = invoiceIssuedDateOf(t);
+  if (issued) return issued;
+  if (isCancelledTicket(t) || t?.costStatus !== 'Approved' || billedRepairAmount(t) <= 0) return null;
+  return toDate(t.costApprovedAt) || now;
 }
 
 // Nomor invoice buat ditampilin (tanpa bikin nomor baru): yang udah tersimpan, atau

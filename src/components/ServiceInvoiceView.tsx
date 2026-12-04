@@ -25,7 +25,7 @@ export default function ServiceInvoiceView({ ticket, storeName, invoiceNumber }:
   // Tanggal invoice mengikuti tanggal BAYAR atau tanggal AMBIL / SERAH TERIMA.
   // Jika belum ada keduanya dan nomor invoice resmi belum terbit, tampilkan status proforma.
   const issuedDate = invoiceIssuedDateOf(ticket);
-  const finishedDate = issuedDate || (invoiceNumber ? invoiceDateOf(ticket) : null);
+  const finishedDate = ticket.invoiceDateManual?.toDate?.() || issuedDate || (invoiceNumber ? invoiceDateOf(ticket) || ticket.costApprovedAt?.toDate?.() || null : null);
 
   // Tiket Breville — logo & teks "garansi Bose" di seluruh invoice ini harus
   // ngikutin merk tiketnya, bukan hardcode Bose terus (bisnis ini servis dua
@@ -93,7 +93,7 @@ export default function ServiceInvoiceView({ ticket, storeName, invoiceNumber }:
           <div className="text-right shrink-0">
             <h1 className="text-[22px] font-medium tracking-tight">{invoiceNumber || finishedDate ? 'Invoice' : 'Proforma Invoice'}</h1>
             <p className="text-[10px] text-[#86868b] mt-0.5">
-              {inv.title}{!invoiceNumber && !finishedDate ? ' · No. terbit saat bayar/ambil' : ''}
+              {inv.title}{!invoiceNumber && !finishedDate ? ' · No. invoice belum diterbitkan' : ''}
             </p>
             {inv.kind === 'cancelFee' && (
               <span className={`inline-block mt-2 px-2 py-0.5 rounded-full text-[10px] font-medium ${inv.cancelFeePaid ? 'bg-[#e8f7ee] text-[#1a7f37]' : 'bg-[#fff4e5] text-[#b25e00]'}`}>

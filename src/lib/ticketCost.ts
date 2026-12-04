@@ -32,7 +32,7 @@ export function costProposalFields(t: any, items: any[], discount: any): Record<
 
 /** Admin/Teknisi simpan rincian biaya langsung tanpa approval pelanggan. */
 export function costDirectSaveFields(t: any, items: any[], discount: any): Record<string, any> {
-  return { ...costFields(items, discount), costStatus: 'Approved', ...withAutoWarranty(t, items) };
+  return { ...costFields(items, discount), costStatus: 'Approved', costApprovedAt: serverTimestamp(), ...withAutoWarranty(t, items) };
 }
 
 /** Pelanggan setuju / tolak penawaran biaya. */
@@ -57,6 +57,7 @@ export function customerDecisionFields(t: any, approved: boolean, fv?: FieldValu
   return {
     ...costFields(items, t?.costDiscount),
     costStatus: 'Approved',
+    costApprovedAt: ts,
     status,
     ...buildWaitingTimeFields(t, status, fv),
     ...buildHandoffSignal({
