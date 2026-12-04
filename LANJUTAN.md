@@ -160,3 +160,9 @@ Order POS lama TIDAK diubah: kalau versi live sama dengan kode lama, `totalAmoun
 - API /api/service/kpi (lihat: SUPERADMIN / permissions.serviceKpi; ubah: SUPERADMIN), data di service_kpi/{tahun}, template di lib/serviceKpiTemplate.ts.
 - Histori Excel Jul–Okt (24 isian) BELUM ditulis: python3 -I scripts/import-kpi.py <xlsx> data.json && npx tsx --env-file=.env.local scripts/import-kpi-write.ts data.json --apply
 - Excel sumber: sheet Admin Breville kolom Oktober ke depan (R4-R6) rumusnya salah rujuk.
+
+## 4 Des sore — rating pelanggan + saran KPI (belum deploy)
+- /api/service/feedback (bintang sekali setelah selesai; keluhan kapan saja; 1–2 = komplain; SUPERADMIN tandai valid/ditolak). Data service_feedback.
+- Saran KPI: lib/serviceKpiSuggest.ts (SPV 3 indikator, info komplain & tunggu part). Repeat = SN sama < 90 hari.
+- Histori KPI Jul–Okt SUDAH diimpor (24 isian). Frontliner 31 akun Staff Retail dilepas; receptionist dinyalakan (backup di ~/Downloads).
+- Belum: standar jadwal kirim ke toko, form opname/jam unit diterima, link rating di email.

@@ -10,6 +10,7 @@ import { Send, CheckCircle2, ArrowLeft, ShieldCheck, Ban, Paperclip, X, Info, Ch
 import { PremiumAlert, PremiumConfirm } from '@/lib/premiumAlert';
 import CostApprovalPopup from '@/components/CostApprovalPopup';
 import { FormattedChatText } from '@/components/FormattedChatText';
+import ServiceFeedbackCard from '@/components/ServiceFeedbackCard';
 import ServiceChatModeBar from '@/components/ServiceChatModeBar';
 import { authHeaders, ensureSession, grantTicketAccess } from '@/lib/ticketAccess';
 import { billedRepairAmount, isCancelledTicket } from '@/lib/serviceBilling';
@@ -1698,6 +1699,9 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
 
 {/* INPUT AREA - CLEAN LUXURY FLOATING COMMAND BAR */}
           <div className="shrink-0 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-6 md:pt-3 md:pb-5 w-full relative z-20 bg-white border-t border-gray-100">
+            {ticket.status === 'Closed' && (
+              <ServiceFeedbackCard ticket={{ id: String(id), status: ticket.status, customerRating: ticket.customerRating }} pin={ticket?.trackingPin || (typeof window !== 'undefined' ? localStorage.getItem(SAVED_PIN_KEY) || '' : '')} />
+            )}
             {ticket.status === 'Closed' ? (
               <div className="max-w-3xl mx-auto bg-gray-50 border border-gray-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
@@ -1722,6 +1726,7 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
               </div>
             ) : (
             <>
+              <ServiceFeedbackCard ticket={{ id: String(id), status: ticket.status, customerRating: ticket.customerRating }} pin={ticket?.trackingPin || (typeof window !== 'undefined' ? localStorage.getItem(SAVED_PIN_KEY) || '' : '')} />
               <ServiceChatModeBar
                 ticketId={id}
                 pin={ticket?.trackingPin || (typeof window !== 'undefined' ? localStorage.getItem(SAVED_PIN_KEY) || '' : '')}
