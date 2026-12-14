@@ -1,10 +1,12 @@
 # Serah terima — bose-store (per 2 Des 2026)
 
-## 14 Des — Hemat request Vercel (commit lokal, BELUM deploy)
+## 14 Des — Hemat request Vercel (LIVE dpl_Csxqk6pKkbtCwJAmhVV4Jbxo3GaR, bose-j82t2f5ww, commit 572f20f)
+- Sesudah deploy: beranda 32 request, prefetch 0, keranjang → login/checkout jalan. Admin belum diuji dengan login.
+- Jeda pindah halaman (lama → baru): kartu produk 0,36 → 0,65 dtk; link footer +0,05 dtk (WiFi) / +0,14 dtk (simulasi 4G); menu kategori sama.
 - Penyebab (diukur): prefetch Link ±44% (beranda 102 request, 63 prefetch), file public `max-age=0`, `/api/site-content`, `sync-stock` tiap buka produk.
 - Diubah: `components/AppLink.tsx` (prefetch mati default, dipakai 43 file — JANGAN import `next/link` langsung), cache 7 hari file public (`next.config.ts`; ganti logo/favicon bisa telat 7 hari, atau ganti nama/`?v=`), `site-content`/`support-hero` cache browser 10 menit, `sync-stock` dipicu maks sekali/10 menit per browser, badge ganti unit berhenti polling saat fitur mati, poster video diperkecil, font judul tanpa preload.
 - Diuji di build produksi lokal (desktop & HP): prefetch 0, beranda ±32 request, keranjang → login/checkout jalan, tsc bersih. Admin belum diuji dengan login.
-- Sesudah deploy: ukur 2–3 hari. Turunkan paket Flat Rate CDN MANUAL sebelum 10 Jan 2027 15.00 WIB kalau proyeksi < 1 juta. Rollback: `vercel rollback dpl_GVeRDkrWNjrqUDkvRNm4VQvUnjhN`.
+- Ukur request 2–3 hari (±17 Des). Turunkan paket Flat Rate CDN MANUAL sebelum 10 Jan 2027 15.00 WIB kalau proyeksi < 1 juta. Rollback: `vercel rollback dpl_GVeRDkrWNjrqUDkvRNm4VQvUnjhN`.
 - Temuan yang SENGAJA ditunda (risiko tinggi, keputusan Rizal): checkout percaya `splitCashDeduction`/`shippingCost`; webhook Midtrans tidak cocokkan nominal; `bosePoints` bisa ditulis pemilik akun; `?preview=1` & draft-mode publik; PIN servis tanpa batas coba; route lama `/api/webhook`, `/api/core-charge`; index Firestore kurang (cron cancel-unpaid-orders & reconcile-payment 500); `verify-payment` bisa mendahului webhook.
 
 ## 9 Des — Stok kosong karena varian belum terhubung ke Accurate + toko CGK
