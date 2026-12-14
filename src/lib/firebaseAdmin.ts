@@ -35,6 +35,7 @@ async function verifyAdminRequest(request: Request): Promise<{ uid: string; role
     if (!userDoc.exists) return null;
     const role: string = userDoc.data()?.role ?? '';
     if (userDoc.data()?.isApproved === false) return null; // staf PENDING / dicabut aksesnya
+    if (userDoc.data()?.permissions?.viewerOnly) return null; // mode viewer: dilarang memanggil API tulis/proses admin
     if (!STAFF_ROLES.includes(role)) return null;
     return { uid: decoded.uid, role };
   } catch {

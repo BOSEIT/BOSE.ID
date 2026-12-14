@@ -14,6 +14,7 @@ import ProductCard, { KrTag } from './ProductCard';
 import KrRail from './home/KrRail';
 import { db, auth } from '@/lib/firebase';
 import { doc, getDoc, getDocs, collection, query, where, addDoc, orderBy, serverTimestamp } from 'firebase/firestore';
+import { offColors } from '@/lib/webOff';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { sanityImageUrl, getSanityImageUrl, type SanityImageRef } from '@/lib/sanityImage';
 import { checkoutHref } from '@/lib/authNav';
@@ -378,6 +379,12 @@ export default function ProductDetail({ product, content }: { product: any; cont
   
 
   const [isLiveMode, setIsLiveMode] = useState(false);
+  const [webOff, setWebOff] = useState<string[]>([]);
+  const [webHidden, setWebHidden] = useState(false);
+  useEffect(() => {
+    if (!product._id) return;
+    getDoc(doc(db, 'products', product._id)).then((s) => { setWebOff(offColors(s.data())); setWebHidden(Boolean(s.data()?.webHidden)); }).catch(() => {});
+  }, [product._id]);
   const [totalLiveStock, setTotalLiveStock] = useState(0);
   const [totalReservedStock, setTotalReservedStock] = useState(0);
   const [colorStockMap, setColorStockMap] = useState<Record<string, number>>({});
@@ -628,6 +635,7 @@ export default function ProductDetail({ product, content }: { product: any; cont
   // ===== Turunan data untuk tampilan gaya bose.co.kr =====
   const hasDiscount = Boolean(product.originalPrice && product.originalPrice > product.price && (!product.promoEndDate || new Date(product.promoEndDate) > new Date()));
   const discountPercent = hasDiscount ? Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100) : 0;
+  const isColorOff = webOff.includes(product.variants?.[activeVariant]?.colorName || 'Standard');
   const isSoldOutLive = isLiveMode && totalLiveStock === 0 && totalReservedStock === 0;
   const pdpTags: { text: string; tone: 'dark' | 'blue' | 'red' | 'gray' }[] = [];
   if (product.isNewItem) pdpTags.push({ text: 'NEW', tone: 'dark' });
@@ -637,7 +645,7 @@ export default function ProductDetail({ product, content }: { product: any; cont
     if (t === 'pick') pdpTags.push({ text: 'PILIHAN', tone: 'red' });
     if (t === 'hot') pdpTags.push({ text: 'HOT', tone: 'red' });
   });
-  if (product.status === 'out-of-stock' || isSoldOutLive) pdpTags.push({ text: 'SOLDOUT', tone: 'gray' });
+  if (product.status === 'out-of-stock' || isSoldOutLive || isColorOff) pdpTags.push({ text: 'SOLDOUT', tone: 'gray' });
   const cornerBadge = isPreorder ? 'PRE-ORDER' : product.isNewItem ? 'BARU' : null;
   const categoryLabel = product.category || 'Produk';
   const categoryHref = product.category ? `/shop?category=${String(product.category).toLowerCase().replace(/\s+/g, '-').replace(/[^\w-]+/g, '')}` : '/shop';
@@ -685,6 +693,13 @@ export default function ProductDetail({ product, content }: { product: any; cont
     ...(qnaRows.length > 0 ? [{ id: 'qna', label: 'Q&A', count: qnaRows.length }] : []),
     { id: 'returns', label: 'Retur & Tukar' },
   ];
+
+  if (webHidden) return (
+    <div className="min-h-[60vh] flex flex-col items-center justify-center gap-4 px-6 text-center">
+      <p className="text-[18px] text-[#181818]">Produk ini sedang tidak tersedia</p>
+      <a href="/shop" className="text-[14px] underline underline-offset-4">Lihat produk lain</a>
+    </div>
+  );
 
   return (
     <div className="kr-ui w-full pb-24 relative bg-white">
@@ -845,7 +860,7 @@ export default function ProductDetail({ product, content }: { product: any; cont
                 </p>
                 <div className="flex flex-wrap gap-[5px]">
                   {product.variants.map((variant: any, idx: number) => {
-                    const isOOS = isLiveMode && Object.keys(colorStockMap).length > 0 && (colorStockMap[variant.colorName] ?? 0) === 0;
+                    const isOOS = webOff.includes(variant.colorName) || (isLiveMode && Object.keys(colorStockMap).length > 0 && (colorStockMap[variant.colorName] ?? 0) === 0);
                     return (
                       <button key={idx} type="button" title={isOOS ? `${variant.colorName} — habis` : variant.colorName} aria-label={`Warna ${variant.colorName}${isOOS ? ' (habis)' : ''}`}
                         aria-pressed={activeVariant === idx}
@@ -861,7 +876,9 @@ export default function ProductDetail({ product, content }: { product: any; cont
             )}
 
             {/* Tombol aksi */}
-            {isSoldOutLive ? (
+            {isColorOff ? (
+              <p className="mt-[34px] text-[14px] text-[#d70902] font-semibold">Warna ini sedang tidak tersedia</p>
+            ) : isSoldOutLive ? (
               <div className="mt-[34px]">
                 {notifyDone ? (
                   <div className="flex items-center gap-3 px-4 py-3 bg-[#f5f5f5] text-[14px]"><Check size={18} /> Kami akan mengabari Anda lewat email saat stok tersedia.</div>
@@ -1213,7 +1230,7 @@ export default function ProductDetail({ product, content }: { product: any; cont
       </div>
 
       {/* Bar beli menempel di bawah — khusus HP, seperti bose.co.kr (ikon keranjang + tombol beli hitam) */}
-      {!isSoldOutLive && (
+      {!isSoldOutLive && !isColorOff && (
         <div className="kr-ui kr-buybar md:hidden fixed bottom-0 inset-x-0 z-50 bg-white border-t border-[#e8e8e8] px-[15px] pt-[10px] pb-[calc(10px+env(safe-area-inset-bottom))] flex gap-[8px]">
           <button type="button" onClick={() => doAddToCart()} aria-label="Tambah ke keranjang"
             className="shrink-0 w-[48px] h-[48px] border border-[rgba(24,24,24,0.2)] flex items-center justify-center text-[#181818]">

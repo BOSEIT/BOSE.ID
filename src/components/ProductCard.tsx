@@ -18,6 +18,7 @@ import { useCartStore } from '../store/cart';
 import { useWishlistStore } from '../store/wishlist';
 import { useCompareStore } from '../store/compare';
 import { Product } from '../types';
+import { canAddToCart, useHiddenProducts } from '@/lib/webStatus';
 import { db } from '@/lib/firebase';
 import { collection, query, where, getCountFromServer } from 'firebase/firestore';
 import { cleanHighlight } from '@/lib/features';
@@ -72,6 +73,7 @@ export default function ProductCard({ product, variant = 'home' }: { product: Pr
   const { items: wishlistItems, toggleWishlist } = useWishlistStore();
   const { items: compareItems, toggle: toggleCompare } = useCompareStore();
   const [activeVariant, setActiveVariant] = useState(0);
+  const hidden = useHiddenProducts();
 
   const currentVariant = product.variants?.[activeVariant];
   const rawDisplayImage = currentVariant?.imageUrls?.[0] || product.images?.[0] || product.imageUrl;
@@ -126,9 +128,13 @@ export default function ProductCard({ product, variant = 'home' }: { product: Pr
   });
   if (isSoldOut) tags.push({ text: 'SOLDOUT', tone: 'gray' });
 
-  const handleAddToCart = (e: React.MouseEvent) => {
+  const handleAddToCart = async (e: React.MouseEvent) => {
     e.preventDefault();
     const colorName = currentVariant?.colorName || 'Standard';
+    if (isSoldOut || !(await canAddToCart(product._id, colorName, product.status === 'preorder'))) {
+      PremiumToast.fire({ icon: 'info', toast: true, position: 'top-end', timer: 3000, showConfirmButton: false, title: `${colorName} sedang tidak tersedia` });
+      return;
+    }
     addToCart({ id: `${product._id}-${colorName}`, name: product.name, price: product.price, image: displayImage, quantity: 1, color: colorName });
     PremiumToast.fire({
       icon: undefined, toast: true, position: 'top-end', timer: 3500, showConfirmButton: false, background: '#181818',
@@ -152,6 +158,8 @@ export default function ProductCard({ product, variant = 'home' }: { product: Pr
   };
 
   const iconBtn = 'w-[34px] h-[34px] flex items-center justify-center rounded-full bg-white/90 shadow-sm hover:bg-white transition';
+
+  if (hidden.has(product._id)) return null;
 
   return (
     <div className="kr-ui group w-full">

@@ -1,6 +1,8 @@
 "use client";
 
 import { getServiceAccess } from '@/lib/adminNav';
+import { useAdminNav } from '@/components/admin/AdminNavContext';
+import { maskName, PII_BLUR_CLASS } from '@/lib/piiMask';
 import EnterSearchInput from '@/components/admin/EnterSearchInput';
 import { useState, useEffect, useRef, useMemo, useDeferredValue, useCallback } from 'react';
 import { createPortal } from 'react-dom';
@@ -136,6 +138,7 @@ const toMillis = (ts: any): number => {
 
 
 export default function TicketManagement({ agent, activeBrandFilter, setActiveTab, setSelectedChatTicketId, readOnly = false }: TicketManagementProps) {
+  const { viewerOnly } = useAdminNav();
   const [tickets, setTickets] = useState<any[]>([]);
   const [stores, setStores] = useState<any[]>([]); // [+] Buat resolve kode cabang jadi nama toko
   const [marks, setMarks] = useState<any[]>([]); // [+] Mark/label kustom buat tiket Walk-In, dikelola dari System Settings
@@ -3067,7 +3070,9 @@ Terima kasih atas kepercayaan Anda kepada Bose Indonesia.`;
                               {ticket.productName}
                             </h3>
                             <p className={`${comfortMode ? 'text-xs' : 'text-[11px]'} text-black/50 truncate mt-0.5`}>
-                              <span className="font-medium text-black/75">{ticket.userName || 'Walk-In'}</span>
+                              <span className={`font-medium text-black/75 ${viewerOnly ? PII_BLUR_CLASS : ''}`}>
+                                {viewerOnly ? maskName(ticket.userName || 'Walk-In') : (ticket.userName || 'Walk-In')}
+                              </span>
                               <span> · {getStoreName(ticket.location || ticket.originStore)}</span>
                               <span className="font-mono text-black/40"> · #{ticket.id.slice(0, 10)}</span>
                             </p>

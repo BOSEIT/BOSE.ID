@@ -28,6 +28,8 @@ import {
 } from '@/lib/ticketHandoff';
 import { resolveReadyTargetForTicket } from '@/lib/techOutcome';
 import { triggerTicketWa } from '@/lib/ticketWaClient';
+import { useAdminNav } from '@/components/admin/AdminNavContext';
+import { maskName, PII_BLUR_CLASS } from '@/lib/piiMask';
 import { executeTechQuickFinish, QUICK_FINISH_META, type QuickFinishPreset } from '@/lib/techQuickFinish';
 
 //eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -84,6 +86,7 @@ export default function TicketProcessView({
   onOpenInfo,
   onOpenChat,
 }: TicketProcessViewProps) {
+  const { viewerOnly } = useAdminNav();
   const isTechnician = isTechnicianAgent(agent);
   const actAsTechnician = workspaceScope ? workspaceScope === 'tech' : isTechnician;
   const readOnly = readOnlyProp || isFrontlinerAgent(agent);
@@ -1022,7 +1025,10 @@ export default function TicketProcessView({
           <p className="text-xs font-extrabold text-gray-900 truncate">{ticket.productName || '-'}</p>
           <p className="text-[11px] text-gray-500 truncate mt-0.5">
             SN <span className="font-mono font-semibold text-gray-700">{ticketSn}</span>
-            {' · '}{ticket.userName || 'Walk-In'}
+            {' · '}
+            <span className={viewerOnly ? PII_BLUR_CLASS : ''}>
+              {viewerOnly ? maskName(ticket.userName || 'Walk-In') : (ticket.userName || 'Walk-In')}
+            </span>
             {ticket.location ? ` · ${getStoreName(ticket.location)}` : ''}
           </p>
         </div>
@@ -1103,7 +1109,7 @@ export default function TicketProcessView({
           )}
         </div>
 
-        {ticket.phone ? (
+        {!viewerOnly && (ticket.phone ? (
           <div className={canSendWaFinished ? 'grid grid-cols-2 gap-2' : ''}>
             {canSendWaFinished && (
               <button
@@ -1128,7 +1134,7 @@ export default function TicketProcessView({
           </div>
         ) : (
           <p className="text-xs text-gray-400 italic">Nomor WhatsApp pelanggan belum tersedia.</p>
-        )}
+        ))}
       </section>
     ) : null;
 

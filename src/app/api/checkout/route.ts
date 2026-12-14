@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { webSaleError } from '@/lib/webSaleGuard';
 import { isCheckoutPreviewServer } from '@/lib/previewMode';
 import { dbAdmin, verifyFirebaseToken, verifyAdminRequest } from '@/lib/firebaseAdmin';
 import { validatePromoCode, computeDiscountAmount } from '@/lib/promoValidation';
@@ -129,9 +130,11 @@ export async function POST(request: Request) {
       }
     }
 
-    // Stock belum divalidasi di sini secara sengaja — data stok per toko di Firestore
-    // belum diisi akurat (masih proses migrasi manual), jadi belum bisa dijadiin
-    // gerbang blokir checkout tanpa salah nolak pesanan yang sah.
+    // Barang disembunyikan, warna dimatikan, atau stok habis tidak boleh dibeli lewat web (kasir toko tidak dibatasi).
+    if (!isPos) {
+      const blocked = await webSaleError(cart);
+      if (blocked) return NextResponse.json({ error: blocked }, { status: 400 });
+    }
 
     let itemDetails: { id: string; price: number; quantity: number; name: string }[];
     if (isPos) {

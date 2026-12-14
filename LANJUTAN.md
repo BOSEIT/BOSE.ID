@@ -1,5 +1,17 @@
 # Serah terima — bose-store (per 2 Des 2026)
 
+## 9 Des — Stok kosong karena varian belum terhubung ke Accurate + toko CGK
+- Penyebab "stok habis" padahal ada di Accurate: varian tanpa `products/{id}.accurateCodes[warna]` tidak pernah dapat stok. Nama web "Noise Cancelling Wired Earbuds" vs Accurate "CE Wired Earbuds" tidak lolos pencocok otomatis.
+- DATA LIVE (sudah): earbuds Black/White Smoke/Dewdrop Mint → 906940-0010/0020/0030, Lavender Vibe & Pop Pink = "-" (tidak ada di Accurate SIM). Ultra Open Earbuds G2 Sky Pink, QC Ultra Headphones G2 Olive Green, QC Headphones Chilled Lilac, QC Earbuds Ice Blue juga "-" (dicek: tidak ada di 932 barang aktif SIM; tetap tampil habis di web). Daftar belum terhubung sekarang kosong.
+- LIVE 9 Des siang (dpl_GVeRDkrWNjrqUDkvRNm4VQvUnjhN, bose-gtczfzr78; rollback `vercel rollback dpl_DywNG8N1yN3HDMZzRoXC81SDef8z`), belum commit: tebakan kode untuk yang tidak cocok persis (`suggestAccurateItems` di `lib/accurateMatch.ts`, `guess`/`sameColor` di daftar unmatched; tebakan beda warna tidak diisikan otomatis), email ke ADMIN_ALERT_EMAIL saat ada varian BARU yang belum terhubung (`lib/accurateUnmatchedMail.ts`, dipanggil di akhir `runStockSync`), tab Stock: filter "Belum terhubung" + pemberitahuan + bagian "Kode Accurate" di panel produk (Pasangkan/Lewati/Ubah, ADMIN & SUPERADMIN). Helper bersama `lib/accurateStockApi.ts`. Warna dianggap sama hanya kalau SEMUA katanya cocok (Ice Blue ≠ Stone Blue). Sudah: tsc, sinkron live tanpa error, tebakan tersimpan. Belum: uji tampilan dengan login asli, email (baru terkirim saat ada varian baru yang belum terhubung).
+- DATA LIVE (sudah): toko `stores/cgk` "Bandara Soekarno-Hatta Terminal 2", kode & gudang Accurate CGK, alamat/Maps = Terminal 2 (Bose CGK belum ada di Google Maps; lantai/WA belum diisi). Akun `cgk@bettersound.co.id` role ADMIN, hak akses = akun toko lain, PIN POS dibuat acak (password sudah diberikan ke Rizal, tidak dicatat di sini). Jangan "Cari Place ID" ulasan CGK sebelum ada listing Bose sendiri (bisa nyangkut ke ulasan bandara).
+
+## 4 Des — Tab Stock dirombak + "Matikan di web", BELUM deploy, belum commit
+- `components/admin/StockManager.tsx` (daftar + panel samping + isi massal), `lib/webOff.ts` (`products/{id}.webOff` = warna yang dimatikan).
+- Dicek di web: halaman produk, `/api/checkout` (non-POS), bot. POS sengaja tidak diblokir. Kartu daftar produk & bundle belum menandai status mati.
+- Tambahan: checkout non-POS menolak stok 0 saat mode live (`lib/webSaleGuard.ts`, preorder dikecualikan), kartu produk cek stok saat klik keranjang, `products/{id}.webHidden` = sembunyikan (kartu, saran pencarian, halaman produk, checkout; BELUM di sitemap, bot, compare, bundle).
+- Sudah: tsc + screenshot data contoh (sebelum sakelar sembunyikan). Belum: uji simpan ke Firestore, uji beli warna mati.
+
 ## Aturan dari Rizal
 - Balas bahasa Indonesia santai. Tidak pakai GitHub: commit lokal saja, jangan push.
 - Deploy hanya kalau diminta. Sebelum deploy: bandingkan sha1 file lokal dengan deploy live (`vercel api /v6/deployments/{id}/files`).
@@ -184,3 +196,36 @@ Order POS lama TIDAK diubah: kalau versi live sama dengan kode lama, `totalAmoun
 
 ## 4 Des — DEPLOY ke-4: panel Pinjaman Toko lebih buram
 - Live: dpl_CFU4LKjEqCbgbPdeAxa3rWJb78g9. Rollback: dpl_HgzxSCFH9vsRibtt2GZR2X2YoLeU.
+
+## 4 Des — DEPLOY ke-5: tab Stock baru, Matikan/Sembunyikan di web, checkout tolak stok 0
+- Live: dpl_3zi2Lr8FKsWLJ4RYTYT5WEomnKJb (bose-5iyohia73). Rollback: dpl_CFU4LKjEqCbgbPdeAxa3rWJb78g9. Belum commit.
+- Belum diuji di live: simpan sakelar, tolak pesanan stok 0, pesanan normal tetap lolos.
+
+## Satu pintu orang toko (4 Des) — LIVE, belum diuji dengan login toko
+- Keputusan Rizal: tampilan di bose.id, login akun bose, data & proses tetap di penawaran-app (tanpa pindah data).
+- Tahap 1 stock opname selesai di lokal: `/admin9726/opname` + `/api/opname` (bose) → `/api/bose/opname` + `lib/boseActor.ts` (penawaran). Tombol Mutasi/Koreksi stok manual disembunyikan saat Accurate aktif.
+- Teruji: sambungan penawaran (mulai, scan SN, SN dobel, hapus). Belum: tampilan & `/api/opname` dengan login asli.
+- Deploy: penawaran DULU (dari salinan bersih = live + file berubah, folder lokal ada INAPROC belum rilis), baru bose.
+- Tahap 2 jadwal selesai di lokal: `/admin9726/jadwal` + `/api/jadwal` → `/api/bose/schedule` (penawaran); proxy bersama `lib/penawaranStaff.ts`. Pengajuan ditandai "<toko> · bose.id" (+ salesRep bila email sama). Teruji: kepadatan, ajukan dengan barang, daftar; data tes sudah dihapus. Belum ada: batal/jadwal ulang, buat penawaran dari survey.
+- File penawaran yang berubah: lib/{opnameActions,scheduleActions,catalog,boseActor}.ts, app/api/bose/{opname,schedule}/route.ts.
+- Tahap 3 penawaran: belum, tunggu kepastian orang toko memang perlu.
+- DEPLOY 4 Des sore: bose bose-5w854jsmh (rollback `vercel rollback dpl_3zi2Lr8FKsWLJ4RYTYT5WEomnKJb`), penawaran penawaran-a3njg7pif (rollback ke dpl_Dviw5nL8q77ALpvpLupVMHDd7MTW). INAPROC tidak ikut. PR: tok.txt ikut ter-upload di penawaran (sudah dari deploy lama), tambahkan ke .vercelignore.
+
+## 8 Des — Tahap 3 Penawaran di admin Bose + AI SS Sales PRO di penawaran-app (LOKAL, belum deploy)
+- **Penawaran satu pintu di admin Bose** (`/admin9726/penawaran` + `/api/penawaran` → `penawaran-app /api/bose/penawaran-session` + `/bose/penawaran`):
+  - Server, DB, storage, PDF, Accurate, dan admin lengkap tetap di `penawaran-app`.
+  - Bose menukar sesi login admin menjadi token HMAC jangka pendek (`bose1.*`, bertanda tangan `BOSE_LINK_SECRET`, 8 jam, tanpa PIN sales) lalu dikirim ke iframe `/bose/penawaran` lewat `postMessage` terverifikasi origin.
+  - Pencocokan sales otomatis: email → kode gudang toko (`PS → SNY`, mendukung prefiks `SIM - `) / nama toko + nama staf; bila akun toko dipakai bersama atau `SUPERADMIN`, muncul pemilih nama sales (disimpan di `localStorage` + tombol "Ganti sales").
+  - File `bose-store`: `src/lib/penawaranStaff.ts`, `src/app/api/penawaran/route.ts`, `src/app/admin9726/penawaran/page.tsx`, `src/lib/adminNav.ts`, `src/app/admin9726/layout.tsx`, `next.config.ts` (`frame-src`).
+  - File `penawaran-app`: `src/lib/boseSession.ts`, `src/lib/salesAuth.ts`, `src/lib/actions.ts`, `src/app/api/bose/penawaran-session/route.ts`, `src/app/request/RequestForm.tsx`, `src/app/bose/penawaran/{page,BosePenawaranClient}.tsx`, `next.config.ts` (`frame-ancestors`).
+  - **Penanda penawaran masuk dari toko di admin `penawaran-app`**: migrasi Prisma `20261208090000_store_inbox_check` (`adminNeedsCheck`, `adminCheckedAt`, `adminCheckedBy`), `src/lib/storeInboxActions.ts`, `src/app/admin/StoreInboxList.tsx`, `AdminActionCenter.tsx` (pill **Masuk dari Toko** realtime via bel `admin-store-inbox`), badge tab Penawaran di `admin/layout.tsx`, dan warna baris biru/sky di `admin/page.tsx` (`Baru · Belum dicek` vs `Toko`, otomatis ditandai dicek saat dibuka admin).
+- **AI buat penawaran dari screenshot (SS-an) Sales PRO + Konfirmasi Sales + Revisi AI di `penawaran-app`**:
+  - Backend: `src/lib/aiQuotation.ts` + `/api/admin/ai-quotation` (butuh login admin modul `penawaran`). Mendukung dua mode: `extract` (hingga 5 SS + teks WA, hasilkan draf + `clarifications` maks 5 poin krusial + `salesFollowUpMessage` siap salin ke WA sales) dan `revise` (teks saja tanpa kirim ulang gambar/base64, hemat token, untuk ubah diskon/item/warna atau terapkan balasan sales). Otomatis fallback provider dari env sendiri terpisah dari Bose Service (`GEMINI_API_KEY`/`GOOGLE_AI_API_KEY` → `GROQ_API_KEY` → `OPENROUTER_API_KEY` → `OPENAI_API_KEY`).
+  - UI: `src/components/composer/AiScreenshotImport.tsx` (paste `Ctrl+V`, drag-drop, box **Perlu konfirmasi ke sales** + tombol 1 klik **Salin chat WA ke Sales**, bar **Minta revisi ke AI**, dan tab langsung **Revisi penawaran ini** saat buka mode edit di `/admin/quotations/[id]` maupun `/admin/quotations/new`). Semua hasil masuk ke `QuotationComposer` dan bebas diedit penuh sebelum terbit.
+  - **PR sebelum live**: pasang API key dari akun AI free terpisah (tidak nyatu dengan Bose Service) di environment `penawaran-app` (lokal & Vercel Production): disarankan `GEMINI_API_KEY` (+ opsional `GROQ_API_KEY` / `OPENROUTER_API_KEY` untuk cadangan). Deploy urutan: `penawaran-app` dulu (dari salinan bersih tanpa INAPROC), baru `bose-store`.
+- **DEPLOY LIVE 8 Des**:
+  - `penawaran-app`: `https://penawaran-ntw50lscs-rizals-projects-a039ed1a.vercel.app` (`https://penawaran-app-alpha.vercel.app`), env `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY` sudah dipasang di Vercel Production. Rollback: `vercel rollback dpl_3uqx5Awuqa9cjvQF1U4LKXTjitAw`.
+  - `bose-store`: `https://bose-79xysubo9-rizals-projects-a039ed1a.vercel.app` (`https://bose.id`). Rollback: `vercel rollback dpl_7TELWDYRHReoAf8AavpqmTUDvaeF`.
+- **Akun Test Midtrans (`service.tes@gmail.com`) — Mode Viewer (8 Des, LIVE)**:
+  - Diset `role: 'ADMIN'`, `isApproved: true`, `permissions.viewerOnly: true` (`storeId` & `posPin` dihapus).
+  - Read-only total (`verifyAdminRequest` menolak `viewerOnly`, tombol aksi/proses/export/cetak disembunyikan), bisa melihat Order Web & Service Center (Dashboard, Ticket Manager Lihat, Arsip, Garansi), dengan semua PII pelanggan (nama, email, HP, alamat) di-mask + `blur-[4px] select-none` di `piiMask.ts`, `orders/page.tsx`, `TicketManagement.tsx`, `TicketProcessView.tsx`, `TicketArchive.tsx`, `WarrantyRequests.tsx`.

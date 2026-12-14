@@ -10,6 +10,7 @@ import { useRouter } from 'next/navigation';
 import { PremiumAlert, PremiumConfirm } from '@/lib/premiumAlert';
 import { Search, Truck, CheckCircle, Clock, XCircle, PackageCheck, Filter, ChevronLeft, ChevronRight, Download, Mail, RefreshCcw, MapPin, ChevronDown, ShieldCheck, History } from 'lucide-react';
 import { baseProductId } from '@/lib/productKey';
+import { maskAddress, maskEmail, maskName, maskPhone, PII_BLUR_CLASS } from '@/lib/piiMask';
 
 export default function AdminOrders() {
   const [orders, setOrders] = useState<any[]>([]);
@@ -47,6 +48,7 @@ export default function AdminOrders() {
 
   const [userRole, setUserRole] = useState('');
   const [userStoreId, setUserStoreId] = useState('');
+  const [viewerOnly, setViewerOnly] = useState(false);
   const [selectedStores, setSelectedStores] = useState<string[]>([]);
   const [selectedRoutings, setSelectedRoutings] = useState<string[]>([]);
 
@@ -105,6 +107,7 @@ export default function AdminOrders() {
 
       setUserRole(userData?.role || '');
       setUserStoreId(userData?.storeId || '');
+      setViewerOnly(Boolean(userData?.permissions?.viewerOnly));
 
       // [+] Cek Config Live Mode
       const configDoc = await getDoc(doc(db, "settings", "global_config"));
@@ -243,7 +246,9 @@ export default function AdminOrders() {
 
       // [+] Filter visibilitas order berdasarkan routing & role
       let matchStore = true;
-      if (userRole === 'ADMIN') {
+      if (viewerOnly) {
+        matchStore = selectedStores.length === 0 || selectedStores.includes(o.storeId);
+      } else if (userRole === 'ADMIN') {
         if (o.type !== 'OFFLINE_POS' && o.address?.street !== 'AMBIL DI TOKO') {
           // Order online: tampil ke semua toko jika belum di-route; jika sudah (isRouted atau storeId terisi), hanya toko tujuan
           const sudahDiroute = o.isRouted || !!o.storeId;
@@ -706,6 +711,7 @@ export default function AdminOrders() {
 
   // [+] Poin 4: EXPORT KE EXCEL/CSV (Pemisahan Harga, Ongkir, dan Pajak)
   const handleExportCSV = () => {
+    if (viewerOnly) return;
     const headers = ["Order ID", "Tanggal", "Tipe Penjualan", "Nama Kustomer", "Email", "No. HP", "Harga Total Barang (Rp)", "Ongkos Kirim (Rp)", "Pajak PPN (Rp)", "Total Pembayaran (Rp)", "Status", "Toko Pemroses"];
     const csvRows = filteredOrders.map(o => {
       const ongkir = o.shippingCost || 0;
@@ -790,7 +796,7 @@ export default function AdminOrders() {
     <div className="max-w-[1360px] mx-auto pb-20">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-7 gap-4">
         <AdminPageTitle eyebrow="Sales · Jualan" title="Order Web" desc="Kelola pesanan masuk, routing cabang, dan pengiriman." />
-        {activeTab === 'ACTIVE' && (
+        {activeTab === 'ACTIVE' && !viewerOnly && (
           <button
             onClick={handleExportCSV}
             className="h-10 px-4 bg-white border border-black/15 hover:border-black text-black text-xs font-semibold transition-colors flex items-center gap-2 shrink-0"
@@ -1043,10 +1049,14 @@ export default function AdminOrders() {
                   </td>
 
                   <td className="px-5 py-4 max-w-[190px] align-top">
-                    <p className="font-semibold text-xs text-black truncate">{order.customerName || 'Guest'}</p>
-                    <p className="text-xs text-neutral-400 mt-0.5 truncate">{order.customerEmail || '—'}</p>
-                    <p className="text-xs text-neutral-600 mt-1 truncate">
-                      {order.address?.city || '—'}
+                    <p className={`font-semibold text-xs text-black truncate ${viewerOnly ? PII_BLUR_CLASS : ''}`}>
+                      {viewerOnly ? maskName(order.customerName) : (order.customerName || 'Guest')}
+                    </p>
+                    <p className={`text-xs text-neutral-400 mt-0.5 truncate ${viewerOnly ? PII_BLUR_CLASS : ''}`}>
+                      {viewerOnly ? maskEmail(order.customerEmail) : (order.customerEmail || '—')}
+                    </p>
+                    <p className={`text-xs text-neutral-600 mt-1 truncate ${viewerOnly ? PII_BLUR_CLASS : ''}`}>
+                      {viewerOnly ? '••••••' : (order.address?.city || '—')}
                     </p>
                   </td>
 
@@ -1099,7 +1109,7 @@ export default function AdminOrders() {
                           : 'bg-white text-black border-black/15 hover:border-black'
                       }`}
                     >
-                      {['PAID', 'PENDING', 'SHIPPED'].includes(order.status) ? 'Proses' : 'Lihat'}
+                      {!viewerOnly && ['PAID', 'PENDING', 'SHIPPED'].includes(order.status) ? 'Proses' : 'Lihat'}
                     </button>
                   </td>
                 </tr>
@@ -1234,8 +1244,12 @@ export default function AdminOrders() {
                       </span>
                     </td>
                     <td className="px-5 py-4 max-w-[190px] align-top">
-                      <p className="font-semibold text-xs text-black truncate">{order.customerName || 'Guest'}</p>
-                      <p className="text-xs text-neutral-400 mt-0.5 truncate">{order.customerEmail || '—'}</p>
+                      <p className={`font-semibold text-xs text-black truncate ${viewerOnly ? PII_BLUR_CLASS : ''}`}>
+                        {viewerOnly ? maskName(order.customerName) : (order.customerName || 'Guest')}
+                      </p>
+                      <p className={`text-xs text-neutral-400 mt-0.5 truncate ${viewerOnly ? PII_BLUR_CLASS : ''}`}>
+                        {viewerOnly ? maskEmail(order.customerEmail) : (order.customerEmail || '—')}
+                      </p>
                     </td>
                     <td className="px-5 py-4 max-w-[200px] align-top">
                       {order.items?.slice(0, 2).map((item: any, i: number) => (
@@ -1318,12 +1332,16 @@ export default function AdminOrders() {
                   <p className="text-[10px] font-bold uppercase tracking-widest text-gray-400 mb-3">
                     {selectedOrder.address?.street === 'AMBIL DI TOKO' ? 'Pickup oleh' : 'Dikirim ke'}
                   </p>
-                  <p className="font-black text-[15px] text-[#131317]">{selectedOrder.customerName}</p>
+                  <p className={`font-black text-[15px] text-[#131317] ${viewerOnly ? PII_BLUR_CLASS : ''}`}>
+                    {viewerOnly ? maskName(selectedOrder.customerName) : selectedOrder.customerName}
+                  </p>
                   {selectedOrder.address?.street === 'AMBIL DI TOKO' ? (
                     <div className="mt-2 space-y-1">
                       <p className="text-[13px] text-gray-600 font-medium">Toko: <span className="font-bold text-gray-800">{selectedOrder.address?.city}</span></p>
-                      <p className="text-[13px] text-gray-600 font-medium">HP: {selectedOrder.address?.phone}</p>
-                      {selectedOrder.address?.mapsUrl && (
+                      <p className={`text-[13px] text-gray-600 font-medium ${viewerOnly ? PII_BLUR_CLASS : ''}`}>
+                        HP: {viewerOnly ? maskPhone(selectedOrder.address?.phone) : selectedOrder.address?.phone}
+                      </p>
+                      {!viewerOnly && selectedOrder.address?.mapsUrl && (
                         <div className="mt-3">
                           <a href={selectedOrder.address.mapsUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 bg-white border border-blue-200 px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-widest text-blue-700 hover:bg-blue-50 transition-colors shadow-sm">
                             <MapPin size={12} /> Buka Arah Maps
@@ -1333,11 +1351,19 @@ export default function AdminOrders() {
                     </div>
                   ) : (
                     <div className="mt-2">
-                      <p className="text-[13px] text-gray-600 leading-relaxed">
-                        {selectedOrder.address?.street}<br />
-                        {selectedOrder.address?.city}, {selectedOrder.address?.zip}<br />
-                        {selectedOrder.address?.phone}
-                      </p>
+                      {viewerOnly ? (
+                        <p className={`text-[13px] text-gray-600 leading-relaxed ${PII_BLUR_CLASS}`}>
+                          {maskAddress(selectedOrder.address?.street)}<br />
+                          ••••••, •••••<br />
+                          {maskPhone(selectedOrder.address?.phone)}
+                        </p>
+                      ) : (
+                        <p className="text-[13px] text-gray-600 leading-relaxed">
+                          {selectedOrder.address?.street}<br />
+                          {selectedOrder.address?.city}, {selectedOrder.address?.zip}<br />
+                          {selectedOrder.address?.phone}
+                        </p>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1399,6 +1425,29 @@ export default function AdminOrders() {
 
               {/* KOLOM KANAN: Actions */}
               <div className="p-6 flex flex-col gap-5 overflow-y-auto">
+                {viewerOnly ? (
+                  <div className="space-y-4">
+                    <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 space-y-1">
+                      <p className="font-bold uppercase tracking-wider">Mode Viewer (Read-Only)</p>
+                      <p>Data pelanggan disamarkan dan seluruh aksi proses pesanan, ubah status, maupun cetak label dinonaktifkan.</p>
+                    </div>
+                    <div className="rounded-2xl border border-gray-200 bg-gray-50 p-4 text-xs space-y-2">
+                      <div className="flex justify-between">
+                        <span className="text-gray-500">Status Pesanan</span>
+                        <span className="font-bold text-gray-900">{selectedOrder.status}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-gray-500">Tipe</span>
+                        <span className="font-semibold text-gray-800">{selectedOrder.type || 'ONLINE'}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-gray-500">Total</span>
+                        <span className="font-bold text-gray-900">Rp {(selectedOrder.totalAmount || 0).toLocaleString('id-ID')}</span>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                <>
 
                 {/* Print Actions */}
                 <div className="grid grid-cols-2 gap-2">
@@ -1854,6 +1903,8 @@ export default function AdminOrders() {
                     <p className="font-bold text-sm uppercase tracking-widest">Dana Dikembalikan</p>
                     <p className="text-[12px] text-purple-600 mt-1 font-medium">Proses RMA / Refund selesai.</p>
                   </div>
+                )}
+                </>
                 )}
 
               </div>

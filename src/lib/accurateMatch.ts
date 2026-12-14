@@ -8,6 +8,8 @@
  */
 
 export type AccurateItem = { no: string; name: string };
+/** Saran untuk admin; sameColor false = nama barangnya tidak memuat warna varian (kemungkinan warna itu belum ada di Accurate). */
+export type SuggestedItem = AccurateItem & { sameColor?: boolean };
 
 const NOISE = new Set(['BOSE', 'CE', 'WW', 'EU', 'AP', 'APAC', '230V', '220V', '240V', 'SPKR', 'WRLS', 'BT', 'PORTABLE', 'SPEAKER', 'SPEAKERS', 'WIRELESS', 'W', 'IN', 'CEILING', 'THE']);
 // Kata yang membedakan model. Barang Accurate dengan kata ini yang tidak ada di nama produk = model lain.
@@ -97,6 +99,49 @@ function matchByName(productName: string, color: string, items: AccurateItem[]):
     return colorWords.every((w) => (COLOR_ALIAS[w] ?? [w]).some((a) => set.has(a)));
   });
   return exact.length ? exact : list;
+}
+
+/**
+ * Tebakan untuk varian yang tidak cocok persis, mis. web "Noise Cancelling Wired Earbuds"
+ * vs Accurate "CE Wired Earbuds - Black". Diurutkan dari kata model & warna yang paling
+ * banyak sama. Hanya saran untuk admin, TIDAK dipasang otomatis.
+ */
+export function suggestAccurateItems(
+  productName: string,
+  color: string,
+  items: AccurateItem[],
+  opts: { siblingCodes?: string[]; max?: number } = {}
+): SuggestedItem[] {
+  const prod = new Set(tokens(productName));
+  const colorTokens = tokens(color);
+  const colorWords = new Set(colorTokens.flatMap((w) => COLOR_ALIAS[w] ?? [w]));
+  const taken = new Set(opts.siblingCodes ?? []);
+  const families = new Set([...taken].filter((c) => c && c !== '-').map((c) => c.split('-')[0]));
+  const scored: { item: SuggestedItem; score: number }[] = [];
+  for (const item of items) {
+    // Kode yang sudah dipakai warna lain di produk ini bukan jawabannya.
+    if (taken.has(item.no) || ACCESSORY.test(item.name.toUpperCase())) continue;
+    const it = tokens(item.name);
+    const set = new Set(it);
+    const shared = [...prod].filter((t) => set.has(t));
+    if (!shared.length) continue;
+    const extraModel = it.filter((t) => isModelWord(t) && !prod.has(t) && !colorWords.has(t)).length;
+    // Warna sama = SEMUA kata warnanya ada ("Ice Blue" bukan "Stone Blue", "Olive Green" bukan "Cypress Grn").
+    const fullColor = colorTokens.length > 0 && colorTokens.every((w) => (COLOR_ALIAS[w] ?? [w]).some((a) => set.has(a)));
+    const partColor = [...colorWords].some((w) => set.has(w));
+    const score =
+      shared.length * 2 +
+      shared.filter(isModelWord).length -
+      extraModel * 2 +
+      (fullColor ? 3 : partColor ? 1 : 0) +
+      (families.has(item.no.split('-')[0]) ? 2 : 0) -
+      (/\dA$/.test(item.no) ? 1 : 0);
+    if (score > 2) scored.push({ item: { no: item.no, name: item.name, sameColor: fullColor }, score });
+  }
+  return scored
+    .sort((a, b) => b.score - a.score || a.item.name.length - b.item.name.length)
+    .slice(0, opts.max ?? 8)
+    .map((s) => s.item);
 }
 
 /** Kode toko web (stores/{id}) → nama gudang di Accurate SIM. */

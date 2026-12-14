@@ -1,3 +1,4 @@
+import { isOffOnWeb } from '@/lib/webOff';
 import { NextResponse } from 'next/server';
 import { publishedSanityClient } from '@/lib/sanityServer';
 import { answer, DEFAULT_QUICK, type BotFaq, type BotProduct, type StockInfo } from '@/lib/bot/engine';
@@ -40,6 +41,7 @@ async function liveStock(p: BotProduct): Promise<StockInfo> {
     storesSnap.docs.forEach((s) => {
       let storeQty = 0;
       colors.forEach((c) => {
+        if (isOffOnWeb(d, c)) return;
         const sns: { status?: string }[] = registry[s.id]?.[c] || [];
         let ready = sns.filter((x) => x.status === 'READY_FOR_SALE').length;
         if (ready === 0 && (fb[s.id]?.[c] ?? 0) > 0) ready = fb[s.id][c]; // sama dengan logika halaman produk

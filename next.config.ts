@@ -59,6 +59,9 @@ const nextConfig: NextConfig = {
                      "https://www.google-analytics.com https://region1.google-analytics.com " +
                      "wss://localhost:* wss://localhost.qz.io:*; " + // QZ Tray (cetak langsung dari komputer toko)
                    "frame-src 'self' " +
+                     "https://penawaran-app-alpha.vercel.app " +
+                     (process.env.PENAWARAN_URL ? `${new URL(process.env.PENAWARAN_URL).origin} ` : "") +
+                     (process.env.NODE_ENV !== 'production' ? "http://localhost:* http://127.0.0.1:* " : "") +
                      "https://bose-4f566.firebaseapp.com https://accounts.google.com " +
                      "https://app.sandbox.midtrans.com https://app.midtrans.com " +
                      "https://sandbox.doku.com https://jokul.doku.com https://staging.doku.com https://checkout.doku.com " +

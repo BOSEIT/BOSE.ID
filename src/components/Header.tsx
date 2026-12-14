@@ -11,6 +11,7 @@
  * Hamburger membuka panel samping hitam 300px berisi seluruh menu.
  */
 
+import { useHiddenProducts } from '@/lib/webStatus';
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
@@ -115,6 +116,7 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
 
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const hidden = useHiddenProducts();
   const [searchSuggestions, setSearchSuggestions] = useState<any[]>([]);
   const [isSearchingDb, setIsSearchingDb] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -368,7 +370,7 @@ export default function Header({ navData: navDataProp }: { navData: any }) {
               {searchSuggestions.length > 0 && (
                 <div className="mt-[18px] max-h-[48vh] overflow-y-auto">
                   <ul>
-                    {searchSuggestions.map((prod) => (
+                    {searchSuggestions.filter((p) => !hidden.has(p._id)).map((prod) => (
                       <li key={prod._id}>
                         <Link href={`/product/${prod.slug || prod._id}`} onClick={closeSearch} className="flex items-center gap-[14px] py-[10px] border-b border-white/15 text-white hover:bg-white/10">
                           <span className="w-[48px] h-[48px] bg-white/90 shrink-0 flex items-center justify-center p-[4px]">

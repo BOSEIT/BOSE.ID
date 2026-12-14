@@ -8,6 +8,8 @@ import {
 } from 'firebase/firestore';
 import { BadgeCheck, XCircle, ExternalLink, CheckCircle2 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { useAdminNav } from '@/components/admin/AdminNavContext';
+import { maskEmail, maskName, PII_BLUR_CLASS } from '@/lib/piiMask';
 
 type Registration = {
   id: string;
@@ -29,6 +31,7 @@ const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
 };
 
 export default function WarrantyRequests() {
+  const { viewerOnly } = useAdminNav();
   const [registrations, setRegistrations] = useState<Registration[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<'ALL' | 'PENDING_REVIEW' | 'APPROVED' | 'REJECTED'>('PENDING_REVIEW');
@@ -191,11 +194,11 @@ export default function WarrantyRequests() {
                       </div>
                       <div>
                         <span className="text-gray-400 text-[10px] font-bold uppercase tracking-widest block">Nama</span>
-                        <span className="font-medium">{reg.name}</span>
+                        <span className={`font-medium ${viewerOnly ? PII_BLUR_CLASS : ''}`}>{viewerOnly ? maskName(reg.name) : reg.name}</span>
                       </div>
                       <div>
                         <span className="text-gray-400 text-[10px] font-bold uppercase tracking-widest block">Email</span>
-                        <span className="font-medium">{reg.email}</span>
+                        <span className={`font-medium ${viewerOnly ? PII_BLUR_CLASS : ''}`}>{viewerOnly ? maskEmail(reg.email) : reg.email}</span>
                       </div>
                       {reg.storeName && (
                         <div>
@@ -213,7 +216,7 @@ export default function WarrantyRequests() {
                   </div>
 
                   <div className="flex flex-col gap-3 shrink-0 min-w-[180px]">
-                    {reg.proofUrl && (
+                    {!viewerOnly && reg.proofUrl && (
                       <a
                         href={reg.proofUrl}
                         target="_blank"
@@ -224,7 +227,7 @@ export default function WarrantyRequests() {
                       </a>
                     )}
 
-                    {isPending && (
+                    {!viewerOnly && isPending && (
                       <div className="flex gap-2">
                         <button
                           onClick={() => handleReject(reg)}

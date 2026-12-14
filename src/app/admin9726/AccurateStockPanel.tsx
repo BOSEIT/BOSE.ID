@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState } from 'react';
-import { auth } from '@/lib/firebase';
+import { accurateStockApi as api } from '@/lib/accurateStockApi';
 import { RefreshCw, Link2, PackageCheck, AlertTriangle } from 'lucide-react';
 import { formatIndoDateTime } from '@/lib/ticketExportHelper';
 
-type Item = { no: string; name: string };
-type Unmatched = { productId: string; productName: string; color: string; candidates: Item[] };
+type Item = { no: string; name: string; sameColor?: boolean };
+type Unmatched = { productId: string; productName: string; color: string; candidates: Item[]; guess?: boolean };
 type State = {
   variants?: number;
   linked?: number;
@@ -18,18 +18,6 @@ type State = {
   lastError?: string | null;
   lastErrorAt?: string;
 };
-
-async function api(body: Record<string, unknown>) {
-  const token = await auth.currentUser?.getIdToken();
-  const res = await fetch('/api/accurate/sync-stock', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
-  if (!data.ok) throw new Error(data.error || 'Gagal.');
-  return data;
-}
 
 /** Stok web ← gudang Accurate SIM: status sinkron + varian yang perlu dipasangkan ke kode Accurate. */
 export default function AccurateStockPanel() {
@@ -125,7 +113,9 @@ export default function AccurateStockPanel() {
           <div className="divide-y divide-gray-100 border border-gray-100 rounded-2xl">
             {unmatched.map((u) => {
               const key = `${u.productId}|${u.color}`;
-              const pick = picks[key] ?? u.candidates[0]?.no ?? '';
+              // Tebakan dengan warna lain tidak diisikan otomatis supaya tidak salah pasang.
+              const pick = picks[key] ?? (u.candidates[0]?.sameColor === false ? '' : u.candidates[0]?.no) ?? '';
+              const noColor = Boolean(u.guess) && !u.candidates.some((c) => c.sameColor !== false);
               return (
                 <div key={key} className="p-4 flex flex-col lg:flex-row lg:items-center gap-3">
                   <div className="lg:w-64 shrink-0">
@@ -147,7 +137,7 @@ export default function AccurateStockPanel() {
                       ))}
                     </datalist>
                     <p className="text-[11px] text-gray-500 mt-1 truncate">
-                      {u.candidates.find((c) => c.no === pick)?.name ?? itemNames.get(pick) ?? (u.candidates.length ? '' : 'Tidak ada yang mirip di Accurate')}
+                      {u.candidates.find((c) => c.no === pick)?.name ?? itemNames.get(pick) ?? (noColor ? 'Warna ini sepertinya belum ada di Accurate. Lewati kalau memang tidak dijual' : u.candidates.length ? '' : 'Tidak ada yang mirip di Accurate')}
                     </p>
                   </div>
                   <div className="flex gap-2 shrink-0">

@@ -8,13 +8,18 @@ export type AdminAgent = { role?: string; permissions?: Record<string, boolean> 
 export function canAccessPath(role: string, permissions: Record<string, boolean> | null, pathname: string): boolean {
   const seg = pathname.replace(/^\/admin9726\/?/, '').split('/')[0];
   if (!seg || seg === 'ringkasan') return true; // Beranda & Ringkasan (isi Ringkasan menyesuaikan role)
+  if (permissions?.viewerOnly) {
+    return ['orders', 'service', 'inventory', 'promos', 'reviews', 'store-reviews', 'analytics'].includes(seg);
+  }
   if (seg === 'ganti-unit') return true; // semua staf bisa mengajukan; siapa boleh apa ditegakkan server (lib/replacement)
   const superOnly = ['stores', 'customers', 'staff'];
   const adminLevel = ['orders', 'pos', 'promos', 'reviews', 'inventory', 'store-reviews', 'analytics', 'po', 'stock-alerts'];
   const service = ['service', 'resepsionis', 'printer', 'warranty'];
   const isSuper = role === 'SUPERADMIN';
+  const isViewerOnly = !!permissions?.viewerOnly;
   const isAdminLevel = isSuper || role === 'ADMIN';
   if (seg === 'chat' || seg === 'qna') return false;
+  if (seg === 'opname' || seg === 'jadwal' || seg === 'penawaran') return isAdminLevel || role === 'SALES';
   if (superOnly.includes(seg)) return isSuper;
   if (adminLevel.includes(seg)) return isAdminLevel;
   if (seg === 'part-requests') return permissions ? !!permissions.partRequest : isAdminLevel;
@@ -26,34 +31,35 @@ export function canAccessPath(role: string, permissions: Record<string, boolean>
 export function getServiceAccess(agent: AdminAgent) {
   const role = agent?.role ?? '';
   const p = agent?.permissions;
-  const isTechnician = role === 'TECH';
-  const isAfterSales = role === 'AFTER_SALES' || role === 'SUPERADMIN';
-  const isRetailAdmin = role === 'ADMIN';
+  const isViewerOnly = !!p?.viewerOnly;
+  const isTechnician = !isViewerOnly && role === 'TECH';
+  const isAfterSales = !isViewerOnly && (role === 'AFTER_SALES' || role === 'SUPERADMIN');
+  const isRetailAdmin = !isViewerOnly && role === 'ADMIN';
   // Permission granular — fallback ke role jika permissions belum diset.
-  const canAccessSpareparts = p ? !!p.spareparts : ['SUPERADMIN', 'ADMIN', 'TECH'].includes(role);
-  const canAccessTechWorkspace = p ? !!p.techwork : isTechnician;
+  const canAccessSpareparts = !isViewerOnly && (p ? !!p.spareparts : ['SUPERADMIN', 'ADMIN', 'TECH'].includes(role));
+  const canAccessTechWorkspace = !isViewerOnly && (p ? !!p.techwork : isTechnician);
   // Murni izin manual (Users & Staff); SUPERADMIN selalu punya.
-  const canAccessTeamPerformance = role === 'SUPERADMIN' || !!p?.teamPerformance;
-  const canAccessTechAreaManager = role === 'SUPERADMIN' || !!p?.techAreaManager;
-  const canAccessRequestApprovals = role === 'SUPERADMIN' || !!p?.requestApprovals;
-  const canAccessSparepartApproval = role === 'SUPERADMIN' || !!p?.sparepartApproval;
+  const canAccessTeamPerformance = !isViewerOnly && (role === 'SUPERADMIN' || !!p?.teamPerformance);
+  const canAccessTechAreaManager = !isViewerOnly && (role === 'SUPERADMIN' || !!p?.techAreaManager);
+  const canAccessRequestApprovals = !isViewerOnly && (role === 'SUPERADMIN' || !!p?.requestApprovals);
+  const canAccessSparepartApproval = !isViewerOnly && (role === 'SUPERADMIN' || !!p?.sparepartApproval);
   // Frontliner: mode lihat saja; Receptionist / Admin Cabang: meja resepsionis & toko sederhana.
-  const canAccessFrontliner = !!p?.frontliner;
-  const canAccessReception = !!p?.receptionist || canAccessFrontliner || isRetailAdmin;
-  const useDedicatedReception = role !== 'SUPERADMIN' && canAccessReception;
+  const canAccessFrontliner = !!p?.frontliner || isViewerOnly;
+  const canAccessReception = !isViewerOnly && (!!p?.receptionist || canAccessFrontliner || isRetailAdmin);
+  const useDedicatedReception = !isViewerOnly && role !== 'SUPERADMIN' && canAccessReception;
   const frontDesk = isAfterSales || isRetailAdmin || canAccessFrontliner;
-  const techAccess = canAccessTechWorkspace || role === 'SUPERADMIN';
+  const techAccess = canAccessTechWorkspace || (!isViewerOnly && role === 'SUPERADMIN');
   const warehouseAccess = canAccessSpareparts || canAccessSparepartApproval;
   // Paket Cabang (Transit) = penerimaan di Service Center, bukan kerjaan toko.
   // Akun lama belum punya kunci `branchTransit`: After Sales tetap boleh sampai diatur manual.
-  const canAccessBranchTransit = role === 'SUPERADMIN' || (p?.branchTransit ?? role === 'AFTER_SALES');
-  const canAccessReports = isAfterSales || isRetailAdmin || canAccessTeamPerformance || warehouseAccess;
+  const canAccessBranchTransit = !isViewerOnly && (role === 'SUPERADMIN' || (p?.branchTransit ?? role === 'AFTER_SALES'));
+  const canAccessReports = isAfterSales || isRetailAdmin || canAccessTeamPerformance || warehouseAccess || isViewerOnly;
   // Dashboard Summary Service: After Sales otomatis, role lain lewat centang di User & Staf.
-  const canAccessSummaryService = isAfterSales || !!p?.summaryService;
+  const canAccessSummaryService = isAfterSales || !!p?.summaryService || isViewerOnly;
   // KPI memuat nominal bonus: Superadmin atau dicentang manual.
-  const canAccessKpi = role === 'SUPERADMIN' || !!p?.serviceKpi;
+  const canAccessKpi = !isViewerOnly && (role === 'SUPERADMIN' || !!p?.serviceKpi);
   return {
-    isTechnician, isAfterSales, isRetailAdmin, canAccessSpareparts, canAccessTechWorkspace, canAccessTeamPerformance,
+    isViewerOnly, isTechnician, isAfterSales, isRetailAdmin, canAccessSpareparts, canAccessTechWorkspace, canAccessTeamPerformance,
     canAccessTechAreaManager, canAccessRequestApprovals, canAccessSparepartApproval, canAccessFrontliner, canAccessReception, useDedicatedReception,
     frontDesk, techAccess, warehouseAccess, canAccessReports, canAccessBranchTransit, canAccessSummaryService, canAccessKpi,
   };
@@ -68,14 +74,14 @@ export function getServiceTabs(agent: AdminAgent): ServiceTab[] {
     [a.canAccessTeamPerformance, a.isAfterSales && !a.canAccessFrontliner, a.techAccess].filter(Boolean).length > 1;
   const tabs: ServiceTab[] = [
     { id: 'dashboard', label: 'Dashboard', group: 'Operasional', show: a.isAfterSales || a.canAccessReports || a.canAccessSummaryService || a.canAccessKpi, primary: true },
-    { id: 'kanban', label: a.canAccessFrontliner ? 'Ticket Manager (Lihat)' : 'Ticket Manager', group: 'Operasional', show: a.isAfterSales && !a.useDedicatedReception, primary: true },
+    { id: 'kanban', label: a.canAccessFrontliner ? 'Ticket Manager (Lihat)' : 'Ticket Manager', group: 'Operasional', show: (a.isAfterSales && !a.useDedicatedReception) || a.isViewerOnly, primary: true },
     { id: 'admin_chat', label: 'Chat Room', group: 'Operasional', show: a.isAfterSales && !a.canAccessFrontliner && !a.useDedicatedReception, primary: true },
     { id: 'area_manager', label: 'Area Manager', group: 'Operasional', show: (a.isAfterSales && !a.canAccessFrontliner) || a.canAccessTeamPerformance || a.canAccessTechAreaManager || a.techAccess, primary: (a.isAfterSales && !a.canAccessFrontliner) || a.canAccessTeamPerformance || a.canAccessTechAreaManager },
     { id: 'tech_kanban', label: 'Workspace', group: 'Teknisi', show: a.techAccess, primary: true },
     // Gabungkan Arsip Master + Arsip Saya dalam 1 menu saat punya akses After Sales (sub-filter ada di dalam halaman)
-    { id: 'master_archive', label: 'Arsip', group: 'Operasional', show: a.isAfterSales },
+    { id: 'master_archive', label: 'Arsip', group: 'Operasional', show: a.isAfterSales || a.isViewerOnly },
     { id: 'tech_archive', label: 'Arsip Saya', group: 'Teknisi', show: a.techAccess && !a.isAfterSales, primary: !a.isAfterSales },
-    { id: 'warranty', label: 'Garansi', group: 'Operasional', show: a.isAfterSales },
+    { id: 'warranty', label: 'Garansi', group: 'Operasional', show: a.isAfterSales || a.isViewerOnly },
     // Gabungkan Performa Tim + CS + Teknisi dalam 1 menu saat punya > 1 peran performa
     {
       id: 'performance',
@@ -138,6 +144,7 @@ export function getAdminGroups(role: string, permissions: Record<string, boolean
     canAccessPath(role, permissions, '/admin9726/service') ? getServiceTabs({ role, permissions }).map((t) => [t.id, t]) : []
   );
   const isSuper = role === 'SUPERADMIN';
+  const isViewerOnly = !!permissions?.viewerOnly;
   const isAdminLevel = isSuper || role === 'ADMIN';
 
   const persona = getPersona(role, permissions);
@@ -169,11 +176,16 @@ export function getAdminGroups(role: string, permissions: Record<string, boolean
     { id: 'sales', label: 'Sales', desc: 'Jualan di toko & website, stok, dan pelanggan', sections: [
       ['Jualan', [
         page('pos', 'Kasir Toko (POS)', 'Transaksi jual di toko', '/admin9726/pos', isAdminLevel),
+        page('penawaran', 'Penawaran', 'Buat, pantau, dan unduh penawaran harga', '/admin9726/penawaran', isAdminLevel || role === 'SALES'),
         page('orders', 'Order Web', 'Pesanan dari website: proses dan kirim', '/admin9726/orders', isAdminLevel, counts.orders),
         page('promos', 'Voucher Campaign', 'Buat dan atur voucher', '/admin9726/promos', isAdminLevel),
       ]],
       ['Stok toko', [
         page('inventory', 'Inventory', 'Stok produk per toko', '/admin9726/inventory', isAdminLevel, counts.stockAlerts),
+        page('opname', 'Stock Opname', 'Hitung barang fisik, cocokkan dengan Accurate', '/admin9726/opname', !isViewerOnly && (isAdminLevel || role === 'SALES')),
+      ]],
+      ['Teknisi', [
+        page('jadwal', 'Jadwal Teknisi', 'Ajukan survey atau pemasangan', '/admin9726/jadwal', !isViewerOnly && (isAdminLevel || role === 'SALES')),
       ]],
       ['Pelanggan', [
         page('reviews', 'Ulasan Produk', 'Moderasi ulasan dan rating produk', '/admin9726/reviews', isAdminLevel),

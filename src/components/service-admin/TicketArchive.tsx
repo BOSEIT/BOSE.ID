@@ -15,6 +15,8 @@ import TicketStageTimes from './TicketStageTimes';
 import MonthPicker from './MonthPicker';
 import { PageHeader } from './ui';
 import { createdMonthKey, invoiceDateOf, isCancelledTicket } from '@/lib/serviceBilling';
+import { useAdminNav } from '@/components/admin/AdminNavContext';
+import { maskName, PII_BLUR_CLASS } from '@/lib/piiMask';
 
 const formatIndoDate = (val: any) => {
   if (!val) return '-';
@@ -42,6 +44,7 @@ export default function TicketArchive({
   allowMineToggle = false,
   initialFilterMode = 'all',
 }: TicketArchiveProps) {
+  const { viewerOnly } = useAdminNav();
   const [searchTerm, setSearchTerm] = useState(''); // kata kunci yang dipakai (diisi saat Enter)
   const [filterMonth, setFilterMonth] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -360,7 +363,9 @@ export default function TicketArchive({
                          <p><span className="font-bold text-gray-500">Selesai:</span> {dateDone}</p>
                        </div>
                     </td>
-                    <td className="p-5 text-gray-600 font-medium">{t.userName || t.userEmail || 'Tamu'}</td>
+                    <td className={`p-5 text-gray-600 font-medium ${viewerOnly ? PII_BLUR_CLASS : ''}`}>
+                      {viewerOnly ? maskName(t.userName || t.userEmail || 'Tamu') : (t.userName || t.userEmail || 'Tamu')}
+                    </td>
                     <td className="p-5">
                        <span className="font-bold text-gray-900 block">{t.productName}</span>
                        <div className="flex items-center gap-1.5 mt-1 mb-1.5 flex-wrap">
@@ -507,7 +512,12 @@ export default function TicketArchive({
                   </div>
                 </div>
                 <p className="text-sm text-gray-900"><span className="font-semibold">{t.productName}</span>{sn ? <span className="text-xs font-mono text-gray-500"> · {sn}</span> : null}</p>
-                <p className="text-xs text-gray-500">{t.userName || t.userEmail || 'Tamu'} · Teknisi: {t.agentName || (t.agentEmail ? t.agentEmail.split('@')[0] : '-')}</p>
+                <p className="text-xs text-gray-500">
+                  <span className={viewerOnly ? PII_BLUR_CLASS : ''}>
+                    {viewerOnly ? maskName(t.userName || t.userEmail || 'Tamu') : (t.userName || t.userEmail || 'Tamu')}
+                  </span>
+                  {' · Teknisi: '}{t.agentName || (t.agentEmail ? t.agentEmail.split('@')[0] : '-')}
+                </p>
                 {t.issueSummary && <p className="text-xs text-gray-700 line-clamp-2">{t.issueSummary}</p>}
                 {t.techNotes && <p className="text-xs text-amber-950 bg-amber-50 border border-amber-200 rounded-lg p-2 whitespace-pre-line line-clamp-4">{t.techNotes}</p>}
                 <div className="flex flex-wrap gap-2 pt-1">

@@ -1,16 +1,15 @@
 "use client";
 
 import AdminPageTitle from '@/components/admin/AdminPageTitle';
-import EnterSearchInput from '@/components/admin/EnterSearchInput';
+import StockManager, { type RawPatch } from '@/components/admin/StockManager';
 import React, { useEffect, useState } from 'react';
 import { PremiumAlert, PremiumConfirm, PremiumToast } from '@/lib/premiumAlert';
-import Swal from 'sweetalert2';
 import { db, auth } from '@/lib/firebase';
 import { doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, writeBatch, collection, query, where, orderBy, limit } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
 import { useRouter } from 'next/navigation';
 import { createClient } from 'next-sanity';
-import { Package, Save, RefreshCw, Search, ArrowRightLeft, X, ArrowRight, ChevronDown, ChevronUp, FileText, AlertTriangle, Truck, PackageX, CheckCircle, LayoutDashboard, Bell, Send, Trash2, Wrench, Ban, Edit2, Globe, Check } from 'lucide-react';
+import { Package, RefreshCw, ArrowRightLeft, X, ArrowRight, ChevronDown, ChevronUp, PackageX, CheckCircle, LayoutDashboard, Bell, Send, Trash2 } from 'lucide-react';
 
 const sanityClient = createClient({
   projectId: process.env.NEXT_PUBLIC_SANITY_PROJECT_ID || '',
@@ -61,15 +60,6 @@ export default function AdminInventory() {
   const [selectedMutLog, setSelectedMutLog] = useState<any | null>(null);
 
 
-  // STOCK filter / pagination
-  const [stockFilter, setStockFilter] = useState<'ALL' | 'CRITICAL' | 'LOW'>('ALL');
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 10;
-
-  // SALES HISTORY
-  const [salesHistoryPid, setSalesHistoryPid] = useState<string | null>(null);
-  const [salesHistoryData, setSalesHistoryData] = useState<Record<string, any[]>>({});
-
   // RMA
   const [rmaList, setRmaList] = useState<any[]>([]);
 
@@ -109,7 +99,6 @@ export default function AdminInventory() {
   useEffect(() => { if (activeTab === 'MOVEMENTS' && viewingStoreId) fetchMutationLogs(); }, [activeTab, viewingStoreId]);
   useEffect(() => { if (activeTab === 'RMA' && viewingStoreId) fetchRMAList(); }, [activeTab, viewingStoreId]);
   useEffect(() => { if (activeTab === 'ALERTS') fetchAlertGroups(); }, [activeTab]);
-  useEffect(() => { setCurrentPage(1); }, [searchTerm]);
 
   const fetchData = async (uid: string) => {
     setLoading(true);
@@ -412,19 +401,16 @@ export default function AdminInventory() {
     } catch { PremiumAlert.fire({ title: 'Gagal', text: 'Terjadi kesalahan saat menghapus data.', icon: 'error' }); }
   };
 
-  const fetchSalesHistory = async (productId: string) => {
-    if (salesHistoryPid === productId) { setSalesHistoryPid(null); return; }
-    setSalesHistoryPid(productId);
-    if (salesHistoryData[productId]) return;
-    try {
-      const snap = await getDocs(query(
-        collection(db, 'stock_mutations'),
-        where('productId', '==', productId),
-        where('type', 'in', ['SALE', 'POS_SALE']),
-        orderBy('timestamp', 'desc'), limit(50)
-      ));
-      setSalesHistoryData(prev => ({ ...prev, [productId]: snap.docs.map(d => ({ id: d.id, ...d.data() })) }));
-    } catch { setSalesHistoryData(prev => ({ ...prev, [productId]: [] })); }
+  const applyStockPatch = (productId: string, patch: RawPatch) => {
+    setProducts(prev => prev.map(p => {
+      if (p._id !== productId) return p;
+      const raw = p.rawProductData || {};
+      const stocks = { ...(raw.stocks || {}) };
+      Object.entries(patch.stocks || {}).forEach(([store, colors]) => { stocks[store] = { ...(stocks[store] || {}), ...colors }; });
+      return { ...p, rawProductData: { ...raw, stocks, ...(patch.webOff ? { webOff: patch.webOff } : {}), ...(patch.webHidden === undefined ? {} : { webHidden: patch.webHidden }), ...(patch.accurateCodes ? { accurateCodes: patch.accurateCodes } : {}) } };
+    }));
+    const mine = patch.stocks?.[viewingStoreId];
+    if (mine) setStockInputs(prev => ({ ...prev, ...Object.fromEntries(Object.entries(mine).map(([c, q]) => [`${productId}___${c}`, q])) }));
   };
 
   const handleAlertBlast = async (group: any) => {
@@ -455,188 +441,6 @@ export default function AdminInventory() {
     group.alerts.forEach((a: any) => batch.delete(doc(db, 'stock_alerts', a.id)));
     await batch.commit();
     fetchAlertGroups();
-  };
-
-  // QUICK STOCK & UNLIMITED MANAGEMENT
-  const handleSetVariantStock = async (productId: string, variant: string, qty: number, targetStoreId = viewingStoreId) => {
-    const prod = products.find(p => p._id === productId);
-    try {
-      const productRef = doc(db, 'products', productId);
-      await updateDoc(productRef, {
-        [`stocks.${targetStoreId}.${variant}`]: qty,
-      });
-
-      setStockInputs(prev => ({
-        ...prev,
-        [`${productId}___${variant}`]: qty,
-      }));
-
-      setProducts(prev => prev.map(p => {
-        if (p._id !== productId) return p;
-        const nextStocks = { ...(p.rawProductData?.stocks || {}) };
-        if (!nextStocks[targetStoreId]) nextStocks[targetStoreId] = {};
-        nextStocks[targetStoreId][variant] = qty;
-        return {
-          ...p,
-          rawProductData: {
-            ...p.rawProductData,
-            stocks: nextStocks,
-          }
-        };
-      }));
-
-      PremiumToast.fire({
-        icon: 'success',
-        title: qty === 0 
-          ? `Varian ${variant} dimatikan (Habis)` 
-          : `Stok ${variant} diupdate ke ${qty} unit`,
-      });
-    } catch (e) {
-      console.error('Gagal update stok varian:', e);
-      PremiumAlert.fire({ title: 'Gagal', text: 'Terjadi kesalahan saat mengupdate stok varian.', icon: 'error' });
-    }
-  };
-
-  const handleSetProductAllVariants = async (productId: string, qty: number, targetStoreId = viewingStoreId) => {
-    const prod = products.find(p => p._id === productId);
-    if (!prod) return;
-    const isHabis = qty === 0;
-    const statusText = isHabis ? 'Habis (Semua Dinonaktifkan)' : `${qty} unit`;
-
-    const storeName = (storesList.find(s => s.id === targetStoreId)?.name || targetStoreId).toUpperCase();
-    const result = await PremiumConfirm.fire({
-      title: isHabis ? 'Matikan Semua Varian (Habis)?' : `Set Semua Varian ke ${qty}?`,
-      text: `Semua varian "${prod.name}" di cabang "${storeName}" akan diset ke ${statusText}.`,
-      icon: isHabis ? 'warning' : 'question',
-      confirmButtonText: 'Ya, Lanjutkan',
-      cancelButtonText: 'Batal',
-    });
-    if (!result.isConfirmed) return;
-
-    try {
-      const productRef = doc(db, 'products', productId);
-      const updates: Record<string, number> = {};
-      prod.variants.forEach((v: string) => {
-        updates[`stocks.${targetStoreId}.${v}`] = qty;
-      });
-      await updateDoc(productRef, updates);
-
-      setStockInputs(prev => {
-        const next = { ...prev };
-        prod.variants.forEach((v: string) => {
-          next[`${productId}___${v}`] = qty;
-        });
-        return next;
-      });
-
-      setProducts(prev => prev.map(p => {
-        if (p._id !== productId) return p;
-        const nextStocks = { ...(p.rawProductData?.stocks || {}) };
-        if (!nextStocks[targetStoreId]) nextStocks[targetStoreId] = {};
-        prod.variants.forEach((v: string) => {
-          nextStocks[targetStoreId][v] = qty;
-        });
-        return {
-          ...p,
-          rawProductData: { ...p.rawProductData, stocks: nextStocks }
-        };
-      }));
-
-      PremiumToast.fire({
-        icon: 'success',
-        title: `Semua varian "${prod.name}" diset ke ${statusText}`,
-      });
-    } catch (e) {
-      console.error(e);
-      PremiumAlert.fire({ title: 'Gagal', text: 'Gagal memperbarui varian produk.', icon: 'error' });
-    }
-  };
-
-  const handleApplyVariantToAllStores = async (productId: string, variant: string, qty: number) => {
-    const prod = products.find(p => p._id === productId);
-    const isHabis = qty === 0;
-    const statusText = isHabis ? 'Habis (0)' : `${qty} unit`;
-
-    const result = await PremiumConfirm.fire({
-      title: 'Terapkan ke SEMUA Toko?',
-      html: `Varian <b>${prod?.name || ''} (${variant})</b> akan diset ke <b>${statusText}</b> di <b>SELURUH CABANG</b> (${storesList.length} toko). Lanjutkan?`,
-      icon: 'warning',
-      confirmButtonText: 'Ya, Terapkan ke Semua Cabang',
-      cancelButtonText: 'Batal',
-    });
-    if (!result.isConfirmed) return;
-
-    setSaving(true);
-    try {
-      const productRef = doc(db, 'products', productId);
-      const updates: Record<string, number> = {};
-      storesList.forEach(s => {
-        updates[`stocks.${s.id}.${variant}`] = qty;
-      });
-      updates[`stocks.gudang-utama.${variant}`] = qty;
-
-      await updateDoc(productRef, updates);
-      await fetchData(auth.currentUser!.uid);
-
-      PremiumAlert.fire({
-        title: 'Berhasil!',
-        text: `Varian "${variant}" berhasil diset ke ${statusText} di seluruh cabang.`,
-        icon: 'success',
-      });
-    } catch (e) {
-      console.error(e);
-      PremiumAlert.fire({ title: 'Gagal', text: 'Gagal menerapkan ke seluruh cabang.', icon: 'error' });
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handlePromptCustomStock = async (productId: string, variant: string, currentStock: number) => {
-    const prod = products.find(p => p._id === productId);
-    const storeName = storesList.find(s => s.id === viewingStoreId)?.name || viewingStoreId.replace(/-/g, ' ').toUpperCase();
-    const { value: newStockStr } = await Swal.fire({
-      title: 'Edit Jumlah Stok Fisik',
-      html: `<p class="text-xs text-gray-500 mb-2"><b>${prod?.name}</b> — <i>${variant}</i><br>Cabang: <b>${storeName}</b></p>`,
-      input: 'number',
-      inputValue: currentStock >= 9999 ? '' : currentStock,
-      inputPlaceholder: 'Masukkan angka stok fisik...',
-      showCancelButton: true,
-      confirmButtonText: 'Simpan',
-      cancelButtonText: 'Batal',
-      inputValidator: (val) => {
-        if (val === '' || isNaN(Number(val)) || Number(val) < 0) {
-          return 'Masukkan jumlah stok yang valid (minimal 0)!';
-        }
-        return null;
-      }
-    });
-
-    if (newStockStr !== undefined && newStockStr !== null) {
-      const parsed = parseInt(newStockStr, 10);
-      if (!isNaN(parsed) && parsed >= 0) {
-        await handleSetVariantStock(productId, variant, parsed);
-      }
-    }
-  };
-
-  // FILTERED / PAGINATED PRODUCTS
-  const filteredProducts = products.filter(p => p.name.toLowerCase().includes(searchTerm.toLowerCase()));
-  const stockFilteredProducts = filteredProducts.filter(p => {
-    if (stockFilter === 'ALL') return true;
-    return p.variants.some((v: string) => {
-      const s = stockInputs[`${p._id}___${v}`] || 0;
-      return stockFilter === 'CRITICAL' ? s === 0 : s > 0 && s <= 5;
-    });
-  });
-
-  const COLOR_SWATCHES: Record<string, string> = {
-    'Black': '#111111', 'Arctic White': '#eef2f5', 'White': '#f0f0f0', 'White Smoke': '#e2e2e2',
-    'Blue Dusk': '#3d5c8a', 'Sandstone': '#c4a882', 'Alpine Sage': '#7b9e7b',
-    'Petal Pink': '#f2a0b5', 'Twilight Blue': '#4e6f99', 'Citrus Yellow': '#f0c020',
-    'Desert Gold': '#c49a3c', 'Deep Plum': '#4a1940', 'Midnight Violet': '#2c1a4e',
-    'Moonlight Grey': '#9a9a9a', 'Cypress Green': '#4a7c59', 'Chilled Lilac': '#b59fd4',
-    'Stone Blue': '#5577a0', 'Moonstone': '#a8c0d4', 'Moonstone Blue': '#5c90b0',
-    'Driftwood Sand': '#cca87a', 'Sunset Iridescent': '#e8704a', 'Diamond 60th Edition': '#a8c8e0',
   };
 
   if (loading) return (
@@ -797,217 +601,13 @@ export default function AdminInventory() {
 
       {/* ── STOCK TAB ─────────────────────────────────── */}
       {activeTab === 'STOCK' && (
-        <div className="animate-in fade-in duration-300 space-y-6">
-
-          {/* Stock operation command bar */}
-          <div className="bg-black text-white grid grid-cols-1 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-white/15">
-            <button onClick={() => openStockOp('TRANSFER')}
-              className="flex items-center gap-3 px-5 py-4 hover:bg-white/10 transition-colors text-left">
-              <ArrowRightLeft size={16} className="text-white/70 shrink-0" />
-              <div>
-                <p className="text-[10px] text-white/50 uppercase tracking-[0.14em] font-semibold">Antar Cabang</p>
-                <p className="text-xs font-semibold mt-0.5">Mutasi Stok</p>
-              </div>
-            </button>
-            <button onClick={() => openStockOp('ADJUSTMENT')}
-              className="flex items-center gap-3 px-5 py-4 hover:bg-white/10 transition-colors text-left">
-              <Save size={16} className="text-white/70 shrink-0" />
-              <div>
-                <p className="text-[10px] text-white/50 uppercase tracking-[0.14em] font-semibold">Koreksi Fisik</p>
-                <p className="text-xs font-semibold mt-0.5">Stock Opname</p>
-              </div>
-            </button>
-            <button onClick={() => openStockOp('INTERNAL_SERVICE')}
-              className="flex items-center gap-3 px-5 py-4 hover:bg-white/10 transition-colors text-left">
-              <Wrench size={16} className="text-white/70 shrink-0" />
-              <div>
-                <p className="text-[10px] text-white/50 uppercase tracking-[0.14em] font-semibold">Unit Rusak</p>
-                <p className="text-xs font-semibold mt-0.5">Servis Internal</p>
-              </div>
-            </button>
-            <button onClick={() => fetchData(auth.currentUser!.uid)}
-              className="flex items-center justify-between px-5 py-4 hover:bg-white/10 transition-colors text-left">
-              <div>
-                <p className="text-[10px] text-white/50 uppercase tracking-[0.14em] font-semibold">Sinkronisasi</p>
-                <p className="text-xs font-semibold mt-0.5">Refresh Data</p>
-              </div>
-              <RefreshCw size={15} className="text-white/70 shrink-0" />
-            </button>
-          </div>
-
-          <p className="text-xs text-neutral-500 border-l-2 border-black pl-3 py-0.5">
-            Cabang <strong className="text-black uppercase">{storesList.find(s => s.id === viewingStoreId)?.name || viewingStoreId.replace(/-/g, ' ')}</strong> — stok mengikuti gudang Accurate SIM (sinkron otomatis ±20 menit).
-          </p>
-
-          {/* Stats bar */}
-          {(() => {
-            const totalUnits = Object.values(stockInputs).reduce((a: number, b) => a + (b as number), 0);
-            const criticalProducts = filteredProducts.filter(p => p.variants.some((v: string) => (stockInputs[`${p._id}___${v}`] || 0) === 0)).length;
-            const lowProducts = filteredProducts.filter(p => !p.variants.some((v: string) => (stockInputs[`${p._id}___${v}`] || 0) === 0) && p.variants.some((v: string) => { const s = stockInputs[`${p._id}___${v}`] || 0; return s > 0 && s <= 5; })).length;
-            return (
-              <div className="grid grid-cols-3 border border-black/10 bg-white divide-x divide-black/10">
-                <div className="p-5">
-                  <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-neutral-400">Total Unit</p>
-                  <p className="text-2xl font-bold tabular-nums mt-1.5">{totalUnits.toLocaleString('id')}</p>
-                  <p className="text-[11px] text-neutral-400 mt-0.5">{filteredProducts.length} produk</p>
-                </div>
-                <div className="p-5">
-                  <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-amber-600">Menipis</p>
-                  <p className="text-2xl font-bold tabular-nums mt-1.5">{lowProducts}</p>
-                  <p className="text-[11px] text-neutral-400 mt-0.5">≤ 5 unit/varian</p>
-                </div>
-                <div className="p-5">
-                  <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-red-600">Habis (OOS)</p>
-                  <p className="text-2xl font-bold tabular-nums mt-1.5">{criticalProducts}</p>
-                  <p className="text-[11px] text-neutral-400 mt-0.5">0 unit</p>
-                </div>
-              </div>
-            );
-          })()}
-
-          {/* Search + Filter */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <label className="flex items-center gap-2.5 flex-1 max-w-md h-10 border-b border-black/20 focus-within:border-black">
-              <Search className="text-neutral-400 shrink-0" size={15} />
-              <EnterSearchInput placeholder="Cari produk ↵" value={searchTerm} onSearch={(term) => setSearchTerm(term)}
-                className="w-full bg-transparent text-sm outline-none placeholder:text-neutral-400" />
-            </label>
-            <div className="flex items-center border border-black/15 bg-white divide-x divide-black/15 w-fit">
-              {([['ALL', 'Semua'], ['LOW', 'Menipis'], ['CRITICAL', 'Habis']] as const).map(([key, label]) => (
-                <button key={key} onClick={() => setStockFilter(key)}
-                  className={`px-4 h-9 text-xs font-semibold transition-colors ${
-                    stockFilter === key ? 'bg-black text-white' : 'text-neutral-500 hover:text-black'
-                  }`}>
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Product Grid */}
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-            {stockFilteredProducts.map(p => {
-              const variantData = p.variants.map((v: string) => {
-                const stockKey = `${p._id}___${v}`;
-                return { name: v, stock: stockInputs[stockKey] || 0, stockKey };
-              });
-              const totalStock = variantData.reduce((s: number, v: any) => s + v.stock, 0);
-              const hasCritical = variantData.some((v: any) => v.stock === 0);
-              const hasLow = !hasCritical && variantData.some((v: any) => v.stock > 0 && v.stock <= 5);
-
-              return (
-                <div key={p._id} className="bg-white border border-black/10 overflow-hidden">
-                  <div className="p-5 flex items-center gap-4">
-                    <div className="w-14 h-14 bg-neutral-50 border border-black/10 flex items-center justify-center shrink-0 overflow-hidden">
-                      {p.imageUrl
-                        ? <img src={p.imageUrl} alt={p.name} className="w-12 h-12 object-contain mix-blend-multiply" />
-                        : <Package size={20} className="text-neutral-300" />}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="font-semibold text-black text-sm leading-tight truncate">{p.name}</p>
-                      <p className="text-xs text-neutral-400 mt-1 tabular-nums">
-                        {variantData.length} varian · Total <strong className="text-black">{totalStock}</strong> unit
-                        {hasCritical ? <span className="text-red-600 ml-2 font-semibold">● Ada yg habis</span> : hasLow ? <span className="text-amber-600 ml-2 font-semibold">● Menipis</span> : ''}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        onClick={() => handleSetProductAllVariants(p._id, 0)}
-                        title="Matikan semua varian produk ini (Set Habis)"
-                        className="px-2.5 py-1.5 border border-black/15 hover:border-red-600 hover:text-red-600 text-[11px] font-semibold transition-colors"
-                      >
-                        Set Habis
-                      </button>
-                      {userRole === 'SUPERADMIN' && (
-                        <button onClick={() => handleDeleteProduct(p._id, p.name)}
-                          className="p-2 border border-black/15 text-neutral-400 hover:text-red-600 hover:border-red-600 transition-colors">
-                          <Trash2 size={14} />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Variant rows */}
-                  <div className="px-5 pb-4 flex flex-wrap gap-2">
-                    {variantData.map((v: any) => {
-                      const swatch = COLOR_SWATCHES[v.name];
-                      const isLight = swatch && ['#f0f0f0', '#e2e2e2', '#eef2f5', '#a8c8e0', '#a8c0d4'].includes(swatch);
-                      const isOos = v.stock === 0;
-
-                      return (
-                        <div key={v.name} className={`flex items-center gap-2 px-3 py-2 border text-xs ${
-                          isOos ? 'border-red-200 bg-red-50/40' : v.stock <= 5 ? 'border-amber-200 bg-amber-50/40' : 'border-black/10 bg-neutral-50/60'
-                        }`}>
-                          {swatch && <span className="shrink-0 w-3 h-3 rounded-full border border-black/15" style={{ background: swatch, outline: isLight ? '1px solid #d1d5db' : 'none' }} />}
-                          <span className="font-semibold truncate max-w-[115px]">{v.name}</span>
-                          <span className={`font-bold tabular-nums ${isOos ? 'text-red-600' : v.stock <= 5 ? 'text-amber-600' : 'text-black'}`}>
-                            {isOos ? 'Habis' : v.stock}
-                          </span>
-                          <div className="flex items-center gap-1 ml-1 pl-1.5 border-l border-black/10">
-                            {!isOos && (
-                              <button onClick={() => handleSetVariantStock(p._id, v.name, 0)} title="Set Habis (0)"
-                                className="text-[10px] font-semibold text-neutral-400 hover:text-red-600 px-1">0</button>
-                            )}
-                            <button onClick={() => handlePromptCustomStock(p._id, v.name, v.stock)} title="Edit jumlah fisik manual"
-                              className="p-1 text-neutral-400 hover:text-black"><Edit2 size={11} /></button>
-                            {userRole === 'SUPERADMIN' && (
-                              <button onClick={() => handleApplyVariantToAllStores(p._id, v.name, v.stock)} title="Terapkan ke SEMUA toko"
-                                className="p-1 text-neutral-400 hover:text-black"><Globe size={11} /></button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* Riwayat penjualan */}
-                  <div className="px-5 py-3 border-t border-black/10 flex items-center justify-between">
-                    <button onClick={() => fetchSalesHistory(p._id)}
-                      className="flex items-center gap-1.5 text-xs font-semibold text-neutral-500 hover:text-black transition-colors">
-                      <FileText size={12} />
-                      {salesHistoryPid === p._id ? 'Tutup Riwayat' : 'Riwayat Terjual'}
-                    </button>
-                  </div>
-
-                  {salesHistoryPid === p._id && (
-                    <div className="border-t border-black/10 bg-neutral-50 p-5">
-                      <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-neutral-400 mb-3">Riwayat Penjualan — {p.name}</p>
-                      {!salesHistoryData[p._id] ? (
-                        <p className="text-xs text-neutral-400">Memuat...</p>
-                      ) : salesHistoryData[p._id].length === 0 ? (
-                        <p className="text-xs text-neutral-400">Belum ada penjualan tercatat.</p>
-                      ) : (
-                        <div className="divide-y divide-black/10 border border-black/10 bg-white max-h-64 overflow-y-auto">
-                          {salesHistoryData[p._id].map((m: any) => (
-                            <div key={m.id} className="px-4 py-3 flex items-center gap-4">
-                              <div className="flex-1 min-w-0">
-                                <p className="text-xs font-semibold text-black truncate">{m.customerName || 'Guest'}</p>
-                                <p className="text-[11px] text-neutral-400 mt-0.5">{m.orderId} · {m.variant}</p>
-                              </div>
-                              {m.sn && <span className="font-mono text-[11px] text-neutral-600 border border-black/10 px-2 py-0.5 shrink-0">{m.sn}</span>}
-                              <div className="text-right shrink-0">
-                                <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-neutral-400">{m.orderType || 'ONLINE'}</p>
-                                <p className="text-[11px] text-neutral-500 tabular-nums mt-0.5">{m.timestamp ? new Date(m.timestamp).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '-'}</p>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          {stockFilteredProducts.length === 0 && (
-            <div className="text-center py-20 text-neutral-400 border border-black/10 bg-white">
-              <Package size={32} className="mx-auto mb-3 opacity-40" />
-              <p className="text-sm">Tidak ada produk ditemukan.</p>
-            </div>
-          )}
-
-        </div>
+        <StockManager
+          products={products} stores={storesList} storeId={viewingStoreId} role={userRole}
+          onPatch={applyStockPatch}
+          onOp={(type, productId) => openStockOp(type, productId ? { productId } : undefined)}
+          onRefresh={() => fetchData(auth.currentUser!.uid)}
+          onDelete={handleDeleteProduct}
+        />
       )}
 
       {/* ── MOVEMENTS ─────────────────────────────────── */}

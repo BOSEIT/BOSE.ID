@@ -338,23 +338,33 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     replacement: replacementPending, replacementOn,
   });
   const persona = getPersona(role, permissions);
-  const roleLabel = persona === 'management' || !storeName || storeName === 'Cabang'
-    ? PERSONA_LABEL[persona]
-    : `${PERSONA_LABEL[persona]} · ${storeName.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}`;
+  const isViewerOnly = Boolean(permissions?.viewerOnly);
+  const roleLabel = isViewerOnly
+    ? 'Viewer (Read-Only)'
+    : persona === 'management' || !storeName || storeName === 'Cabang'
+      ? PERSONA_LABEL[persona]
+      : `${PERSONA_LABEL[persona]} · ${storeName.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}`;
   const isService = pathname.startsWith('/admin9726/service');
   const isReception = pathname.startsWith('/admin9726/resepsionis');
   const isPos = pathname.startsWith('/admin9726/pos');
+  const isPenawaran = pathname.startsWith('/admin9726/penawaran');
   const isDocument = pathname.startsWith('/admin9726/po/');
   const isHome = pathname === '/admin9726';
   const showBottomNav = !isService && !isReception && !isPos && !isDocument;
 
   return (
-    <AdminNavContext.Provider value={{ groups, userName, subtitle: roleLabel, replacementOn }}>
+    <AdminNavContext.Provider value={{ groups, userName, subtitle: roleLabel, replacementOn, viewerOnly: isViewerOnly }}>
     <div className="admin-shell min-h-screen flex flex-col bg-white font-sans text-[#131317] relative">
       {/* [+] Toaster global — sebelumnya toast.success/error/loading di banyak halaman admin (Ticket Manager, Admin Chat Room, Tech Kanban, dst) gak pernah kelihatan karena gak ada <Toaster/> yang ke-mount */}
       <Toaster position="top-right" />
 
-      <AdminTopBar atHome={isHome} userName={userName} notifCount={totalNotifs} onMenu={() => { setIsNotifOpen(false); setIsMenuOpen(true); }} onNotif={() => setIsNotifOpen(v => !v)} />
+      <AdminTopBar atHome={isHome} userName={userName} notifCount={isViewerOnly ? 0 : totalNotifs} onMenu={() => { setIsNotifOpen(false); setIsMenuOpen(true); }} onNotif={() => { if (!isViewerOnly) setIsNotifOpen(v => !v); }} />
+
+      {isViewerOnly && (
+        <div className="print:hidden border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs font-semibold text-amber-900">
+          Mode Viewer (Read-Only) — Data pelanggan disamarkan &amp; semua aksi edit/proses dinonaktifkan.
+        </div>
+      )}
 
       {isMenuOpen && (
         <AdminMenuPanel
@@ -552,7 +562,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       )}
 
       {/* ── GLOBAL QUICK CHAT DRAWER FOR ADMIN ── */}
-      {quickChatTicket && (() => {
+      {!isViewerOnly && quickChatTicket && (() => {
         const drawerAgent = {
           uid: auth.currentUser?.uid || 'admin',
           email: auth.currentUser?.email || 'admin@bose.id',
@@ -574,7 +584,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       })()}
 
       {/* ── MAIN CONTENT ── */}
-      <main className={`flex-1 min-w-0 ${isService || isReception || isHome || isDocument || pathname.startsWith('/admin9726/ganti-unit') ? '' : isPos ? 'admin-fit' : 'p-3 sm:p-4 lg:p-6'} ${showBottomNav ? 'max-md:pb-[calc(76px+env(safe-area-inset-bottom))]' : ''}`}>
+      <main className={`flex-1 min-w-0 ${isService || isReception || isHome || isDocument || isPenawaran || pathname.startsWith('/admin9726/ganti-unit') ? '' : isPos ? 'admin-fit' : 'p-3 sm:p-4 lg:p-6'} ${showBottomNav ? 'max-md:pb-[calc(76px+env(safe-area-inset-bottom))]' : ''}`}>
         {children}
       </main>
 

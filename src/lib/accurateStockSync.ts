@@ -2,7 +2,8 @@ import { FieldPath, FieldValue } from 'firebase-admin/firestore';
 import { dbAdmin } from '@/lib/firebaseAdmin';
 import { publishedSanityClient } from '@/lib/sanityServer';
 import { accurateItems, accurateStock } from '@/lib/accurateLink';
-import { defaultWarehouse, matchAccurateItem, type AccurateItem } from '@/lib/accurateMatch';
+import { defaultWarehouse, matchAccurateItem, suggestAccurateItems, type SuggestedItem } from '@/lib/accurateMatch';
+import { mailUnmatchedVariants } from '@/lib/accurateUnmatchedMail';
 import { eligibleForInvoice } from '@/lib/accurateSales';
 import { baseProductId } from '@/lib/productKey';
 
@@ -16,7 +17,8 @@ import { baseProductId } from '@/lib/productKey';
 export const STALE_MINUTES = 20;
 const STATE_DOC = dbAdmin.collection('settings').doc('accurate_stock');
 
-export type Unmatched = { productId: string; productName: string; color: string; candidates: AccurateItem[] };
+/** guess = tidak ada yang cocok persis; candidates berisi tebakan, admin wajib cek. */
+export type Unmatched = { productId: string; productName: string; color: string; candidates: SuggestedItem[]; guess?: boolean };
 export type SyncResult = {
   variants: number;
   linked: number;
@@ -30,10 +32,11 @@ export type SyncResult = {
 type SanityProduct = { _id: string; name: string; variants?: { colorName?: string }[] };
 
 export async function runStockSync(): Promise<SyncResult> {
-  const [products, productSnap, storeSnap] = await Promise.all([
+  const [products, productSnap, storeSnap, prevState] = await Promise.all([
     publishedSanityClient.fetch<SanityProduct[]>(`*[_type == "product"]{ _id, name, "variants": variants[]{ colorName } }`),
     dbAdmin.collection('products').get(),
     dbAdmin.collection('stores').get(),
+    STATE_DOC.get(),
   ]);
   const fsProducts = new Map(productSnap.docs.map((d) => [d.id, d.data()]));
 
@@ -84,7 +87,12 @@ export async function runStockSync(): Promise<SyncResult> {
           map[color] = hit[0].no;
           autoLinked.push(`${p.name} / ${color} → ${hit[0].no}`);
         } else if (round === 1) {
-          unmatched.push({ productId: p._id, productName: p.name, color, candidates: hit.slice(0, 8) });
+          const siblingCodes = Object.entries(map).filter(([c]) => c !== color).map(([, code]) => code);
+          unmatched.push(
+            hit.length
+              ? { productId: p._id, productName: p.name, color, candidates: hit.slice(0, 8) }
+              : { productId: p._id, productName: p.name, color, candidates: suggestAccurateItems(p.name, color, items, { siblingCodes }), guess: true }
+          );
         } else {
           next.push(item);
         }
@@ -157,6 +165,12 @@ export async function runStockSync(): Promise<SyncResult> {
     updatedAt: new Date().toISOString(),
   };
   await STATE_DOC.set({ ...result, lastError: null, running: false }, { merge: true });
+
+  // Kabari admin sekali untuk varian yang BARU masuk daftar "perlu dipasangkan" (yang lama tidak diulang).
+  const keyOf = (u: Pick<Unmatched, 'productId' | 'color'>) => `${u.productId}|${u.color}`;
+  const before = new Set(((prevState.data()?.unmatched ?? []) as Unmatched[]).map(keyOf));
+  const fresh = unmatched.filter((u) => !before.has(keyOf(u)));
+  if (fresh.length) await mailUnmatchedVariants(fresh).catch((e) => console.error('[accurate] email varian belum terhubung gagal', e));
   return result;
 }
 
