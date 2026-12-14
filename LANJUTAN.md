@@ -1,5 +1,7 @@
 # Serah terima — bose-store (per 2 Des 2026)
 
+**Yang ditunda dari audit 14 Des (keamanan, bug, efisiensi): lihat `TUNDAAN.md`.**
+
 ## 14 Des — Cek garansi SN pakai masa garansi per produk, BELUM deploy, belum commit
 - Sumber: menu Produk aplikasi Penawaran lewat `GET /api/bose/warranty` (`lib/warrantyTerms.ts`, cache 10 menit). Cocokkan kode barang Accurate, lalu nama. Tanpa data → 1 tahun + catatan ke staf.
 - Urutan rilis: penawaran-app dulu (endpoint baru), baru bose-store.
