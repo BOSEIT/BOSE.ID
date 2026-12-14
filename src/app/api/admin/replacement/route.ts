@@ -6,6 +6,7 @@ import { REQUESTS, createRequest, getWarehouseEmails, isEnabled, listRequests, r
 import { sendReplacementMail } from '@/lib/replacementMail';
 import { findSales, syncStatus } from '@/lib/serialIndex';
 import { evaluateWarranty } from '@/lib/warrantyEval';
+import { warrantyProducts } from '@/lib/warrantyTerms';
 
 /** Klaim ganti unit baru. Semua aturan ditegakkan di sini (klien tidak menulis langsung). */
 export const dynamic = 'force-dynamic';
@@ -50,7 +51,7 @@ export async function GET(request: Request) {
 async function warrantySnapshot(serial: string): Promise<Replacement['warranty']> {
   try {
     if (!(await syncStatus()).lastSyncAt) return null;
-    const result = evaluateWarranty(await findSales(serial), new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10));
+    const result = evaluateWarranty(await findSales(serial), new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10), undefined, await warrantyProducts());
     return { status: result.status, until: result.until };
   } catch {
     return null;

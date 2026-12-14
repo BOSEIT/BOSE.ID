@@ -70,7 +70,7 @@ export async function findSales(serial: string): Promise<SaleRecord[]> {
   return snap.docs.map((doc) => {
     const d = doc.data();
     const line = (d.lines as PageDoc['lines']).find((l) => l.serial === sn);
-    return { company: d.company, kind: d.kind, number: d.number, date: d.date, customer: d.customer, itemName: line?.itemName ?? '', warehouse: line?.warehouse ?? '' };
+    return { company: d.company, kind: d.kind, number: d.number, date: d.date, customer: d.customer, itemName: line?.itemName ?? '', warehouse: line?.warehouse ?? '', itemNo: line?.itemNo ?? '' };
   });
 }
 

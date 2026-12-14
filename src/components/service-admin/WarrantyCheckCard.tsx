@@ -104,6 +104,7 @@ export default function WarrantyCheckCard({ ticket, agent, serial }: { ticket: a
               <dt className="text-gray-500">Gudang</dt><dd className="font-bold">{result.sale.warehouse || '-'}</dd>
               <dt className="text-gray-500">Pembeli</dt><dd className="font-bold break-words">{result.sale.customer || '-'}</dd>
               <dt className="text-gray-500">Barang</dt><dd className="font-bold break-words">{result.sale.itemName || '-'}</dd>
+              <dt className="text-gray-500">Garansi</dt><dd className="font-bold">{result.term || '1 tahun (standar)'}</dd>
             </dl>
           )}
 

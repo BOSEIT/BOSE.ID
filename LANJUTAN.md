@@ -1,5 +1,17 @@
 # Serah terima — bose-store (per 2 Des 2026)
 
+## 14 Des — Cek garansi SN pakai masa garansi per produk, BELUM deploy, belum commit
+- Sumber: menu Produk aplikasi Penawaran lewat `GET /api/bose/warranty` (`lib/warrantyTerms.ts`, cache 10 menit). Cocokkan kode barang Accurate, lalu nama. Tanpa data → 1 tahun + catatan ke staf.
+- Urutan rilis: penawaran-app dulu (endpoint baru), baru bose-store.
+- Belum diubah: garansi order web & registrasi pelanggan masih rata 1 tahun; teks promosi "Garansi resmi 1 tahun".
+- Model CE terbaru (Flex II, SoundLink Max, Ultra gen 2, dll) belum ada di Excel garansi.
+
+## 14 Des — penawaran-app: tanda tangan ditutup + hemat request (LIVE dpl_2znCYUAStWu8QtQL8wRLEzf4SPh3)
+- penawaran-app SEKARANG punya git lokal sendiri (commit 43b5ff4; jangan push). Rollback: `vercel rollback dpl_9YBJD3xMxSSePa683foqwGhzmHSZ` (versi itu membuka lagi tanda tangan).
+- Tanda tangan/stempel pindah `public/signatures` → `private/signatures`, dilayani `/signatures/[file]`: admin login, atau URL berkunci 24 jam (`lib/signatureAccess.ts`). Data baru yang dikirim ke sales WAJIB lewat `signSignatureUrl`. Tambah tanda tangan baru = taruh di `private/signatures`.
+- `components/AppLink.tsx` (prefetch mati) menggantikan `next/link`. `deleteJob` tidak error bila jadwal sudah terhapus.
+- Teruji lokal: dokumen PRO & CE tampil, anonim 404, prefetch 0. BELUM diuji dengan PIN sales asli / lewat iframe bose.id.
+
 ## 14 Des — Hemat request Vercel (LIVE dpl_Csxqk6pKkbtCwJAmhVV4Jbxo3GaR, bose-j82t2f5ww, commit 572f20f)
 - Sesudah deploy: beranda 32 request, prefetch 0, keranjang → login/checkout jalan. Admin belum diuji dengan login.
 - Jeda pindah halaman (lama → baru): kartu produk 0,36 → 0,65 dtk; link footer +0,05 dtk (WiFi) / +0,14 dtk (simulasi 4G); menu kategori sama.
@@ -127,7 +139,7 @@ Order POS lama TIDAK diubah: kalau versi live sama dengan kode lama, `totalAmoun
 - Accurate: pencarian per SN yang dicoba tidak jalan, jadi SN disalin ke Firestore `serial_sales_docs`.
 
 ## Hati-hati
-- `penawaran-app` tidak dilacak git dan folder lokalnya berisi fitur **INAPROC** yang belum live. Deploy Penawaran harus dari salinan bersih (versi live + file yang diubah).
+- `penawaran-app` (sejak 14 Des punya git lokal sendiri): bandingkan dengan live sebelum deploy; catatan lama soal fitur **INAPROC** yang belum live perlu dicek ulang (14 Des: folder = live). Deploy Penawaran harus dari salinan bersih (versi live + file yang diubah).
 - Rules Firebase live beda sedikit dari repo (baca `sparepart_po` untuk staf); belum di-deploy.
 - Lokal (`npx next dev -p 3000`) memakai database LIVE; email bisa benar-benar terkirim.
 - `.env.development.local` dibuat untuk uji cek garansi (mengarah ke emulator :8686 dan Penawaran lokal :3955). Hapus file itu kalau mau cek garansi di lokal membaca data live; jalur Penawaran live butuh `BOSE_LINK_SECRET` yang hanya ada di Vercel.

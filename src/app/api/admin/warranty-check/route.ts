@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { verifyAdminRequest } from '@/lib/firebaseAdmin';
 import { findSales, originalSerial, syncChanges, syncStatus } from '@/lib/serialIndex';
 import { evaluateWarranty, normalizeSerial } from '@/lib/warrantyEval';
+import { warrantyProducts } from '@/lib/warrantyTerms';
 
 /**
  * Khusus staf. POST { serial } → status garansi dari data penjualan Accurate.
@@ -28,7 +29,7 @@ export async function POST(request: Request) {
     if (!records.length) records = await findSales(serial);
 
     const today = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
-    return NextResponse.json({ ok: true, serial, lastSyncAt, ...evaluateWarranty(records, today, viaReplacement) });
+    return NextResponse.json({ ok: true, serial, lastSyncAt, ...evaluateWarranty(records, today, viaReplacement, await warrantyProducts()) });
   } catch (e) {
     return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, { status: 500 });
   }
