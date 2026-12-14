@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import { Award, ShieldCheck, Headset, ShieldAlert, ChevronDown } from 'lucide-react';
 import { NAV_QUERY } from '@/lib/navQuery';
 import Header from '@/components/Header';

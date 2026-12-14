@@ -13,7 +13,7 @@ export default function FeatureVideo({ youtubeUrl, fileUrl, posterUrl }: { youtu
               title="Video Bose" allow="autoplay; encrypted-media; picture-in-picture" loading="lazy"
             />
           ) : (
-            <video className="absolute inset-0 w-full h-full object-cover" src={fileUrl} poster={posterUrl} autoPlay muted loop playsInline preload="metadata" />
+            <video className="absolute inset-0 w-full h-full object-cover" src={fileUrl} poster={posterUrl?.startsWith('https://cdn.sanity.io/') ? `${posterUrl}?w=1300&fit=max&q=80&auto=format` : posterUrl} autoPlay muted loop playsInline preload="metadata" />
           )}
         </div>
       </div>

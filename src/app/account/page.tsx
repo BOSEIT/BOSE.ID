@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from 'react';
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import { useRouter } from 'next/navigation';
 import {
   Edit2, Plus, Trash2, X, Check, MapPin, ArrowRight, Package, ChevronRight,

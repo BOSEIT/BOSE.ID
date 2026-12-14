@@ -4,7 +4,7 @@ import { useCartStore } from '@/store/cart';
 import { useRouter } from 'next/navigation';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import { LOYALTY_ENABLED } from '@/lib/features';
 import { couponTitle, type CouponInfo } from '@/lib/couponLabel';
 import { CheckCircle2, MapPin, Plus, Edit2, X, Lock, Truck, Search, Store } from 'lucide-react';

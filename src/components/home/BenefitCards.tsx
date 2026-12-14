@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import type { ReactNode } from 'react';
 
 export type Benefit = { title: string; linkText?: string; link?: string; iconSrc?: string; iconNode?: ReactNode };

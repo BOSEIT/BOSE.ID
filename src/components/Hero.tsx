@@ -1,6 +1,6 @@
 "use client";
 
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import Image from 'next/image';
 import { useState, useEffect } from 'react';
 import { sanityImageUrl, type SanityImageRef } from '@/lib/sanityImage';

@@ -2,7 +2,7 @@
 
 import { getStoresCached } from '@/lib/storesCache';
 import { useState, useEffect, useRef } from 'react';
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import Image from 'next/image';
 import { PremiumToast, PremiumAlert } from '@/lib/premiumAlert';
 import { ChevronRight, Heart, Check, ChevronUp, ChevronDown, ChevronLeft, Star, MapPin, X, GitCompare } from 'lucide-react';
@@ -334,6 +334,16 @@ const FeatureCarousel = ({ feature }: { feature: any }) => {
   );
 };
 
+// true paling banyak sekali per 10 menit per browser (hemat request ke /api/accurate/sync-stock).
+function stockPingDue(): boolean {
+  try {
+    const last = Number(localStorage.getItem('bose_stock_ping') || 0);
+    if (Date.now() - last < 10 * 60_000) return false;
+    localStorage.setItem('bose_stock_ping', String(Date.now()));
+  } catch { /* penyimpanan diblokir: tetap panggil */ }
+  return true;
+}
+
 function ShoppingCartIcon() {
   return (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -423,7 +433,10 @@ export default function ProductDetail({ product, content }: { product: any; cont
   useEffect(() => {
     const fetchLiveEngine = async () => {
       // Segarkan stok dari Accurate kalau sudah basi (server yang memutuskan & membatasi).
-      fetch('/api/accurate/sync-stock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'stale' }) }).catch(() => {});
+      // Server baru menyinkron setelah data berumur 20 menit, jadi satu browser cukup bertanya tiap 10 menit.
+      if (stockPingDue()) {
+        fetch('/api/accurate/sync-stock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'stale' }) }).catch(() => {});
+      }
       const configSnap = await getDoc(doc(db, "settings", "global_config"));
       const isLive = configSnap.exists() ? configSnap.data().isLive : false;
       setIsLiveMode(isLive);

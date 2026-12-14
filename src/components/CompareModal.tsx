@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import { X, Check, Minus } from 'lucide-react';
 import { useCompareStore, type CompareProduct } from '@/store/compare';
 import { buildSpecRows, SPEC_GROUPS, type CompareApiProduct } from '@/lib/compareSpecs';

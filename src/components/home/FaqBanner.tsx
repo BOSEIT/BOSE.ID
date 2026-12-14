@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 
 export type FaqBannerData = { title: string; linkText?: string; link?: string; imageSrc?: string; bgColor?: string };
 

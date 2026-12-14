@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useMemo } from 'react';
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import { ChevronDown, ChevronUp, SlidersHorizontal, X } from 'lucide-react';
 import ProductCard from './ProductCard';
 import { Product } from '../types'; // <-- IMPORT TIPE DATA PRODUCT

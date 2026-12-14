@@ -7,7 +7,7 @@ import { db, auth } from '@/lib/firebase';
 import { collection, getDocs, query, orderBy, getDoc, doc, where, setDoc } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
 import { useRouter } from 'next/navigation';
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import { DollarSign, ShoppingBag, Truck, Clock, TrendingUp, TrendingDown, Power, Filter, Trophy, Store, Calendar, Download, Layers, Tag, User, AlertTriangle, Activity, Zap, XCircle, Gift, Globe, Settings } from 'lucide-react';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar, PieChart, Pie, Cell, Legend } from 'recharts';
 import * as XLSX from 'xlsx';

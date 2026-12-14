@@ -1,6 +1,6 @@
 "use client";
 
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import React, { useEffect, useState } from 'react';
 import { collection, doc, getDoc, getDocs, query, setDoc, where, orderBy, limit } from 'firebase/firestore';
 import { ArrowRightLeft, ClipboardCheck, ClipboardPaste, Link2, Package, RefreshCw, Search, Trash2, Wrench, X } from 'lucide-react';

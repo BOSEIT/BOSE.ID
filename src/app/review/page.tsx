@@ -7,7 +7,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { collection, addDoc, query, where, getDocs, serverTimestamp } from 'firebase/firestore';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import { Star, ArrowLeft, CheckCircle2 } from 'lucide-react';
 
 function ReviewForm() {

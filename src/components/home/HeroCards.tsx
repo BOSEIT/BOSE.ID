@@ -1,6 +1,6 @@
 "use client";
 
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export type HeroCard = { src: string; mobileSrc?: string; title?: string; subtitle?: string; badge?: string; link?: string };

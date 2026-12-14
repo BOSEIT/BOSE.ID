@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import { Trash2, ShoppingBag } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useWishlistStore } from '../../store/wishlist';

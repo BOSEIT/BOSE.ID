@@ -4,7 +4,7 @@ import { useEffect, useState, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Header from '../../components/Header';
 import Footer from '../../components/Footer';
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import { CheckCircle, Clock, XCircle, Printer, Copy, Check, Package, UserPlus, MapPin } from 'lucide-react';
 import { db, auth } from '@/lib/firebase';
 import { onAuthStateChanged } from 'firebase/auth';

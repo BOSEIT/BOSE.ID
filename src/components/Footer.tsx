@@ -8,7 +8,7 @@
  * 3) Pita legal putih: 12px #3b3b3b, rata tengah.
  */
 
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import { useEffect, useState } from 'react';
 import { LegalLink } from '@/components/LegalModal';
 import { db } from '@/lib/firebase';

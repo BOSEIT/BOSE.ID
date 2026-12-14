@@ -12,7 +12,7 @@
  */
 
 import { useHiddenProducts } from '@/lib/webStatus';
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
 import { SUPPORT_TABS } from './SupportChrome';

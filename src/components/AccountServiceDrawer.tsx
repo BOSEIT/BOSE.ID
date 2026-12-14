@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from 'react';
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import {
   X, Send, Paperclip, Upload, ShieldCheck, CheckCheck, Clock,
   ChevronDown, ArrowUpRight, RefreshCw, CreditCard, Wrench, CheckCircle2,

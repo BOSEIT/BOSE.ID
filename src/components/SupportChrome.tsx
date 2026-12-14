@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 
 // Sampul + baris tab "Layanan Pelanggan" (pola 고객지원 bose.co.kr) — dipakai bersama oleh
 // FAQ, Toko, Tentang PAI, Service, Hubungi Kami, Corporate Gifting, Lacak Pesanan, Cek Garansi, dan Bose Apps.

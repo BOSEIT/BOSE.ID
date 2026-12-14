@@ -12,7 +12,7 @@
  * - Varian pesanan (?order=1, dari tombol Pesan): tanpa tab, plus tombol putih "Beli tanpa akun".
  */
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import {

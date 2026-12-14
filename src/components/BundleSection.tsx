@@ -3,7 +3,7 @@
 import KrRail from '@/components/home/KrRail';
 import { KrTag } from '@/components/ProductCard';
 import { useState, useEffect } from 'react';
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import { useCartStore } from '@/store/cart';
 import toast from 'react-hot-toast';
 import { Check, X, ShoppingBag, ExternalLink, Package } from 'lucide-react';

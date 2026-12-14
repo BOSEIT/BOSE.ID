@@ -12,7 +12,7 @@
 
 import { PremiumToast } from '@/lib/premiumAlert';
 import { useState, useEffect } from 'react';
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import { Heart, ShoppingCart, GitCompare } from 'lucide-react';
 import { useCartStore } from '../store/cart';
 import { useWishlistStore } from '../store/wishlist';

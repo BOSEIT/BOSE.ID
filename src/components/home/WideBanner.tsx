@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 
 export type WideBannerData = {
   src: string; mobileSrc?: string; eyebrow?: string; title?: string; linkText?: string; link?: string;

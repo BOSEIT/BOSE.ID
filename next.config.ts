@@ -26,7 +26,14 @@ const nextConfig: NextConfig = {
     ];
   },
   async headers() {
+    // File di public/ defaultnya max-age=0, jadi browser menanyakan ulang tiap buka halaman (dihitung request).
+    const assetCache = [{ key: 'Cache-Control', value: 'public, max-age=604800, stale-while-revalidate=86400' }];
+    const publicAssets = [
+      'bose-logo.png', 'bose-logo-favicon.png', 'bose-favicon.png', 'bose-apple-icon.png', 'bose-app-icon.png',
+      'bose-connect-icon.png', 'bose-qce-icon.png', 'pai.png', 'breville-logo.png', 'favicon-breville.png',
+    ];
     return [
+      ...publicAssets.map((file) => ({ source: `/${file}`, headers: assetCache })),
       {
         source: '/(.*)',
         headers: [

@@ -1,4 +1,4 @@
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 
 export type Shortcut = { src?: string; eyebrow?: string; label: string; link: string; fallbackText?: string };
 

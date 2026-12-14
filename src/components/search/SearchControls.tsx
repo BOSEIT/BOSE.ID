@@ -7,7 +7,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 
 export const SORTS: { value: string; label: string }[] = [
   { value: 'relevance', label: 'Paling relevan' },

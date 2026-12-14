@@ -24,6 +24,7 @@ const boseHeadline = localFont({
   ],
   variable: "--font-bose-headline",
   display: "swap",
+  preload: false, // jarang dipakai; tetap diunduh saat ada teks yang memakainya
 });
 
 // 2. Setup Font Khusus Teks Body (Text)

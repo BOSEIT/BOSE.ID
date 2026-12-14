@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowUpRight, Minus, Package, Plus, Search, Settings, ShoppingBag, Wrench, type LucideIcon } from 'lucide-react';
 import { groupBadge, type NavGroup, type NavLink } from '@/lib/adminNav';

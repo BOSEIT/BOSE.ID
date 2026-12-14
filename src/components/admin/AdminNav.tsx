@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from 'react';
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import { ArrowRight, Bell, ChevronLeft, Home, LogOut, Menu, Package, Settings, ShoppingBag, Wrench, X } from 'lucide-react';
 import { groupBadge, type NavGroup } from '@/lib/adminNav';
 

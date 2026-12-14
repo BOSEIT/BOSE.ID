@@ -7,7 +7,7 @@ import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 import { onAuthStateChanged, updateProfile } from 'firebase/auth';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ShieldCheck, ArrowLeft, ArrowRight, Upload } from 'lucide-react';
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import Image from 'next/image';
 import toast, { Toaster } from 'react-hot-toast';
 import ServiceProductAutocomplete from '@/components/ServiceProductAutocomplete';

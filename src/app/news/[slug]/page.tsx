@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import { notFound } from 'next/navigation';
 import { PortableText } from '@portabletext/react';
 import { NAV_QUERY } from '@/lib/navQuery';

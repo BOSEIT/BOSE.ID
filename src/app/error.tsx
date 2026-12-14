@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from 'react';
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import { RotateCcw } from 'lucide-react';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';

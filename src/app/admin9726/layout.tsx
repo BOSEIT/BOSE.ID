@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useState, useRef } from 'react';
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { canAccessPath, getAdminGroups, getPersona, getServiceAccess, PERSONA_LABEL } from '@/lib/adminNav';
 import { AdminNavContext } from '@/components/admin/AdminNavContext';
@@ -264,16 +264,21 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   useEffect(() => {
     if (!hasUser) return;
     let alive = true;
+    let timer: ReturnType<typeof setInterval> | undefined;
     const load = async () => {
       try {
         const res = await fetch('/api/admin/replacement?count=1', { headers: { Authorization: `Bearer ${await auth.currentUser?.getIdToken()}` } });
         const data = await res.json();
-        if (alive && data.ok) { setReplacementPending(data.pending); setReplacementOn(data.enabled === true); }
+        if (alive && data.ok) {
+          setReplacementPending(data.pending);
+          setReplacementOn(data.enabled === true);
+          if (data.enabled !== true) clearInterval(timer); // fitur mati: tidak perlu ditanya berkala
+        }
       } catch { /* badge saja */ }
     };
     load();
     // Hanya tab yang sedang dilihat, tiap 5 menit.
-    const timer = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 300_000);
+    timer = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 300_000);
     window.addEventListener('admin:replacement-changed', load);
     return () => { alive = false; clearInterval(timer); window.removeEventListener('admin:replacement-changed', load); };
   }, [hasUser]);

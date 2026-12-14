@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect } from 'react';
-import Link from 'next/link';
+import Link from '@/components/AppLink';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { SupportHero, SupportTabs } from '@/components/SupportChrome';
