@@ -27,7 +27,8 @@ interface CostApprovalTicket {
 interface CostApprovalPopupProps {
   ticketId: string;
   ticket: CostApprovalTicket;
-  onApproved?: () => void;
+  /** status = status tiket sesudah disetujui */
+  onApproved?: (status?: string) => void;
   onRejected?: () => void;
 }
 
@@ -111,7 +112,7 @@ export default function CostApprovalPopup({ ticketId, ticket, onApproved, onReje
               : dokuData.error || 'Persetujuan biaya tersimpan. Silakan klik tombol Bayar DOKU di halaman tiket untuk melanjutkan pembayaran.',
             icon: dokuData.alreadyPaid ? 'success' : 'info',
           });
-          onApproved?.();
+          onApproved?.(data.status);
           return;
         } catch {
           setCompleted(true);
@@ -120,14 +121,14 @@ export default function CostApprovalPopup({ ticketId, ticket, onApproved, onReje
             text: 'Persetujuan biaya tersimpan, namun koneksi ke halaman bayar DOKU terganggu. Anda dapat mencoba Bayar DOKU langsung dari halaman tiket.',
             icon: 'info',
           });
-          onApproved?.();
+          onApproved?.(data.status);
           return;
         }
       }
 
       setCompleted(true);
       if (approved) {
-        onApproved?.();
+        onApproved?.(data.status);
       } else {
         onRejected?.();
       }

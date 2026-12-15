@@ -236,7 +236,8 @@ export default function CostEditorModal({ ticket, agent, isTechnician = false, o
         }
       : {};
     const directFields = costDirectSaveFields(ticket, validItems, costModal.discount, agent?.name || agent?.email);
-    const toTech = !!directFields.status;
+    const toTech = directFields.status === 'Approved - Ready to Repair';
+    const toPart = directFields.status === 'Waiting Sparepart';
     const toastId = toast.loading("Menyimpan rincian biaya...");
 
     try {
@@ -255,11 +256,11 @@ export default function CostEditorModal({ ticket, agent, isTechnician = false, o
 
       const userLabel = isTechnician ? `Teknisi ${agent.name || agent.email}` : `Admin ${agent.name || agent.email}`;
       await addDoc(collection(db, `tickets/${ticket.id}/logs`), {
-        text: `${userLabel} memperbarui rincian biaya perbaikan menjadi Rp ${finalTotal.toLocaleString('id-ID')} (disimpan langsung tanpa approval).${toTech ? ' Tiket diteruskan ke antrean perbaikan teknisi.' : ''}`,
+        text: `${userLabel} memperbarui rincian biaya perbaikan menjadi Rp ${finalTotal.toLocaleString('id-ID')} (disimpan langsung tanpa approval).${toTech ? ' Tiket diteruskan ke antrean perbaikan teknisi.' : toPart ? ' Tiket menunggu sparepart.' : ''}`,
         createdAt: serverTimestamp(),
       });
 
-      toast.success(toTech ? 'Biaya disimpan — tiket diteruskan ke teknisi!' : 'Biaya perbaikan berhasil disimpan!', { id: toastId });
+      toast.success(toTech ? 'Biaya disimpan — tiket diteruskan ke teknisi!' : toPart ? 'Biaya disimpan — tiket menunggu sparepart.' : 'Biaya perbaikan berhasil disimpan!', { id: toastId });
       onClose();
     } catch (e: any) {
       toast.error(e?.message || "Gagal menyimpan biaya.", { id: toastId });

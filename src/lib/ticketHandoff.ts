@@ -23,6 +23,7 @@ export interface HandoffTicketInput {
   status?: string;
   costStatus?: string | null;
   noFaultFound?: boolean;
+  partApprovedItems?: unknown[];
   voidCheck?: boolean;
   partDiscontinued?: boolean;
   partApprovalPending?: boolean;
@@ -73,7 +74,8 @@ export const isCostApprovedTicket = (t?: HandoffTicketInput | null): boolean =>
 export const isTechReadyForRepair = (t?: HandoffTicketInput | null): boolean => {
   if (!t || ARCHIVED.includes(t.status || '') || t.isCancelled) return false;
   if (t.status === 'Approved - Ready to Repair' || t.status === 'In Repair') return true;
-  return t.status === 'Waiting Sparepart' && t.costStatus === 'Approved' && !t.partApprovalPending;
+  // Biaya ACC aja belum cukup: part-nya harus udah di-ACC gudang (atau "Sparepart Tiba").
+  return t.status === 'Waiting Sparepart' && t.costStatus === 'Approved' && !t.partApprovalPending && !!t.partApprovedItems?.length;
 };
 
 export const isAdminCompletedReadyTicket = (t?: HandoffTicketInput | null): boolean =>
@@ -306,6 +308,18 @@ export function getAdminHandoff(t?: HandoffTicketInput | null): HandoffInfo {
     };
   }
 
+  if (s === 'Waiting Sparepart' && t?.costStatus === 'Approved' && !t?.partApprovalPending && !isTechReadyForRepair(t)) {
+    return {
+      owner: 'ADMIN',
+      actionNeeded: false,
+      justUpdatedFromOther: false,
+      badgeLabel: 'Biaya ACC · Tunggu Sparepart',
+      badgeTone: 'amber',
+      accentBorder: 'border-l-amber-400',
+      actionHint: 'Pelanggan sudah setuju biaya. Menunggu sparepart datang, lalu klik "Sparepart Tiba".',
+    };
+  }
+
   if ((s === 'Approved - Ready to Repair' || (s === 'Waiting Sparepart' && t?.costStatus === 'Approved')) && !t?.partApprovalPending) {
     return {
       owner: 'TECH',
@@ -391,6 +405,18 @@ export function getTechHandoff(t?: HandoffTicketInput | null, myEmail?: string):
       badgeTone: 'rose',
       accentBorder: 'border-l-rose-500',
       actionHint: 'Admin/pelanggan membatalkan perbaikan — copot part lalu selesaikan pengembalian unit.',
+    };
+  }
+
+  if (s === 'Waiting Sparepart' && t?.costStatus === 'Approved' && !t?.partApprovalPending && !isTechReadyForRepair(t)) {
+    return {
+      owner: 'ADMIN',
+      actionNeeded: false,
+      justUpdatedFromOther: false,
+      badgeLabel: 'Biaya ACC · Tunggu Sparepart',
+      badgeTone: 'amber',
+      accentBorder: 'border-l-amber-400',
+      actionHint: 'Pelanggan sudah setuju biaya. Menunggu sparepart datang, lalu klik "Sparepart Tiba".',
     };
   }
 

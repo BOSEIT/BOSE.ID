@@ -14,6 +14,7 @@ import { buildServiceInvoice, billedRepairAmount, isCancelledTicket } from '../s
 import { costProposalFields, costDirectSaveFields, costRetractFields, customerDecisionFields, POST_REPAIR_STATUSES } from '../src/lib/ticketCost';
 import { transitionBlockReason } from '../src/lib/ticketTransitionFields';
 import { getTicketFlowActions } from '../src/lib/ticketActions';
+import { isTechReadyForRepair } from '../src/lib/ticketHandoff';
 import {
   cancelReturnFields, cancelFlagsForTransition, preCancelSnapshot, restoreFields, returnStatusFor,
   isUnitWithUs, isOnTechBench, outstandingCancelFee, type RestoreTarget,
@@ -278,6 +279,31 @@ for (const [from, to] of [['Waiting Approval', 'Waiting Pricing'], ['Completed',
   for (const status of ['Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store', 'Shipped to Customer']) {
     if (!getTicketFlowActions({ ...t, status }).secondary.some(a => a.id === 'cost')) throw new Error(`tombol isi biaya hilang di ${status}`);
   }
+}
+
+// Nunggu sparepart: ACC harga (pelanggan / simpan langsung) nggak boleh lompat ke siap repair.
+{
+  const start = { status: 'Waiting Sparepart', costStatus: 'Needs Pricing', waitingSparepartStartedAt: NOW };
+  const quoted: any = { ...start };
+  applyUpdate(quoted, costProposalFields(quoted, [SVC], 0));
+  const retracted: any = { ...quoted };
+  applyUpdate(retracted, costRetractFields(retracted));
+  applyUpdate(retracted, costProposalFields(retracted, [SVC], 0));
+  const legacy = { status: 'Waiting Approval', costStatus: 'Awaiting Approval', waitingSparepartStartedAt: NOW, costDetails: [SVC] };
+  for (const [name, t] of [['diajukan', quoted], ['ditarik lalu diajukan lagi', retracted], ['tiket lama', legacy]] as const) {
+    for (const [by, fields] of [['pelanggan', customerDecisionFields(t, true)], ['simpan langsung', costDirectSaveFields(t, [SVC], 0)]] as const) {
+      if (fields.status !== 'Waiting Sparepart') throw new Error(`nunggu part (${name}, ${by}): jadi ${fields.status}`);
+    }
+  }
+  // Part sudah tiba, lalu harga diubah: nggak balik nunggu part.
+  const arrived = { ...legacy, sparepartArrivedAt: NOW };
+  if (customerDecisionFields(arrived, true).status !== 'Approved - Ready to Repair') throw new Error('part sudah tiba tapi masih ditahan');
+  const inRepair: any = { status: 'In Repair', waitingSparepartStartedAt: NOW };
+  applyUpdate(inRepair, costProposalFields(inRepair, [SVC], 0));
+  if (customerDecisionFields(inRepair, true).status !== 'Approved - Ready to Repair') throw new Error('unit sudah dikerjakan tapi ditahan nunggu part');
+  const approved = { status: 'Waiting Sparepart', costStatus: 'Approved' };
+  if (isTechReadyForRepair(approved)) throw new Error('belum ada part tapi dianggap siap repair');
+  if (!isTechReadyForRepair({ ...approved, partApprovedItems: [{}] })) throw new Error('part sudah di-ACC gudang tapi belum siap');
 }
 
 const SCENARIOS: { name: string; start: any; steps: Step[] }[] = [

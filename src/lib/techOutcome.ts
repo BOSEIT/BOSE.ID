@@ -189,7 +189,7 @@ export async function submitTechOutcome({
           }
         : {}),
       ...(outcome === 'PART_DISCONTINUED' ? { partDiscontinued: true, voidCheck: false, noFaultFound: false, partDiscontinuedNote: partNote.trim() || '' } : {}),
-      ...(pricing ? { noFaultFound: false, voidCheck: false, partDiscontinued: false, techNotes: diagnosisNotes.trim(), costStatus: 'Needs Pricing', unreadAdminInternal: true, neededSpareparts: parts } : {}),
+      ...(pricing ? { awaitingPart: false, noFaultFound: false, voidCheck: false, partDiscontinued: false, techNotes: diagnosisNotes.trim(), costStatus: 'Needs Pricing', unreadAdminInternal: true, neededSpareparts: parts } : {}),
       ...(outcome === 'REPAIR' ? { noFaultFound: false, voidCheck: false, partDiscontinued: false, techNotes: diagnosisNotes.trim(), neededSpareparts: parts } : {}),
       ...(clearsCost ? { costStatus: null, costDetails: [], totalCost: 0, repairCost: 0, costDiscount: 0 } : {}),
       ...(hidesDifficulty

@@ -111,7 +111,7 @@ export function restoreFields(t: any, target: RestoreTarget): Record<string, any
   let status = target === 'queue' ? queueStatusFor(t) : restorePreviousStatus(t);
   // Biaya udah di-ACC setelah batal, tapi sebelum batal masih nunggu ACC — lanjut ke
   // tahap sesudah ACC, bukan nyangkut nunggu persetujuan yang udah kejadian.
-  if (costStatus === 'Approved' && status === 'Waiting Approval') status = 'Approved - Ready to Repair';
+  if (costStatus === 'Approved' && status === 'Waiting Approval') status = t?.awaitingPart ? 'Waiting Sparepart' : 'Approved - Ready to Repair';
   if (target === 'queue' && ['Offer Rejected', 'Rejected'].includes(costStatus)) costStatus = hasItems ? 'Needs Pricing' : null;
 
   return {

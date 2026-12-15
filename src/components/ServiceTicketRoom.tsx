@@ -510,11 +510,12 @@ export default function ServiceTicketRoom({ brand }: { brand: ServiceBrand }) {
     }
   };
 
-  const handleCostApproved = async () => {
+  const handleCostApproved = async (status?: string) => {
+    const waitPart = status === 'Waiting Sparepart';
     if (ticket.userEmail && !ticket.userEmail.endsWith('.local')) {
       fetch('/api/send-service-email', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: ticket.userEmail, ticketId: ticket.id, pin: ticket.trackingPin, brand, status: 'In Repair', message: 'Pembayaran/Persetujuan biaya telah kami terima. Teknisi kami akan segera memulai proses perbaikan perangkat Anda.' })
+        body: JSON.stringify({ email: ticket.userEmail, ticketId: ticket.id, pin: ticket.trackingPin, brand, status: waitPart ? 'Waiting Sparepart' : 'In Repair', message: waitPart ? 'Persetujuan biaya telah kami terima. Perbaikan dimulai setelah sparepart tiba.' : 'Pembayaran/Persetujuan biaya telah kami terima. Teknisi kami akan segera memulai proses perbaikan perangkat Anda.' })
       }).catch(err => console.warn("Email error:", err));
     }
     PremiumAlert.fire({ title: 'Disetujui', text: 'Terima kasih, perbaikan akan dilanjutkan.', icon: 'success' });

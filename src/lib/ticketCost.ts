@@ -25,6 +25,7 @@ export function costProposalFields(t: any, items: any[], discount: any): Record<
     costStatus: 'Awaiting Approval',
     status,
     handoffUnreadForAdmin: false,
+    ...(isPostRepair(t) ? {} : { awaitingPart: isPartStillAwaited(t) }),
     ...withAutoWarranty(t, items),
     ...buildWaitingTimeFields(t, status),
   };
@@ -33,10 +34,21 @@ export function costProposalFields(t: any, items: any[], discount: any): Record<
 // Status yang berhenti cuma karena nunggu harga / ACC.
 const PRICE_WAIT_STATUSES = ['Waiting Pricing', 'Waiting Approval'];
 
+/**
+ * Sparepart masih ditunggu? Status pindah ke 'Waiting Approval' pas harga diajukan, jadi
+ * diingat di `awaitingPart`. Tiket lama belum punya penanda: dibaca dari jejak waktunya.
+ */
+export const isPartStillAwaited = (t: any): boolean =>
+  t?.status === 'Waiting Sparepart'
+  || (PRICE_WAIT_STATUSES.includes(t?.status) && !!(t?.awaitingPart ?? (t?.waitingSparepartStartedAt && !t?.sparepartArrivedAt)));
+
 /** Admin tarik penawaran. Unit yang udah selesai dikerjain statusnya tetap. */
 export function costRetractFields(t: any): Record<string, any> {
   const status = isPostRepair(t) ? t.status : 'Waiting Pricing';
-  return { costStatus: 'Needs Pricing', status, ...buildWaitingTimeFields(t, status) };
+  return {
+    costStatus: 'Needs Pricing', status, ...buildWaitingTimeFields(t, status),
+    ...(isPostRepair(t) ? {} : { awaitingPart: isPartStillAwaited(t) }),
+  };
 }
 
 /** Admin/Teknisi simpan rincian biaya langsung tanpa approval pelanggan. */
@@ -45,16 +57,17 @@ export function costDirectSaveFields(t: any, items: any[], discount: any, byName
   // Lagi nunggu harga → sama kayak pelanggan ACC: balik ke antrean teknisi. Status lain
   // (lagi dikerjain / udah selesai) nggak digeser.
   if (!PRICE_WAIT_STATUSES.includes(t?.status)) return fields;
-  const status = 'Approved - Ready to Repair';
+  const waitPart = isPartStillAwaited(t);
+  const status = waitPart ? 'Waiting Sparepart' : 'Approved - Ready to Repair';
   return {
     ...fields,
     status,
     ...buildWaitingTimeFields(t, status),
     ...buildHandoffSignal({
-      target: 'TECH',
+      target: waitPart ? 'ADMIN' : 'TECH',
       byRole: 'ADMIN',
       byName,
-      note: 'Biaya disimpan Admin · Siap repair',
+      note: waitPart ? 'Biaya disimpan Admin · Menunggu sparepart' : 'Biaya disimpan Admin · Siap repair',
       timestampValue: serverTimestamp(),
     }),
   };
@@ -77,7 +90,8 @@ export function customerDecisionFields(t: any, approved: boolean, fv?: FieldValu
     };
   }
   const postRepair = isPostRepair(t);
-  const status = postRepair ? t.status : 'Approved - Ready to Repair';
+  const waitPart = !postRepair && isPartStillAwaited(t);
+  const status = postRepair ? t.status : waitPart ? 'Waiting Sparepart' : 'Approved - Ready to Repair';
   const items = (t?.costDetails || []).map((i: any) => ({ ...i, isApproved: true }));
   return {
     ...costFields(items, t?.costDiscount),
@@ -86,10 +100,10 @@ export function customerDecisionFields(t: any, approved: boolean, fv?: FieldValu
     status,
     ...buildWaitingTimeFields(t, status, fv),
     ...buildHandoffSignal({
-      target: postRepair ? 'ADMIN' : 'TECH',
+      target: postRepair || waitPart ? 'ADMIN' : 'TECH',
       byRole: 'CUSTOMER',
       byName: customerName,
-      note: postRepair ? 'Biaya disetujui pelanggan · Set Ready' : 'Biaya disetujui pelanggan · Siap repair',
+      note: postRepair ? 'Biaya disetujui pelanggan · Set Ready' : waitPart ? 'Biaya disetujui pelanggan · Menunggu sparepart' : 'Biaya disetujui pelanggan · Siap repair',
       timestampValue: ts,
     }),
   };

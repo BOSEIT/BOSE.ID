@@ -22,7 +22,7 @@ import { getWAReminderMessage } from '@/lib/waMessage';
 import { SparepartTagPicker } from './SparepartTagPicker';
 import { TicketActionIcon, useTicketActions } from './useTicketActions';
 import TechOutcomeModal, { type TechModalMode } from './TechOutcomeModal';
-import {
+import { isTechReadyForRepair,
   buildHandoffSignal, clearHandoffUnreadFor, formatHandoffAgo,
   getAdminHandoff, getTechHandoff, handoffToneClass, isCostPendingTicket, isUnreadHandoffFor,
 } from '@/lib/ticketHandoff';
@@ -777,7 +777,7 @@ export default function TicketProcessView({
                   }),
                   icon: <Wrench size={15} />,
                   label: 'Mulai Perbaikan',
-                  sublabel: 'Part siap — lanjutkan perbaikan unit',
+                  sublabel: isTechReadyForRepair(t) ? 'Part siap — lanjutkan perbaikan unit' : 'Klik hanya kalau part sudah di tangan',
                   tone: 'purple',
                 })
               )

@@ -317,7 +317,8 @@ export async function POST(request: Request) {
               : chosenPref === 'PAY_NOW'
               ? ' Pelanggan memilih pembayaran sekarang melalui DOKU.'
               : ' Pelanggan memilih pembayaran saat pengambilan / serah terima di toko.';
-          const approveMsg = `✅ Pelanggan telah menyetujui biaya perbaikan.${prefChatNote} Teknisi akan melanjutkan proses perbaikan.`;
+          const waitPart = decisionFields.status === 'Waiting Sparepart';
+          const approveMsg = `✅ Pelanggan telah menyetujui biaya perbaikan.${prefChatNote} ${waitPart ? 'Perbaikan dilanjutkan begitu sparepart tiba.' : 'Teknisi akan melanjutkan proses perbaikan.'}`;
           tx.update(ticketRef, {
             ...decisionFields,
             paymentPreference: chosenPref,
@@ -330,7 +331,7 @@ export async function POST(request: Request) {
             updatedAt: now,
           });
           tx.set(ticketRef.collection('logs').doc(), {
-            text: `Pelanggan MENYETUJUI biaya perbaikan${total > 0 ? (dokuActive ? ` (${chosenPref === 'PAY_NOW' ? 'Bayar Sekarang via DOKU' : 'Bayar Saat Pengambilan di Toko'})` : ' (Pembayaran Manual / Di Toko)') : ' (Gratis)'}${policyAccepted ? ` dan ketentuan batas pengambilan unit (versi ${UNCLAIMED_POLICY_VERSION})` : ''}. Status pindah ke Disetujui, Siap Dikerjakan.`,
+            text: `Pelanggan MENYETUJUI biaya perbaikan${total > 0 ? (dokuActive ? ` (${chosenPref === 'PAY_NOW' ? 'Bayar Sekarang via DOKU' : 'Bayar Saat Pengambilan di Toko'})` : ' (Pembayaran Manual / Di Toko)') : ' (Gratis)'}${policyAccepted ? ` dan ketentuan batas pengambilan unit (versi ${UNCLAIMED_POLICY_VERSION})` : ''}. ${waitPart ? 'Menunggu sparepart.' : 'Status pindah ke Disetujui, Siap Dikerjakan.'}`,
             createdAt: now,
           });
           tx.set(ticketRef.collection('messages').doc(), {
