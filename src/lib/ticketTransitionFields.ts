@@ -2,7 +2,7 @@ import { serverTimestamp } from 'firebase/firestore';
 import { partApprovalGate } from '@/lib/partApproval';
 import { buildWaitingTimeFields } from '@/lib/ticketTiming';
 import { cancelFlagsForTransition } from '@/lib/ticketCancel';
-import { buildHandoffSignal } from '@/lib/ticketHandoff';
+import { buildHandoffSignal, isUnpricedTicket } from '@/lib/ticketHandoff';
 import { pickupMethodFields } from '@/lib/ticketReady';
 import { UNCLAIMED_POLICY_VERSION } from '@/lib/unclaimedPolicy';
 
@@ -20,6 +20,9 @@ export const resolveTargetStatus = (ticket: any, requested: string): string =>
 export function transitionBlockReason(ticket: any, action: string): string | null {
   const partGate = partApprovalGate(ticket, action);
   if (partGate) return partGate;
+  if (ticket?.status === 'Completed' && ['Ready to Pickup', 'Ready to Ship', 'Shipped to Store'].includes(action) && isUnpricedTicket(ticket)) {
+    return 'Harga belum beres — ajukan atau simpan biayanya dulu.';
+  }
   // Mundur dari Ready ke Completed nggak perlu diisi ulang — diagnosanya udah lewat tahap ini.
   const isBackFromReady = ['Ready to Pickup', 'Ready to Ship'].includes(ticket?.status);
   if (action === 'Completed' && !isBackFromReady && !ticket?.techNotes?.trim() && !ticket?.voidCheck && !ticket?.partDiscontinued && !ticket?.noFaultFound) {

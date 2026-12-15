@@ -183,7 +183,7 @@ export default function TicketProcessView({
         lastMessage: 'Klaim Garansi Disetujui',
       });
       await addDoc(collection(db, `tickets/${ticket.id}/messages`), {
-        text: '✅ [GARANSI DISETUJUI]\nKlaim garansi Anda telah kami verifikasi dan disetujui. Perbaikan akan dilanjutkan tanpa biaya.',
+        text: '✅ [GARANSI DISETUJUI]\nKlaim garansi Anda telah kami verifikasi dan disetujui. Bagian yang ditanggung garansi akan tercantum gratis di rincian biaya.',
         senderId: 'system',
         senderName: 'Admin Warranty',
         isSystem: true,

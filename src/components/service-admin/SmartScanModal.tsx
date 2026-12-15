@@ -13,9 +13,10 @@ import toast from 'react-hot-toast';
 import { buildWaitingTimeFields } from '@/lib/ticketTiming';
 import { getServiceAccess } from '@/lib/adminNav';
 import { canOverrideTechOwnership } from '@/lib/serviceRoles';
-import { isPartApprovalPending, type PartTag } from '@/lib/partApproval';
+import { isPartApprovalPending, partApprovalGate, type PartTag } from '@/lib/partApproval';
 import { executeTechQuickFinish } from '@/lib/techQuickFinish';
-import { buildHandoffSignal } from '@/lib/ticketHandoff';
+import { buildHandoffSignal, isUnpricedTicket } from '@/lib/ticketHandoff';
+import { readyAutoMessage } from '@/lib/ticketReady';
 import { resolveReadyTargetForTicket } from '@/lib/techOutcome';
 import { labelUrl } from '@/lib/serviceHandover';
 import { transitionTicketStatus } from '@/lib/ticketOps';
@@ -434,6 +435,9 @@ export default function SmartScanModal({
   };
 
   const handleTechStartRepair = async (ticket: ScanTicketRecord) => {
+    const blocked = partApprovalGate(ticket, 'In Repair')
+      || (ticket.status === 'Waiting Sparepart' && isUnpricedTicket(ticket) ? 'Harga belum di-ACC — tunggu After Sales.' : null);
+    if (blocked) { toast.error(blocked); return; }
     setActionBusy(true);
     try {
       await updateDoc(doc(db, 'tickets', ticket.id), {
@@ -492,27 +496,19 @@ export default function SmartScanModal({
     setActionBusy(true);
     try {
       const { readyStatus, fromBranch, storeName } = resolveReadyTargetForTicket(ticket, stores);
-      await updateDoc(doc(db, 'tickets', ticket.id), {
-        status: readyStatus,
-        updatedAt: serverTimestamp(),
-        ...(readyStatus === 'Ready to Pickup' ? { readyAt: serverTimestamp(), readyStatus } : {}),
-        unreadAdmin: false,
-        ...buildHandoffSignal({
-          target: 'ADMIN',
-          byRole: 'ADMIN',
-          byName: actorName,
-          note: fromBranch ? `Siap kirim ke ${storeName}` : 'Siap diambil pelanggan',
-          timestampValue: serverTimestamp(),
-        }),
+      // Lewat jalur utama: harga & sparepart dicek, pelanggan dikabari.
+      const ok = await transitionTicketStatus({
+        ticket,
+        action: readyStatus,
+        agent,
+        stores,
+        autoMessage: readyAutoMessage(ticket, fromBranch, storeName),
+        extraFields: {
+          unreadAdmin: false,
+          ...(readyStatus === 'Ready to Pickup' ? { readyAt: serverTimestamp(), readyStatus } : {}),
+        },
       });
-      await addDoc(collection(db, `tickets/${ticket.id}/logs`), {
-        text: `Pindah dari ${ticket.status} → ${readyStatus} via Smart Scan oleh ${actorName}.`,
-        createdAt: serverTimestamp(),
-      });
-      toast.success(`Status diubah menjadi ${readyStatus}`);
-      await refreshTicketDoc(ticket.id);
-    } catch {
-      toast.error('Gagal memindahkan status.');
+      if (ok) await refreshTicketDoc(ticket.id);
     } finally {
       setActionBusy(false);
     }

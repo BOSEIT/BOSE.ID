@@ -8,6 +8,7 @@ import { buildWaitingTimeFields } from '@/lib/ticketTiming';
 import { cancelReturnFields, cancelReturnMessage, isOnTechBench, isUnitWithUs, preCancelSnapshot, returnStatusFor } from '@/lib/ticketCancel';
 import { buildTransitionFields, resolveTargetStatus, transitionBlockReason, transitionInternalNote } from '@/lib/ticketTransitionFields';
 import { buildHandoffSignal, isCostPendingTicket } from '@/lib/ticketHandoff';
+import { costRetractFields } from '@/lib/ticketCost';
 import { triggerTicketWa } from '@/lib/ticketWaClient';
 import { UNCLAIMED_DAYS } from '@/lib/unclaimedPolicy';
 
@@ -75,14 +76,15 @@ function sendStatusEmails(ticket: any, action: string, fields: Record<string, an
   })().catch(err => console.warn('Gagal menembak API email notifikasi:', err));
 }
 
-export async function transitionTicketStatus({ ticket, action: requestedAction, agent, autoMessage = '', silent = false, extraFields, stores = [] }: {
-  ticket: any; action: string; agent: any; autoMessage?: string; silent?: boolean; extraFields?: Record<string, any>; stores?: any[];
+export async function transitionTicketStatus({ ticket, action: requestedAction, agent, autoMessage = '', silent = false, quiet = false, extraFields, stores = [] }: {
+  ticket: any; action: string; agent: any; autoMessage?: string; silent?: boolean; quiet?: boolean; extraFields?: Record<string, any>; stores?: any[];
 }): Promise<boolean> {
   const action = resolveTargetStatus(ticket, requestedAction);
   const blocked = transitionBlockReason(ticket, action);
-  if (blocked) { toast.error(blocked); return false; }
+  if (blocked) { toast.error(quiet ? `${ticket.id}: ${blocked}` : blocked); return false; }
 
-  const toastId = toast.loading('Memperbarui status...');
+  // quiet: dipakai proses massal yang punya ringkasan sendiri.
+  const toastId = quiet ? undefined : toast.loading('Memperbarui status...');
   try {
     const fields = { ...buildTransitionFields(ticket, action, agent, silent ? '' : autoMessage), ...(extraFields || {}) };
     await updateDoc(doc(db, 'tickets', ticket.id), fields);
@@ -99,7 +101,7 @@ export async function transitionTicketStatus({ ticket, action: requestedAction, 
           .catch(err => console.warn('Gagal kirim auto WA selesai:', err));
       }
     }
-    toast.success(action === 'Closed' ? 'Tiket masuk ke Arsip.' : 'Status diperbarui!', { id: toastId });
+    if (!quiet) toast.success(action === 'Closed' ? 'Tiket masuk ke Arsip.' : 'Status diperbarui!', { id: toastId });
     return true;
   } catch (e) {
     toast.error('Gagal memperbarui status', { id: toastId });
@@ -249,7 +251,7 @@ export async function retractCostProposal(ticket: any) {
   const toastId = toast.loading('Menarik pengajuan harga...');
   try {
     await updateDoc(doc(db, 'tickets', ticket.id), {
-      costStatus: 'Needs Pricing', status: 'Waiting Pricing', ...buildWaitingTimeFields(ticket, 'Waiting Pricing'),
+      ...costRetractFields(ticket),
       updatedAt: serverTimestamp(), unreadCustomer: true, lastMessage: 'Pengajuan biaya ditarik oleh admin',
     });
     await systemMessage(ticket.id, '[PENGAJUAN BIAYA DITARIK]\n\nMohon maaf, penawaran biaya perbaikan sebelumnya kami tarik karena ada kekeliruan. Tim kami akan mengirimkan rincian biaya yang benar sesegera mungkin.', 'Sistem Billing');

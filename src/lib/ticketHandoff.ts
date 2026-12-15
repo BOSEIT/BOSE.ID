@@ -49,6 +49,12 @@ const TECH_BENCH_ACTIVE = ['In Queue', 'On Check', 'Approved - Ready to Repair',
 export const isNoRepairOutcome = (t?: HandoffTicketInput | null): boolean =>
   !!(t?.voidCheck || t?.status === 'Void' || t?.partDiscontinued);
 
+// Harga belum beres di status apa pun yang masih jalan (termasuk yang udah siap diambil /
+// dikirim) — dipakai buat nahan jalur pintas & memperingatkan sebelum serah terima.
+export const isUnpricedTicket = (t?: (HandoffTicketInput & { isCancelled?: boolean; isExchange?: boolean }) | null): boolean =>
+  !!t && !t.isCancelled && !t.isExchange && !ARCHIVED.includes(t.status || '') && !isNoRepairOutcome(t)
+  && !!t.costStatus && COST_PENDING.includes(t.costStatus);
+
 export const isCostPendingTicket = (t?: HandoffTicketInput | null): boolean => {
   if (!t || ARCHIVED.includes(t.status || '') || isNoRepairOutcome(t)) return false;
   if (['Waiting Pricing', 'Waiting Approval', 'Waiting Cancel'].includes(t.status || '')) return true;

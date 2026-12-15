@@ -11,7 +11,9 @@
  * sinkron sama item gratis, status nggak mundur, dan pulihkan balik ke status asal.
  */
 import { buildServiceInvoice, billedRepairAmount, isCancelledTicket } from '../src/lib/serviceBilling';
-import { costProposalFields, costDirectSaveFields, customerDecisionFields, POST_REPAIR_STATUSES } from '../src/lib/ticketCost';
+import { costProposalFields, costDirectSaveFields, costRetractFields, customerDecisionFields, POST_REPAIR_STATUSES } from '../src/lib/ticketCost';
+import { transitionBlockReason } from '../src/lib/ticketTransitionFields';
+import { getTicketFlowActions } from '../src/lib/ticketActions';
 import {
   cancelReturnFields, cancelFlagsForTransition, preCancelSnapshot, restoreFields, returnStatusFor,
   isUnitWithUs, isOnTechBench, outstandingCancelFee, type RestoreTarget,
@@ -248,6 +250,35 @@ const run = (name: string) => (c: Ctx) => ACTIONS.find(a => a.name === name)!.ru
 const propose = (items: any[], disc = 0) => (c: Ctx) => applyUpdate(c.t, costProposalFields(c.t, items, disc));
 const directSave = (items: any[]) => (c: Ctx) => { applyUpdate(c.t, costDirectSaveFields(c.t, items, 0)); c.shadow.agreed = billedRepairAmount(c.t); };
 const priority = (on: boolean) => (c: Ctx) => applyUpdate(c.t, { isPriority: on, isWarranty: on });
+
+// Simpan langsung saat tiket nunggu harga/ACC harus jalan ke teknisi; status lain tetap.
+for (const [from, to] of [
+  ['Waiting Pricing', 'Approved - Ready to Repair'], ['Waiting Approval', 'Approved - Ready to Repair'],
+  ['In Repair', 'In Repair'], ['Waiting Sparepart', 'Waiting Sparepart'], ['Completed', 'Completed'], ['Cancel Perbaikan', 'Cancel Perbaikan'],
+]) {
+  const t: any = { status: from };
+  applyUpdate(t, costDirectSaveFields(t, [SVC], 0));
+  if (t.status !== to || t.costStatus !== 'Approved') throw new Error(`simpan langsung dari ${from}: jadi ${t.status}, harusnya ${to}`);
+}
+
+// Tarik harga: unit yang udah selesai nggak balik ke teknisi.
+for (const [from, to] of [['Waiting Approval', 'Waiting Pricing'], ['Completed', 'Completed'], ['Ready to Pickup', 'Ready to Pickup']]) {
+  const got = costRetractFields({ status: from }).status;
+  if (got !== to) throw new Error(`tarik harga dari ${from}: jadi ${got}, harusnya ${to}`);
+}
+
+// Harga belum beres: nggak bisa maju dari Completed, dan yang kelewat masih bisa diisi.
+{
+  const t: any = { status: 'Completed', costStatus: 'Needs Pricing', techNotes: 'ok' };
+  for (const to of ['Ready to Pickup', 'Ready to Ship', 'Shipped to Store']) {
+    if (!transitionBlockReason(t, to)) throw new Error(`harga belum beres tapi lolos ke ${to}`);
+  }
+  if (transitionBlockReason({ ...t, costStatus: 'Approved' }, 'Ready to Pickup')) throw new Error('harga sudah ACC tapi tertahan');
+  if (transitionBlockReason({ ...t, isCancelled: true }, 'Ready to Pickup')) throw new Error('pengembalian unit batal tertahan');
+  for (const status of ['Ready to Pickup', 'Ready to Ship', 'Shipped to Store', 'Arrived at Store', 'Shipped to Customer']) {
+    if (!getTicketFlowActions({ ...t, status }).secondary.some(a => a.id === 'cost')) throw new Error(`tombol isi biaya hilang di ${status}`);
+  }
+}
 
 const SCENARIOS: { name: string; start: any; steps: Step[] }[] = [
   {

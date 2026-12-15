@@ -22,6 +22,7 @@ import { outstandingCancelFee } from '@/lib/ticketCancel';
 import { billedRepairAmount } from '@/lib/serviceBilling';
 import { authHeaders } from '@/lib/ticketAccess';
 import { isDokuClientEnabled } from '@/lib/dokuConfig';
+import { isUnpricedTicket } from '@/lib/ticketHandoff';
 
 export interface PaymentConfirmTicket {
   id?: string;
@@ -323,6 +324,12 @@ function PaymentConfirmModalInner({
               ? <>Selesaikan pembayaran tagihan pelanggan <b>{ticket?.userName || ''}</b> melalui DOKU di kasir sebelum menyerahkan perangkat &amp; menutup tiket.</>
               : <>Konfirmasi pembayaran dan bukti fisik perangkat telah diserahkan kembali kepada pelanggan <b>{ticket?.userName || ''}</b>. Tiket akan ditutup permanen.</>}
           </p>
+
+          {isUnpricedTicket(ticket as Parameters<typeof isUnpricedTicket>[0]) && (
+            <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-900">
+              <b>Harga servis belum diisi / belum disetujui.</b> Cek dulu ke After Sales sebelum unit diserahkan.
+            </div>
+          )}
 
           {ticket?.isCancelled && (
             <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs">

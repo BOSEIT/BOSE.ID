@@ -17,7 +17,7 @@ import {
 import toast from 'react-hot-toast';
 import { auth, db, storage } from '@/lib/firebase';
 import { normalizePhone } from '@/lib/phone';
-import { buildHandoffSignal } from '@/lib/ticketHandoff';
+import { buildHandoffSignal, isUnpricedTicket } from '@/lib/ticketHandoff';
 import { buildWaitingTimeFields } from '@/lib/ticketTiming';
 import { transitionTicketStatus } from '@/lib/ticketOps';
 import { policyConfirmationFields } from '@/lib/ticketTransitionFields';
@@ -2911,6 +2911,12 @@ export default function ReceptionDesk({
                           className="h-11 px-3.5 rounded-2xl border border-black/12 text-sm font-mono font-bold outline-none focus:border-black"
                         />
                       </div>
+                    )}
+
+                    {isUnpricedTicket(activeExitTicket) && (
+                      <p className="p-3 rounded-2xl bg-amber-50 border border-amber-300 text-xs text-amber-900">
+                        <b>Harga servis belum diisi / belum disetujui.</b> Cek dulu ke After Sales sebelum barang keluar.
+                      </p>
                     )}
 
                     {(() => {

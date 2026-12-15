@@ -30,9 +30,34 @@ export function costProposalFields(t: any, items: any[], discount: any): Record<
   };
 }
 
+// Status yang berhenti cuma karena nunggu harga / ACC.
+const PRICE_WAIT_STATUSES = ['Waiting Pricing', 'Waiting Approval'];
+
+/** Admin tarik penawaran. Unit yang udah selesai dikerjain statusnya tetap. */
+export function costRetractFields(t: any): Record<string, any> {
+  const status = isPostRepair(t) ? t.status : 'Waiting Pricing';
+  return { costStatus: 'Needs Pricing', status, ...buildWaitingTimeFields(t, status) };
+}
+
 /** Admin/Teknisi simpan rincian biaya langsung tanpa approval pelanggan. */
-export function costDirectSaveFields(t: any, items: any[], discount: any): Record<string, any> {
-  return { ...costFields(items, discount), costStatus: 'Approved', costApprovedAt: serverTimestamp(), ...withAutoWarranty(t, items) };
+export function costDirectSaveFields(t: any, items: any[], discount: any, byName = 'Admin'): Record<string, any> {
+  const fields = { ...costFields(items, discount), costStatus: 'Approved', costApprovedAt: serverTimestamp(), ...withAutoWarranty(t, items) };
+  // Lagi nunggu harga → sama kayak pelanggan ACC: balik ke antrean teknisi. Status lain
+  // (lagi dikerjain / udah selesai) nggak digeser.
+  if (!PRICE_WAIT_STATUSES.includes(t?.status)) return fields;
+  const status = 'Approved - Ready to Repair';
+  return {
+    ...fields,
+    status,
+    ...buildWaitingTimeFields(t, status),
+    ...buildHandoffSignal({
+      target: 'TECH',
+      byRole: 'ADMIN',
+      byName,
+      note: 'Biaya disimpan Admin · Siap repair',
+      timestampValue: serverTimestamp(),
+    }),
+  };
 }
 
 /** Pelanggan setuju / tolak penawaran biaya. */

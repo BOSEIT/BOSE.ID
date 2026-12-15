@@ -6,6 +6,7 @@ import toast from 'react-hot-toast';
 import { Loader2, Search, X } from 'lucide-react';
 import { db } from '@/lib/firebase';
 import { isCancelledTicket } from '@/lib/serviceBilling';
+import { isUnpricedTicket } from '@/lib/ticketHandoff';
 import { QUICK_CLOSE_STATUSES, closingBill, quickCloseBlock, quickCloseStatus, type PayMethod } from '@/lib/quickClose';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -55,7 +56,7 @@ export default function QuickCloseModal({ tickets, stores, agent, initialStatuse
   const pickAllPaid = () =>
     setPicked((prev) => {
       const next = { ...prev };
-      visible.forEach((t) => { if (!quickCloseBlock(t) && closingBill(t).outstanding === 0) next[t.id] = true; });
+      visible.forEach((t) => { if (!quickCloseBlock(t) && closingBill(t).outstanding === 0 && !isUnpricedTicket(t)) next[t.id] = true; });
       return next;
     });
 
@@ -186,6 +187,7 @@ export default function QuickCloseModal({ tickets, stores, agent, initialStatuse
                     <span className="font-mono">{t.id}</span> · {t.status} · {place}{days !== null ? ` · diam ${days} hari` : ''}
                   </p>
                   {block && <p className="text-[11px] font-semibold text-amber-700">{block.reason}</p>}
+                  {isUnpricedTicket(t) && <p className="text-[11px] font-semibold text-rose-700">Harga servis belum diisi</p>}
                 </div>
                 <div className="shrink-0 text-right space-y-1">
                   <p className={`text-xs font-bold tabular-nums ${bill.outstanding > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>

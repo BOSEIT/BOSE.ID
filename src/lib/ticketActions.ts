@@ -1,5 +1,6 @@
 import { canRestoreCancel, outstandingCancelFee } from '@/lib/ticketCancel';
 import { readyAutoMessage } from '@/lib/ticketReady';
+import { isUnpricedTicket } from '@/lib/ticketHandoff';
 import { unclaimedPolicyShort } from '@/lib/unclaimedPolicy';
 
 // Daftar aksi Front Desk per kondisi tiket. Kartu Kanban & panel Info & Aksi sama-sama
@@ -76,6 +77,7 @@ const handover = (t: any): TicketAction => {
     label: isZeroCostTicket(t) ? 'Serah Terima' : paidOnline ? 'Serah Terima (Lunas)' : 'Ambil & Bayar',
     ...(t?.isCancelled && fee > 0 ? { sublabel: `Cancel fee Rp ${fee.toLocaleString('id-ID')}` } : {}),
     ...(paidOnline && !t?.isCancelled ? { sublabel: `Sudah lunas via ${t.paymentMethod || 'DOKU'}` } : {}),
+    ...(isUnpricedTicket(t) ? { sublabel: 'Harga servis belum diisi' } : {}),
     effect: { kind: 'handover' },
   };
 };
@@ -376,7 +378,7 @@ function buildActions(t: any, ctx: TicketActionContext): TicketFlowActions {
 
 /** Pesan chat pelanggan saat unit tiba di toko — dipakai Ticket Manager & Meja Toko. */
 export const arrivedAtStoreMessage = (t: Parameters<typeof isZeroCostTicket>[0]) =>
-  `${isZeroCostTicket(t) ? '📦 Perangkat Anda sudah tiba di toko. Silakan datang untuk mengambil unit Anda (tidak ada biaya).' : '📦 Perangkat Anda sudah tiba di toko. Silakan datang untuk mengambil & menyelesaikan pembayaran di kasir.'} Ketentuan: ${unclaimedPolicyShort()}`;
+  `${isUnpricedTicket(t) ? '📦 Perangkat Anda sudah tiba di toko. Silakan datang untuk mengambil unit Anda.' : isZeroCostTicket(t) ? '📦 Perangkat Anda sudah tiba di toko. Silakan datang untuk mengambil unit Anda (tidak ada biaya).' : '📦 Perangkat Anda sudah tiba di toko. Silakan datang untuk mengambil & menyelesaikan pembayaran di kasir.'} Ketentuan: ${unclaimedPolicyShort()}`;
 
 export function getTicketFlowActions(t: any, ctx: TicketActionContext = {}): TicketFlowActions {
   const built = buildActions(t, ctx);
@@ -386,7 +388,10 @@ export function getTicketFlowActions(t: any, ctx: TicketActionContext = {}): Tic
     !t.isCancelled &&
     !t.isExchange &&
     !t.voidCheck;
-  const baseSecondary = canVoid ? [...built.secondary, markVoidAction] : built.secondary;
+  // Unit udah siap / dikirim tapi harganya kelewat: tetap bisa diisi dari sini.
+  const missedPrice = !!t && t.status !== 'Cancel Perbaikan' && FINAL_STAGE.includes(t.status) && isUnpricedTicket(t);
+  const withPrice = missedPrice ? [costEditor('Isi Biaya Perbaikan', 'Harga belum diisi'), ...built.secondary] : built.secondary;
+  const baseSecondary = canVoid ? [...withPrice, markVoidAction] : withPrice;
   // Tiket batal yang masih proses pengembalian unit: serah terima tetap jalan, pulihkan
   // jadi opsi tambahan (dulu di Chat Room malah nutup semua tombol lain).
   const secondary = t && !['Closed', 'Cancelled'].includes(t.status) && canRestoreCancel(t)

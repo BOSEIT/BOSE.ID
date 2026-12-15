@@ -10,7 +10,8 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { executeTechQuickFinish } from '@/lib/techQuickFinish';
-import { buildHandoffSignal } from '@/lib/ticketHandoff';
+import { transitionTicketStatus } from '@/lib/ticketOps';
+import { readyAutoMessage } from '@/lib/ticketReady';
 import { isPartApprovalPending } from '@/lib/partApproval';
 import { resolveReadyTargetForTicket } from '@/lib/techOutcome';
 
@@ -217,31 +218,30 @@ export default function BatchDispatchModal({
     }
   };
 
+  // Lewat jalur utama: harga & sparepart dicek, pelanggan dikabari.
+  const moveOut = (ticket: DispatchTicket, nextStatus: string, extraFields: Record<string, unknown>, quiet = false) => {
+    const { storeName } = resolveReadyTargetForTicket(ticket, stores);
+    return transitionTicketStatus({
+      ticket,
+      action: nextStatus,
+      agent,
+      stores,
+      quiet,
+      autoMessage: nextStatus === 'Shipped to Store'
+        ? '🚚 Perangkat Anda sudah dikirimkan ke toko asal. Silakan ambil sesuai konfirmasi dari toko.'
+        : readyAutoMessage(ticket, nextStatus === 'Ready to Ship', storeName),
+      extraFields: {
+        unreadAdmin: false,
+        ...(nextStatus === 'Ready to Pickup' ? { readyAt: serverTimestamp(), readyStatus: nextStatus } : {}),
+        ...extraFields,
+      },
+    });
+  };
+
   const handleMoveSingleCompleted = async (ticket: DispatchTicket) => {
     setQuickFinishingId(ticket.id);
     try {
-      const { readyStatus, fromBranch, storeName } = resolveReadyTargetForTicket(ticket, stores);
-      const actor = String(agent?.name || agent?.email || 'Admin');
-      await updateDoc(doc(db, 'tickets', ticket.id), {
-        status: readyStatus,
-        updatedAt: serverTimestamp(),
-        ...(readyStatus === 'Ready to Pickup' ? { readyAt: serverTimestamp(), readyStatus } : {}),
-        unreadAdmin: false,
-        ...buildHandoffSignal({
-          target: 'ADMIN',
-          byRole: 'ADMIN',
-          byName: actor,
-          note: fromBranch ? `Siap dikirim ke ${storeName}` : 'Siap diambil pelanggan',
-          timestampValue: serverTimestamp(),
-        }),
-      });
-      await addDoc(collection(db, `tickets/${ticket.id}/logs`), {
-        text: `Dipindah dari Completed ke ${readyStatus} via Audit Rak oleh ${actor}.`,
-        createdAt: serverTimestamp(),
-      });
-      toast.success(`${ticket.productName || ticket.id} → ${readyStatus}`);
-    } catch {
-      toast.error('Gagal memindahkan status tiket.');
+      await moveOut(ticket, resolveReadyTargetForTicket(ticket, stores).readyStatus, {});
     } finally {
       setQuickFinishingId(null);
     }
@@ -259,40 +259,34 @@ export default function BatchDispatchModal({
     setSubmitting(true);
     const actor = String(agent?.name || agent?.email || 'Admin');
     let okCount = 0;
+    let failCount = 0;
     try {
       for (const t of readySelectedTickets) {
         const { readyStatus, fromBranch, storeName } = resolveReadyTargetForTicket(t, stores);
         const nextStatus = targetAction === 'AUTO_READY' ? readyStatus : targetAction;
-        const patch: Record<string, unknown> = {
-          status: nextStatus,
+        const exitFields = {
           exitVerifiedAt: serverTimestamp(),
           exitVerifiedBy: agent?.email || agent?.uid || 'staff',
           exitVerifiedName: actor,
-          updatedAt: serverTimestamp(),
-          unreadAdmin: false,
-          ...buildHandoffSignal({
-            target: 'ADMIN',
-            byRole: 'ADMIN',
-            byName: actor,
-            note: `Serah/Kirim Massal → ${nextStatus}`,
-            timestampValue: serverTimestamp(),
-          }),
         };
-        if (nextStatus === 'Ready to Pickup') {
-          patch.readyAt = serverTimestamp();
-          patch.readyStatus = nextStatus;
+        // Status nggak berubah: cukup catat verifikasi keluar, pelanggan nggak dikabari ulang.
+        if (nextStatus === t.status) {
+          await updateDoc(doc(db, 'tickets', t.id), { ...exitFields, updatedAt: serverTimestamp() });
+        } else if (!(await moveOut(t, nextStatus, exitFields, true))) {
+          failCount++;
+          continue;
         }
-        if (nextStatus === 'Shipped to Store') {
-          patch.shippedToStoreAt = serverTimestamp();
-        }
-        await updateDoc(doc(db, 'tickets', t.id), patch);
         await addDoc(collection(db, `tickets/${t.id}/logs`), {
           text: `Pintu Gerbang Keluar (${actor}): status diubah menjadi ${nextStatus}${fromBranch && nextStatus === 'Shipped to Store' ? ` (${storeName})` : ''}.`,
           createdAt: serverTimestamp(),
         });
         okCount++;
       }
-      toast.success(`${okCount} unit berhasil diproses keluar!`);
+      if (okCount) toast.success(`${okCount} unit berhasil diproses keluar!`);
+      if (failCount) {
+        toast.error(`${failCount} unit tidak diproses.`);
+        return;
+      }
       setCheckedIds({});
       onClose();
     } catch (err) {
