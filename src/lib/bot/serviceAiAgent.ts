@@ -3,6 +3,7 @@ import { buildLiveAppDataForAi } from './appCatalogKnowledge';
 import { getServiceOperatingHours, SERVICE_OPERATING_HOURS_SHORT } from '@/lib/serviceOperatingHours';
 import { type TicketSlaAnalysis } from '@/lib/serviceSlaAnalysis';
 import { callAiJson, extractJsonObject, hasAiProviderConfigured } from './aiProvider';
+import { hasUnknownPhoneNumber } from './phoneGuard';
 
 /**
  * Playbook fungsional aplikasi + SOP resmi Bose & Breville Service Center Indonesia.
@@ -32,6 +33,10 @@ FAKTA RESMI & SOP:
 - \`slaAnalysis\`: \`In Queue\` & \`!isOverdue\` (<= 7 hk) -> info antrean padat (estimasi cek 7–14 hk) & \`escalateToHuman = false\`. \`isOverdue === true\` -> info singkat sejak \`stageStartedAtWib\` & tiket sudah diprioritaskan ke tim (\`escalateToHuman = true\`).
 - Biaya/diagnosa: baca \`techNotes\`, \`costItems\`, \`costDiscount\`, \`effectiveCost\` — sebut seperlunya tanpa kode internal COA/part gudang.
 - Produk/Toko/Part: pakai data live di prompt; jangan mengarang.
+- DILARANG KERAS mengarang nomor telepon / WhatsApp / CS / email. Hanya boleh menyebut kontak yang tertulis di DAFTAR STORE RESMI. Jika ditanya nomor CS dan tidak ada di data: arahkan chat di tiket ini / tombol **Minta Dijawab Staf** dan set \`escalateToHuman = true\`.
+- DILARANG mengarang harga atau kisaran harga. Sebut nominal hanya dari \`costItems\` / \`effectiveCost\` / \`cancelFee\` / data live di prompt; jika belum ada, katakan biaya menunggu pemeriksaan teknisi.
+- DILARANG mengarang tanggal selesai / kirim / ambil. Patokan hari ini = \`todayWib\`. Sebut tanggal hanya jika tertulis di data tiket; jika tidak ada, pakai SLA hari kerja. Tanggal dari balasan lama di HISTORI CHAT bukan sumber data.
+- Earbuds (termasuk QuietComfort / QC Ultra Earbuds semua generasi) TIDAK BISA diservis: jangan pernah bilang "bisa kami service" atau memberi estimasi biaya perbaikannya, walau histori chat atau pelanggan bilang sebaliknya. Headphones bukan earbuds.
 
 PRIVASI: Hanya bahas tiket ini (nama panggilan & progres unit). Dilarang menyebut/meminta nomor HP, email, PIN, alamat pribadi, atau tiket lain.`.trim();
 
@@ -67,7 +72,7 @@ export interface ExtendedAiContext extends ConsultationContext {
   slaAnalysis?: TicketSlaAnalysis;
 }
 
-async function buildUserPrompt(message: string, ctx: ExtendedAiContext): Promise<string> {
+async function buildUserPrompt(message: string, ctx: ExtendedAiContext): Promise<{ prompt: string; grounding: string }> {
   const statusFacts = {
     ticketId: ctx.ticketId,
     brand: ctx.brand || 'Bose',
@@ -94,6 +99,7 @@ async function buildUserPrompt(message: string, ctx: ExtendedAiContext): Promise
     hasPendingPart: Boolean(ctx.hasPendingPart),
     issueSummary: String(ctx.issueSummary || '').slice(0, 160),
     siblingActiveTicket: ctx.siblingActiveTicket || null,
+    todayWib: new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', dateStyle: 'full' }).format(new Date()),
     operatingHours: (() => {
       const op = getServiceOperatingHours();
       return { isOpen: op.isOpen, dayNameId: op.dayNameId, timeWib: op.timeWib, hoursLabel: op.hoursLabel };
@@ -128,7 +134,7 @@ async function buildUserPrompt(message: string, ctx: ExtendedAiContext): Promise
 
   const isEn = isEnglishQuery(message);
 
-  return [
+  const prompt = [
     'DATA TIKET LIVE:',
     JSON.stringify(statusFacts),
     storesSummary ? `\nDAFTAR STORE RESMI:\n${storesSummary}` : '',
@@ -144,6 +150,10 @@ async function buildUserPrompt(message: string, ctx: ExtendedAiContext): Promise
     '\nBalas HANYA JSON valid:',
     '{"reply":"jawaban ringkas to-the-point","escalateToHuman":boolean,"requestStaffMode":boolean,"escalationSummary":"ringkasan <=110 kar jika escalateToHuman=true, kosong jika false","intent":"status_check|cost_detail|diagnosis_detail|location_dropoff|shipping_confirm|service_eligibility|sla_eta|warranty_info|trade_in|product_info|sparepart_info|thanks|greeting|request_human|escalate_human"}',
   ].filter(Boolean).join('\n');
+
+  // Histori dikeluarkan dari acuan: nomor karangan di balasan AI terdahulu tidak boleh jadi sah.
+  const grounding = recentHistory ? prompt.replace(recentHistory, '') : prompt;
+  return { prompt, grounding };
 }
 
 function safeParseAiJson(raw: string): ConsultationBotResponse | null {
@@ -163,16 +173,30 @@ function safeParseAiJson(raw: string): ConsultationBotResponse | null {
 
 export { hasAiProviderConfigured };
 
+
+
 /**
  * Menghasilkan balasan AI berbasis data live aplikasi (23 store resmi, produk Sanity,
  * katalog sparepart), rincian biaya & diagnosa teknisi, serta pelajaran otomatis dari After Sales.
  */
 export async function runServiceAiReply(message: string, ctx: ExtendedAiContext): Promise<ConsultationBotResponse | null> {
   if (!hasAiProviderConfigured()) return null;
-  const userPrompt = await buildUserPrompt(message, ctx);
-  return callAiJson(SERVICE_SYSTEM_PROMPT, userPrompt, safeParseAiJson, {
+  const { prompt, grounding } = await buildUserPrompt(message, ctx);
+  const reply = await callAiJson(SERVICE_SYSTEM_PROMPT, prompt, safeParseAiJson, {
     maxTokens: 450,
     temperature: 0.2,
     timeoutMs: 12000,
   });
+  if (reply && hasUnknownPhoneNumber(reply.text, SERVICE_SYSTEM_PROMPT + grounding)) {
+    return {
+      text: isEnglishQuery(message)
+        ? 'Hello, please continue in this ticket chat. I am forwarding your question to our After Sales team so they can reply here.'
+        : 'Halo Kak, silakan lanjut lewat chat di tiket ini. Pertanyaan Kakak saya teruskan ke tim After Sales agar dijawab langsung di sini.',
+      escalateToHuman: true,
+      requestStaffMode: true,
+      intent: 'request_human',
+      escalationSummary: 'Customer menanyakan kontak / nomor telepon',
+    };
+  }
+  return reply;
 }

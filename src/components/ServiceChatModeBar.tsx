@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Sparkles, Clock, Headphones } from 'lucide-react';
 import { getServiceOperatingHours, HUMAN_WAIT_TIMEOUT_MS } from '@/lib/serviceOperatingHours';
 import { authHeaders } from '@/lib/ticketAccess';
+import { isStaffModeArmed } from '@/lib/aiTimeoutGuard';
 
 export interface ServiceChatModeBarProps {
   ticketId: string;
@@ -92,11 +93,14 @@ export default function ServiceChatModeBar({
     ? Math.max(1, Math.ceil((reqMs + HUMAN_WAIT_TIMEOUT_MS - nowMs) / 60_000))
     : 10;
   const opHours = getServiceOperatingHours(new Date(nowMs));
+  // Tombol staf sudah ditekan, tapi belum ada pertanyaan: menunggu pelanggan mengetik.
+  const isArmed = !isAfterSalesActive && isStaffModeArmed(toTimestampMs(ticket?.staffModeArmedAt), nowMs);
+  const staffSelected = isAfterSalesActive || isArmed;
 
   const switchMode = async (target: 'ai' | 'human') => {
     if (busyMode) return;
-    if (target === 'ai' && !isAfterSalesActive) return;
-    if (target === 'human' && isAfterSalesActive) return;
+    if (target === 'ai' && !staffSelected) return;
+    if (target === 'human' && staffSelected) return;
 
     setBusyMode(target);
     try {
@@ -134,9 +138,9 @@ export default function ServiceChatModeBar({
           type="button"
           disabled={Boolean(busyMode)}
           onClick={() => switchMode('ai')}
-          aria-pressed={!isAfterSalesActive}
+          aria-pressed={!staffSelected}
           className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer disabled:opacity-60 ${
-            !isAfterSalesActive
+            !staffSelected
               ? 'bg-[#131317] text-white shadow-2xs'
               : 'text-gray-600 hover:text-black'
           }`}
@@ -149,9 +153,9 @@ export default function ServiceChatModeBar({
           type="button"
           disabled={Boolean(busyMode)}
           onClick={() => switchMode('human')}
-          aria-pressed={isAfterSalesActive}
+          aria-pressed={staffSelected}
           className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold transition cursor-pointer disabled:opacity-60 ${
-            isAfterSalesActive
+            staffSelected
               ? 'bg-[#131317] text-white shadow-2xs'
               : 'text-gray-600 hover:text-black'
           }`}
@@ -162,7 +166,7 @@ export default function ServiceChatModeBar({
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-        {!isAfterSalesActive && !isLuxury && (
+        {!staffSelected && !isLuxury && (
           <button
             type="button"
             disabled={Boolean(busyMode)}
@@ -173,7 +177,12 @@ export default function ServiceChatModeBar({
             <span>Minta Dijawab Staf →</span>
           </button>
         )}
-        {isAfterSalesActive ? (
+        {isArmed ? (
+          <span role="status" className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-900 font-semibold">
+            <Headphones size={11} />
+            Tulis pertanyaan Anda, pesan berikutnya diteruskan ke staf
+          </span>
+        ) : isAfterSalesActive ? (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-900 font-semibold">
             <Clock size={11} />
             Menunggu After Sales · otomatis balik ke AI dlm {remainingMins} mnt

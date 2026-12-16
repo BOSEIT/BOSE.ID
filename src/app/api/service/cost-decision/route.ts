@@ -11,6 +11,7 @@ import { computeServiceBillingState, markTicketDokuPaid } from '@/lib/serviceDok
 import { notifyAfterSalesStaff } from '@/lib/afterSalesAlert';
 import { getServiceOperatingHours } from '@/lib/serviceOperatingHours';
 import { buildHandoffSignal } from '@/lib/ticketHandoff';
+import { findUnansweredCustomerForHuman, isStaffModeArmed, staffRequestBanner } from '@/lib/aiTimeoutGuard';
 
 const adminFieldValues = {
   serverTimestamp: () => admin.firestore.FieldValue.serverTimestamp(),
@@ -81,10 +82,24 @@ export async function POST(request: Request) {
     }
 
     if (action === 'message_meta') {
+      // Lampiran tidak lewat consultation-bot, jadi Mode Staf yang disiagakan diaktifkan di sini.
+      const armedMedia = Boolean(body.isMedia) && isStaffModeArmed(t.staffModeArmedAt?.toMillis?.() ?? 0);
       await ticketRef.update({
         unreadAdmin: true,
         waitingReply: true,
         ...(body.isMedia ? { needsHumanReply: true } : {}),
+        ...(armedMedia
+          ? {
+              humanRequested: true,
+              humanRequestedAt: now,
+              customerRequestedStaffAt: now,
+              humanRequestReason: String(t.staffModeArmedReason || 'Pelanggan mengirim lampiran'),
+              humanTimeoutHandledAt: null,
+              staffWaitSince: t.humanRequested ? t.staffWaitSince || t.humanRequestedAt || now : now,
+              staffModeArmedAt: null,
+              staffModeArmedReason: null,
+            }
+          : {}),
         lastMessageSender: 'customer',
         lastMessage: String(body.lastMessage || '').slice(0, 500),
         lastCustomerMessageAt: now,
@@ -97,7 +112,23 @@ export async function POST(request: Request) {
       if (isCancelledTicket(t) || t.status === 'Closed') {
         return NextResponse.json({ error: 'Tiket sudah ditutup atau dibatalkan' }, { status: 409 });
       }
-      const cleanReason = String(body.reason || 'Jawaban bot belum cukup / butuh penjelasan tim').trim().slice(0, 200);
+
+      // Tanpa pertanyaan yang menunggu staf, tombol ini cuma menyiagakan Mode Staf. Tiket baru masuk
+      // antrean setelah pelanggan mengirim pesan (lihat consultation-bot & message_meta).
+      const recentMsgsSnap = await ticketRef.collection('messages').orderBy('createdAt', 'desc').limit(30).get();
+      const recentMsgs = [...recentMsgsSnap.docs].reverse().map(d => {
+        const m = d.data();
+        return { ...m, atMs: m.createdAt?.toMillis?.() ?? 0 };
+      });
+      const rawReason = String(body.reason || '').trim();
+      const { hasQuestion, lastCustomerText: lastCustText } = findUnansweredCustomerForHuman(recentMsgs);
+      if (!hasQuestion) {
+        await ticketRef.update({ staffModeArmedAt: now, staffModeArmedReason: rawReason.slice(0, 200) });
+        return NextResponse.json({ ok: true, deferredUntilMessage: true });
+      }
+
+      const isGenericToggleReason = !rawReason || rawReason === 'Pelanggan memilih chat langsung ke After Sales';
+      const cleanReason = (isGenericToggleReason ? lastCustText : rawReason).slice(0, 200);
       const opHours = getServiceOperatingHours();
       await ticketRef.update({
         needsHumanReply: true,
@@ -106,11 +137,13 @@ export async function POST(request: Request) {
         customerRequestedStaffAt: now,
         humanRequestReason: cleanReason,
         humanTimeoutHandledAt: null,
+        staffModeArmedAt: null,
+        staffModeArmedReason: null,
         staffWaitSince: t.humanRequested ? t.staffWaitSince || t.humanRequestedAt || now : now,
         unreadAdmin: true,
         waitingReply: true,
         lastMessageSender: 'customer',
-        lastMessage: `[Minta Dijawab Staf] ${cleanReason}`,
+        lastMessage: lastCustText.slice(0, 500),
         ...buildHandoffSignal({
           target: 'ADMIN',
           byRole: 'CUSTOMER',
@@ -121,9 +154,7 @@ export async function POST(request: Request) {
         updatedAt: now,
       });
       await ticketRef.collection('messages').add({
-        text: opHours.isOpen
-          ? `🙋 Permintaan chat langsung ke tim After Sales diteruskan (Topik: ${cleanReason}).\nTim kami siap membalas di jam kerja Senin–Jumat 08.30–17.00 WIB (Sabtu–Minggu libur). Jika dalam 10 menit belum ada respons, Asisten AI akan otomatis melanjutkan membantu Anda.`
-          : `🙋 Permintaan chat langsung ke tim After Sales diteruskan (Topik: ${cleanReason}).\nSaat ini berada di luar jam operasional Service Center (buka Senin–Jumat pukul 08.30–17.00 WIB, Sabtu & Minggu libur). Tim After Sales akan merespons pada hari kerja, dan Asisten AI siap membantu kembali dalam 10 menit atau lewat tombol toggle Asisten AI.`,
+        text: staffRequestBanner(cleanReason, opHours.isOpen),
         senderId: 'system',
         senderName: 'Sistem',
         isSystem: true,
@@ -149,6 +180,8 @@ export async function POST(request: Request) {
       }
       // AI aktif lagi, tapi permintaan ke staf tetap tercatat sampai staf membalas.
       await ticketRef.update({
+        staffModeArmedAt: null,
+        staffModeArmedReason: null,
         ...(t.humanRequested ? { humanTimeoutHandledAt: now } : {}),
         updatedAt: now,
       });

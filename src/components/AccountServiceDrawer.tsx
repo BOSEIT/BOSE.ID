@@ -260,7 +260,12 @@ export default function AccountServiceDrawer({ initialTicket, user, onClose, onT
       });
       if (res.ok) {
         setPushHumanOpen(false);
-        PremiumToast.fire({ icon: 'success', title: 'Diteruskan ke tim Service Center' });
+        const data = await res.json().catch(() => ({}));
+        PremiumToast.fire(
+          data?.deferredUntilMessage
+            ? { icon: 'info', title: 'Tulis pertanyaan Anda untuk diteruskan ke staf' }
+            : { icon: 'success', title: 'Diteruskan ke tim Service Center' }
+        );
       }
     } finally {
       setPushHumanBusy(false);

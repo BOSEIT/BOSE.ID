@@ -4,6 +4,7 @@ import { callAiJson, extractJsonObject, hasAiProviderConfigured } from '@/lib/bo
 import { buildHandoffSignal } from '@/lib/ticketHandoff';
 import { analyzeTicketSlaForAi } from '@/lib/serviceSlaAnalysis';
 import { isExplicitStaffRequest } from '@/lib/bot/consultationEngine';
+import { hasOpenCustomerChat } from '@/lib/aiTimeoutGuard';
 import type { ManagerDivision } from '@/lib/areaManagerAudit';
 
 const PUSH_COOLDOWN_MS = 4 * 60 * 60 * 1000;
@@ -57,6 +58,7 @@ interface ScannedTicketCandidate {
   ticket: Record<string, any>;
   chatSig: string;
   compactMessages: string[];
+  openCustomerChat: boolean;
   slaOverdue: boolean;
   slaSummary: string | null;
 }
@@ -217,7 +219,7 @@ export async function runAutonomousManagerChatScan(options?: {
       .doc(t.id)
       .collection('messages')
       .orderBy('createdAt', 'desc')
-      .limit(6)
+      .limit(20)
       .get()
       .catch(() => null);
 
@@ -227,9 +229,9 @@ export async function runAutonomousManagerChatScan(options?: {
       continue;
     }
 
-    const compactMessages = (msgSnap?.docs || [])
-      .map(d => d.data() as Record<string, unknown>)
-      .reverse()
+    const chronological = (msgSnap?.docs || []).map(d => d.data() as Record<string, unknown>).reverse();
+    const compactMessages = chronological
+      .slice(-6)
       .map(m => {
         const role = m.isBot ? 'AI' : m.isSystem ? 'SYS' : m.isAdmin ? 'STAF' : 'CUST';
         return `[${role}] ${redactPiiText(String(m.text || m.message || ''))}`;
@@ -241,6 +243,8 @@ export async function runAutonomousManagerChatScan(options?: {
       ticket: t,
       chatSig,
       compactMessages,
+      // Gagal baca chat = anggap ada, supaya pertanyaan pelanggan tidak hilang dari antrean.
+      openCustomerChat: !msgSnap || hasOpenCustomerChat(chronological),
       slaOverdue: sla.isOverdue,
       slaSummary: sla.managerAlertSummaryId,
     });
@@ -340,16 +344,21 @@ PRIVASI: Jangan tulis nomor HP/email/PIN di alasan.
     };
 
     let didPush = false;
-    if (shouldEscalate) {
+    if (c.slaOverdue) patch.aiManagerOverdueFlag = true;
+    // Telat SLA tanpa chat pelanggan yang menggantung cukup di-push internal; antrean chat
+    // ("Minta Staf" / "Wajib Dijawab") hanya untuk pelanggan yang memang menunggu balasan.
+    if (shouldEscalate && (c.openCustomerChat || c.slaOverdue)) {
       escalatedCount += 1;
-      patch.aiManagerEscalated = true;
-      patch.aiManagerEscalatedAt = now;
-      patch.aiManagerDivision = division;
-      patch.aiManagerReason = reason;
-      patch.needsHumanReply = true;
-      patch.waitingReply = true;
-      patch.unreadAdmin = true;
-      if (flipStaffMode) {
+      if (c.openCustomerChat) {
+        patch.aiManagerEscalated = true;
+        patch.aiManagerEscalatedAt = now;
+        patch.aiManagerDivision = division;
+        patch.aiManagerReason = reason;
+        patch.needsHumanReply = true;
+        patch.waitingReply = true;
+        patch.unreadAdmin = true;
+      }
+      if (c.openCustomerChat && flipStaffMode) {
         patch.humanRequested = true;
         if (!c.ticket.humanRequestedAt) patch.humanRequestedAt = now;
         if (!c.ticket.humanRequested) patch.staffWaitSince = now;

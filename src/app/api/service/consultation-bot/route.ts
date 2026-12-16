@@ -10,7 +10,7 @@ import { analyzeTicketSlaForAi } from '@/lib/serviceSlaAnalysis';
 import { tryAutoMergeTicket } from '@/lib/ticketAutoMerge';
 import { getServiceOperatingHours, HUMAN_WAIT_TIMEOUT_MS } from '@/lib/serviceOperatingHours';
 import { billedTotal } from '@/lib/serviceBilling';
-import { isCustomerAwaitingReply } from '@/lib/aiTimeoutGuard';
+import { isClosingAckMessage, isCustomerAwaitingReply, isStaffModeArmed, staffRequestBanner } from '@/lib/aiTimeoutGuard';
 import { sendRepairInvoice } from '@/lib/repairInvoiceMail';
 import { canAutoSendInvoice, isInvoiceRequest, INVOICE_AUTO_COOLDOWN_MS } from '@/lib/invoiceRequest';
 import {
@@ -236,6 +236,11 @@ export async function POST(request: Request) {
       }
       const chat = msgSnap.docs.map(d => ({ ...d.data(), atMs: toMs(d.data().createdAt) }));
       if (!isCustomerAwaitingReply(chat, toMs(ticket.customerRequestedStaffAt))) {
+        if (toMs(ticket.humanTimeoutHandledAt) < reqMs) {
+          await ticketRef.update({
+            humanTimeoutHandledAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+        }
         return NextResponse.json({ ok: true, skipped: 'customer_not_waiting' });
       }
 
@@ -261,9 +266,12 @@ export async function POST(request: Request) {
       const lastCustMsg = [...msgSnap.docs]
         .reverse()
         .map(d => d.data())
-        .find(m => !m.isAdmin && !m.isSystem && !m.isBot && typeof m.text === 'string' && m.text.trim())
+        .find(m => !m.isAdmin && !m.isSystem && !m.isBot && m.senderId !== 'bot' && m.senderId !== 'system' && typeof m.text === 'string' && m.text.trim())
         ?.text;
-      const followQuery = String(lastCustMsg || ticket.humanRequestReason || 'Halo, mohon info lanjutan unit servis saya.').trim();
+      if (!lastCustMsg) {
+        return NextResponse.json({ ok: true, skipped: 'no_customer_message' });
+      }
+      const followQuery = String(lastCustMsg).trim();
       const baseCtx = {
         brand: ticket.brand,
         productName: ticket.productName,
@@ -375,6 +383,59 @@ export async function POST(request: Request) {
     let autoResumedByTimeout = false;
     const customerMsgSnippet = String(body.message || '').trim().slice(0, 120);
     const custNameLabel = String(ticket.userName || ticket.guestName || 'Pelanggan');
+    const isClosingAck = mode === 'reply' && isClosingAckMessage(String(body.message || ''));
+
+    // Tombol "Minta Dijawab Staf" ditekan sebelum ada pertanyaan: pesan inilah pertanyaannya.
+    if (mode === 'reply' && customerMsgSnippet && !isClosingAck && isStaffModeArmed(toMs(ticket.staffModeArmedAt))) {
+      const nowArmed = admin.firestore.FieldValue.serverTimestamp();
+      const topic = String(ticket.staffModeArmedReason || '').trim();
+      const reason = !topic || topic === 'Pelanggan memilih chat langsung ke After Sales'
+        ? customerMsgSnippet
+        : `${topic}: ${customerMsgSnippet}`.slice(0, 200);
+      await ticketRef.update({
+        needsHumanReply: true,
+        unreadAdmin: true,
+        waitingReply: true,
+        ...staffRequestFields(ticket, staffPending, nowArmed, reason),
+        customerRequestedStaffAt: nowArmed,
+        staffModeArmedAt: null,
+        staffModeArmedReason: null,
+        ...buildHandoffSignal({
+          target: 'ADMIN',
+          byRole: 'CUSTOMER',
+          byName: custNameLabel,
+          note: `Minta Dijawab Staf: ${reason}`.slice(0, 140),
+          timestampValue: nowArmed,
+        }),
+        updatedAt: nowArmed,
+      });
+      await ticketRef.collection('messages').add({
+        text: staffRequestBanner(reason, opHours.isOpen),
+        senderId: 'system',
+        senderName: 'Sistem',
+        isSystem: true,
+        createdAt: nowArmed,
+      });
+      await notifyAfterSalesStaff({
+        ticketId,
+        ticket,
+        trigger: 'human_request',
+        customerMessage: reason,
+        forceWa: true,
+      }).catch(() => {});
+      return NextResponse.json({ ok: true, skipped: 'human_requested', staffMode: true });
+    }
+
+    // "Baik / terima kasih" selagi menunggu staf bukan pertanyaan: jangan disela AI, jangan nge-up staf.
+    if (isClosingAck && staffPending) {
+      const lastBotText = String(
+        [...msgSnap.docs].reverse().map(d => d.data()).find(m => !m.isSystem && (m.isAdmin || m.isBot))?.text || ''
+      );
+      if (!aiTookOver || !lastBotText.includes('?')) {
+        return NextResponse.json({ ok: true, skipped: 'closing_ack' });
+      }
+    }
+
     if (staffPending && lastHumanMs >= waitStartMs) {
       staffAlreadyReplied = true;
     } else if (staffPending && !aiTookOver) {
@@ -426,7 +487,7 @@ export async function POST(request: Request) {
         unreadAdmin: true,
         waitingReply: true,
         // Pasang hitungan 10 menit: kalau staf lalu diam, AI ambil alih. Balasan staf menghapusnya lagi.
-        ...(mode === 'reply' && !keepStaffPending ? staffRequestFields(ticket, false, nowActive, followNote.slice(0, 140)) : {}),
+        ...(mode === 'reply' && !keepStaffPending && !isClosingAck ? staffRequestFields(ticket, false, nowActive, followNote.slice(0, 140)) : {}),
         ...buildHandoffSignal({
           target: 'ADMIN',
           byRole: 'CUSTOMER',
