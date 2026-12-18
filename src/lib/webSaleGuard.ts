@@ -1,7 +1,7 @@
 import { dbAdmin } from '@/lib/firebaseAdmin';
 import { publishedSanityClient } from '@/lib/sanityServer';
 import { baseProductId } from '@/lib/productKey';
-import { availableQty, isOffOnWeb } from '@/lib/webOff';
+import { availableQty, isOffOnWeb, WEB_MIN_STOCK } from '@/lib/webOff';
 
 type CartItem = { id?: string; name?: string; color?: string; quantity?: number };
 
@@ -39,6 +39,9 @@ export async function webSaleError(cart: CartItem[]): Promise<string | null> {
     if (isOffOnWeb(data, w.color)) return `"${w.name}" warna ${w.color} sedang tidak tersedia. Hapus dari keranjang.`;
     if (!isLive || w.preorder) continue;
     const left = availableQty(data, storeIds, w.color);
+    if (left < WEB_MIN_STOCK) {
+      return `Stok "${w.name}" warna ${w.color} habis. Hapus dari keranjang.`;
+    }
     if (left < w.qty) {
       return left > 0 ? `Stok "${w.name}" warna ${w.color} tinggal ${left}. Kurangi jumlahnya.` : `Stok "${w.name}" warna ${w.color} habis. Hapus dari keranjang.`;
     }

@@ -12,6 +12,9 @@ type StockData = {
   serialNumbersRegistry?: Record<string, Record<string, { status?: string }[]>>;
 } | null | undefined;
 
+/** Batas minimum stok agar produk bisa dibeli di web (< 2 dianggap sold-out di web; kasir/POS tidak terpengaruh). */
+export const WEB_MIN_STOCK = 2;
+
 export const offColors = (data: StockData): string[] => (Array.isArray(data?.webOff) ? (data.webOff as string[]) : []);
 
 export const isOffOnWeb = (data: StockData, color?: string) =>

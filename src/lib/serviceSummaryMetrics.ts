@@ -309,8 +309,6 @@ export function buildSummaryFromTickets(tickets: ServiceTicketRecord[], year: nu
     const repairable = nonWarranty.map((nw, i) => Math.max(0, nw - voidArr[i]));
 
     const completed = countMonth(t => isTicketDone(t));
-    // Selesai dikerjakan tapi harga belum diajukan: tetap dihitung Completed, ditampilkan terpisah supaya tidak terlewat ditagih.
-    const unbilled = countMonth(t => t.status === 'Completed' && t.costStatus === 'Needs Pricing' && !t.voidCheck && !t.partDiscontinued);
     const pendingQueue = countMonth(t => isTicketPendingQueue(t));
     const waitingApproval = countMonth(
       t => !isTicketDone(t) && !isCancelledTicket(t) && !isTicketPendingPart(t) && isTicketWaitingApproval(t)
@@ -353,12 +351,11 @@ export function buildSummaryFromTickets(tickets: ServiceTicketRecord[], year: nu
       { label: '  - Void', level: 'sub', months: voidArr, ytd: sumArr(voidArr) },
       { label: '  - Repairable', level: 'sub', months: repairable, ytd: sumArr(repairable) },
       { label: 'Completed', level: 'primary', months: completed, ytd: ytdComp },
-      { label: '  - Belum Ditagih', level: 'sub', months: unbilled, ytd: sumArr(unbilled) },
       { label: 'Pending Queue', level: 'sub', months: pendingQueue, ytd: sumArr(pendingQueue) },
       { label: 'Waiting Approval', level: 'sub', months: waitingApproval, ytd: sumArr(waitingApproval) },
       { label: 'Pending Sparepart', level: 'sub', months: pendingSparepart, ytd: sumArr(pendingSparepart) },
       { label: 'Waiting Pricing (Admin)', level: 'sub', months: waitingPricing, ytd: sumArr(waitingPricing) },
-      { label: 'On Process / Pricing', level: 'sub', months: onProcessPricing, ytd: sumArr(onProcessPricing) },
+      { label: 'On Process', level: 'sub', months: onProcessPricing, ytd: sumArr(onProcessPricing) },
       { label: 'Return', level: 'sub', months: returnArr, ytd: sumArr(returnArr) },
       { label: 'Avg Service Day (Sparepart Ready)', level: 'footer', months: avgDays, ytd: ytdAvgDay },
       { label: '% Finish', level: 'footer', months: pctFinish, ytd: ytdFinish },

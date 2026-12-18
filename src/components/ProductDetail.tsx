@@ -14,7 +14,7 @@ import ProductCard, { KrTag } from './ProductCard';
 import KrRail from './home/KrRail';
 import { db, auth } from '@/lib/firebase';
 import { doc, getDoc, getDocs, collection, query, where, addDoc, orderBy, serverTimestamp } from 'firebase/firestore';
-import { offColors } from '@/lib/webOff';
+import { offColors, WEB_MIN_STOCK } from '@/lib/webOff';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { sanityImageUrl, getSanityImageUrl, type SanityImageRef } from '@/lib/sanityImage';
 import { checkoutHref } from '@/lib/authNav';
@@ -649,7 +649,7 @@ export default function ProductDetail({ product, content }: { product: any; cont
   const hasDiscount = Boolean(product.originalPrice && product.originalPrice > product.price && (!product.promoEndDate || new Date(product.promoEndDate) > new Date()));
   const discountPercent = hasDiscount ? Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100) : 0;
   const isColorOff = webOff.includes(product.variants?.[activeVariant]?.colorName || 'Standard');
-  const isSoldOutLive = isLiveMode && totalLiveStock === 0 && totalReservedStock === 0;
+  const isSoldOutLive = !isPreorder && isLiveMode && totalLiveStock < WEB_MIN_STOCK;
   const pdpTags: { text: string; tone: 'dark' | 'blue' | 'red' | 'gray' }[] = [];
   if (product.isNewItem) pdpTags.push({ text: 'NEW', tone: 'dark' });
   if (hasDiscount && product.promoEndDate) pdpTags.push({ text: 'TIME SALE', tone: 'red' });
@@ -852,7 +852,7 @@ export default function ProductDetail({ product, content }: { product: any; cont
                 ...(LOYALTY_ENABLED ? [{ k: 'Poin', v: <>Bose Points <strong className="font-semibold">akan didapat</strong> setelah pesanan selesai</> }] : []),
                 { k: 'Pengiriman', v: <>{timeLeft.hrs > 0 || timeLeft.mins > 0 ? <>Pesan dalam <strong className="font-semibold">{timeLeft.hrs} jam {timeLeft.mins} menit</strong> untuk diproses hari ini</> : 'Pesanan diproses pada hari kerja berikutnya'}</> },
                 ...(isLiveMode ? [{ k: 'Stok', v: <>
-                  {totalLiveStock > 0 ? (totalLiveStock < 10 ? <strong className="font-semibold text-[#d70902]">Sisa {totalLiveStock} unit</strong> : <strong className="font-semibold">Tersedia</strong>)
+                  {totalLiveStock >= WEB_MIN_STOCK ? (totalLiveStock < 10 ? <strong className="font-semibold text-[#d70902]">Sisa {totalLiveStock} unit</strong> : <strong className="font-semibold">Tersedia</strong>)
                     : totalReservedStock > 0 ? <strong className="font-semibold text-amber-600">Sedang dipesan — coba lagi beberapa menit</strong> : <strong className="font-semibold text-[#d70902]">Stok habis</strong>}
                   {storeStocks.length > 0 && <button type="button" onClick={() => setShowStoreModal(true)} className="ml-2 underline underline-offset-2 text-[#181818]">Cek di toko</button>}
                 </> }] : []),
@@ -873,7 +873,7 @@ export default function ProductDetail({ product, content }: { product: any; cont
                 </p>
                 <div className="flex flex-wrap gap-[5px]">
                   {product.variants.map((variant: any, idx: number) => {
-                    const isOOS = webOff.includes(variant.colorName) || (isLiveMode && Object.keys(colorStockMap).length > 0 && (colorStockMap[variant.colorName] ?? 0) === 0);
+                    const isOOS = webOff.includes(variant.colorName) || (!isPreorder && isLiveMode && Object.keys(colorStockMap).length > 0 && (colorStockMap[variant.colorName] ?? 0) < WEB_MIN_STOCK);
                     return (
                       <button key={idx} type="button" title={isOOS ? `${variant.colorName} — habis` : variant.colorName} aria-label={`Warna ${variant.colorName}${isOOS ? ' (habis)' : ''}`}
                         aria-pressed={activeVariant === idx}
@@ -891,7 +891,7 @@ export default function ProductDetail({ product, content }: { product: any; cont
             {/* Tombol aksi */}
             {isColorOff ? (
               <p className="mt-[34px] text-[14px] text-[#d70902] font-semibold">Warna ini sedang tidak tersedia</p>
-            ) : isSoldOutLive ? (
+            ) : isSoldOutLive || product.status === 'out-of-stock' ? (
               <div className="mt-[34px]">
                 {notifyDone ? (
                   <div className="flex items-center gap-3 px-4 py-3 bg-[#f5f5f5] text-[14px]"><Check size={18} /> Kami akan mengabari Anda lewat email saat stok tersedia.</div>
@@ -1243,7 +1243,7 @@ export default function ProductDetail({ product, content }: { product: any; cont
       </div>
 
       {/* Bar beli menempel di bawah — khusus HP, seperti bose.co.kr (ikon keranjang + tombol beli hitam) */}
-      {!isSoldOutLive && !isColorOff && (
+      {!isSoldOutLive && !isColorOff && product.status !== 'out-of-stock' && (
         <div className="kr-ui kr-buybar md:hidden fixed bottom-0 inset-x-0 z-50 bg-white border-t border-[#e8e8e8] px-[15px] pt-[10px] pb-[calc(10px+env(safe-area-inset-bottom))] flex gap-[8px]">
           <button type="button" onClick={() => doAddToCart()} aria-label="Tambah ke keranjang"
             className="shrink-0 w-[48px] h-[48px] border border-[rgba(24,24,24,0.2)] flex items-center justify-center text-[#181818]">

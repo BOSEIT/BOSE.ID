@@ -13,7 +13,9 @@ export async function GET(request: Request) {
   if (!staff) {
     return NextResponse.json({ error: 'Tidak diizinkan.' }, { status: 401 });
   }
-  if (!['SUPERADMIN', 'AFTER_SALES', 'ADMIN'].includes(staff.role)) {
+  // Selaras dengan gsheet-summary & menu: role lain boleh jika dicentang "Dashboard Summary Service" di User & Staf.
+  if (!['SUPERADMIN', 'AFTER_SALES', 'ADMIN'].includes(staff.role)
+    && !(await dbAdmin.collection('users').doc(staff.uid).get()).data()?.permissions?.summaryService) {
     return NextResponse.json(
       { error: 'Hanya Front Desk / Admin / Superadmin yang dapat melihat Summary Service.' },
       { status: 403 }

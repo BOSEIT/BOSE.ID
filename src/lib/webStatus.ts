@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { getStoresCached } from '@/lib/storesCache';
-import { availableQty, isOffOnWeb } from '@/lib/webOff';
+import { availableQty, isOffOnWeb, WEB_MIN_STOCK } from '@/lib/webOff';
 
 // Dibagi ke semua kartu produk supaya hanya satu query per kunjungan (disegarkan tiap 1 menit).
 let hiddenCache: { at: number; ids: Promise<Set<string>> } | null = null;
@@ -33,7 +33,7 @@ export async function canAddToCart(productId: string, color: string, preorder: b
     if (isOffOnWeb(snap.data(), color)) return false;
     if (preorder || !config.data()?.isLive) return true;
     const stores = await getStoresCached();
-    return availableQty(snap.data(), stores.map((s) => s.id), color) > 0;
+    return availableQty(snap.data(), stores.map((s) => s.id), color) >= WEB_MIN_STOCK;
   } catch {
     return true;
   }

@@ -866,7 +866,7 @@ export default function SummaryServiceView({
                       const isPendingQueue = row.label.trim() === 'Pending Queue';
                       const isWaitingApprovalRow = row.label.trim() === 'Waiting Approval';
                       const isPendingSparepart = row.label.trim() === 'Pending Sparepart';
-                      const isOnProcessRow = row.label.trim() === 'On Process / Pricing';
+                      const isOnProcessRow = row.label.trim() === 'On Process' || row.label.trim() === 'On Process / Pricing';
                       const isFinishPct = labelLower.includes('% finish');
                       const rowBg = isDark
                         ? 'bg-neutral-950 text-white font-bold'
@@ -1021,7 +1021,7 @@ export default function SummaryServiceView({
                                       )
                                     }
                                     className="inline-flex items-center justify-end gap-1 font-bold text-sky-700 hover:text-sky-950 underline decoration-sky-300 underline-offset-2 cursor-pointer"
-                                    title="Klik untuk lihat tiket On Check, Waiting Pricing, Repair, atau Transit"
+                                    title="Klik untuk lihat tiket yang sedang diproses (On Check, In Repair, Siap Repair, atau Transit)"
                                   >
                                     {formatCell(val)}
                                   </button>
@@ -1318,7 +1318,7 @@ export default function SummaryServiceView({
                     { id: 'waiting_approval' as const, label: 'Waiting Approval', count: counts.waiting_approval },
                     { id: 'waiting_pricing' as const, label: 'Waiting Pricing (Admin)', count: counts.waiting_pricing },
                     { id: 'pending_part' as const, label: 'Pending Part', count: counts.pending_part },
-                    { id: 'in_progress' as const, label: 'On Process / Pricing', count: counts.in_progress },
+                    { id: 'in_progress' as const, label: 'On Process', count: counts.in_progress },
                   ].map(f => (
                     <button
                       key={f.id}
