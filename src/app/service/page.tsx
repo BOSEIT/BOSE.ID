@@ -1,5 +1,6 @@
 "use client";
 
+import { escapeHtml } from '@/lib/escapeHtml';
 import { useState, useEffect } from 'react';
 import Image from 'next/image';
 import { db, auth, storage } from '@/lib/firebase';
@@ -247,10 +248,10 @@ export default function ServiceCenter() {
                 html: `
                   <p style="font-size:11px; font-weight:700; color:#888; text-transform:uppercase; letter-spacing:1px; margin-bottom:14px;">Email ini sudah memiliki tiket aktif:</p>
                   <div style="background:#131317; color:#fff; border-radius:18px; padding:18px; text-align:left; border:1px solid rgba(255,255,255,0.1); box-shadow:0 10px 25px rgba(0,0,0,0.15); margin-bottom:12px;">
-                    <div style="font-size:10px; font-weight:800; color:#aaa; letter-spacing:1.5px; text-transform:uppercase; margin-bottom:4px;">${data.ticketId}</div>
-                    <div style="font-size:14px; font-weight:900; color:#fff; line-height:1.2;">${data.productName}</div>
+                    <div style="font-size:10px; font-weight:800; color:#aaa; letter-spacing:1.5px; text-transform:uppercase; margin-bottom:4px;">${escapeHtml(data.ticketId)}</div>
+                    <div style="font-size:14px; font-weight:900; color:#fff; line-height:1.2;">${escapeHtml(data.productName)}</div>
                     <div style="font-size:11px; font-weight:700; color:#3b82f6; margin-top:8px; text-transform:uppercase; letter-spacing:1px; display:flex; items-center:center; gap:6px;">
-                      <span style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#3b82f6;"></span> ${data.status}
+                      <span style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#3b82f6;"></span> ${escapeHtml(data.status)}
                     </div>
                   </div>
                 `,
@@ -510,10 +511,10 @@ export default function ServiceCenter() {
       setShippingProofFile(null);
 
       if (createdTickets.length === 1) {
-        await PremiumAlert.fire({ title: 'Tiket Berhasil Dibuat!', html: `ID Tiket: <b>${createdTickets[0].id}</b><br>PIN Tracking: <b style="font-size:24px; letter-spacing:4px;">${pin}</b><br><br><small>${isDirectSend ? 'Tulis ID Tiket ini di luar kemasan paket saat mengirim/menitipkan unit Anda.' : 'Simpan PIN ini untuk konsultasi & melacak status unit Anda.'}</small>`, icon: 'success' });
+        await PremiumAlert.fire({ title: 'Tiket Berhasil Dibuat!', html: `ID Tiket: <b>${escapeHtml(createdTickets[0].id)}</b><br>PIN Tracking: <b style="font-size:24px; letter-spacing:4px;">${pin}</b><br><br><small>${isDirectSend ? 'Tulis ID Tiket ini di luar kemasan paket saat mengirim/menitipkan unit Anda.' : 'Simpan PIN ini untuk konsultasi & melacak status unit Anda.'}</small>`, icon: 'success' });
         router.push(`/service/${createdTickets[0].id}`);
       } else {
-        const listHtml = createdTickets.map(t => `<div style="font-size:11px; font-weight:700; margin-top:4px;">${t.id} — ${t.productName}</div>`).join('');
+        const listHtml = createdTickets.map(t => `<div style="font-size:11px; font-weight:700; margin-top:4px;">${escapeHtml(t.id)} — ${escapeHtml(t.productName)}</div>`).join('');
         await PremiumAlert.fire({ title: `${createdTickets.length} Tiket Berhasil Dibuat!`, html: `PIN Tracking (berlaku buat semua unit): <b style="font-size:24px; letter-spacing:4px;">${pin}</b><br><br>${listHtml}<br><br><small>Simpan PIN ini. Silakan kirimkan semua perangkat ke cabang terdekat.</small>`, icon: 'success' });
         setBatchTickets(createdTickets.map(t => ({ ...t, status: isDirectSend ? 'Awaiting Device' : 'Consultation' })));
       }
