@@ -1,6 +1,7 @@
 import { unstable_cache } from 'next/cache';
 import { createClient } from 'next-sanity';
 import { cookies, draftMode } from 'next/headers';
+import { isPreviewSecret } from '@/lib/previewSecret';
 
 export const DRAFT_PREVIEW_COOKIE = 'bose_draft_preview';
 
@@ -67,18 +68,12 @@ export const draftSanityClient = createClient({
  */
 export async function isDraftPreview(previewParam?: string | string[]): Promise<boolean> {
   const paramValue = Array.isArray(previewParam) ? previewParam[0] : previewParam;
-  if (paramValue === 'draft' || paramValue === '1') {
-    return true;
-  }
+  if (await isPreviewSecret(paramValue)) return true;
 
   try {
-    const draft = await draftMode();
-    if (draft.isEnabled) return true;
-
-    const cookieStore = await cookies();
-    if (cookieStore.get(DRAFT_PREVIEW_COOKIE)?.value === '1') {
-      return true;
-    }
+    // Cookie draft mode Next ditandatangani server, tidak bisa dibuat sendiri.
+    if ((await draftMode()).isEnabled) return true;
+    return await isPreviewSecret((await cookies()).get(DRAFT_PREVIEW_COOKIE)?.value);
   } catch {
     // Jika dipanggil di luar request scope (misal saat static build), fallback ke false
   }

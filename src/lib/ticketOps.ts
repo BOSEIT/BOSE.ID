@@ -1,3 +1,4 @@
+import { escapeHtml } from '@/lib/escapeHtml';
 import { auth, db } from '@/lib/firebase';
 import { addDoc, collection, doc, getDocs, query, serverTimestamp, updateDoc, where } from 'firebase/firestore';
 import toast from 'react-hot-toast';
@@ -410,7 +411,7 @@ export async function resolveUnclaimedUnit(t: any, agent: any) {
   const result = await PremiumConfirm.fire({
     title: 'Catat Penyelesaian Unit',
     html: `
-      <p style="font-size:12px;color:#666;margin-bottom:12px;">Unit ${t.productName || ''} (${t.id}) melewati batas ${UNCLAIMED_DAYS} hari. Tiket akan ditutup dengan catatan ini.</p>
+      <p style="font-size:12px;color:#666;margin-bottom:12px;">Unit ${escapeHtml(t.productName || '')} (${escapeHtml(t.id)}) melewati batas ${UNCLAIMED_DAYS} hari. Tiket akan ditutup dengan catatan ini.</p>
       <select id="unclaimed-method" style="width:100%;border:1px solid #ddd;border-radius:10px;padding:10px;font-size:13px;font-weight:700;margin-bottom:10px;">
         <option value="RECYCLED">Didaur ulang</option>
         <option value="DESTROYED">Dimusnahkan</option>

@@ -265,6 +265,7 @@ export default function LiveChatWidget() {
     if (!name) return;
     if (!auth.currentUser) await signInAnonymously(auth).catch(() => {});
     const sessionRef = await addDoc(collection(db, 'chat_sessions'), {
+      userId: auth.currentUser?.uid ?? null,
       customerName: name,
       status: 'OPEN',
       createdAt: serverTimestamp(),

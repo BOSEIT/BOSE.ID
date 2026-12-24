@@ -4,6 +4,7 @@ import { createMailTransport, mailConfigured, mailFrom, mailReplyTo } from '@/li
 import { emailLayout, p, fine, strong, details, heading, itemList, totals, button, actions, esc, rupiah } from '@/lib/email/layout';
 import { dbAdmin, verifyAdminRequest, verifyFirebaseToken } from '@/lib/firebaseAdmin';
 import { FieldValue } from 'firebase-admin/firestore';
+import { paidAmountMatches, refundOrderPoints } from '@/lib/orderPayment';
 import { sendPushToAdmins } from '@/lib/pushNotify';
 import { baseProductId } from '@/lib/productKey';
 
@@ -57,14 +58,28 @@ export async function POST(request: Request) {
         const oneYearFromNow = new Date();
         oneYearFromNow.setFullYear(oneYearFromNow.getFullYear() + 1);
 
-        await orderDoc.ref.update({
+        // Nominal tidak cocok: jangan dilunaskan, tandai supaya dicek staf.
+        if (!paidAmountMatches(orderData, payload.gross_amount)) {
+          console.error(`[SECURITY] Nominal tidak cocok untuk ${payload.order_id}: dibayar ${payload.gross_amount}`);
+          await orderDoc.ref.update({ amountMismatch: true, midtransGrossAmount: Number(payload.gross_amount) || 0 });
+          return NextResponse.json({ message: 'amount mismatch' }, { status: 200 });
+        }
+
+        // Klaim transisi lunas secara atomik supaya stok, poin, dan email tidak diproses dua kali.
+        const claimed = await dbAdmin.runTransaction(async (tx) => {
+          const fresh = (await tx.get(orderDoc.ref)).data();
+          if (['PAID', 'COMPLETED', 'SHIPPED', 'RETURNED', 'REFUNDED'].includes(fresh?.status)) return false;
+          tx.update(orderDoc.ref, {
           status: isPOSOrder ? 'COMPLETED' : 'PAID',
           paymentType: payload.payment_type,
           paidAt: payload.settlement_time || new Date().toISOString(),
           stockProcessedMode: isLive ? 'REAL_DEDUCTION' : 'SIMULATED',
           webhookProcessed: true,
           ...(isPOSOrder && { warrantyExpiry: oneYearFromNow.toISOString() })
+          });
+          return true;
         });
+        if (!claimed) return NextResponse.json({ message: 'already processed' }, { status: 200 });
 
         // Total shift kasir: dihitung sekali per order, di server.
         if (isPOSOrder && orderData.shiftId) {
@@ -342,6 +357,7 @@ export async function POST(request: Request) {
         const newStatus = transactionStatus === 'expire' ? 'EXPIRED' : 'CANCELLED';
 
         await orderDoc.ref.update({ status: newStatus, webhookProcessed: true });
+        await refundOrderPoints(orderDoc.ref);
 
         const configDoc = await dbAdmin.collection('settings').doc('global_config').get();
         const isLive = configDoc.exists ? configDoc.data()?.isLive : false;
@@ -431,7 +447,12 @@ export async function PUT(request: Request) {
         if (orderData.customerEmail !== customerEmail) {
           return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
         }
-        if (orderData.status !== 'PENDING') {
+        const cancelled = await dbAdmin.runTransaction(async (tx) => {
+          if ((await tx.get(snapshot.docs[0].ref)).data()?.status !== 'PENDING') return false;
+          tx.update(snapshot.docs[0].ref, { status: 'CANCELLED', cancelReason: String(reason || '').slice(0, 300) });
+          return true;
+        });
+        if (!cancelled) {
           return NextResponse.json({ error: 'Order sudah tidak bisa dibatalkan' }, { status: 409 });
         }
       }
@@ -442,19 +463,10 @@ export async function PUT(request: Request) {
       // refund poin & restore stok diam-diam nggak pernah jalan sama sekali —
       // padahal itu bagian paling penting dari pembatalan, bukan cuma notifikasinya.
       if (action === 'CANCELLED' || action === 'RETURNED' || action === 'EXPIRED') {
-        // REFUND POIN JIKA TRANSAKSI DIBATALKAN / KEDALUWARSA (CANCELLED/RETURNED/EXPIRED)
-        if (orderData.pointsUsed && orderData.pointsUsed > 0 && orderData.customerEmail) {
-          try {
-            const userSnap = await dbAdmin.collection('users').where('email', '==', orderData.customerEmail).get();
-            if (!userSnap.empty) {
-              await userSnap.docs[0].ref.update({
-                bosePoints: FieldValue.increment(orderData.pointsUsed)
-              });
-              console.log(`♻️ Poin Loyalti sejumlah ${orderData.pointsUsed} berhasil dikembalikan ke akun ${orderData.customerEmail} (Status: ${action})`);
-            }
-          } catch (refundErr) {
-            console.error('Gagal refund poin pada pembatalan order:', refundErr);
-          }
+        try {
+          await refundOrderPoints(snapshot.docs[0].ref);
+        } catch (refundErr) {
+          console.error('Gagal refund poin pada pembatalan order:', refundErr);
         }
 
         // RESTORE STOK jika order yang sudah PAID dibatalkan/diretur (live mode only)

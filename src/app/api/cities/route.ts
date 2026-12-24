@@ -1,3 +1,4 @@
+import { tooManyRequests } from '@/lib/rateLimit';
 import { NextResponse } from 'next/server';
 import { isCheckoutPreviewServer, PREVIEW_CITIES } from '@/lib/previewMode';
 export const dynamic = 'force-dynamic';
@@ -7,6 +8,9 @@ const cityCache = new Map<string, { data: any[]; ts: number }>();
 const CACHE_TTL = 24 * 60 * 60 * 1000; // 24 jam
 
 export async function GET(request: Request) {
+  if (tooManyRequests(request, 'cities', 300)) {
+    return NextResponse.json({ error: 'Terlalu banyak permintaan. Coba lagi beberapa menit.' }, { status: 429 });
+  }
   try {
     const { searchParams } = new URL(request.url);
     const search = searchParams.get('search')?.toLowerCase().trim() || '';

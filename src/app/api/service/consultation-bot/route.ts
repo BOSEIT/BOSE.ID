@@ -1,3 +1,4 @@
+import { tooManyRequests } from '@/lib/rateLimit';
 import { NextResponse } from 'next/server';
 import admin from 'firebase-admin';
 import { dbAdmin } from '@/lib/firebaseAdmin';
@@ -85,6 +86,9 @@ function staffRequestFields(
  * tanpa mengganggu percakapan langsung admin manusia.
  */
 export async function POST(request: Request) {
+  if (tooManyRequests(request, 'consult-bot', 60)) {
+    return NextResponse.json({ error: 'Terlalu banyak permintaan. Coba lagi beberapa menit.' }, { status: 429 });
+  }
   let body: {
     ticketId?: string;
     pin?: string;

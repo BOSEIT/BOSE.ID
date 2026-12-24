@@ -1,3 +1,4 @@
+import { tooManyRequests } from '@/lib/rateLimit';
 import { isOffOnWeb } from '@/lib/webOff';
 import { NextResponse } from 'next/server';
 import { publishedSanityClient } from '@/lib/sanityServer';
@@ -56,6 +57,9 @@ async function liveStock(p: BotProduct): Promise<StockInfo> {
 }
 
 export async function POST(req: Request) {
+  if (tooManyRequests(req, 'bot', 60)) {
+    return NextResponse.json({ error: 'Terlalu banyak permintaan. Coba lagi beberapa menit.' }, { status: 429 });
+  }
   const body = await req.json().catch(() => ({}));
   const message = String(body?.message || '').slice(0, 300).trim();
   if (!message) return NextResponse.json({ text: 'Silakan ketik pertanyaan Anda.', quick: DEFAULT_QUICK });

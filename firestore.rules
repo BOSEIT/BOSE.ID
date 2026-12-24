@@ -38,6 +38,12 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    // Kolom teks dari publik dibatasi panjangnya (boleh tidak diisi).
+    function shortText(field, max) {
+      let v = request.resource.data.get(field, '');
+      return v == null || (v is string && v.size() <= max);
+    }
+
     // ========================================================
     // 2. ATURAN PER KOLEKSI (DATABASE RULES)
     // ========================================================
@@ -50,9 +56,12 @@ service cloud.firestore {
         !('role' in request.resource.data)
         || request.resource.data.role == 'CUSTOMER'
         || (request.resource.data.role == 'ADMIN' && request.resource.data.get('isApproved', true) == false)
-      ));
+      )
+      // Poin dan izin khusus tidak boleh diisi sendiri.
+      && request.resource.data.get('bosePoints', 0) == 0
+      && !('permissions' in request.resource.data));
       allow update: if isSuperAdmin() || (isOwner(userId)
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'isApproved', 'permissions', 'storeId', 'isSupervisor', 'division', 'posPin']));
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'isApproved', 'permissions', 'storeId', 'isSupervisor', 'division', 'posPin', 'bosePoints']));
       allow delete: if isOwner(userId) || isSuperAdmin();
       match /addresses/{addressId} {
         allow read, write: if isOwner(userId) || isStaff();
@@ -64,8 +73,10 @@ service cloud.firestore {
       // FIX: dulu cuma ngizinin userId == request.auth.uid — bikin staf gagal
       // daftarin unit customer pas bikin tiket Walk-In (permission-denied),
       // soalnya UID yang nulis (staf) selalu beda dari userId customer/guest.
-      allow create: if isStaff() || (isAuthenticated() && request.resource.data.userId == request.auth.uid);
-      allow update, delete: if isStaff() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow create: if isStaff() || (isAuthenticated() && request.resource.data.userId == request.auth.uid
+        && request.resource.data.keys().hasOnly(['userId', 'pin', 'productName', 'sn', 'brand', 'orderId', 'createdAt'])
+        && shortText('productName', 200) && shortText('sn', 100));
+      allow update, delete: if isStaff();
     }
 
     match /user_data/{userId} {
@@ -80,8 +91,13 @@ service cloud.firestore {
 
     match /reviews/{reviewId} {
       allow read: if true;
-      allow create: if isAuthenticated() && request.auth.uid == request.resource.data.userId;
-      allow update, delete: if isStaff() || isOwner(resource.data.userId);
+      allow create: if isAuthenticated() && request.auth.uid == request.resource.data.userId
+        && request.resource.data.keys().hasOnly(['productId', 'productSlug', 'productName', 'orderId', 'userId', 'userName', 'userEmail', 'rating', 'color', 'comment', 'status', 'createdAt'])
+        && request.resource.data.rating is int && request.resource.data.rating >= 1 && request.resource.data.rating <= 5
+        && shortText('comment', 3000) && shortText('userName', 120)
+        && request.resource.data.get('status', 'PENDING') == 'PENDING';
+      allow update: if isStaff();
+      allow delete: if isStaff() || isOwner(resource.data.userId);
     }
 
     match /products/{productId} {
@@ -103,16 +119,15 @@ service cloud.firestore {
       allow list: if isStaff()
         || (isAuthenticated() && resource.data.userId == request.auth.uid)
         || (isAuthenticated() && resource.data.customerEmail == request.auth.token.email);
-      // Pelanggan hanya bisa membuat pesanan berstatus PENDING atas namanya sendiri; status PAID dst.
-      // hanya datang dari webhook Midtrans (Admin SDK) atau staf.
-      allow create: if isStaff()
-        || (isAuthenticated() && request.resource.data.status == 'PENDING' && request.resource.data.userId == request.auth.uid);
-      // Pemilik hanya boleh membatalkan, mengonfirmasi penerimaan, atau menandai email review terkirim.
+      // Order pelanggan dibuat server (/api/checkout, Admin SDK). Dari browser hanya staf (kasir).
+      allow create: if isStaff();
+      // Pemilik hanya boleh membatalkan yang belum dibayar, mengonfirmasi penerimaan, atau menandai email review.
       allow update: if isStaff()
         || (isAuthenticated() && resource.data.userId == request.auth.uid
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cancelReason', 'warrantyExpiry', 'reviewEmailSent', 'scannedSNs'])
-            && (!('status' in request.resource.data.diff(resource.data).affectedKeys())
-                || (request.resource.data.status == 'CANCELLED' && resource.data.status in ['PENDING', 'PAID', 'PROCESSING'])
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cancelReason', 'warrantyExpiry', 'reviewEmailSent'])
+            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['status', 'cancelReason', 'warrantyExpiry'])
+                || (request.resource.data.status == 'CANCELLED' && resource.data.status == 'PENDING'
+                    && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['warrantyExpiry']))
                 || (request.resource.data.status == 'COMPLETED' && resource.data.status in ['SHIPPED', 'DELIVERED'])));
       allow delete: if isSuperAdmin();
     }
@@ -199,7 +214,12 @@ service cloud.firestore {
     }
 
     match /warranty_registrations/{docId} {
-      allow create: if true;
+      allow create: if request.resource.data.keys().hasOnly(['sn', 'name', 'email', 'productName', 'purchaseDate', 'storeName', 'proofUrl', 'status', 'createdAt'])
+        && request.resource.data.status == 'PENDING_REVIEW'
+        && shortText('sn', 100) && shortText('name', 120) && shortText('email', 200)
+        && shortText('productName', 200) && shortText('storeName', 200)
+        && (request.resource.data.get('proofUrl', '') == ''
+            || request.resource.data.proofUrl.matches('https://firebasestorage[.]googleapis[.]com/.*'));
       allow read, update: if isAuthenticated() &&
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in
           ['SUPERADMIN', 'ADMIN', 'AFTER_SALES'];
@@ -235,8 +255,13 @@ service cloud.firestore {
         || (isAuthenticated() && resource.data.userId == request.auth.uid);
       // Pelanggan cuma boleh bikin tiket atas namanya sendiri (form /service & Breville
       // selalu sign-in dulu, minimal anonymous); Walk-In dibuat staff.
+      // Tiket buatan pelanggan hanya boleh berstatus awal, tanpa biaya, dengan nomor yang wajar.
       allow create: if isStaff()
-        || (isAuthenticated() && request.resource.data.userId == request.auth.uid);
+        || (isAuthenticated() && request.resource.data.userId == request.auth.uid
+            && ticketId.matches('^[A-Za-z0-9_-]{4,40}$')
+            && request.resource.data.status in ['Consultation', 'Awaiting Device']
+            && request.resource.data.get('totalCost', 0) == 0
+            && !request.resource.data.keys().hasAny(['costStatus', 'viewerUids', 'cancelFeePaid', 'mergedPins']));
       // Semua aksi pelanggan (setuju/tolak biaya, klaim garansi, resi, tandai dibaca)
       // lewat /api/service/cost-decision (Admin SDK) — dulu pemilik tiket bisa nulis
       // field apa pun termasuk costStatus/totalCost tiketnya sendiri.
@@ -262,23 +287,34 @@ service cloud.firestore {
     // STOCK ALERTS (Notify Me When Back In Stock)
     // ========================================================
     match /stock_alerts/{alertId} {
-      allow create: if true;
+      allow create: if request.resource.data.keys().hasOnly(['productId', 'productName', 'productSlug', 'color', 'email', 'notified', 'createdAt'])
+        && request.resource.data.notified == false
+        && shortText('email', 200) && shortText('productName', 200) && shortText('productId', 200)
+        && shortText('productSlug', 200) && shortText('color', 100);
       allow read, update, delete: if isStaff();
     }
 
+    // Sesi lama (sebelum 26 Des 2026) belum menyimpan userId.
+    function ownsChat(data) {
+      return data.get('userId', null) == request.auth.uid
+        || (data.get('userId', null) == null && data.get('createdAt', request.time) < timestamp.date(2026, 12, 26));
+    }
+
     match /chat_sessions/{sessionId} {
-      allow create: if isAuthenticated();
-      allow read, update: if isStaff() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow read, update: if isStaff() || (isAuthenticated() && ownsChat(resource.data));
       allow delete: if isStaff();
 
       match /messages/{messageId} {
-        allow read, create: if isAuthenticated();
+        allow read, create: if isStaff()
+          || (isAuthenticated() && ownsChat(get(/databases/$(database)/documents/chat_sessions/$(sessionId)).data));
         allow update, delete: if isStaff();
       }
     }
 
     match /newsletter_subscribers/{docId} {
-      allow create: if true;
+      allow create: if request.resource.data.keys().hasOnly(['email', 'subscribedAt', 'source'])
+        && shortText('email', 200) && shortText('source', 50);
       allow read, delete: if isAdmin();
     }
 

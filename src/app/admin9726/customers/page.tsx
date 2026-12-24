@@ -1,6 +1,7 @@
   "use client";
 
   import TablePagination from '@/components/service-admin/TablePagination';
+import { escapeHtml } from '@/lib/escapeHtml';
 import AdminPageTitle from '@/components/admin/AdminPageTitle';
 import EnterSearchInput from '@/components/admin/EnterSearchInput';
   import { useEffect, useState } from 'react';
@@ -360,7 +361,7 @@ import EnterSearchInput from '@/components/admin/EnterSearchInput';
     const handleDeleteAccount = async (userId: string, name: string) => {
       const result = await PremiumConfirm.fire({
         title: 'PERINGATAN KERAS!',
-        html: `Apakah Anda yakin ingin menghapus akun <b>${name}</b> secara permanen?`,
+        html: `Apakah Anda yakin ingin menghapus akun <b>${escapeHtml(name)}</b> secara permanen?`,
         icon: 'warning',
         confirmButtonText: 'Ya, Hapus Permanen',
         cancelButtonText: 'Batal'

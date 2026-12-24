@@ -1,3 +1,4 @@
+import { tooManyRequests } from '@/lib/rateLimit';
 import { NextResponse } from 'next/server';
 import { dbAdmin } from '@/lib/firebaseAdmin';
 import { normalizePhone } from '@/lib/phone';
@@ -21,6 +22,9 @@ const RESEND_COOLDOWN_MS = 60_000;
 // dan "perangkat lain saya" (siblings) di halaman tracking.
 // Admin SDK bypass Firestore rules — rules tickets bisa diperketat ke list: if isStaff().
 export async function POST(request: Request) {
+  if (tooManyRequests(request, 'ticket-lookup', 40)) {
+    return NextResponse.json({ error: 'Terlalu banyak percobaan. Coba lagi beberapa menit.' }, { status: 429 });
+  }
   let body: { mode?: string; value?: string; excludeTicketId?: string; pin?: string; brand?: string };
   try {
     body = await request.json();
@@ -129,77 +133,6 @@ export async function POST(request: Request) {
       return NextResponse.json({ tickets });
     }
 
-    // ── EMAIL LOOKUP ────────────────────────────────────────────────────────
-    if (mode === 'email') {
-      const email = cleanValue.toLowerCase();
-      const snap = await dbAdmin.collection('tickets')
-        .where('userEmail', '==', email)
-        .orderBy('createdAt', 'desc')
-        .limit(10)
-        .get();
-      if (snap.empty) {
-        return NextResponse.json({ tickets: [] });
-      }
-      const tickets = snap.docs.map(d => ({
-        id: d.id,
-        productName: d.data().productName ?? 'Produk',
-        serialNumber: d.data().serialNumber ?? null,
-        status: d.data().status ?? '-',
-      }));
-      return NextResponse.json({ tickets });
-    }
-
-    // ── NOMOR HP LOOKUP ─────────────────────────────────────────────────────
-    // Cuma nemu tiket yang dibuat SETELAH fitur ini aktif — tiket lama nyimpen
-    // nomor HP mentah (format macem-macem), belum dinormalisasi kayak yang baru.
-    if (mode === 'phone') {
-      const phone = normalizePhone(cleanValue);
-      const snap = await dbAdmin.collection('tickets')
-        .where('phone', '==', phone)
-        .orderBy('createdAt', 'desc')
-        .limit(10)
-        .get();
-      if (snap.empty) {
-        return NextResponse.json({ tickets: [] });
-      }
-      const tickets = snap.docs.map(d => ({
-        id: d.id,
-        productName: d.data().productName ?? 'Produk',
-        serialNumber: d.data().serialNumber ?? null,
-        status: d.data().status ?? '-',
-      }));
-      return NextResponse.json({ tickets });
-    }
-
-    // ── SERIAL NUMBER LOOKUP ────────────────────────────────────────────────
-    // Dua field beda buat SN tergantung jenis tiket: `serialNumber` (tiket
-    // customer biasa) vs `snReference.sn` (tiket INTERNAL_STOCK_REPAIR) — cek
-    // dua-duanya biar SN apapun ketemu.
-    if (mode === 'serial') {
-      const sn = cleanValue;
-      const [flatSnap, nestedSnap] = await Promise.all([
-        dbAdmin.collection('tickets').where('serialNumber', '==', sn).limit(10).get(),
-        dbAdmin.collection('tickets').where('snReference.sn', '==', sn).limit(10).get(),
-      ]);
-      const seen = new Map<string, any>();
-      flatSnap.docs.forEach(d => seen.set(d.id, d));
-      nestedSnap.docs.forEach(d => seen.set(d.id, d));
-      if (seen.size === 0) {
-        return NextResponse.json({ tickets: [] });
-      }
-      const tickets = [...seen.values()]
-        .map(d => ({
-          id: d.id,
-          productName: d.data().productName ?? 'Produk',
-          serialNumber: d.data().serialNumber ?? d.data().snReference?.sn ?? null,
-          status: d.data().status ?? '-',
-          createdAt: d.data().createdAt?.toMillis?.() ?? 0,
-        }))
-        .sort((a, b) => b.createdAt - a.createdAt);
-      return NextResponse.json({ tickets });
-    }
-
-    // ── CEK DUPLIKAT (sebelum buat tiket baru) ─────────────────────────────
     if (mode === 'check_duplicate') {
       const email = cleanValue.toLowerCase();
       const snap = await dbAdmin.collection('tickets')

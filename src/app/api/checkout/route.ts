@@ -3,6 +3,11 @@ import { webSaleError } from '@/lib/webSaleGuard';
 import { isCheckoutPreviewServer } from '@/lib/previewMode';
 import { dbAdmin, verifyFirebaseToken, verifyAdminRequest } from '@/lib/firebaseAdmin';
 import { validatePromoCode, computeDiscountAmount } from '@/lib/promoValidation';
+import { fetchShippingRates, rateValue } from '@/lib/shippingRates';
+import { LOYALTY_ENABLED } from '@/lib/features';
+import { includedTax } from '@/lib/orderAmounts';
+import { getCustomerTier, tierMultiplier } from '@/lib/customerTier';
+import { FieldValue } from 'firebase-admin/firestore';
 import { getCheckoutCatalog, type SanityCatalogBundle, type SanityCatalogProduct } from '@/lib/sanityCatalogSync';
 
 interface VerifiedItem {
@@ -22,7 +27,7 @@ function matchCartPrices(
   let hasMismatchOrMissing = false;
 
   for (const item of cart) {
-    if (!item?.id || typeof item.price !== 'number' || !item.quantity || item.quantity < 1) {
+    if (!item?.id || typeof item.price !== 'number' || !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 100) {
       errors.push(`Item keranjang tidak valid: ${item?.name || item?.id || '(tanpa nama)'}`);
       continue;
     }
@@ -60,6 +65,15 @@ function matchCartPrices(
     }
 
     verified.push({ id: item.id, name: item.name, price: expectedPrice, quantity: item.quantity });
+  }
+
+  // Harga paket hanya berlaku kalau produk utamanya ikut dibeli, maksimal sebanyak produk utama.
+  for (const item of cart) {
+    if (!String(item?.id).endsWith('-bundle') || !item.bundleTitle) continue;
+    const mains = cart
+      .filter((c) => String(c?.id).endsWith('-main') && c.bundleTitle === item.bundleTitle)
+      .reduce((n, c) => n + (Number(c.quantity) || 0), 0);
+    if (Number(item.quantity) > mains) errors.push(`Harga paket "${item.name || item.id}" hanya berlaku bersama produk utamanya.`);
   }
 
   return { verified, errors, hasMismatchOrMissing };
@@ -103,7 +117,10 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json();
-    const { cart, shippingCost, shippingSubsidy, discount, customerName, customerEmail, customerPhone, address, storeId, splitCashDeduction, source, pointsUsed, promoCode, userTier } = body;
+    const { cart, discount, customerName, customerPhone, address, storeId, source, pointsUsed, promoCode } = body;
+    let { customerEmail } = body;
+    let shippingCost = 0;
+    let shippingSubsidy = 0;
 
     const finalStoreId: string = storeId || 'gudang-utama';
 
@@ -129,6 +146,15 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'Akun ini tidak punya akses kasir.' }, { status: 403 });
       }
     }
+
+    // Identitas pembeli web diambil dari token Firebase (tamu pakai sesi anonim), bukan dari isi request.
+    const buyer = isPos ? null : await verifyFirebaseToken(request);
+    if (!isPos && !buyer) {
+      return NextResponse.json({ error: 'Sesi tidak valid. Muat ulang halaman lalu coba lagi.' }, { status: 401 });
+    }
+    const isMember = Boolean(buyer?.email); // sesi anonim tidak punya email
+    if (isMember) customerEmail = buyer!.email;
+    const userTier = isMember ? await getCustomerTier(customerEmail) : 'BRONZE';
 
     // Barang disembunyikan, warna dimatikan, atau stok habis tidak boleh dibeli lewat web (kasir toko tidak dibatasi).
     if (!isPos) {
@@ -183,7 +209,29 @@ export async function POST(request: Request) {
 
     const itemsTotal = itemDetails.reduce((sum: number, item: any) => sum + (item.price * item.quantity), 0);
 
-    if (shippingCost && shippingCost > 0) {
+    // Ongkir dan subsidi dihitung ulang di server; angka dari browser hanya untuk memilih layanan.
+    const isPickup = !isPos && Boolean(storeId);
+    if (!isPos && !isPickup) {
+      const weight = Math.max(1000, cart.reduce((sum: number, item: any) => sum + 1000 * item.quantity, 0));
+      const rates = address?.cityId ? await fetchShippingRates(address.cityId, weight, 'jne') : null;
+      if (!rates?.ok) {
+        return NextResponse.json({ error: 'Ongkos kirim belum bisa dihitung. Periksa kota tujuan lalu coba lagi.' }, { status: 503 });
+      }
+      const wanted = Math.round((Number(body.shippingCost) || 0) + (Number(body.shippingSubsidy) || 0));
+      const options = (rates.costs as any[]).map(rateValue).filter((v) => v > 0);
+      if (!options.includes(wanted)) {
+        return NextResponse.json({ error: 'Ongkos kirim sudah berubah. Pilih ulang alamat pengiriman.' }, { status: 400 });
+      }
+      const s = (await dbAdmin.collection('settings').doc('shipping').get()).data();
+      const today = new Date().toISOString().split('T')[0];
+      const active = s?.subsidyEnabled === true
+        && (!s.subsidyStartDate || today >= s.subsidyStartDate)
+        && (!s.subsidyEndDate || today <= s.subsidyEndDate);
+      shippingSubsidy = active ? Math.min(wanted, Number(s?.subsidyAmount) || 0) : 0;
+      shippingCost = wanted - shippingSubsidy;
+    }
+
+    if (shippingCost > 0) {
       const subsidyNote = shippingSubsidy > 0 ? ` (-Rp${Math.round(shippingSubsidy).toLocaleString('id-ID')} subsidi)` : '';
       itemDetails.push({ id: 'SHIPPING-FEE', price: Math.round(shippingCost), quantity: 1, name: `Ongkos Kirim JNE${subsidyNote}`.substring(0, 50) });
     }
@@ -195,7 +243,7 @@ export async function POST(request: Request) {
     // langsung di kasir) — tetap pakai nominal `discount` yang lama biar nggak regresi.
     let finalDiscount = 0;
     if (!isPos && promoCode) {
-      const promoResult = await validatePromoCode({ code: promoCode, subtotal: itemsTotal, userTier, userId: body.userId || null });
+      const promoResult = await validatePromoCode({ code: promoCode, subtotal: itemsTotal, userTier, userId: isMember ? buyer!.uid : null });
       if (!promoResult.ok) {
         return NextResponse.json({ error: promoResult.error }, { status: 400 });
       }
@@ -209,10 +257,6 @@ export async function POST(request: Request) {
       itemDetails.push({ id: 'PROMO-DISCOUNT', price: -Math.round(finalDiscount), quantity: 1, name: 'Promo Discount' });
     }
 
-    if (splitCashDeduction && splitCashDeduction > 0) {
-      itemDetails.push({ id: 'SPLIT-CASH-DEDUCT', price: -Math.round(splitCashDeduction), quantity: 1, name: 'Telah Dibayar Tunai (Split Cash)' });
-    }
-
     // Poin reward cuma dipercaya kalau ada ID token Firebase yang valid DAN saldo
     // poin akun itu beneran cukup — sebelumnya pointsUsed dipercaya mentah dari
     // body request, siapa pun bisa klaim ribuan poin tanpa akun/saldo asli.
@@ -222,21 +266,15 @@ export async function POST(request: Request) {
     // ini langsung (skip UI) masih bisa klaim poin sembarangan tanpa ini —
     // makanya tetap dicocokin ke saldo asli lewat `customerId` yang dikirim POS.
     let finalPointsUsed = 0;
-    if (pointsUsed && pointsUsed > 0) {
+    if (LOYALTY_ENABLED && pointsUsed && pointsUsed > 0) {
       const customerId = isPos ? body.customerId : null;
       if (isPos && customerId) {
         const userSnap = await dbAdmin.collection('users').doc(customerId).get();
         const realBalance = Number(userSnap.data()?.bosePoints || 0);
         finalPointsUsed = Math.min(Number(pointsUsed), realBalance);
-      } else if (!isPos) {
-        const authUser = await verifyFirebaseToken(request);
-        if (authUser) {
-          const userSnap = await dbAdmin.collection('users').doc(authUser.uid).get();
-          const realBalance = Number(userSnap.data()?.bosePoints || 0);
-          finalPointsUsed = Math.min(Number(pointsUsed), realBalance);
-        } else {
-          console.warn('[SECURITY] pointsUsed diklaim tanpa token Firebase yang valid — diabaikan.');
-        }
+      } else if (isMember) {
+        const userSnap = await dbAdmin.collection('users').doc(buyer!.uid).get();
+        finalPointsUsed = Math.max(0, Math.min(Math.floor(Number(pointsUsed)) || 0, Number(userSnap.data()?.bosePoints || 0)));
       } else {
         console.warn('[SECURITY] POS mengklaim pointsUsed tanpa customerId — diabaikan.');
       }
@@ -249,7 +287,7 @@ export async function POST(request: Request) {
     // Harga produk sudah termasuk PPN — taxAmount cuma info breakdown dari client,
     // tidak ditambahkan lagi ke gross amount (menghindari PPN dobel-charge).
 
-    const grossAmount = Math.max(1, Math.round(itemsTotal + (shippingCost || 0) - finalDiscount - pointsDiscount - (splitCashDeduction || 0)));
+    const grossAmount = Math.max(1, Math.round(itemsTotal + (shippingCost || 0) - finalDiscount - pointsDiscount));
     const authString = Buffer.from(serverKey + ':').toString('base64');
 
     const siteUrl = (origin.startsWith('http') ? origin : null) || process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
@@ -316,6 +354,44 @@ export async function POST(request: Request) {
     if (!response.ok) {
       console.error('Midtrans Reject:', data);
       return NextResponse.json({ error: 'Gagal membuat tagihan', detail: data.error_messages }, { status: response.status });
+    }
+
+    // Order web ditulis di sini (Admin SDK), bukan di browser, supaya isi dan nominalnya tidak bisa dipalsukan.
+    if (!isPos) {
+      const config = (await dbAdmin.collection('settings').doc('global_config').get()).data();
+      const taxRate = Number(config?.taxRate) || 11;
+      const prices = new Map(itemDetails.map((i) => [i.id, i.price]));
+      const items = cart.map((item: any) => {
+        const { serialNumbers: _sn, serialNumber: _s, ...rest } = item;
+        return { ...rest, price: prices.get(String(item.id).substring(0, 50)) };
+      });
+      const orderRef = dbAdmin.collection('orders').doc(orderId);
+      const batch = dbAdmin.batch();
+      batch.create(orderRef, {
+        orderId,
+        customerEmail: String(customerEmail || '').trim(),
+        customerName: String(customerName || '').slice(0, 120),
+        userId: buyer!.uid,
+        address: isPickup ? { ...address, street: 'AMBIL DI TOKO' } : address,
+        storeId: storeId || null,
+        items,
+        shippingCost,
+        shippingSubsidy,
+        discount: finalDiscount,
+        totalAmount: grossAmount,
+        grossAmount,
+        taxRate,
+        taxAmount: includedTax(itemsTotal, taxRate),
+        pointsUsed: finalPointsUsed,
+        pointsEarned: isMember ? Math.floor((itemsTotal / 10000) * tierMultiplier(userTier)) : 0,
+        promoCode: finalDiscount > 0 ? String(promoCode).toUpperCase().trim() : null,
+        status: 'PENDING',
+        createdAt: new Date().toISOString(),
+      });
+      if (finalPointsUsed > 0) {
+        batch.update(dbAdmin.collection('users').doc(buyer!.uid), { bosePoints: FieldValue.increment(-finalPointsUsed) });
+      }
+      await batch.commit();
     }
 
     return NextResponse.json({ token: data.token, orderId, resolvedStoreId: finalStoreId, verifiedDiscount: finalDiscount, verifiedPointsUsed: finalPointsUsed });

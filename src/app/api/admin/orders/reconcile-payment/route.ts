@@ -5,6 +5,8 @@ import { baseProductId } from '@/lib/productKey';
 
 // Order status yang berarti pembayaran sudah pernah diproses tuntas — tidak boleh
 // direkonsiliasi ulang (mencegah stok/poin/voucher kepotong dobel).
+import { paidAmountMatches } from '@/lib/orderPayment';
+
 const ALREADY_SETTLED = ['PAID', 'COMPLETED', 'SHIPPED', 'RETURNED', 'REFUNDED'];
 
 // POST — Verifikasi status transaksi LANGSUNG ke Midtrans (bukan cuma percaya klaim
@@ -50,6 +52,12 @@ export async function POST(request: Request) {
       return NextResponse.json({
         error: `Midtrans belum mengkonfirmasi pembayaran untuk order ini. Status transaksi asli: "${statusData.transaction_status || statusData.status_message || 'tidak diketahui'}". Tidak diubah.`,
         midtransTransactionStatus: statusData.transaction_status || null,
+      }, { status: 409 });
+    }
+
+    if (!paidAmountMatches(orderData, statusData.gross_amount)) {
+      return NextResponse.json({
+        error: `Nominal di Midtrans (${statusData.gross_amount}) tidak sama dengan total order (${orderData.totalAmount}). Tidak diubah, cek manual.`,
       }, { status: 409 });
     }
 

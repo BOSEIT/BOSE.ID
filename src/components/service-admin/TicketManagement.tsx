@@ -1,5 +1,6 @@
 "use client";
 
+import { escapeHtml } from '@/lib/escapeHtml';
 import { getServiceAccess } from '@/lib/adminNav';
 import { useAdminNav } from '@/components/admin/AdminNavContext';
 import { maskName, PII_BLUR_CLASS } from '@/lib/piiMask';
@@ -852,7 +853,7 @@ export default function TicketManagement({ agent, activeBrandFilter, setActiveTa
     if (!walkInPolicyAck) return toast.error(`Konfirmasi dulu bahwa pelanggan sudah diinformasikan ketentuan ${UNCLAIMED_DAYS} hari.`);
     const confirm = await PremiumConfirm.fire({
       title: 'Pakai Tiket Ini?',
-      html: `Unit ${existing.map(t => `<b>${t.productName || t.id}</b>`).join(', ')} ditandai sudah diterima, lalu surat dan label bisa dicetak. Pastikan pelanggan sudah diberi tahu ketentuan ${UNCLAIMED_DAYS} hari.`,
+      html: `Unit ${existing.map(t => `<b>${escapeHtml(t.productName || t.id)}</b>`).join(', ')} ditandai sudah diterima, lalu surat dan label bisa dicetak. Pastikan pelanggan sudah diberi tahu ketentuan ${UNCLAIMED_DAYS} hari.`,
       icon: 'question',
       showCancelButton: true,
       confirmButtonText: 'Ya, Pakai Tiket Ini',

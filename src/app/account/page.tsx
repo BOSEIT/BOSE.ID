@@ -204,8 +204,8 @@ export default function AccountPage() {
     });
     if (!result.isConfirmed) return;
     try {
-      await updateDoc(doc(db, 'orders', orderId), { status: 'CANCELLED', cancelReason: 'Dibatalkan oleh Kustomer dari dashboard' });
-      await fetch('/api/webhook/midtrans', {
+      // Server yang membatalkan, sekaligus mengembalikan poin.
+      const res = await fetch('/api/webhook/midtrans', {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -213,6 +213,7 @@ export default function AccountPage() {
         },
         body: JSON.stringify({ orderId, action: 'CANCELLED', reason: 'Dibatalkan oleh Kustomer dari dashboard' }),
       });
+      if (!res.ok) throw new Error('cancel failed');
       PremiumAlert.fire({ title: 'Dibatalkan', text: 'Pesanan berhasil dibatalkan.', icon: 'success' });
       if (user) fetchMyOrders(user.email!);
       setSelectedOrder(null);

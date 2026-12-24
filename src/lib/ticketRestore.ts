@@ -1,3 +1,4 @@
+import { escapeHtml } from '@/lib/escapeHtml';
 import { db } from '@/lib/firebase';
 import { doc, updateDoc, addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import toast from 'react-hot-toast';
@@ -43,7 +44,7 @@ export async function promptRestoreCancelledTicket(t: any, byName: string): Prom
 
   const result = await PremiumConfirm.fire({
     title: 'Pulihkan Tiket?',
-    html: `Pembatalan tiket <b>${t.id}</b> akan dihapus, dan tiket dilanjutkan ke:${paidWarning}`,
+    html: `Pembatalan tiket <b>${escapeHtml(t.id)}</b> akan dihapus, dan tiket dilanjutkan ke:${paidWarning}`,
     icon: 'question',
     input: 'select',
     inputOptions: options,

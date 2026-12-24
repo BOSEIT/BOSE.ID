@@ -1,5 +1,6 @@
 "use client";
 
+import { escapeHtml } from '@/lib/escapeHtml';
 import AdminPageTitle from '@/components/admin/AdminPageTitle';
 import { useEffect, useState } from 'react';
 import { normalizePhone } from '@/lib/phone';
@@ -585,7 +586,7 @@ export default function AdminStores() {
                                               fetchData();
                                               PremiumAlert.fire({ 
                                                 title: 'PIN Direset', 
-                                                html: `PIN kasir untuk <b>${staff.fullName || staff.firstName}</b> berhasil direset.<br><br><span class="text-2xl tracking-[0.5em] font-black bg-gray-100 px-3 py-2 rounded border border-gray-200 mt-4 inline-block">${newPin}</span>`, 
+                                                html: `PIN kasir untuk <b>${escapeHtml(staff.fullName || staff.firstName)}</b> berhasil direset.<br><br><span class="text-2xl tracking-[0.5em] font-black bg-gray-100 px-3 py-2 rounded border border-gray-200 mt-4 inline-block">${newPin}</span>`, 
                                                 icon: 'success' 
                                               });
                                             } catch (e) {

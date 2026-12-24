@@ -1,9 +1,13 @@
+import { tooManyRequests } from '@/lib/rateLimit';
 import { NextResponse } from 'next/server';
 import { reserveTicketIdsAdmin } from '@/lib/ticketIdServer';
 
 // POST /api/service/reserve-ticket-id
 // Reserve N nomor tiket sekaligus via Admin SDK (dipanggil dari form customer).
 export async function POST(request: Request) {
+  if (tooManyRequests(request, 'ticket-id', 20)) {
+    return NextResponse.json({ error: 'Terlalu banyak percobaan. Coba lagi beberapa menit.' }, { status: 429 });
+  }
   let body: { brand?: string; count?: number };
   try {
     body = await request.json();

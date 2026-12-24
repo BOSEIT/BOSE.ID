@@ -1,5 +1,6 @@
 "use client";
 
+import { escapeHtml } from '@/lib/escapeHtml';
 import React, { useState, useEffect, Suspense } from 'react';
 import { db, auth, storage } from '@/lib/firebase';
 import { collection, doc, setDoc, getDocs, query, where, serverTimestamp, addDoc, getDoc } from 'firebase/firestore';
@@ -224,7 +225,7 @@ function BrevilleServiceContent() {
         if (dup?.found) {
           const result = await PremiumAlert.fire({
             title: 'Tiket Aktif Ditemukan',
-            html: `Email ini masih punya tiket aktif:<br><b>${dup.ticketId}</b> — ${dup.productName}<br><small>Status: ${dup.status}</small>`,
+            html: `Email ini masih punya tiket aktif:<br><b>${escapeHtml(dup.ticketId)}</b> — ${escapeHtml(dup.productName)}<br><small>Status: ${escapeHtml(dup.status)}</small>`,
             icon: 'info',
             showCancelButton: true,
             confirmButtonText: 'Kirim PIN ke Email',
@@ -443,12 +444,12 @@ function BrevilleServiceContent() {
       if (createdTickets.length === 1) {
         await PremiumAlert.fire({
           title: 'Tiket Berhasil Dibuat!',
-          html: `ID Tiket: <b>${createdTickets[0].id}</b><br>PIN Tracking: <b style="font-size:24px; letter-spacing:4px;">${pin}</b><br><br><small>${isDirectSend ? 'Tulis ID Tiket ini di luar kemasan paket saat mengirim/menitipkan unit Anda.' : 'Simpan PIN ini untuk melacak status servis Anda kapan saja.'}</small>`,
+          html: `ID Tiket: <b>${escapeHtml(createdTickets[0].id)}</b><br>PIN Tracking: <b style="font-size:24px; letter-spacing:4px;">${pin}</b><br><br><small>${isDirectSend ? 'Tulis ID Tiket ini di luar kemasan paket saat mengirim/menitipkan unit Anda.' : 'Simpan PIN ini untuk melacak status servis Anda kapan saja.'}</small>`,
           icon: 'success',
         });
         router.push(`/breville/service/${createdTickets[0].id}`);
       } else {
-        const listHtml = createdTickets.map(t => `<div style="font-size:11px; font-weight:700; margin-top:4px;">${t.id} — ${t.productName}</div>`).join('');
+        const listHtml = createdTickets.map(t => `<div style="font-size:11px; font-weight:700; margin-top:4px;">${escapeHtml(t.id)} — ${escapeHtml(t.productName)}</div>`).join('');
         await PremiumAlert.fire({
           title: `${createdTickets.length} Tiket Berhasil Dibuat!`,
           html: `PIN Tracking (berlaku buat semua unit): <b style="font-size:24px; letter-spacing:4px;">${pin}</b><br><br>${listHtml}<br><br><small>Simpan PIN ini untuk melacak status servis Anda kapan saja.</small>`,

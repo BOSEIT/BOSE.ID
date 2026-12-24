@@ -1,37 +1,27 @@
 import { NextResponse } from 'next/server';
-import { dbAdmin } from '@/lib/firebaseAdmin';
+import { POST as handleNotification } from '../webhook/midtrans/route';
 
+// Cadangan bila notifikasi Midtrans terlambat: ambil status asli dari Midtrans lalu jalankan proses
+// yang sama persis dengan webhook (cek tanda tangan, nominal, stok, poin, email).
 export async function POST(request: Request) {
   try {
     const { orderId } = await request.json();
-    if (!orderId) return NextResponse.json({ error: 'orderId required' }, { status: 400 });
-
+    if (!orderId || !/^[A-Za-z0-9-]{4,60}$/.test(orderId)) {
+      return NextResponse.json({ error: 'orderId required' }, { status: 400 });
+    }
     const serverKey = process.env.MIDTRANS_SERVER_KEY;
     if (!serverKey) return NextResponse.json({ error: 'Server key missing' }, { status: 500 });
 
-    const isSandbox = serverKey.startsWith('SB-');
-    const statusUrl = isSandbox
-      ? `https://api.sandbox.midtrans.com/v2/${orderId}/status`
-      : `https://api.midtrans.com/v2/${orderId}/status`;
-
-    const authString = Buffer.from(serverKey + ':').toString('base64');
-    const res = await fetch(statusUrl, {
-      headers: { Authorization: `Basic ${authString}`, Accept: 'application/json' },
+    const base = serverKey.startsWith('SB-') ? 'https://api.sandbox.midtrans.com' : 'https://api.midtrans.com';
+    const res = await fetch(`${base}/v2/${orderId}/status`, {
+      headers: { Authorization: `Basic ${Buffer.from(serverKey + ':').toString('base64')}`, Accept: 'application/json' },
     });
-
     const data = await res.json();
     const txStatus = data.transaction_status;
-    const fraudStatus = data.fraud_status;
-    const isPaid = (txStatus === 'settlement' || txStatus === 'capture') && fraudStatus !== 'deny';
+    const isPaid = (txStatus === 'settlement' || txStatus === 'capture') && !['deny', 'challenge'].includes(data.fraud_status);
 
-    if (isPaid) {
-      const snapshot = await dbAdmin.collection('orders').where('orderId', '==', orderId).get();
-      if (!snapshot.empty) {
-        const orderDoc = snapshot.docs[0];
-        if (orderDoc.data().status === 'PENDING') {
-          await orderDoc.ref.update({ status: 'PAID', paidAt: new Date().toISOString() });
-        }
-      }
+    if (isPaid && data.signature_key) {
+      await handleNotification(new Request(request.url, { method: 'POST', body: JSON.stringify(data) }));
     }
 
     return NextResponse.json({ isPaid, transactionStatus: txStatus });

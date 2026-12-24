@@ -1,5 +1,6 @@
 "use client";
 
+import { escapeHtml } from '@/lib/escapeHtml';
 import AdminPageTitle from '@/components/admin/AdminPageTitle';
 import EnterSearchInput from '@/components/admin/EnterSearchInput';
 import { useEffect, useState, useMemo, useRef } from 'react';
@@ -11,6 +12,49 @@ import { PremiumAlert, PremiumConfirm } from '@/lib/premiumAlert';
 import { Search, Truck, CheckCircle, Clock, XCircle, PackageCheck, Filter, ChevronLeft, ChevronRight, Download, Mail, RefreshCcw, MapPin, ChevronDown, ShieldCheck, History } from 'lucide-react';
 import { baseProductId } from '@/lib/productKey';
 import { maskAddress, maskEmail, maskName, maskPhone, PII_BLUR_CLASS } from '@/lib/piiMask';
+
+const HISTORY_STATUSES = ["COMPLETED", "CANCELLED", "RETURNED", "REFUNDED", "EXPIRED"];
+const HISTORY_PAGE_SIZE = 20;
+const HISTORY_BATCH = 500;
+const HISTORY_CAP = 5000;
+
+// yyyy-mm-dd menurut jam lokal (toISOString() itu UTC → order jam 00–07 WIB salah hari)
+const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const daysAgoYmd = (n: number) => { const d = new Date(); d.setDate(d.getDate() - n); return ymd(d); };
+const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+const looksLikeOrderId = (t: string) => /^(BOSE-|WEB-|POS-)/.test(t.trim().toUpperCase());
+
+function FilterDropdown({ id, label, options, selected, onToggle, openId, setOpenId }: {
+  id: string; label: string; options: { value: string; label: string }[]; selected: string[];
+  onToggle: (v: string) => void; openId: string | null; setOpenId: (v: string | null) => void;
+}) {
+  return (
+    <div className="relative">
+      <button
+        onClick={() => setOpenId(openId === id ? null : id)}
+        className={`flex items-center gap-1.5 px-3 h-8 text-xs font-semibold border transition-colors ${
+          selected.length > 0 ? 'bg-black text-white border-black' : 'bg-white text-neutral-600 border-black/15 hover:border-black'
+        }`}
+      >
+        {label}
+        {selected.length > 0 && <span className="tabular-nums">({selected.length})</span>}
+        <ChevronDown size={12} className={`transition-transform duration-200 ${openId === id ? 'rotate-180' : ''}`} />
+      </button>
+      {openId === id && (
+        <div className="absolute top-full left-0 mt-1 z-50 bg-white border border-black/15 shadow-lg p-1.5 min-w-[165px]">
+          {options.map(({ value, label: optLabel }) => (
+            <label key={value} onClick={() => onToggle(value)} className="flex items-center gap-2.5 px-3 py-1.5 cursor-pointer hover:bg-neutral-50 transition-colors">
+              <div className={`w-3.5 h-3.5 border flex items-center justify-center shrink-0 ${selected.includes(value) ? 'bg-black border-black' : 'border-neutral-300'}`}>
+                {selected.includes(value) && <span className="text-white text-[9px] leading-none font-bold">✓</span>}
+              </div>
+              <span className="text-xs font-medium text-neutral-700">{optLabel}</span>
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function AdminOrders() {
   const [orders, setOrders] = useState<any[]>([]);
@@ -55,12 +99,19 @@ export default function AdminOrders() {
   // --- TAB & HISTORY STATE ---
   const [activeTab, setActiveTab] = useState<'ACTIVE' | 'HISTORY'>('ACTIVE');
   const [historyOrders, setHistoryOrders] = useState<any[]>([]);
-  const [lastHistoryDoc, setLastHistoryDoc] = useState<any>(null);
-  const [hasMoreHistory, setHasMoreHistory] = useState(false);
+  const [historyTruncated, setHistoryTruncated] = useState(false);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [historySearchTerm, setHistorySearchTerm] = useState('');
-  const [historyDateFrom, setHistoryDateFrom] = useState('');
-  const [historyDateTo, setHistoryDateTo] = useState('');
+  const [historyDateFrom, setHistoryDateFrom] = useState(() => daysAgoYmd(30));
+  const [historyDateTo, setHistoryDateTo] = useState(() => ymd(new Date()));
+  const [historyStatuses, setHistoryStatuses] = useState<string[]>([]);
+  const [historyTypes, setHistoryTypes] = useState<string[]>([]);
+  const [historyRoutings, setHistoryRoutings] = useState<string[]>([]);
+  const [historyStores, setHistoryStores] = useState<string[]>([]);
+  const [historyPage, setHistoryPage] = useState(1);
+  const historyReqRef = useRef(0);
+  const historyFilterBarRef = useRef<HTMLDivElement>(null);
 
   const toggleFilter = (arr: string[], val: string): string[] =>
     arr.includes(val) ? arr.filter(v => v !== val) : [...arr, val];
@@ -81,9 +132,9 @@ export default function AdminOrders() {
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
-      if (filterBarRef.current && !filterBarRef.current.contains(e.target as Node)) {
-        setOpenDropdown(null);
-      }
+      const t = e.target as Node;
+      const inside = [filterBarRef.current, historyFilterBarRef.current].some(el => el && el.contains(t));
+      if (!inside) setOpenDropdown(null);
     };
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
@@ -165,43 +216,45 @@ export default function AdminOrders() {
     return () => { if (unsubscribeOrdersRef.current) unsubscribeOrdersRef.current(); };
   }, []);
 
-  // [+] Fetch riwayat (COMPLETED/CANCELLED/RETURNED/REFUNDED) — one-time getDocs + cursor pagination, no realtime
-  const fetchHistory = async (reset = false) => {
-    if (loadingHistory && !reset) return;
+  // Riwayat: ambil SEMUA order di rentang tanggal (server-side, per 500) supaya angka total
+  // & filter & export mencakup seluruh data, bukan cuma yang sempat dimuat. Tampilan dipaginasi di client.
+  const fetchHistory = async () => {
+    const reqId = ++historyReqRef.current;
     setLoadingHistory(true);
     try {
-      const historyStatuses = ["COMPLETED", "CANCELLED", "RETURNED", "REFUNDED", "EXPIRED"];
-      const isOrderIdSearch = historySearchTerm.trim().toUpperCase().startsWith('BOSE-') || historySearchTerm.trim().toUpperCase().startsWith('WEB-') || historySearchTerm.trim().toUpperCase().startsWith('POS-');
+      const term = historySearchTerm.trim().toUpperCase();
+      const docs: any[] = [];
+      let truncated = false;
 
-      let baseQ;
-      if (isOrderIdSearch) {
-        baseQ = query(collection(db, "orders"), where("orderId", "==", historySearchTerm.trim().toUpperCase()));
-      } else if (userRole === 'ADMIN' && userStoreId) {
-        baseQ = (reset || !lastHistoryDoc)
-          ? query(collection(db, "orders"), where("storeId", "==", userStoreId), where("status", "in", historyStatuses), orderBy("createdAt", "desc"), limit(10))
-          : query(collection(db, "orders"), where("storeId", "==", userStoreId), where("status", "in", historyStatuses), orderBy("createdAt", "desc"), startAfter(lastHistoryDoc), limit(10));
+      if (looksLikeOrderId(term)) {
+        const snap = await getDocs(query(collection(db, "orders"), where("orderId", "==", term)));
+        snap.docs.forEach(d => docs.push({ id: d.id, ...d.data() }));
       } else {
-        baseQ = (reset || !lastHistoryDoc)
-          ? query(collection(db, "orders"), where("status", "in", historyStatuses), orderBy("createdAt", "desc"), limit(10))
-          : query(collection(db, "orders"), where("status", "in", historyStatuses), orderBy("createdAt", "desc"), startAfter(lastHistoryDoc), limit(10));
+        const cons: any[] = [];
+        if (userRole === 'ADMIN' && userStoreId) cons.push(where("storeId", "==", userStoreId));
+        cons.push(where("status", "in", HISTORY_STATUSES));
+        if (historyDateFrom) cons.push(where("createdAt", ">=", new Date(`${historyDateFrom}T00:00:00`).toISOString()));
+        if (historyDateTo) cons.push(where("createdAt", "<=", new Date(`${historyDateTo}T23:59:59.999`).toISOString()));
+        cons.push(orderBy("createdAt", "desc"));
+
+        let cursor: any = null;
+        while (true) {
+          const snap = await getDocs(query(collection(db, "orders"), ...cons, ...(cursor ? [startAfter(cursor)] : []), limit(HISTORY_BATCH)));
+          snap.docs.forEach(d => docs.push({ id: d.id, ...d.data() }));
+          if (snap.docs.length < HISTORY_BATCH) break;
+          if (docs.length >= HISTORY_CAP) { truncated = true; break; }
+          cursor = snap.docs[snap.docs.length - 1];
+        }
       }
 
-      const snap = await getDocs(baseQ);
-      const docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-
-      if (reset) {
-        setHistoryOrders(docs);
-        setLastHistoryDoc(snap.docs[snap.docs.length - 1] || null);
-      } else {
-        setHistoryOrders(prev => [...prev, ...docs]);
-        if (snap.docs.length > 0) setLastHistoryDoc(snap.docs[snap.docs.length - 1]);
-      }
-
-      setHasMoreHistory(!isOrderIdSearch && snap.docs.length === 10);
+      if (reqId !== historyReqRef.current) return; // ada fetch yang lebih baru
+      setHistoryOrders(docs);
+      setHistoryTruncated(truncated);
+      setHistoryLoaded(true);
     } catch (err) {
       console.error("Gagal memuat riwayat pesanan:", err);
     } finally {
-      setLoadingHistory(false);
+      if (reqId === historyReqRef.current) setLoadingHistory(false);
     }
   };
 
@@ -240,7 +293,9 @@ export default function AdminOrders() {
       const matchSearch = o.orderId?.toLowerCase().includes(lowerSearch) ||
                           o.customerName?.toLowerCase().includes(lowerSearch);
 
-      const orderDate = new Date(o.createdAt).toISOString().split('T')[0];
+      // createdAt rusak (bukan string ISO) jangan sampai toISOString() melempar dan mematikan seluruh halaman
+      const created = new Date(o.createdAt);
+      const orderDate = Number.isNaN(created.getTime()) ? '' : created.toISOString().split('T')[0];
       const matchDateFrom = dateFrom ? orderDate >= dateFrom : true;
       const matchDateTo = dateTo ? orderDate <= dateTo : true;
 
@@ -291,19 +346,41 @@ export default function AdminOrders() {
     };
   }, [filteredOrders]);
 
-  // Client-side filter untuk history (sudah di-load via cursor pagination)
+  // Filter history di client (rentang tanggal sudah ditangani query server)
   const filteredHistoryOrders = useMemo(() => {
     const lowerSearch = historySearchTerm.toLowerCase();
     return historyOrders.filter(o => {
       const matchSearch = !historySearchTerm ||
         o.orderId?.toLowerCase().includes(lowerSearch) ||
         o.customerName?.toLowerCase().includes(lowerSearch);
-      const orderDate = new Date(o.createdAt).toISOString().split('T')[0];
-      const matchFrom = historyDateFrom ? orderDate >= historyDateFrom : true;
-      const matchTo = historyDateTo ? orderDate <= historyDateTo : true;
-      return matchSearch && matchFrom && matchTo;
+      const matchStatus = historyStatuses.length === 0 || historyStatuses.includes(o.status);
+      const matchType = historyTypes.length === 0 || historyTypes.includes(o.type || 'ONLINE');
+      const matchStore = historyStores.length === 0 || historyStores.includes(o.storeId);
+      const isRoutable = o.type !== 'OFFLINE_POS' && o.address?.street !== 'AMBIL DI TOKO';
+      const sudahDiroute = o.isRouted || !!o.storeId;
+      const matchRouting = historyRoutings.length === 0
+        || (historyRoutings.includes('ROUTED') && isRoutable && sudahDiroute)
+        || (historyRoutings.includes('UNROUTED') && isRoutable && !sudahDiroute);
+      return matchSearch && matchStatus && matchType && matchStore && matchRouting;
     });
-  }, [historyOrders, historySearchTerm, historyDateFrom, historyDateTo]);
+  }, [historyOrders, historySearchTerm, historyStatuses, historyTypes, historyStores, historyRoutings]);
+
+  const historyStats = useMemo(() => {
+    const done = filteredHistoryOrders.filter(o => o.status === 'COMPLETED');
+    return {
+      total: filteredHistoryOrders.length,
+      revenue: done.reduce((sum, o) => sum + (o.totalAmount || 0), 0),
+      delivered: done.length,
+      cancelled: filteredHistoryOrders.filter(o => o.status === 'CANCELLED').length,
+      other: filteredHistoryOrders.filter(o => ['EXPIRED', 'RETURNED', 'REFUNDED'].includes(o.status)).length,
+    };
+  }, [filteredHistoryOrders]);
+
+  const historyTotalPages = Math.max(1, Math.ceil(filteredHistoryOrders.length / HISTORY_PAGE_SIZE));
+  const historyFirst = (historyPage - 1) * HISTORY_PAGE_SIZE;
+  const currentHistoryOrders = filteredHistoryOrders.slice(historyFirst, historyFirst + HISTORY_PAGE_SIZE);
+
+  useEffect(() => { setHistoryPage(1); }, [filteredHistoryOrders]);
 
   // [+] TRIGGER PENCARIAN SERVER-SIDE JIKA USER MENGETIK ORDER ID
   useEffect(() => {
@@ -314,16 +391,15 @@ export default function AdminOrders() {
     setCurrentPage(1);
   }, [searchTerm, dateFrom, dateTo]);
 
-  // Re-fetch history saat tanggal history berubah
+  // Re-fetch history saat tanggal berubah
   useEffect(() => {
-    if (activeTab === 'HISTORY' && userRole) fetchHistory(true);
+    if (activeTab === 'HISTORY' && userRole) fetchHistory();
   }, [historyDateFrom, historyDateTo]);
 
-  // Re-fetch history saat historySearchTerm berupa Order ID spesifik
+  // Re-fetch history saat historySearchTerm berupa Order ID spesifik (atau dikosongkan lagi)
   useEffect(() => {
-    const isOrderId = historySearchTerm.trim().toUpperCase().startsWith('BOSE-') || historySearchTerm.trim().toUpperCase().startsWith('WEB-') || historySearchTerm.trim().toUpperCase().startsWith('POS-');
-    if (activeTab === 'HISTORY' && userRole && (isOrderId || historySearchTerm === '')) {
-      fetchHistory(true);
+    if (activeTab === 'HISTORY' && userRole && (looksLikeOrderId(historySearchTerm) || historySearchTerm === '')) {
+      fetchHistory();
     }
   }, [historySearchTerm]);
 
@@ -359,7 +435,7 @@ export default function AdminOrders() {
     }
     const confirm = await PremiumConfirm.fire({
       title: 'Verifikasi ke Midtrans?',
-      html: `Sistem akan cek status transaksi <b>${selectedOrder.orderId}</b> langsung ke Midtrans. Kalau memang terbukti lunas, status order akan diubah otomatis (stok/poin/voucher diproses seperti pembayaran normal) dan tercatat di log.`,
+      html: `Sistem akan cek status transaksi <b>${escapeHtml(selectedOrder.orderId)}</b> langsung ke Midtrans. Kalau memang terbukti lunas, status order akan diubah otomatis (stok/poin/voucher diproses seperti pembayaran normal) dan tercatat di log.`,
       icon: 'question',
       confirmButtonText: 'Ya, Cek & Rekonsiliasi'
     });
@@ -709,39 +785,50 @@ export default function AdminOrders() {
     setProcessStep(selectedOrder.address?.street === 'AMBIL DI TOKO' ? 'QC_CHECK' : 'INPUT_RESI');
   };
 
-  // [+] Poin 4: EXPORT KE EXCEL/CSV (Pemisahan Harga, Ongkir, dan Pajak)
-  const handleExportCSV = () => {
+  // [+] Poin 4: EXPORT KE EXCEL/CSV (Pemisahan Harga, Ongkir, dan Pajak) — list = hasil filter tab yang aktif
+  const handleExportCSV = (list: any[] = filteredOrders, label = 'Aktif') => {
     if (viewerOnly) return;
-    const headers = ["Order ID", "Tanggal", "Tipe Penjualan", "Nama Kustomer", "Email", "No. HP", "Harga Total Barang (Rp)", "Ongkos Kirim (Rp)", "Pajak PPN (Rp)", "Total Pembayaran (Rp)", "Status", "Toko Pemroses"];
-    const csvRows = filteredOrders.map(o => {
+    if (list.length === 0) {
+      PremiumAlert.fire({ title: 'Tidak Ada Data', text: 'Tidak ada order untuk diexport dengan filter ini.', icon: 'info' });
+      return;
+    }
+    const headers = ["Order ID", "Tanggal", "Tipe Penjualan", "Nama Kustomer", "Email", "No. HP", "Harga Total Barang (Rp)", "Ongkos Kirim (Rp)", "Pajak PPN (Rp)", "Total Pembayaran (Rp)", "Status", "Toko Pemroses", "Item", "Kurir", "No. Resi"];
+    const csvRows = list.map(o => {
       const ongkir = o.shippingCost || 0;
       const pajak = o.taxAmount || 0;
       const totalBarang = (o.totalAmount || 0) - ongkir - pajak;
+      const storeName = o.storeId ? (storesList.find(st => st.id === o.storeId)?.name || o.storeId) : "Gudang Utama";
+      const itemsText = (o.items || []).map((i: any) => `${i.quantity}x ${i.name}${i.color ? ` (${i.color})` : ''}`).join('; ');
       return [
-        o.orderId,
-        new Date(o.createdAt).toLocaleDateString('id-ID'),
-        o.type === 'OFFLINE_POS' ? 'POS Store' : 'Website Online',
-        `"${o.customerName}"`, 
-        o.customerEmail,
-        `'${o.address?.phone || "-"}'`, 
+        csvCell(o.orderId),
+        csvCell(new Date(o.createdAt).toLocaleDateString('id-ID')),
+        csvCell(o.type === 'OFFLINE_POS' ? 'POS Store' : 'Website Online'),
+        csvCell(o.customerName),
+        csvCell(o.customerEmail),
+        `'${o.address?.phone || "-"}'`,
         totalBarang,
         ongkir,
         pajak,
-        o.totalAmount,
-        o.status,
-        o.storeId || "Gudang Utama"
+        o.totalAmount ?? 0,
+        csvCell(o.status),
+        csvCell(storeName),
+        csvCell(itemsText),
+        csvCell(o.courier || ''),
+        csvCell(o.trackingNumber || ''),
       ];
     });
 
-    const csvContent = [headers.join(","), ...csvRows.map(r => r.join(","))].join("\n");
+    // BOM supaya Excel membaca UTF-8 (nama berhuruf non-ASCII tidak rusak)
+    const csvContent = '\uFEFF' + [headers.map(csvCell).join(","), ...csvRows.map(r => r.join(","))].join("\r\n");
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.setAttribute("href", url);
-    link.setAttribute("download", `Laporan_Penjualan_PAI_${new Date().toISOString().split('T')[0]}.csv`);
+    link.setAttribute("download", `Laporan_Penjualan_PAI_${label}_${ymd(new Date())}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   // [+] FUNGSI RESEND EMAIL KE KUSTOMER
@@ -796,12 +883,12 @@ export default function AdminOrders() {
     <div className="max-w-[1360px] mx-auto pb-20">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-7 gap-4">
         <AdminPageTitle eyebrow="Sales · Jualan" title="Order Web" desc="Kelola pesanan masuk, routing cabang, dan pengiriman." />
-        {activeTab === 'ACTIVE' && !viewerOnly && (
+        {!viewerOnly && (
           <button
-            onClick={handleExportCSV}
+            onClick={() => activeTab === 'ACTIVE' ? handleExportCSV(filteredOrders, 'Aktif') : handleExportCSV(filteredHistoryOrders, 'Riwayat')}
             className="h-10 px-4 bg-white border border-black/15 hover:border-black text-black text-xs font-semibold transition-colors flex items-center gap-2 shrink-0"
           >
-            <Download size={14} /> Export CSV
+            <Download size={14} /> Export CSV{activeTab === 'HISTORY' ? ` (${filteredHistoryOrders.length})` : ''}
           </button>
         )}
       </div>
@@ -820,7 +907,7 @@ export default function AdminOrders() {
         <button
           onClick={() => {
             setActiveTab('HISTORY');
-            if (historyOrders.length === 0 && userRole) fetchHistory(true);
+            if (!historyLoaded && userRole) fetchHistory();
           }}
           className={`pb-3 text-xs border-b-2 -mb-px transition-colors cursor-pointer ${
             activeTab === 'HISTORY' ? 'border-black text-black font-semibold' : 'border-transparent text-neutral-400 hover:text-black font-medium'
@@ -1153,65 +1240,114 @@ export default function AdminOrders() {
       {activeTab === 'HISTORY' && (<>
 
         {/* History Filter Bar */}
-        <div className="bg-white border border-black/10 mb-6 px-5 py-3.5 flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
-          <label className="relative flex items-center gap-2.5 flex-1 max-w-md h-9 border-b border-black/15 focus-within:border-black">
-            <Search className="text-neutral-400 shrink-0" size={14} />
-            <EnterSearchInput
-              placeholder="Cari Order ID atau Nama Customer ↵"
-              value={historySearchTerm}
-              onSearch={(term) => setHistorySearchTerm(term)}
-              className="w-full bg-transparent text-sm outline-none placeholder:text-neutral-400"
-            />
-          </label>
-          <div className="flex items-center gap-2 shrink-0 flex-wrap">
-            <div className="flex border border-black/15 divide-x divide-black/15 h-9">
-              {[
-                { label: 'Semua', fn: () => { setHistoryDateFrom(''); setHistoryDateTo(''); } },
-                { label: '30H', fn: () => {
-                  const t = new Date(); const p = new Date(); p.setDate(t.getDate() - 30);
-                  setHistoryDateTo(t.toISOString().split('T')[0]); setHistoryDateFrom(p.toISOString().split('T')[0]);
-                }},
-                { label: '90H', fn: () => {
-                  const t = new Date(); const p = new Date(); p.setDate(t.getDate() - 90);
-                  setHistoryDateTo(t.toISOString().split('T')[0]); setHistoryDateFrom(p.toISOString().split('T')[0]);
-                }},
-              ].map(({ label, fn }) => (
-                <button key={label} onClick={fn} className="px-3 text-xs font-semibold text-neutral-600 hover:bg-neutral-50 transition-colors">{label}</button>
-              ))}
+        <div ref={historyFilterBarRef} className="bg-white border border-black/10 mb-6 overflow-visible">
+          <div className="px-5 py-3.5 border-b border-black/10 flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+            <label className="relative flex items-center gap-2.5 flex-1 max-w-md h-9 border-b border-black/15 focus-within:border-black">
+              <Search className="text-neutral-400 shrink-0" size={14} />
+              <EnterSearchInput
+                placeholder="Cari Order ID atau Nama Customer ↵"
+                value={historySearchTerm}
+                onSearch={(term) => setHistorySearchTerm(term)}
+                className="w-full bg-transparent text-sm outline-none placeholder:text-neutral-400"
+              />
+            </label>
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <div className="flex border border-black/15 divide-x divide-black/15 h-9">
+                {[
+                  { label: 'Semua', fn: () => { setHistoryDateFrom(''); setHistoryDateTo(''); } },
+                  { label: 'Bulan Ini', fn: () => { const t = new Date(); setHistoryDateFrom(ymd(new Date(t.getFullYear(), t.getMonth(), 1))); setHistoryDateTo(ymd(t)); } },
+                  { label: '30H', fn: () => { setHistoryDateFrom(daysAgoYmd(30)); setHistoryDateTo(ymd(new Date())); } },
+                  { label: '90H', fn: () => { setHistoryDateFrom(daysAgoYmd(90)); setHistoryDateTo(ymd(new Date())); } },
+                ].map(({ label, fn }) => (
+                  <button key={label} onClick={fn} className="px-3 text-xs font-semibold text-neutral-600 hover:bg-neutral-50 transition-colors">{label}</button>
+                ))}
+              </div>
+              <input type="date" value={historyDateFrom} onChange={(e) => setHistoryDateFrom(e.target.value)} className="h-9 border border-black/15 px-3 text-xs font-medium outline-none focus:border-black bg-white cursor-pointer" />
+              <span className="text-neutral-300">–</span>
+              <input type="date" value={historyDateTo} onChange={(e) => setHistoryDateTo(e.target.value)} className="h-9 border border-black/15 px-3 text-xs font-medium outline-none focus:border-black bg-white cursor-pointer" />
+              <button
+                onClick={() => fetchHistory()}
+                disabled={loadingHistory}
+                className="h-9 px-4 bg-black text-white text-xs font-semibold hover:bg-neutral-800 transition-colors disabled:opacity-50 flex items-center gap-2"
+              >
+                <RefreshCcw size={12} className={loadingHistory ? 'animate-spin' : ''} /> Refresh
+              </button>
             </div>
-            <input type="date" value={historyDateFrom} onChange={(e) => setHistoryDateFrom(e.target.value)} className="h-9 border border-black/15 px-3 text-xs font-medium outline-none focus:border-black bg-white cursor-pointer" />
-            <span className="text-neutral-300">–</span>
-            <input type="date" value={historyDateTo} onChange={(e) => setHistoryDateTo(e.target.value)} className="h-9 border border-black/15 px-3 text-xs font-medium outline-none focus:border-black bg-white cursor-pointer" />
-            <button
-              onClick={() => fetchHistory(true)}
-              disabled={loadingHistory}
-              className="h-9 px-4 bg-black text-white text-xs font-semibold hover:bg-neutral-800 transition-colors disabled:opacity-50 flex items-center gap-2"
-            >
-              <RefreshCcw size={12} className={loadingHistory ? 'animate-spin' : ''} /> Refresh
-            </button>
+          </div>
+
+          <div className="px-5 py-2.5 flex items-center gap-2 flex-wrap">
+            <FilterDropdown
+              id="h-status" label="Status" openId={openDropdown} setOpenId={setOpenDropdown}
+              selected={historyStatuses} onToggle={(v) => setHistoryStatuses(prev => toggleFilter(prev, v))}
+              options={[
+                { value: 'COMPLETED', label: 'Delivered' },
+                { value: 'CANCELLED', label: 'Cancelled' },
+                { value: 'EXPIRED', label: 'Expired' },
+                { value: 'RETURNED', label: 'Returned' },
+                { value: 'REFUNDED', label: 'Refunded' },
+              ]}
+            />
+            <FilterDropdown
+              id="h-type" label="Tipe Order" openId={openDropdown} setOpenId={setOpenDropdown}
+              selected={historyTypes} onToggle={(v) => setHistoryTypes(prev => toggleFilter(prev, v))}
+              options={[
+                { value: 'ONLINE', label: 'Online Delivery' },
+                { value: 'OFFLINE_POS', label: 'POS / Walk-in' },
+              ]}
+            />
+            <FilterDropdown
+              id="h-routing" label="Routing" openId={openDropdown} setOpenId={setOpenDropdown}
+              selected={historyRoutings} onToggle={(v) => setHistoryRoutings(prev => toggleFilter(prev, v))}
+              options={[
+                { value: 'UNROUTED', label: 'Belum Diroute' },
+                { value: 'ROUTED', label: 'Sudah Diroute' },
+              ]}
+            />
+            {userRole !== 'ADMIN' && storesList.length > 0 && (
+              <FilterDropdown
+                id="h-store" label="Toko" openId={openDropdown} setOpenId={setOpenDropdown}
+                selected={historyStores} onToggle={(v) => setHistoryStores(prev => toggleFilter(prev, v))}
+                options={storesList.map(st => ({ value: st.id, label: st.name || st.id }))}
+              />
+            )}
+            {(historyStatuses.length > 0 || historyTypes.length > 0 || historyRoutings.length > 0 || historyStores.length > 0) && (
+              <button
+                onClick={() => { setHistoryStatuses([]); setHistoryTypes([]); setHistoryRoutings([]); setHistoryStores([]); }}
+                className="px-3 h-8 text-xs font-semibold text-red-600 hover:underline underline-offset-4"
+              >
+                Reset Filter
+              </button>
+            )}
           </div>
         </div>
 
-        {/* History Stats */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 border border-black/10 bg-white divide-y sm:divide-y-0 sm:divide-x divide-black/10 mb-6">
+        {/* History Stats — dihitung dari SEMUA hasil filter, bukan hanya halaman yang tampil */}
+        <div className="grid grid-cols-2 sm:grid-cols-5 border border-black/10 bg-white divide-y sm:divide-y-0 sm:divide-x divide-black/10 mb-3">
           {[
-            { label: 'Riwayat Dimuat', value: filteredHistoryOrders.length, color: 'text-black' },
-            { label: 'Revenue Selesai', value: `Rp ${filteredHistoryOrders.filter(o => o.status === 'COMPLETED').reduce((s, o) => s + (o.totalAmount || 0), 0).toLocaleString('id-ID')}`, color: 'text-black' },
-            { label: 'Delivered', value: filteredHistoryOrders.filter(o => o.status === 'COMPLETED').length, color: 'text-emerald-700' },
-            { label: 'Dibatalkan', value: filteredHistoryOrders.filter(o => o.status === 'CANCELLED').length, color: 'text-red-600' },
+            { label: 'Total Riwayat', value: historyStats.total, color: 'text-black' },
+            { label: 'Revenue Selesai', value: `Rp ${historyStats.revenue.toLocaleString('id-ID')}`, color: 'text-black' },
+            { label: 'Delivered', value: historyStats.delivered, color: 'text-emerald-700' },
+            { label: 'Dibatalkan', value: historyStats.cancelled, color: 'text-red-600' },
+            { label: 'Expired / Retur', value: historyStats.other, color: 'text-neutral-600' },
           ].map(stat => (
             <div key={stat.label} className="p-4">
               <p className="text-[10px] font-bold text-neutral-400 uppercase tracking-[0.14em] mb-1">{stat.label}</p>
-              <p className={`text-lg font-bold tabular-nums ${stat.color}`}>{stat.value}</p>
+              <p className={`text-lg font-bold tabular-nums truncate ${stat.color}`}>{stat.value}</p>
             </div>
           ))}
         </div>
+        {historyTruncated && (
+          <p className="mb-3 text-xs font-medium text-amber-700">
+            Dibatasi {HISTORY_CAP.toLocaleString('id-ID')} order terbaru. Persempit rentang tanggal supaya angka total & export lengkap.
+          </p>
+        )}
+        <div className="mb-3" />
 
         {/* History Table */}
         <div className="bg-white border border-black/10 overflow-x-auto mb-8">
           <div className="flex items-center justify-between px-5 py-3.5 border-b border-black/10">
-            <span className="text-xs font-medium text-neutral-500 flex items-center gap-2 tabular-nums"><Filter size={13} /> {filteredHistoryOrders.length} riwayat ditampilkan</span>
-            {loadingHistory && <span className="text-xs text-neutral-400">Memuat...</span>}
+            <span className="text-xs font-medium text-neutral-500 flex items-center gap-2 tabular-nums"><Filter size={13} /> {filteredHistoryOrders.length} riwayat</span>
+            {loadingHistory && <span className="text-xs text-neutral-400">Memuat semua data di rentang ini...</span>}
           </div>
           <table className="w-full text-left border-collapse min-w-[760px]">
             <thead>
@@ -1225,14 +1361,14 @@ export default function AdminOrders() {
               </tr>
             </thead>
             <tbody className="text-sm divide-y divide-black/10">
-              {filteredHistoryOrders.length === 0 ? (
+              {currentHistoryOrders.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-12 text-center text-neutral-400">
                     {loadingHistory ? 'Memuat riwayat pesanan...' : 'Tidak ada riwayat yang sesuai filter.'}
                   </td>
                 </tr>
               ) : (
-                filteredHistoryOrders.map((order) => (
+                currentHistoryOrders.map((order) => (
                   <tr key={order.id} className="hover:bg-neutral-50 transition-colors">
                     <td className="px-5 py-4 align-top">
                       <p className="font-mono font-bold text-xs text-black">{order.orderId}</p>
@@ -1265,7 +1401,15 @@ export default function AdminOrders() {
                       <p className="font-bold text-xs text-black tabular-nums">Rp {order.totalAmount?.toLocaleString('id-ID')}</p>
                     </td>
                     <td className="px-5 py-4 align-top">
-                      {getStatusBadge(order.status)}
+                      <div className="flex flex-col gap-1">
+                        {getStatusBadge(order.status)}
+                        {!!order.storeId && (
+                          <span className="inline-flex items-center gap-1 text-[11px] text-neutral-500 max-w-[150px] truncate">
+                            <MapPin size={10} className="shrink-0" />
+                            <span className="truncate">{storesList.find(st => st.id === order.storeId)?.name || order.storeId}</span>
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-5 py-4 text-right align-top">
                       <button
@@ -1281,15 +1425,30 @@ export default function AdminOrders() {
             </tbody>
           </table>
 
-          {hasMoreHistory && (
-            <div className="p-4 border-t border-black/10 flex justify-center">
-              <button
-                onClick={() => fetchHistory(false)}
-                disabled={loadingHistory}
-                className="px-5 py-2 bg-black text-white text-xs font-semibold hover:bg-neutral-800 transition-colors disabled:opacity-50 flex items-center gap-2"
-              >
-                {loadingHistory ? <><RefreshCcw size={12} className="animate-spin" /> Memuat...</> : 'Muat 20 Lebih Banyak'}
-              </button>
+          {filteredHistoryOrders.length > HISTORY_PAGE_SIZE && (
+            <div className="flex items-center justify-between border-t border-black/10 px-5 py-4 bg-white">
+              <p className="text-xs text-neutral-500 tabular-nums">
+                Menampilkan <strong className="text-black">{historyFirst + 1}–{Math.min(historyFirst + HISTORY_PAGE_SIZE, filteredHistoryOrders.length)}</strong> dari <strong className="text-black">{filteredHistoryOrders.length}</strong> riwayat
+              </p>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => setHistoryPage(prev => Math.max(prev - 1, 1))}
+                  disabled={historyPage === 1}
+                  className="p-2 border border-black/15 bg-white hover:border-black disabled:opacity-40 transition-colors"
+                >
+                  <ChevronLeft size={15} />
+                </button>
+                <span className="px-3.5 py-1.5 border border-black/15 text-xs font-semibold tabular-nums">
+                  {historyPage} / {historyTotalPages}
+                </span>
+                <button
+                  onClick={() => setHistoryPage(prev => Math.min(prev + 1, historyTotalPages))}
+                  disabled={historyPage === historyTotalPages}
+                  className="p-2 border border-black/15 bg-white hover:border-black disabled:opacity-40 transition-colors"
+                >
+                  <ChevronRight size={15} />
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -1463,7 +1622,7 @@ export default function AdminOrders() {
                       printWindow?.document.write(`
                         <html>
                           <head>
-                            <title>Shipping Label - ${selectedOrder.orderId}</title>
+                            <title>Shipping Label - ${escapeHtml(selectedOrder.orderId)}</title>
                             <style>
                               body { font-family: Arial, sans-serif; padding: 20px; color: #000; }
                               .label-box { border: 2px solid #000; padding: 20px; width: 400px; border-radius: 8px; }
@@ -1478,14 +1637,14 @@ export default function AdminOrders() {
                             <div class="label-box">
                               <div class="header">BOSE INDONESIA</div>
                               <div class="title">ORDER ID</div>
-                              <div class="text">${selectedOrder.orderId}</div>
+                              <div class="text">${escapeHtml(selectedOrder.orderId)}</div>
                               <div class="title">PENERIMA (DELIVER TO)</div>
-                              <div class="text">${selectedOrder.customerName}<br/>${selectedOrder.address?.phone || '-'}<br/>${selectedOrder.address?.street}<br/>${selectedOrder.address?.city}, ${selectedOrder.address?.zip}</div>
+                              <div class="text">${escapeHtml(selectedOrder.customerName)}<br/>${escapeHtml(selectedOrder.address?.phone || '-')}<br/>${escapeHtml(selectedOrder.address?.street)}<br/>${escapeHtml(selectedOrder.address?.city)}, ${escapeHtml(selectedOrder.address?.zip)}</div>
                               <div class="items">
                                 <div class="title" style="margin-bottom: 10px;">ISI PAKET (ITEMS)</div>
                                 ${selectedOrder.items?.map((item: any) => `
                                   <div class="item-row">
-                                    <span>${item.quantity}x ${item.name} (${item.color || 'Std'})</span>
+                                    <span>${escapeHtml(item.quantity)}x ${escapeHtml(item.name)} (${escapeHtml(item.color || 'Std')})</span>
                                   </div>
                                 `).join('')}
                               </div>

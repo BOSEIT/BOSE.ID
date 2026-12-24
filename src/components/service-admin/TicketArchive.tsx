@@ -1,5 +1,6 @@
 "use client";
 
+import { escapeHtml } from '@/lib/escapeHtml';
 import { Fragment, useState, useEffect, useRef } from 'react';
 import { getAllTickets } from '@/lib/firestoreSaver';
 import EnterSearchInput from '@/components/admin/EnterSearchInput';
@@ -164,7 +165,7 @@ export default function TicketArchive({
 
     const result = await PremiumConfirm.fire({
       title: 'Buka Kembali Tiket?',
-      html: `Tiket <b>${id}</b> akan diaktifkan kembali (kembali ke tahap ${targetLabel}) untuk lanjut diproses.`,
+      html: `Tiket <b>${escapeHtml(id)}</b> akan diaktifkan kembali (kembali ke tahap ${targetLabel}) untuk lanjut diproses.`,
       icon: 'question',
       confirmButtonText: 'Ya, Buka Kembali',
       cancelButtonText: 'Batal',
@@ -208,7 +209,7 @@ export default function TicketArchive({
   const handleDelete = async (id: string) => {
     const result = await PremiumConfirm.fire({
       title: 'Hapus Permanen?',
-      html: `Tiket <b>${id}</b> akan dihapus dari histori secara permanen dan tidak dapat dikembalikan.`,
+      html: `Tiket <b>${escapeHtml(id)}</b> akan dihapus dari histori secara permanen dan tidak dapat dikembalikan.`,
       icon: 'warning',
       confirmButtonText: 'Ya, Hapus',
       cancelButtonText: 'Batal',

@@ -415,11 +415,12 @@ export default function CheckoutPage() {
     setLoadingPromo(true);
     setPromoError('');
     try {
+      const token = user ? await user.getIdToken().catch(() => null) : null;
       const res = await fetch('/api/promo', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         // [+] LEMPAR KASTA KE API
-        body: JSON.stringify({ code: codeToUse, subtotal, userTier, userId: user?.uid })
+        body: JSON.stringify({ code: codeToUse, subtotal })
       });
       const data = await res.json();
       if (res.ok) {
@@ -502,22 +503,19 @@ export default function CheckoutPage() {
         });
       }
 
-      // Token cuma dikirim buat akun asli (bukan sesi anonim guest) — dipakai server
-      // buat verifikasi saldo Bose Points beneran sebelum diskon poin diterapkan.
-      const idToken = (auth.currentUser && !auth.currentUser.isAnonymous)
-        ? await auth.currentUser.getIdToken().catch(() => null)
-        : null;
-
       if (isCheckoutPreviewClient) {
         setLoading(false);
         PremiumAlert.fire({ title: 'Mode Preview', text: 'Pembayaran dikunci di versi preview. Di situs live, tombol ini membuka halaman pembayaran Midtrans.', icon: 'info' });
         return;
       }
+      // Server butuh identitas untuk membuat order. Tamu memakai sesi anonim.
+      if (!auth.currentUser) await signInAnonymously(auth);
+      const idToken = await auth.currentUser!.getIdToken();
       const response = await fetch('/api/checkout', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+          Authorization: `Bearer ${idToken}`,
         },
         body: JSON.stringify({
           cart,
@@ -549,48 +547,9 @@ export default function CheckoutPage() {
         const verifiedDiscount = typeof data.verifiedDiscount === 'number' ? data.verifiedDiscount : discountAmount;
         const verifiedPointsUsed = typeof data.verifiedPointsUsed === 'number' ? data.verifiedPointsUsed : Number(pointsToUse);
 
-// 1. Simpan order ke Firebase
-        let firebaseOrderId = "";
-        try {
-          // Guest (belum login) perlu sesi anonim dulu, karena Firestore rules
-          // mensyaratkan request.auth != null untuk menulis ke collection "orders".
-          if (!auth.currentUser) {
-            await signInAnonymously(auth);
-          }
-          try { localStorage.setItem('bose-last-order', JSON.stringify({ orderId: data.orderId, email: customerEmail })); } catch { /* abaikan */ }
-          const docRef = await addDoc(collection(db, "orders"), {
-            orderId: data.orderId,
-            customerEmail: customerEmail,
-            customerName: customerName,
-            userId: auth.currentUser?.uid || null,
-            address: payloadAddress,
-            // DELIVERY tidak lagi auto-pilih cabang (nearest-branch guess-nya suka meleset) —
-          // storeId dikosongkan biar order masuk pool "belum diklaim" dan semua cabang bisa
-          // lihat & ambil manual lewat Order Management.
-          storeId: deliveryMethod === 'PICKUP' ? selectedPickupStore.id : null,
-            items: cart,
-            shippingCost: customerShippingCost,
-            shippingSubsidy: shippingSubsidy,
-            discount: verifiedDiscount,
-            totalAmount: total,
-            taxRate: taxRate,
-            taxAmount: taxAmount,
-            pointsUsed: verifiedPointsUsed,
-            pointsEarned: pointsEarned,
-            promoCode: appliedPromo?.code || null,
-            status: 'PENDING',
-            createdAt: new Date().toISOString(),
-          });
-          firebaseOrderId = docRef.id;
-          if (verifiedPointsUsed > 0 && user) {
-            await updateDoc(doc(db, "users", user.uid), { bosePoints: increment(-verifiedPointsUsed) });
-          }
-        } catch (fbError) {
-          console.error("Gagal simpan order ke Firebase:", fbError);
-          await PremiumAlert.fire({ title: 'Gagal Membuat Order', text: 'Tidak dapat menyimpan pesanan ke sistem. Silakan coba lagi.', icon: 'error' });
-          setLoading(false);
-          return;
-        }
+        // Order sudah dibuat server; id dokumennya sama dengan nomor order.
+        const firebaseOrderId: string = data.orderId;
+        try { localStorage.setItem('bose-last-order', JSON.stringify({ orderId: data.orderId, email: customerEmail })); } catch { /* abaikan */ }
 
         (window as any).snap.pay(data.token, {
           onSuccess: function(result: any) {
@@ -619,10 +578,6 @@ export default function CheckoutPage() {
                  status: 'CANCELLED', 
                  cancelReason: 'Sistem Midtrans Gagal/Error' 
                });
-               // [+] REFUND POIN KARENA BATAL
-               if (verifiedPointsUsed > 0 && user) {
-                 await updateDoc(doc(db, "users", user.uid), { bosePoints: increment(verifiedPointsUsed) });
-               }
             }
           },
           onClose: async function() { 
@@ -640,10 +595,6 @@ export default function CheckoutPage() {
                  status: 'CANCELLED', 
                  cancelReason: 'Dibatalkan Kustomer (Menutup Popup Pembayaran)' 
                });
-               // [+] REFUND POIN KARENA BATAL
-               if (verifiedPointsUsed > 0 && user) {
-                 await updateDoc(doc(db, "users", user.uid), { bosePoints: increment(verifiedPointsUsed) });
-               }
                PremiumAlert.fire({
                  title: 'Order Cancelled',
                  text: 'Pesanan kamu berhasil dibatalkan.',

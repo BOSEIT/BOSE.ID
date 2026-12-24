@@ -1,5 +1,6 @@
 "use client";
 
+import { escapeHtml } from '@/lib/escapeHtml';
 import { includedTax } from '@/lib/orderAmounts';
 import { useEffect, useRef, useState } from 'react';
 import { db, auth } from '@/lib/firebase';
@@ -620,7 +621,7 @@ export default function AdminPOS() {
 
       await PremiumAlert.fire({
         title: 'Tukar Unit Berhasil',
-        html: `SN lama <b>${oldSN || '-'}</b> → DENT_DAMAGED<br>SN baru <b>${qcNewSN}</b> → diserahkan ke kustomer`,
+        html: `SN lama <b>${escapeHtml(oldSN || '-')}</b> → DENT_DAMAGED<br>SN baru <b>${escapeHtml(qcNewSN)}</b> → diserahkan ke kustomer`,
         icon: 'success',
         timer: 3000,
         showConfirmButton: false,

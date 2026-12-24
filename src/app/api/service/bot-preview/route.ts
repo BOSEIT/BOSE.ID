@@ -1,3 +1,4 @@
+import { tooManyRequests } from '@/lib/rateLimit';
 import { NextResponse } from 'next/server';
 import {
   buildConsultationFollowUpReply,
@@ -11,6 +12,9 @@ import {
  * Tiket baru dibuat hanya jika customer memilih lanjut ke Service Center atau langsung kirim unit.
  */
 export async function POST(request: Request) {
+  if (tooManyRequests(request, 'bot-preview', 30)) {
+    return NextResponse.json({ error: 'Terlalu banyak permintaan. Coba lagi beberapa menit.' }, { status: 429 });
+  }
   let body: {
     mode?: 'initial' | 'reply';
     brand?: string;

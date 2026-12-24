@@ -4,6 +4,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { createMailTransport, mailFrom, mailReplyTo } from '@/lib/mailer';
 import { emailLayout, p, fine, details, heading, itemList, totals, button, actions, esc, rupiah } from '@/lib/email/layout';
 import crypto from 'crypto';
+import { refundOrderPoints } from '@/lib/orderPayment';
 import { baseProductId } from '@/lib/productKey';
 
 // Init Firebase Admin
@@ -75,19 +76,10 @@ async function expireOrderDirectly(db: FirebaseFirestore.Firestore, orderDoc: Fi
       webhookProcessed: true,
     });
 
-    // Refund loyalty points jika pernah dipakai
-    if (orderData.pointsUsed && orderData.pointsUsed > 0 && orderData.customerEmail) {
-      try {
-        const userSnap = await db.collection('users').where('email', '==', orderData.customerEmail).get();
-        if (!userSnap.empty) {
-          const { FieldValue } = await import('firebase-admin/firestore');
-          await userSnap.docs[0].ref.update({
-            bosePoints: FieldValue.increment(orderData.pointsUsed)
-          });
-        }
-      } catch (e) {
-        console.error('Gagal refund poin pada auto-expire:', e);
-      }
+    try {
+      await refundOrderPoints(orderDoc.ref);
+    } catch (e) {
+      console.error('Gagal refund poin pada auto-expire:', e);
     }
 
     // Lepas reservasi serial number jika ada

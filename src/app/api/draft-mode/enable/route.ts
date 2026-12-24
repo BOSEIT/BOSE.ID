@@ -1,5 +1,6 @@
 import { cookies, draftMode } from 'next/headers';
 import { NextResponse } from 'next/server';
+import { isPreviewSecret } from '@/lib/previewSecret';
 import { DRAFT_PREVIEW_COOKIE } from '@/lib/sanityServer';
 
 function sanitizeRedirectPath(raw: string | null): string {
@@ -13,6 +14,11 @@ export async function GET(request: Request) {
   const requestUrl = new URL(request.url);
   const redirectParam = requestUrl.searchParams.get('redirect') || requestUrl.searchParams.get('slug') || '/';
   const isIframe = requestUrl.searchParams.get('iframe') === '1';
+
+  const secret = requestUrl.searchParams.get('secret');
+  if (!(await isPreviewSecret(secret))) {
+    return new NextResponse('Link preview tidak valid. Buka preview dari Sanity Studio.', { status: 401 });
+  }
 
   // 1. Aktifkan Next.js Draft Mode
   const draft = await draftMode();
@@ -37,7 +43,7 @@ export async function GET(request: Request) {
   // 3. Set cookie penanda untuk UI Banner & Server Fallback (berlaku 12 jam)
   cookieStore.set({
     name: DRAFT_PREVIEW_COOKIE,
-    value: '1',
+    value: secret!,
     httpOnly: false,
     path: '/',
     secure: isSecure,
@@ -49,7 +55,7 @@ export async function GET(request: Request) {
   const safePath = sanitizeRedirectPath(redirectParam);
   const targetUrl = new URL(safePath, requestUrl.origin);
   if (isIframe) {
-    targetUrl.searchParams.set('preview', 'draft');
+    targetUrl.searchParams.set('preview', secret!);
   }
 
   return NextResponse.redirect(targetUrl);

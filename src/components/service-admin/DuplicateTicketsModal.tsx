@@ -1,5 +1,6 @@
 "use client";
 
+import { escapeHtml } from '@/lib/escapeHtml';
 import { useMemo, useState } from 'react';
 import { arrayUnion, doc, writeBatch } from 'firebase/firestore';
 import { ArrowLeftRight, Copy, X } from 'lucide-react';
@@ -37,7 +38,7 @@ export default function DuplicateTicketsModal({ tickets, agent, onClose, onOpenT
     const warnings = mergeWarnings(source, target);
     const confirm = await PremiumConfirm.fire({
       title: 'Gabungkan Tiket?',
-      html: `Chat dan riwayat <b>${source.id}</b> disalin ke <b>${target.id}</b>, lalu ${source.id} ditutup. PIN utama mengikuti tiket yang sudah dichat customer, dan PIN satunya tetap berlaku. Penggabungan tidak bisa dibatalkan.${warnings.map(w => `<br/><br/><b>Perhatian:</b> ${w}`).join('')}`,
+      html: `Chat dan riwayat <b>${escapeHtml(source.id)}</b> disalin ke <b>${escapeHtml(target.id)}</b>, lalu ${escapeHtml(source.id)} ditutup. PIN utama mengikuti tiket yang sudah dichat customer, dan PIN satunya tetap berlaku. Penggabungan tidak bisa dibatalkan.${warnings.map(w => `<br/><br/><b>Perhatian:</b> ${escapeHtml(w)}`).join('')}`,
       icon: 'warning',
       showCancelButton: true,
       confirmButtonText: 'Ya, Gabungkan',
@@ -64,7 +65,7 @@ export default function DuplicateTicketsModal({ tickets, agent, onClose, onOpenT
   const linkPin = async (pair: DuplicatePair, key: string) => {
     const confirm = await PremiumConfirm.fire({
       title: 'Satukan PIN?',
-      html: `<b>${pair.source.id}</b> dan <b>${pair.target.id}</b> tetap jadi 2 tiket, tapi customer cukup memakai 1 PIN. PIN utama mengikuti tiket yang sudah dichat customer, dan PIN satunya tetap berlaku.`,
+      html: `<b>${escapeHtml(pair.source.id)}</b> dan <b>${escapeHtml(pair.target.id)}</b> tetap jadi 2 tiket, tapi customer cukup memakai 1 PIN. PIN utama mengikuti tiket yang sudah dichat customer, dan PIN satunya tetap berlaku.`,
       icon: 'question',
       showCancelButton: true,
       confirmButtonText: 'Ya, Satukan PIN',
