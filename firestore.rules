@@ -55,18 +55,18 @@ service cloud.firestore {
 
     match /users/{userId} {
       allow read: if isOwner(userId) || isStaff();
-      // Pemilik tidak boleh memberi dirinya sendiri role/persetujuan. Daftar staf baru hanya boleh
-      // masuk sebagai ADMIN yang belum disetujui; Superadmin yang menyetujuinya.
+      // Pemilik hanya boleh self-register sebagai CUSTOMER biasa. Akun staf (role selain CUSTOMER)
+      // SEKARANG CUMA DIBUAT SUPERADMIN lewat /api/admin/staff/create (Admin SDK, bypass rule ini) —
+      // tidak ada lagi pendaftaran admin terbuka dari client, jadi role staf tidak boleh di-self-create.
       allow create: if isSuperAdmin() || (isOwner(userId) && (
         !('role' in request.resource.data)
         || request.resource.data.role == 'CUSTOMER'
-        || (request.resource.data.role == 'ADMIN' && request.resource.data.get('isApproved', true) == false)
       )
       // Poin dan izin khusus tidak boleh diisi sendiri.
       && request.resource.data.get('bosePoints', 0) == 0
       && !('permissions' in request.resource.data));
       allow update: if isSuperAdmin() || (isOwner(userId)
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'isApproved', 'permissions', 'storeId', 'isSupervisor', 'division', 'posPin', 'bosePoints']));
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'isApproved', 'permissions', 'storeId', 'isSupervisor', 'division', 'bosePoints']));
       allow delete: if isOwner(userId) || isSuperAdmin();
       match /addresses/{addressId} {
         allow read, write: if isOwner(userId) || isStaff();

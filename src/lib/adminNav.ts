@@ -236,8 +236,7 @@ export function getAdminGroups(role: string, permissions: Record<string, boolean
     ] },
     { id: 'it', label: 'IT & Pengaturan', desc: 'Akun, hak akses, cabang, dan printer', sections: [
       ['Akun & akses', [
-        page('customers', 'User & Staf', 'Role dan hak akses tiap akun', '/admin9726/customers', isSuper),
-        page('register', 'Daftar Admin', 'Buat akun admin baru', '/admin9726/register', isSuper),
+        page('customers', 'User & Staf', 'Role, hak akses, dan tambah akun staf baru', '/admin9726/customers', isSuper),
       ]],
       ['Sistem', [
         page('stores', 'Cabang', 'Data toko dan cabang', '/admin9726/stores', isSuper),

@@ -11,7 +11,7 @@ import EnterSearchInput from '@/components/admin/EnterSearchInput';
   import { onAuthStateChanged, sendPasswordResetEmail, } from 'firebase/auth';
   import { useRouter } from 'next/navigation';
   import { normalizePhone } from '@/lib/phone';
-  import { Users, Search, User, Mail, Phone, KeyRound, UserMinus, RefreshCw, Shield, Store, X, Check, Wrench, Package, ShoppingCart, LayoutDashboard, PenTool, Ticket, Star, PhoneCall, BarChart2, Gauge, ClipboardCheck, Eye, EyeOff, PackageCheck, PackagePlus } from 'lucide-react';
+  import { Users, Search, User, Mail, Phone, KeyRound, UserMinus, RefreshCw, Shield, Store, X, Check, Wrench, Package, ShoppingCart, LayoutDashboard, PenTool, Ticket, Star, PhoneCall, BarChart2, Gauge, ClipboardCheck, Eye, EyeOff, PackageCheck, PackagePlus, UserPlus } from 'lucide-react';
   import { PremiumAlert, PremiumConfirm } from '@/lib/premiumAlert';
 
   const ROLES = [
@@ -105,6 +105,11 @@ import EnterSearchInput from '@/components/admin/EnterSearchInput';
     const [newPasswordInput, setNewPasswordInput] = useState('boseindo26');
     const [showPasswordText, setShowPasswordText] = useState(false);
     const [isResetting, setIsResetting] = useState(false);
+
+    // [+] TAMBAH STAF BARU — satu-satunya jalur bikin akun staf sekarang (register terbuka sudah ditutup).
+    const [addStaffModal, setAddStaffModal] = useState(false);
+    const [addStaffForm, setAddStaffForm] = useState({ fullName: '', email: '', role: 'ADMIN', storeId: '', isSupervisor: false, division: '' });
+    const [isCreatingStaff, setIsCreatingStaff] = useState(false);
 
     const router = useRouter();
 
@@ -349,6 +354,47 @@ import EnterSearchInput from '@/components/admin/EnterSearchInput';
       }
     };
 
+    const handleCreateStaff = async () => {
+      const { fullName, email, role, storeId } = addStaffForm;
+      if (!fullName.trim() || !email.trim() || !storeId) {
+        return PremiumAlert.fire({ title: 'Lengkapi Data', text: 'Nama, email, dan penempatan toko wajib diisi.', icon: 'warning' });
+      }
+      setIsCreatingStaff(true);
+      try {
+        const idToken = await auth.currentUser?.getIdToken();
+        const res = await fetch('/api/admin/staff/create', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+          body: JSON.stringify({
+            fullName: fullName.trim(),
+            email: email.trim(),
+            role,
+            storeId,
+            isSupervisor: addStaffForm.isSupervisor,
+            division: addStaffForm.division.trim(),
+            permissions: { pos: DEFAULT_PERMISSIONS[role]?.pos ?? false },
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Gagal membuat akun staf.');
+
+        await PremiumAlert.fire({
+          title: 'Akun Staf Dibuat!',
+          html: data.emailSent
+            ? `Email aktivasi (atur password) sudah dikirim ke <b>${escapeHtml(email)}</b>.`
+            : `Email belum terkonfigurasi di server — bagikan link ini manual ke staf (misal lewat WA) buat dia atur password:<br><br><span class="font-mono text-[11px] break-all bg-gray-100 px-3 py-2 rounded border border-gray-200 mt-2 inline-block">${escapeHtml(data.resetLink || '-')}</span>`,
+          icon: 'success',
+        });
+        setAddStaffModal(false);
+        setAddStaffForm({ fullName: '', email: '', role: 'ADMIN', storeId: '', isSupervisor: false, division: '' });
+        fetchUsersAndStores();
+      } catch (err: any) {
+        PremiumAlert.fire({ title: 'Gagal', text: err.message, icon: 'error' });
+      } finally {
+        setIsCreatingStaff(false);
+      }
+    };
+
     const handleResetPassword = async (email: string, userId: string) => {
       const user = users.find(u => u.id === userId);
       if (user) {
@@ -443,14 +489,24 @@ import EnterSearchInput from '@/components/admin/EnterSearchInput';
             <AdminPageTitle title="User & Staf" desc="Kelola data pelanggan dan verifikasi hak akses staf cabang toko." />
           </div>
           
-          <div className="relative w-full md:w-[350px]">
-            <Search className="absolute left-3 top-3 text-gray-400" size={18} />
-            <EnterSearchInput 
-              placeholder="Search by Name or Email ↵" 
-              value={searchTerm}
-              onSearch={(term) => setSearchTerm(term)}
-              className="w-full pl-10 pr-4 py-2.5 border border-gray-200 rounded-lg text-sm font-medium outline-none focus:border-black focus:ring-1 focus:ring-black transition-all shadow-sm"
-            />
+          <div className="flex items-center gap-3 w-full md:w-auto">
+            <div className="relative w-full md:w-[350px]">
+              <Search className="absolute left-3 top-3 text-gray-400" size={18} />
+              <EnterSearchInput
+                placeholder="Search by Name or Email ↵"
+                value={searchTerm}
+                onSearch={(term) => setSearchTerm(term)}
+                className="w-full pl-10 pr-4 py-2.5 border border-gray-200 rounded-lg text-sm font-medium outline-none focus:border-black focus:ring-1 focus:ring-black transition-all shadow-sm"
+              />
+            </div>
+            {directoryTab === 'STAFF' && (
+              <button
+                onClick={() => setAddStaffModal(true)}
+                className="shrink-0 flex items-center gap-2 bg-black text-white px-4 py-2.5 rounded-lg text-xs font-black uppercase tracking-widest hover:bg-gray-800 transition"
+              >
+                <UserPlus size={16} /> Tambah Staf
+              </button>
+            )}
           </div>
         </div>
 
@@ -872,6 +928,69 @@ import EnterSearchInput from '@/components/admin/EnterSearchInput';
               <div className="p-5 border-t border-gray-100 shrink-0">
                 <button onClick={handleSaveAuthority} disabled={savingAuth} className="w-full bg-black text-white py-3 rounded-xl font-bold text-[11px] uppercase tracking-widest hover:bg-gray-800 transition disabled:opacity-50">
                   {savingAuth ? 'Menyimpan...' : 'Update Otoritas & Permission'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* [+] MODAL TAMBAH STAF BARU — satu-satunya jalur bikin akun staf (register terbuka sudah ditutup) */}
+        {addStaffModal && (
+          <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[110] p-4 backdrop-blur-sm animate-in fade-in duration-200">
+            <div className="bg-white w-full max-w-lg rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+              <div className="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50/70 shrink-0">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-full bg-black/5 text-black flex items-center justify-center">
+                    <UserPlus size={20} />
+                  </div>
+                  <div>
+                    <h3 className="font-black text-lg">Tambah Staf Baru</h3>
+                    <p className="text-xs text-gray-500">Akun langsung aktif, staf tinggal atur password lewat email.</p>
+                  </div>
+                </div>
+                <button onClick={() => setAddStaffModal(false)} className="p-2 hover:bg-gray-100 rounded-full"><X size={18} /></button>
+              </div>
+              <div className="p-6 overflow-y-auto space-y-4 text-sm">
+                <div className="flex flex-col gap-1.5">
+                  <label className="font-bold uppercase text-[10px] text-gray-400 tracking-wider">Nama Lengkap</label>
+                  <input type="text" value={addStaffForm.fullName} onChange={e => setAddStaffForm({ ...addStaffForm, fullName: e.target.value })}
+                    className="border p-3 rounded-lg outline-none focus:border-black" placeholder="Misal: Fahrezy" />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label className="font-bold uppercase text-[10px] text-gray-400 tracking-wider">Email</label>
+                  <input type="email" value={addStaffForm.email} onChange={e => setAddStaffForm({ ...addStaffForm, email: e.target.value })}
+                    className="border p-3 rounded-lg outline-none focus:border-black" placeholder="staf@bose.id" />
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="flex flex-col gap-1.5">
+                    <label className="font-bold uppercase text-[10px] text-gray-400 tracking-wider">Role</label>
+                    <select value={addStaffForm.role} onChange={e => setAddStaffForm({ ...addStaffForm, role: e.target.value })}
+                      className="border p-3 rounded-lg outline-none focus:border-black bg-white">
+                      {ROLES.filter(r => r.value !== 'CUSTOMER').map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
+                    </select>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <label className="font-bold uppercase text-[10px] text-gray-400 tracking-wider">Penempatan Toko</label>
+                    <select value={addStaffForm.storeId} onChange={e => setAddStaffForm({ ...addStaffForm, storeId: e.target.value })}
+                      className="border p-3 rounded-lg outline-none focus:border-black bg-white">
+                      <option value="">-- Pilih Toko --</option>
+                      {storesList.length === 0 && <option value="gudang-utama">Gudang Utama (Default)</option>}
+                      {storesList.map(s => <option key={s.id} value={s.id}>{s.name || s.id}</option>)}
+                    </select>
+                  </div>
+                </div>
+                <label className="flex items-center gap-2 text-xs font-bold text-gray-600">
+                  <input type="checkbox" checked={addStaffForm.isSupervisor} onChange={e => setAddStaffForm({ ...addStaffForm, isSupervisor: e.target.checked })} />
+                  Supervisor cabang
+                </label>
+                <p className="text-[11px] text-gray-400">
+                  Akses POS/Inventory/dll mengikuti default role di atas — bisa disesuaikan lagi lewat tombol &quot;Otoritas&quot; setelah akun aktif.
+                </p>
+              </div>
+              <div className="p-6 border-t border-gray-100 bg-gray-50/70 shrink-0">
+                <button onClick={handleCreateStaff} disabled={isCreatingStaff}
+                  className="w-full bg-black text-white p-4 rounded-lg font-bold uppercase tracking-widest text-xs hover:bg-gray-800 transition disabled:bg-gray-300">
+                  {isCreatingStaff ? 'Memproses...' : 'Buat Akun Staf'}
                 </button>
               </div>
             </div>

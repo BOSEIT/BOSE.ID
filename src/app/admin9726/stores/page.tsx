@@ -1,6 +1,4 @@
 "use client";
-
-import { escapeHtml } from '@/lib/escapeHtml';
 import AdminPageTitle from '@/components/admin/AdminPageTitle';
 import { useEffect, useState } from 'react';
 import { normalizePhone } from '@/lib/phone';
@@ -10,7 +8,7 @@ import { collection, getDocs, doc, getDoc, setDoc, deleteDoc, query, where, upda
 import { onAuthStateChanged } from 'firebase/auth';
 
 import { useRouter } from 'next/navigation';
-import { Store, MapPin, Users, Package, Plus, X, AlertTriangle, CheckCircle, ArrowDown, Trash2, TrendingUp, Clock, FileText, Eye, EyeOff, Printer, Wrench, Ban, Edit2 } from 'lucide-react';
+import { Store, MapPin, Users, Package, Plus, X, AlertTriangle, CheckCircle, ArrowDown, Trash2, TrendingUp, Clock, FileText, Printer, Wrench, Ban, Edit2 } from 'lucide-react';
 import { createClient } from 'next-sanity';
 import { BarChart, Bar, XAxis, Tooltip, ResponsiveContainer } from 'recharts';
 
@@ -51,15 +49,8 @@ export default function AdminStores() {
   const [storeOrders, setStoreOrders] = useState<any[]>([]);
   const [storeShifts, setStoreShifts] = useState<any[]>([]);
   const [isStoreDataLoading, setIsStoreDataLoading] = useState(false);
-  const [revealedPins, setRevealedPins] = useState<Set<string>>(new Set());
 
   const router = useRouter();
-
-  const togglePin = (staffId: string) => setRevealedPins(prev => {
-    const next = new Set(prev);
-    next.has(staffId) ? next.delete(staffId) : next.add(staffId);
-    return next;
-  });
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -551,55 +542,14 @@ export default function AdminStores() {
                                     <p className="font-bold text-sm text-[#131317]">{staff.fullName || staff.firstName}</p>
                                     <p className="text-[10px] text-gray-500 font-medium mt-0.5">{staff.email}</p>
                                   </div>
-                                  <div className="text-right">
-                                    <p className="text-[9px] font-bold text-gray-400 uppercase tracking-widest mb-1">POS PIN</p>
-                                    <div className="flex items-center gap-1 justify-end">
-                                      <span className="font-mono font-black text-sm bg-gray-50 border border-gray-200 px-2 py-1 rounded tracking-[0.2em]">
-                                        {revealedPins.has(staff.id) ? (staff.posPin || '-----') : '•••••'}
-                                      </span>
-                                      <button onClick={e => { e.stopPropagation(); togglePin(staff.id); }} className="text-gray-400 hover:text-black transition p-1" title={revealedPins.has(staff.id) ? 'Sembunyikan PIN' : 'Tampilkan PIN'}>
-                                        {revealedPins.has(staff.id) ? <EyeOff size={13} /> : <Eye size={13} />}
-                                      </button>
-                                    </div>
-                                  </div>
                                 </div>
 
                                 <div className="flex justify-between items-end mt-4 pt-4 border-t border-dashed border-gray-100">
                                   <span className={`inline-block px-2 py-1 text-[9px] font-black uppercase tracking-widest rounded ${staff.isApproved === false ? 'bg-yellow-100 text-yellow-700' : 'bg-blue-100 text-blue-700'}`}>
                                     {staff.isApproved === false ? 'PENDING APPROVAL' : staff.role}
                                   </span>
-                                  
-                                  <div className="flex gap-2">
-                                    {/* [+] TOMBOL RESET PIN UNTUK MANAGEMENT */}
-                                    {staff.isApproved !== false && (
-                                      <button 
-                                        onClick={async () => {
-                                          const result = await PremiumConfirm.fire({
-                                            title: 'Reset PIN Kasir?',
-                                            text: `Sistem akan membuat 5 digit PIN baru secara acak untuk staf ${staff.fullName || staff.firstName}. Lanjutkan?`,
-                                            icon: 'warning'
-                                          });
-                                          if (result.isConfirmed) {
-                                            const newPin = Math.floor(10000 + Math.random() * 90000).toString();
-                                            try {
-                                              await updateDoc(doc(db, "users", staff.id), { posPin: newPin });
-                                              fetchData();
-                                              PremiumAlert.fire({ 
-                                                title: 'PIN Direset', 
-                                                html: `PIN kasir untuk <b>${escapeHtml(staff.fullName || staff.firstName)}</b> berhasil direset.<br><br><span class="text-2xl tracking-[0.5em] font-black bg-gray-100 px-3 py-2 rounded border border-gray-200 mt-4 inline-block">${newPin}</span>`, 
-                                                icon: 'success' 
-                                              });
-                                            } catch (e) {
-                                              console.error(e);
-                                            }
-                                          }
-                                        }}
-                                        className="text-[9px] bg-white border border-gray-300 text-gray-700 px-3 py-1.5 rounded font-bold uppercase tracking-widest hover:border-black hover:text-black transition"
-                                      >
-                                        Reset PIN
-                                      </button>
-                                    )}
 
+                                  <div className="flex gap-2">
                                     {/* TOMBOL APPROVE JIKA STATUS MASIH PENDING */}
                                     {staff.isApproved === false && (
                                       <button 
