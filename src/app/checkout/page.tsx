@@ -9,7 +9,7 @@ import { LOYALTY_ENABLED } from '@/lib/features';
 import { couponTitle, type CouponInfo } from '@/lib/couponLabel';
 import { CheckCircle2, MapPin, Plus, Edit2, X, Lock, Truck, Search, Store } from 'lucide-react';
 import { useEffect, useState, useRef } from 'react';
-import { auth, db } from '@/lib/firebase';
+import { auth, db, getAppCheckHeader } from '@/lib/firebase';
 import { onAuthStateChanged, signInAnonymously } from 'firebase/auth';
 import { PremiumAlert, PremiumConfirm } from '@/lib/premiumAlert';
 
@@ -511,11 +511,13 @@ export default function CheckoutPage() {
       // Server butuh identitas untuk membuat order. Tamu memakai sesi anonim.
       if (!auth.currentUser) await signInAnonymously(auth);
       const idToken = await auth.currentUser!.getIdToken();
+      const appCheckHeader = await getAppCheckHeader();
       const response = await fetch('/api/checkout', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${idToken}`,
+          ...appCheckHeader,
         },
         body: JSON.stringify({
           cart,

@@ -44,6 +44,11 @@ service cloud.firestore {
       return v == null || (v is string && v.size() <= max);
     }
 
+    // Domain email palsu/disposable yang sering dipakai bikin akun/pengajuan tanpa jejak nyata.
+    function isBlockedEmail(email) {
+      return email.matches('(?i).*@(example[.]com|example[.]org|example[.]net|test[.]com|mailinator[.]com|tempmail[.]com|guerrillamail[.]com|10minutemail[.]com|yopmail[.]com|trashmail[.]com|sharklasers[.]com|throwawaymail[.]com|fakeinbox[.]com)$');
+    }
+
     // ========================================================
     // 2. ATURAN PER KOLEKSI (DATABASE RULES)
     // ========================================================
@@ -218,6 +223,7 @@ service cloud.firestore {
         && request.resource.data.status == 'PENDING_REVIEW'
         && shortText('sn', 100) && shortText('name', 120) && shortText('email', 200)
         && shortText('productName', 200) && shortText('storeName', 200)
+        && !isBlockedEmail(request.resource.data.email)
         && (request.resource.data.get('proofUrl', '') == ''
             || request.resource.data.proofUrl.matches('https://firebasestorage[.]googleapis[.]com/.*'));
       allow read, update: if isAuthenticated() &&
@@ -314,8 +320,17 @@ service cloud.firestore {
 
     match /newsletter_subscribers/{docId} {
       allow create: if request.resource.data.keys().hasOnly(['email', 'subscribedAt', 'source'])
-        && shortText('email', 200) && shortText('source', 50);
+        && shortText('email', 200) && shortText('source', 50)
+        && !isBlockedEmail(request.resource.data.email);
       allow read, delete: if isAdmin();
+    }
+
+    // ========================================================
+    // LOG AKTIVITAS MENCURIGAKAN (hanya ditulis lewat Admin SDK di server)
+    // ========================================================
+    match /security_events/{eventId} {
+      allow read: if isStaff();
+      allow write: if false;
     }
 
   }

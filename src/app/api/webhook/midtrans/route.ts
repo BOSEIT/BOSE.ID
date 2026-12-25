@@ -5,6 +5,7 @@ import { emailLayout, p, fine, strong, details, heading, itemList, totals, butto
 import { dbAdmin, verifyAdminRequest, verifyFirebaseToken } from '@/lib/firebaseAdmin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { paidAmountMatches, refundOrderPoints } from '@/lib/orderPayment';
+import { flagSuspiciousActivity } from '@/lib/suspiciousActivity';
 import { sendPushToAdmins } from '@/lib/pushNotify';
 import { baseProductId } from '@/lib/productKey';
 
@@ -62,6 +63,11 @@ export async function POST(request: Request) {
         if (!paidAmountMatches(orderData, payload.gross_amount)) {
           console.error(`[SECURITY] Nominal tidak cocok untuk ${payload.order_id}: dibayar ${payload.gross_amount}`);
           await orderDoc.ref.update({ amountMismatch: true, midtransGrossAmount: Number(payload.gross_amount) || 0 });
+          flagSuspiciousActivity(dbAdmin, {
+            source: 'webhook/midtrans',
+            reason: 'payment_amount_mismatch',
+            detail: { orderId: payload.order_id, expected: orderData?.grossAmount ?? orderData?.totalAmount, paid: payload.gross_amount },
+          });
           return NextResponse.json({ message: 'amount mismatch' }, { status: 200 });
         }
 

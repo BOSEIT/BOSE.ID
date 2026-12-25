@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { webSaleError } from '@/lib/webSaleGuard';
 import { isCheckoutPreviewServer } from '@/lib/previewMode';
-import { dbAdmin, verifyFirebaseToken, verifyAdminRequest } from '@/lib/firebaseAdmin';
+import { dbAdmin, verifyFirebaseToken, verifyAdminRequest, verifyAppCheckToken, APP_CHECK_ENFORCE } from '@/lib/firebaseAdmin';
 import { validatePromoCode, computeDiscountAmount } from '@/lib/promoValidation';
 import { fetchShippingRates, rateValue } from '@/lib/shippingRates';
 import { LOYALTY_ENABLED } from '@/lib/features';
@@ -9,6 +9,8 @@ import { includedTax } from '@/lib/orderAmounts';
 import { getCustomerTier, tierMultiplier } from '@/lib/customerTier';
 import { FieldValue } from 'firebase-admin/firestore';
 import { getCheckoutCatalog, type SanityCatalogBundle, type SanityCatalogProduct } from '@/lib/sanityCatalogSync';
+import { isBlockedEmailDomain } from '@/lib/blockedEmailDomains';
+import { flagSuspiciousActivity } from '@/lib/suspiciousActivity';
 
 interface VerifiedItem {
   id: string;
@@ -147,6 +149,18 @@ export async function POST(request: Request) {
       }
     }
 
+    // App Check: deteksi request yang bukan dari browser asli (script/Burp langsung ke API).
+    // Mode monitor — cuma dicatat ke security_events dulu, belum menolak, sampai dipastikan aman untuk enforce.
+    if (!isPos) {
+      const appCheckOk = await verifyAppCheckToken(request);
+      if (!appCheckOk) {
+        flagSuspiciousActivity(dbAdmin, { source: 'checkout', reason: 'app_check_missing_or_invalid', detail: {} });
+        if (APP_CHECK_ENFORCE) {
+          return NextResponse.json({ error: 'Permintaan tidak dikenali. Muat ulang halaman lalu coba lagi.' }, { status: 403 });
+        }
+      }
+    }
+
     // Identitas pembeli web diambil dari token Firebase (tamu pakai sesi anonim), bukan dari isi request.
     const buyer = isPos ? null : await verifyFirebaseToken(request);
     if (!isPos && !buyer) {
@@ -154,6 +168,13 @@ export async function POST(request: Request) {
     }
     const isMember = Boolean(buyer?.email); // sesi anonim tidak punya email
     if (isMember) customerEmail = buyer!.email;
+
+    // Tamu (sesi anonim) isi email sendiri di form — member login Google jadi tidak perlu dicek.
+    if (!isPos && !isMember && isBlockedEmailDomain(String(customerEmail || ''))) {
+      flagSuspiciousActivity(dbAdmin, { source: 'checkout', reason: 'blocked_email_domain', detail: { email: customerEmail } });
+      return NextResponse.json({ error: 'Email tidak valid. Gunakan alamat email yang aktif.' }, { status: 400 });
+    }
+
     const userTier = isMember ? await getCustomerTier(customerEmail) : 'BRONZE';
 
     // Barang disembunyikan, warna dimatikan, atau stok habis tidak boleh dibeli lewat web (kasir toko tidak dibatasi).

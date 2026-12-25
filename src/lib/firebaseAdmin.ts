@@ -55,4 +55,22 @@ async function verifyFirebaseToken(request: Request): Promise<{ uid: string; ema
   }
 }
 
-export { dbAdmin, adminAuth, verifyAdminRequest, verifyFirebaseToken };
+/**
+ * Cek token App Check (header X-Firebase-AppCheck) dari browser asli vs script/Burp langsung.
+ * Mode monitor: dipakai cuma buat logging (flagSuspiciousActivity), BELUM dipakai untuk menolak request.
+ * Set APP_CHECK_ENFORCE=true di env kalau nanti sudah yakin aman untuk mulai blokir di pemanggil.
+ */
+async function verifyAppCheckToken(request: Request): Promise<boolean> {
+  const token = request.headers.get('X-Firebase-AppCheck');
+  if (!token) return false;
+  try {
+    await admin.appCheck().verifyToken(token);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const APP_CHECK_ENFORCE = process.env.APP_CHECK_ENFORCE === 'true';
+
+export { dbAdmin, adminAuth, verifyAdminRequest, verifyFirebaseToken, verifyAppCheckToken, APP_CHECK_ENFORCE };
